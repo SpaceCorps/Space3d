@@ -1239,7 +1239,7 @@ mod tests {
     fn uniform_sizes_match_wgsl() {
         assert_eq!(
             std::mem::size_of::<GpuView>(),
-            64 + 16 * 3 + 32 * (MAX_DIR_LIGHTS + MAX_POINT_LIGHTS) + 560 + 64
+            64 + 16 * 3 + 32 * (MAX_DIR_LIGHTS + MAX_POINT_LIGHTS) + 576 + 64
         );
         assert_eq!(std::mem::size_of::<GpuView>(), 1392);
         assert_eq!(std::mem::size_of::<GpuMaterial>(), 112);
