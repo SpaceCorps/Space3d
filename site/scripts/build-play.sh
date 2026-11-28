@@ -18,6 +18,8 @@ for id in $ids; do
   dir=$(node -e 'const e=require("'"$root"'/site/examples.json").find(e=>e.id==="'"$id"'");console.log(e.path||e.id)')
   out="$root/site/public/play/$dir"; mkdir -p "$out"
   wasm-bindgen --target web --no-typescript --out-name "$id" --out-dir "$out" "$tdir/wasm32-unknown-unknown/release/$id.wasm"
-  # Opt-in: wasm-opt -Oz currently breaks startup (externref table cannot grow); gzip covers size.
-  if [ -n "${WASM_OPT:-}" ] && command -v wasm-opt >/dev/null; then wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-simd --enable-reference-types -o "$out/${id}_bg.wasm" "$out/${id}_bg.wasm"; fi
+  # Opt-in (WASM_OPT=1). Use -O2 with the explicit feature list below: `--all-features` makes recent binaryen
+  # emit compact imports, which browsers reject ("Invalid import kind 127"); -Oz was not retested. -O2 took
+  # the city demo from 17.5 to 14.4 MB and starts fine (verified in a browser).
+  if [ -n "${WASM_OPT:-}" ] && command -v wasm-opt >/dev/null; then wasm-opt -O2 --enable-multivalue --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-simd --enable-reference-types -o "$out/${id}_bg.wasm" "$out/${id}_bg.wasm"; fi
 done

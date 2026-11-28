@@ -30,7 +30,7 @@ Procedural (no suitable CC0 source found or reachable): facades and windows, sho
 bus, lamps, signals, trees, pedestrians, steam and rain. The procedural cars are also the
 fallback when a model fails to load.
 
-The repacked Kenney GLBs have a desaturated colormap so the cars sit in the HDRI lighting. All CC0 per the Poly Haven API. Total assets: 34 MB.
+The repacked Kenney GLBs have a desaturated colormap so the cars sit in the HDRI lighting. All CC0 per the Poly Haven API. Total assets: about 17 MB on disk. Web download per tier: High about 16 MB (2k sky, 1k textures, cars, props, pedestrians), Medium and Low about 5 MB (1k sky, 512 px textures, cars, pedestrians).
 
 | Animated Human (Quaternius) | https://opengameart.org/content/animated-human-low-poly (`Animated Human by @Quaternius_0.zip`; its License.txt: CC0 1.0 Universal) | Quaternius | `assets/models/quaternius_human_walk.bin`: the zip's COLLADA file (rigged mesh: 34 joints, skin weights, bind pose) skinned on the CPU with a procedural walk cycle (hips, knees, ankles, shoulders, elbows, spine twist) into 12 frames; positions as i16, normals as i8, a colour zone per vertex (read from the palette texture rows), the ground distance of one cycle in the header. Made by `tools/bake_human.py` (+ `tools/pngdec.py`), run with `python -I`; the zip's own idle animation is not used (it is a breathing idle) | pedestrians: each walker swaps between the 12 frames by distance walked; recoloured per outfit in code |
 
