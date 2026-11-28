@@ -71,13 +71,13 @@ impl RtShadows { pub fn on() -> Self; pub fn with_rays(self, n: u32) -> Self; pu
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RtReflections {  // replaces Ssr where active; hit shading with sun + shadow ray + sky/IBL + emissive
     pub enabled: bool,      // false
-    pub samples: u32,       // 1..=4 rays per pixel, default 1
+    pub samples: u32,       // 1..=4 rays per pixel, default 2
     pub max_distance: f32,  // default 400
     pub max_roughness: f32, // no reflection from rougher surfaces (fades from 0.6x), default 0.6
     pub intensity: f32,     // 0..=2, default 1
     pub hdr_boost: f32,     // extra gain of reflected radiance above display white (lamps, neon, headlights), default 1
     pub hit_shadows: bool,  // shadow ray at the hit point for the sun, default true
-    pub denoise: u32,       // depth-aware blur taps each side, 0..=4, default 2
+    pub denoise: u32,       // depth-aware blur taps each side, 0..=4, default 4
 }
 impl RtReflections { pub fn on() -> Self; pub fn with_samples(self, n: u32) -> Self; pub fn with_max_roughness(self, r: f32) -> Self; pub fn with_hdr_boost(self, b: f32) -> Self; pub fn with_distance(self, d: f32) -> Self; }
 

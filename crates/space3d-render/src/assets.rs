@@ -164,6 +164,8 @@ pub(crate) struct MeshEntry {
     pub ext: Option<Vec<crate::arena::ExtVertex>>,
     /// In `RenderAssets::pending_meshes` (once at most, at the place it was first queued).
     pub queued: bool,
+    /// Bumped by every upload of the mesh's data (the ray-tracing BLAS is rebuilt when it moves).
+    pub epoch: u32,
 }
 
 impl MeshEntry {
@@ -268,6 +270,7 @@ fn mesh_entry(data: MeshData, extras: Option<&crate::material::MeshExtras>) -> M
         gpu: None,
         ext,
         queued: false,
+        epoch: 0,
     }
 }
 
@@ -657,6 +660,12 @@ impl RenderAssets {
     /// Vertices / indices currently allocated in the mesh arena.
     pub fn arena_usage(&self) -> (u32, u32) {
         (self.arena.vertices.used(), self.arena.indices.used())
+    }
+
+    /// The GPU placement of an uploaded mesh and its upload epoch (hardware ray tracing).
+    pub(crate) fn rt_mesh(&self, handle: MeshHandle) -> Option<(GpuMesh, u32)> {
+        let e = self.meshes.get(handle.raw())?;
+        Some((e.gpu?, e.epoch))
     }
 
     pub(crate) fn gpu_mesh(&self, handle: MeshHandle) -> Option<(GpuMesh, u32)> {
