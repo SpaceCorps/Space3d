@@ -4,12 +4,13 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "prebuild": "node scripts/sync.mjs && node scripts/build-docs.mjs && node scripts/build-pages.mjs && node scripts/build-api.mjs",
+    "prebuild": "node scripts/sync.mjs && node scripts/build-docs.mjs && node scripts/build-pages.mjs && node scripts/build-blog.mjs && node scripts/build-api.mjs",
     "dev": "vp dev",
     "build": "vp build && node scripts/postbuild.mjs",
     "preview": "vp preview",
     "check": "vp check",
-    "sync:tokens": "node scripts/sync-tokens.mjs"
+    "sync:tokens": "node scripts/sync-tokens.mjs",
+    "new-post": "node scripts/new-post.mjs"
   },
   "devDependencies": {
     "vite-plus": "^1.7.0"

@@ -33,6 +33,13 @@ try {
   // no content pages
 }
 
+let blogPages: string[] = [];
+try {
+  blogPages = walk(join(root, "blog"));
+} catch {
+  // blog/ not generated yet
+}
+
 export default defineConfig({
   build: {
     rollupOptions: {
@@ -41,6 +48,7 @@ export default defineConfig({
         claude: resolve(root, "claude-code.html"),
         examples: resolve(root, "examples.html"),
         ...Object.fromEntries(contentPages.map((n) => [`page/${n}`, resolve(root, n, "index.html")])),
+        ...Object.fromEntries(blogPages.map((p) => [`blog/${p.slice(join(root, "blog").length + 1).replace(/[\/]index\.html$/, "")}`, p])),
         ...Object.fromEntries(docPages.map((p) => [`doc/${p.slice(join(root, "docs").length + 1).replace(/[\/]index\.html$/, "")}`, p])),
       },
     },

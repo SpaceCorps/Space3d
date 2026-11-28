@@ -88,13 +88,14 @@ jobs:
           fail=0
           bad() { echo "FAIL: $*"; fail=1; }
           # routes that must answer 200 (redirects followed)
-          for p in / /play/editor/ /docs /docs/ /docs.html /docs/getting-started/ /docs/graphics/frame/ /examples.html /claude-code.html                    /cli/ /about/ /contact/ /privacy/ /agents/ /llms.txt /llms-full.txt /robots.txt /sitemap.xml /openapi.json                    /api/examples.json /api/docs.json /.well-known/api-catalog /.well-known/agent-skills/index.json; do
+          for p in / /play/editor/ /docs /docs/ /docs.html /docs/getting-started/ /docs/graphics/frame/ /examples.html /claude-code.html                    /cli/ /about/ /contact/ /privacy/ /agents/ /llms.txt /llms-full.txt /robots.txt /sitemap.xml /openapi.json                    /api/examples.json /api/docs.json /api/posts.json /feed.xml /blog/ /.well-known/api-catalog /.well-known/agent-skills/index.json; do
             code=$(curl -s -o /dev/null -w '%{http_code}' -L "$B$p")
             echo "$code $p"; [ "$code" = 200 ] || bad "$p -> $code"
           done
           # Markdown negotiation: Markdown for Accept: text/markdown, HTML otherwise, Vary: Accept on both
-          for p in / /docs/getting-started/ /cli/ /examples.html /play/editor/; do
-            h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" | tr -d '')
+          for p in / /docs/getting-started/ /cli/ /examples.html /play/editor/ /blog/ /blog/fixing-flaky-tests-at-the-root/; do
+            h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" | tr -d '
+')
             echo "$h" | grep -qi '^content-type: text/markdown' || bad "$p: no text/markdown"
             echo "$h" | grep -qi '^vary:.*accept' || bad "$p: no Vary: Accept"
             [ "$(wc -c < /tmp/md)" -gt 100 ] || bad "$p: markdown body too short"
@@ -110,7 +111,7 @@ jobs:
 ' "$B/api/nope" | grep -q '^404 application/json' || bad "json 404"
           python3 -c "import json;e=json.load(open('/tmp/js'))['error'];assert e['code'] and e['message']" || bad "json 404 body"
           # JSON endpoints parse; the sitemap lists only pages that resolve
-          for p in /openapi.json /api/examples.json /api/docs.json /.well-known/api-catalog /.well-known/agent-skills/index.json; do
+          for p in /openapi.json /api/examples.json /api/docs.json /api/posts.json /.well-known/api-catalog /.well-known/agent-skills/index.json; do
             curl -s "$B$p" | python3 -m json.tool > /dev/null || bad "$p is not JSON"
           done
           for u in $(curl -s $B/sitemap.xml | grep -o '<loc>[^<]*' | sed 's/<loc>//; s#https://space3d.dev##'); do
@@ -127,4 +128,7 @@ jobs:
               [ "$code" = 200 ] || bad "BROKEN $code $l (on $page)"
             done
           done
+          # the feed is RSS and lists every post; the blog has a feed link on every page
+          curl -s $B/feed.xml | python3 -c "import sys,xml.dom.minidom as m;d=m.parseString(sys.stdin.read());assert d.getElementsByTagName('item')" || bad "feed.xml"
+          curl -s $B/ | grep -q 'application/rss+xml' || bad "no feed autodiscovery link"
           exit $fail

@@ -67,3 +67,13 @@ html{scroll-padding-top:80px}
 }
 .doc.page{max-width:780px;margin:40px auto 0}
 .doc.page h1{margin-top:0}
+.post-list{list-style:none;margin:24px 0 0;padding:0;display:grid;gap:16px}
+.post-card{padding:18px 20px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.post-card h2{margin:0 0 4px;font-size:20px;border:0;padding:0}
+.post-card p{margin:6px 0}
+.post-meta{color:var(--muted-foreground,#8b949e);font-size:14px;margin:6px 0}
+.tags{list-style:none;margin:8px 0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.tags a{display:inline-block;padding:2px 10px;border:1px solid var(--line);border-radius:99px;font-size:13px;text-decoration:none}
+.crumb{margin:0 0 8px;font-size:14px}
+.related{margin-top:40px;padding-top:8px;border-top:1px solid var(--line)}
+.lead{font-size:18px}

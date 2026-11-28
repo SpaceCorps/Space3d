@@ -14,4 +14,7 @@ public/docs
 /privacy
 /agents
 /404
+/blog
+public/blog
+public/feed.xml
 public/.well-known
