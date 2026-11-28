@@ -98,7 +98,11 @@ fn i16_at(b: &[u8], o: usize) -> f32 {
 /// one full cycle covers, so the feet do not slide.
 pub fn walk_cycle(o: &Outfit) -> Option<(Vec<MeshData>, f32)> {
     let data: &[u8] = asset!("models/quaternius_human_walk.bin")?;
-    let (nv, ni, nf) = (u32_at(data, 0) as usize, u32_at(data, 4) as usize, u32_at(data, 8) as usize);
+    let (nv, ni, nf) = (
+        u32_at(data, 0) as usize,
+        u32_at(data, 4) as usize,
+        u32_at(data, 8) as usize,
+    );
     let cycle = f32_at(data, 12);
     let zones = 16;
     let idx = zones + nv * 4;
@@ -118,9 +122,9 @@ pub fn walk_cycle(o: &Outfit) -> Option<(Vec<MeshData>, f32)> {
             )
             .normalize_or_zero();
             let col = match data[zones + i * 4] {
-                0 => o.skin,
-                1 => o.pants,
-                2 => o.shirt,
+                0 => o.skin * 1.5,
+                1 => o.pants * 1.5,
+                2 => o.shirt * 1.6,
                 3 => o.hair,
                 _ => Vec3::splat(0.012),
             };

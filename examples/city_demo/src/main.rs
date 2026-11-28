@@ -26,6 +26,7 @@ mod files;
 mod city;
 mod effects;
 mod flight;
+mod foliage;
 mod mesh;
 mod people;
 mod procgen;
@@ -67,6 +68,8 @@ struct Rest {
     palette: procgen::Palette,
     walls: [Option<(TextureSet, f32)>; 4],
     glow: ImageData,
+    leaf: ImageData,
+    ripples: Vec<ImageData>,
 }
 
 /// The generation tasks and what they have delivered.
@@ -147,7 +150,13 @@ struct Demo {
     hud: bool,
     shots: Option<Shots>,
     timings: bool,
+    /// The rain-ripple normal maps of the puddles and the one showing.
+    ripples: Vec<TextureHandle>,
+    ripple_frame: usize,
 }
+
+/// Marks a puddle mesh (its normal map plays the ripple frames).
+struct Puddle;
 
 fn build(app: &mut App) {
     let headless = DefaultPlugins::headless_from_env((1920, 1080)).is_some();
@@ -215,6 +224,8 @@ fn add_game(app: &mut App, headless: bool) {
         hud: !headless,
         shots: shots_from_env(),
         timings: knob("CITY_REPORT", 0.0) > 0.5,
+        ripples: Vec::new(),
+        ripple_frame: 0,
     });
     app.add_system(Stage::Startup, setup);
     app.add_system(Stage::PreUpdate, choose_quality);
@@ -223,6 +234,7 @@ fn add_game(app: &mut App, headless: bool) {
     app.add_system(Stage::Update, drive_camera);
     app.add_system(Stage::Update, traffic);
     app.add_system(Stage::Update, pedestrians);
+    app.add_system(Stage::Update, ripples);
     app.add_system(Stage::PostUpdate, street_lights);
     app.add_system(Stage::Last, screenshots);
     app.add_system(Stage::Last, report);
@@ -322,7 +334,7 @@ fn setup(ctx: &mut SystemCtx) {
             sky_amount: 0.95,
             sky_falloff: 7.0,
             sun_color: Vec3::new(1.0, 0.6, 0.3),
-            sun_intensity: 1.3,
+            sun_intensity: knob("CITY_FOG_SUN", 1.3),
             sun_exponent: 8.0,
             ..Fog::default()
         })
@@ -396,7 +408,12 @@ fn choose_quality(ctx: &mut SystemCtx) {
         GraphicsQuality::Medium => 768,
         _ => 1024,
     };
-    match files::start(low) {
+    let tier = match q {
+        GraphicsQuality::Low => 0,
+        GraphicsQuality::Medium => 1,
+        _ => 2,
+    };
+    match files::start(tier) {
         Some(progress) => ctx.resources.expect_mut::<Demo>().fetching = Some((progress, low, face)),
         None => start_generation(ctx, low, face),
     }
@@ -437,6 +454,8 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
                 real::wall(Facade::Stone, low),
             ],
             glow: procgen::glow_texture(),
+            leaf: foliage::leaf_texture(),
+            ripples: foliage::ripple_frames(12, if low { 96 } else { 160 }),
         })),
         city: Some(space3d::tasks::spawn_compute(city::generate)),
         ..Loading::default()
@@ -578,8 +597,21 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         .with_texture(glow_tex)
         .with_render_order(-5);
 
-    let puddle_mat = Material::color(Vec4::new(0.012, 0.014, 0.018, 1.0)).with_metallic_roughness(0.0, 0.03);
+    let ripple_handles: Vec<TextureHandle> = rest.ripples.into_iter().map(|i| assets.add_image_linear(i)).collect();
+    let puddle_mat = Material::color(Vec4::new(0.012, 0.014, 0.018, 1.0))
+        .with_metallic_roughness(0.0, 0.02)
+        .with_normal_map(ripple_handles[0], knob("CITY_RIPPLE", 1.0));
+    let leaf_tex = assets.add_image(rest.leaf);
+    let mut leaf_mat = Material::color(Vec4::ONE)
+        .with_texture(leaf_tex)
+        .with_alpha_mask(0.5)
+        .with_metallic_roughness(0.0, 0.95);
+    leaf_mat.double_sided = true;
     spawn_mesh(ctx.world, assets, city.ground, &road_mat);
+    // beyond the city: damp dark earth, rough (no mirror), and the distant skyline in the haze
+    let far_mat = Material::color(Vec4::new(0.05, 0.047, 0.045, 1.0)).with_metallic_roughness(0.0, 0.85);
+    spawn_mesh(ctx.world, assets, city.far_ground, &far_mat);
+    spawn_mesh(ctx.world, assets, city.far_city, &props(0.0));
     let mut parked = Vec::new();
     let mut street_props = Vec::new();
     let mut walkers: Vec<people::Walker> = Vec::new();
@@ -601,27 +633,61 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         spawn_mesh(ctx.world, assets, chunk.props_hot, &hot);
         spawn_mesh(ctx.world, assets, chunk.props_cold, &cold);
         spawn_mesh(ctx.world, assets, chunk.glow, &glow_mat);
-        spawn_mesh(ctx.world, assets, chunk.puddle, &puddle_mat);
+        if !chunk.puddle.indices.is_empty() {
+            let h = assets.add_mesh(chunk.puddle);
+            ctx.world
+                .spawn((Transform::IDENTITY, Mesh3d(h), puddle_mat.clone(), Puddle));
+        }
+        spawn_mesh(ctx.world, assets, chunk.leaves, &leaf_mat);
     }
     let vehicle_handles: Vec<MeshHandle> = city.vehicles.into_iter().map(|m| assets.add_mesh(m)).collect();
 
     // Vehicles: the CC0 models (the renderer instances their parts), the procedural cars where
     // a model did not load.
     struct CarAsset {
-        model: RenderModel,
+        /// The model in its paint jobs.
+        variants: Vec<RenderModel>,
         half_len: f32,
         scale: f32,
         weight: u32,
         lights: MeshHandle,
         streaks: MeshHandle,
     }
+    let palette = models.palette.map(|p| {
+        let tex: Vec<TextureHandle> = p.variants.into_iter().map(|i| assets.add_image(i)).collect();
+        (tex, assets.add_image_linear(p.orm))
+    });
     let mut car_assets: Vec<CarAsset> = Vec::new();
     for m in models.cars {
-        let mut rm = m.model.upload(assets);
-        for part in &mut rm.parts {
-            let wheel = part.name.as_deref().is_some_and(|n| n.contains("wheel"));
-            part.material.roughness = if wheel { 0.75 } else { 0.28 };
-            part.material.metallic = if wheel { 0.0 } else { 0.25 };
+        let rm = m.model.upload(assets);
+        // paint, glass, chrome and rubber come from the packed map of the palette; the models
+        // that carry a livery (taxi, police, trucks) keep their own colours
+        let paintable = ["sedan", "sedan-sports", "hatchback-sports", "suv", "suv-luxury", "van"].contains(&m.name);
+        let mut variants = Vec::new();
+        match &palette {
+            Some((tex, orm)) => {
+                for t in tex.iter().take(if paintable { tex.len() } else { 1 }) {
+                    let mut v = rm.clone();
+                    for part in &mut v.parts {
+                        part.material.base_color_texture = Some(*t);
+                        part.material = part
+                            .material
+                            .clone()
+                            .with_orm_map(*orm)
+                            .with_metallic_roughness(1.0, 1.0);
+                    }
+                    variants.push(v);
+                }
+            }
+            None => {
+                let mut v = rm;
+                for part in &mut v.parts {
+                    let wheel = part.name.as_deref().is_some_and(|n| n.contains("wheel"));
+                    part.material.roughness = if wheel { 0.75 } else { 0.28 };
+                    part.material.metallic = if wheel { 0.0 } else { 0.25 };
+                }
+                variants.push(v);
+            }
         }
         let mut lb = MeshBuilder::new();
         props::add_car_lights(&mut lb, m.half_w, m.half_len, 0.45);
@@ -648,7 +714,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             );
         }
         car_assets.push(CarAsset {
-            model: rm,
+            variants,
             half_len: m.half_len * m.scale,
             scale: m.scale,
             weight: m.weight,
@@ -694,7 +760,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
                             let a = &car_assets[pick(&mut rng)];
                             let e = spawn_model(
                                 ctx.world,
-                                &a.model,
+                                &a.variants[rng.int(a.variants.len() as u32) as usize],
                                 Transform::IDENTITY.with_scale(Vec3::splat(a.scale)),
                             );
                             ctx.world
@@ -733,7 +799,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             let t = Transform::from_xyz(pos.x, pos.y, pos.z)
                 .with_rotation(rot)
                 .with_scale(Vec3::splat(a.scale));
-            spawn_model(ctx.world, &a.model, t);
+            spawn_model(ctx.world, &a.variants[(seed / 7) as usize % a.variants.len()], t);
         }
     }
     // Hydrants, bins and benches (high-detail scans: only near the flythrough).
@@ -872,6 +938,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         }
     }
     d.walkers = pedestrians;
+    d.ripples = ripple_handles;
     d.dressed = 0;
 }
 
@@ -913,6 +980,23 @@ fn pedestrians(ctx: &mut SystemCtx) {
                 m.0 = p.meshes[frame];
             }
         }
+    }
+}
+
+/// Plays the ripple frames on every puddle.
+fn ripples(ctx: &mut SystemCtx) {
+    let d = ctx.resources.expect_mut::<Demo>();
+    if d.ripples.is_empty() {
+        return;
+    }
+    let frame = (d.time * 12.0) as usize % d.ripples.len();
+    if frame == d.ripple_frame {
+        return;
+    }
+    d.ripple_frame = frame;
+    let tex = d.ripples[frame];
+    for (m, _) in ctx.world.query_mut::<(&mut Material, &Puddle)>() {
+        m.normal_texture = Some(tex);
     }
 }
 
@@ -1254,7 +1338,9 @@ fn hud(ui: &egui::Context, ctx: &mut SystemCtx) {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(620.0);
                     ui.vertical_centered(|ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(what).heading()).wrap_mode(egui::TextWrapMode::Extend));
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(what).heading()).wrap_mode(egui::TextWrapMode::Extend),
+                        );
                     });
                 });
             });

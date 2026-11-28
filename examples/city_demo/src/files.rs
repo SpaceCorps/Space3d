@@ -40,27 +40,37 @@ pub const CARS: [&str; 10] = [
     "police",
 ];
 
-/// Every file the tier needs (the low tier takes the 1k HDRI and skips the street props, the
-/// others the 2k HDRI and everything).
+/// Every file a tier needs, as (path to fetch, name the loaders ask for). Low and Medium take
+/// the 1k sky and the 512 px textures (`tex512/`, stored under the `tex/` names), Medium and
+/// Low skip the street-prop scans; High takes the 2k sky, the 1k textures and the props.
+/// (`tier`: 0 Low, 1 Medium, 2 High.)
 #[allow(dead_code)]
-pub fn needed(low: bool) -> Vec<String> {
-    let mut v = vec![format!("hdri/sunset_jhbcentral_{}.hdr", if low { "1k" } else { "2k" })];
+pub fn needed(tier: u8) -> Vec<(String, String)> {
+    let same = |p: String| (p.clone(), p);
+    let mut v = vec![same(format!(
+        "hdri/sunset_jhbcentral_{}.hdr",
+        if tier == 2 { "2k" } else { "1k" }
+    ))];
     for set in TEXTURE_SETS {
         for map in ["Diffuse", "arm", "nor_gl"] {
-            v.push(format!("tex/{set}_{map}.jpg"));
+            let name = format!("tex/{set}_{map}.jpg");
+            v.push(if tier == 2 {
+                same(name)
+            } else {
+                (format!("tex512/{set}_{map}.jpg"), name)
+            });
         }
     }
+    v.push(same("tex/kenney_car_colormap.png".into()));
     for car in CARS {
-        v.push(format!("models/kenney_{car}.glb"));
+        v.push(same(format!("models/kenney_{car}.glb")));
     }
-    // the street props are 12.5 MB of 1k-textured scans for a few hydrants and bins: not on the
-    // low tier (they fall away; the streets look the same from the air)
-    if !low {
+    if tier == 2 {
         for m in ["fire_hydrant", "metal_trash_can", "painted_wooden_bench"] {
-            v.push(format!("models/polyhaven_{m}.glb"));
+            v.push(same(format!("models/polyhaven_{m}.glb")));
         }
     }
-    v.push("models/quaternius_human_walk.bin".into());
+    v.push(same("models/quaternius_human_walk.bin".into()));
     v
 }
 
@@ -69,7 +79,7 @@ pub use web::{get, start};
 
 /// Native builds embed everything: nothing to fetch.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn start(_low: bool) -> Option<std::sync::Arc<Progress>> {
+pub fn start(_tier: u8) -> Option<std::sync::Arc<Progress>> {
     None
 }
 
@@ -114,8 +124,8 @@ mod web {
     }
 
     /// Start fetching every file the tier needs from `assets/` next to the page.
-    pub fn start(low: bool) -> Option<Arc<Progress>> {
-        let names = super::needed(low);
+    pub fn start(tier: u8) -> Option<Arc<Progress>> {
+        let names = super::needed(tier);
         let progress = Arc::new(Progress {
             total: names.len(),
             done: Default::default(),
@@ -123,10 +133,10 @@ mod web {
             bytes: Default::default(),
         });
         let source = Arc::new(HttpSource::new("assets"));
-        for name in names {
+        for (fetch, name) in names {
             let (progress, source) = (progress.clone(), source.clone());
             let _ = space3d::tasks::spawn(async move {
-                match source.read(&AssetPath::new(&name)).await {
+                match source.read(&AssetPath::new(&fetch)).await {
                     Ok(bytes) => {
                         progress.bytes.fetch_add(bytes.len(), Relaxed);
                         if let Ok(mut s) = STORE.lock() {

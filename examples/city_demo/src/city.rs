@@ -76,6 +76,8 @@ pub struct ChunkMeshes {
     pub props_cold: MeshData,
     pub glow: MeshData,
     pub puddle: MeshData,
+    /// Alpha-masked leaf cards of the street trees.
+    pub leaves: MeshData,
     /// Parked cars: position, yaw, seed.
     pub parked: Vec<(Vec3, f32, u32)>,
     /// Street props (0 hydrant, 1 bin, 2 bench): kind, position, yaw.
@@ -94,6 +96,7 @@ struct ChunkBuild {
     props_cold: MeshBuilder,
     glow: MeshBuilder,
     puddle: MeshBuilder,
+    leaves: MeshBuilder,
     parked: Vec<(Vec3, f32, u32)>,
     props: Vec<(u8, Vec3, f32)>,
     walkers: Vec<crate::people::Walker>,
@@ -113,6 +116,7 @@ impl ChunkBuild {
             props_cold: self.props_cold.finish(),
             glow: self.glow.finish(),
             puddle: self.puddle.finish(),
+            leaves: self.leaves.finish(),
             parked: self.parked,
             props: self.props,
             walkers: self.walkers,
@@ -123,6 +127,9 @@ impl ChunkBuild {
 pub struct CityData {
     pub chunks: Vec<ChunkMeshes>,
     pub ground: MeshData,
+    pub far_ground: MeshData,
+    /// Dark boxes on rings beyond the city: the distant skyline.
+    pub far_city: MeshData,
     pub lights: Vec<LightSpot>,
     /// Places that steam: manholes and roof vents.
     pub steam: Vec<Vec3>,
@@ -180,9 +187,12 @@ pub fn generate() -> CityData {
     props::add_bus(&mut b);
     vehicles.push(b.finish());
 
+    let (ground, far_ground) = ground_mesh();
     CityData {
         chunks: chunks.into_iter().map(ChunkBuild::finish).collect(),
-        ground: ground_mesh(),
+        ground,
+        far_ground,
+        far_city: far_city(),
         lights,
         steam,
         vehicles,
@@ -194,7 +204,7 @@ pub fn generate() -> CityData {
 // Ground
 // ----------------------------------------------------------------------------------------------
 
-fn ground_mesh() -> MeshData {
+fn ground_mesh() -> (MeshData, MeshData) {
     use crate::procgen::ASPHALT_TILE_M;
     let mut b = MeshBuilder::new();
     let half = (street(GRID) + 40.0).max(660.0);
@@ -226,7 +236,9 @@ fn ground_mesh() -> MeshData {
                 .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         }
     }
-    // far ground out to the horizon
+    // far ground out to the horizon (its own rough mesh: a mirror out there reads as a lake)
+    let inner = b.finish();
+    let mut b = MeshBuilder::new();
     let far = 6000.0;
     for (a, bb) in [
         ((-far, -far), (far, -half)),
@@ -235,20 +247,49 @@ fn ground_mesh() -> MeshData {
         ((half, -half), (far, half)),
     ] {
         let ((x0, z0), (x1, z1)) = (a, bb);
-        let uv = |x: f32, z: f32| [x / ASPHALT_TILE_M, z / ASPHALT_TILE_M];
         let base = b.m.positions.len() as u32;
         for (x, z) in [(x0, z1), (x1, z1), (x1, z0), (x0, z0)] {
             b.m.positions.push([x, -0.02, z]);
             b.m.normals.push(up.to_array());
-            b.m.uvs.push(uv(x, z));
-            b.m.colors.push([0.22, 0.22, 0.22, 1.0]);
+            b.m.uvs.push([x / 6.0, z / 6.0]);
+            b.m.colors.push([0.5, 0.5, 0.5, 1.0]);
         }
         b.m.indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
-    b.finish()
+    (inner, b.finish())
 }
 
+/// The distant skyline: dark boxes of every height on rings around the city, out to the haze,
+/// so the silhouettes read against the sunset and fade with distance.
+fn far_city() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let mut rng = Rng::new(9001);
+    let inner = (street(GRID) + 40.0).max(660.0) + 60.0;
+    for _ in 0..2600 {
+        let ang = rng.range(0.0, std::f32::consts::TAU);
+        let r = inner + 30.0 + rng.f().powf(1.6) * 2600.0;
+        let (x, z) = (ang.cos() * r, ang.sin() * r);
+        // taller toward the middle distance, cut by the hash of the position
+        let h = rng.range(12.0, 44.0) * (1.0 + 2.0 * rng.f().powi(3)) * (1.4 - r / 3800.0);
+        let (w, d) = (rng.range(12.0, 34.0), rng.range(12.0, 34.0));
+        let shade = rng.range(0.55, 1.0);
+        // aerial perspective baked in (the WebGL2 path has no fog): the far towers fade to the
+        // horizon's warm haze, the near ones stay dark against it
+        let k = ((r - inner) / 2800.0).clamp(0.0, 1.0);
+        let k = k * k * (3.0 - 2.0 * k);
+        let near = Vec3::new(0.3, 0.28, 0.3) * shade;
+        let haze = Vec3::new(0.55, 0.42, 0.42);
+        let col = near.lerp(haze, k * 0.85);
+        b.box_cell(
+            Vec3::new(x - w * 0.5, -0.5, z - d * 0.5),
+            Vec3::new(x + w * 0.5, h, z + d * 0.5),
+            cell::CONCRETE,
+            col.extend(1.0),
+        );
+    }
+    b.finish()
+}
 // ----------------------------------------------------------------------------------------------
 // Road markings
 // ----------------------------------------------------------------------------------------------
@@ -292,13 +333,13 @@ fn lane_marks(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32) {
 /// Standing water on a street segment: mirror-smooth irregular patches, mostly along the lanes.
 fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u32) {
     let mut rng = Rng::new(seed + 90_001);
-    for _ in 0..30 {
+    for _ in 0..70 {
         let along = rng.range(a + 2.0, c - 2.0);
         let across = rng.range(-6.6, 6.6);
         if across.abs() < 0.6 {
             continue;
         }
-        let (rl, rw) = (rng.range(1.5, 6.0), rng.range(0.8, 2.4));
+        let (rl, rw) = (rng.range(2.5, 11.0), rng.range(1.2, 3.4));
         let n = 14;
         let center = if along_z {
             Vec3::new(at + across, 0.02, along)
@@ -319,9 +360,10 @@ fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u3
             })
             .collect();
         let base = b.m.positions.len() as u32;
-        b.push_vertex(center, Vec3::Y, [0.5, 0.5], Vec4::ONE);
+        let uv = |p: Vec3| [p.x / crate::foliage::RIPPLE_TILE_M, p.z / crate::foliage::RIPPLE_TILE_M];
+        b.push_vertex(center, Vec3::Y, uv(center), Vec4::ONE);
         for p in &ring {
-            b.push_vertex(*p, Vec3::Y, [0.5, 0.5], Vec4::ONE);
+            b.push_vertex(*p, Vec3::Y, uv(*p), Vec4::ONE);
         }
         for i in 0..n as u32 {
             b.m.indices
@@ -1153,41 +1195,6 @@ fn cornice(ch: &mut ChunkBuild, r: [f32; 4], y: f32, kind: Facade) {
 }
 
 /// A street tree: trunk and three lumpy crowns.
-fn tree(b: &mut MeshBuilder, p: Vec3, rng: &mut Rng) {
-    let h = rng.range(5.0, 7.5);
-    b.cylinder(
-        p,
-        Vec3::Y,
-        0.16,
-        h * 0.6,
-        6,
-        cell::RUBBER,
-        Vec4::new(1.6, 1.3, 1.0, 1.0),
-    );
-    // a crown of many small lumps in two tones, so it reads as foliage, not three boulders
-    let k = rng.range(0.8, 1.5);
-    let top = p + Vec3::Y * (h * 0.78);
-    for i in 0..9 {
-        let a = i as f32 * 2.4 + rng.f() * 1.5;
-        let ring = if i < 3 { 0.35 } else { 1.0 };
-        let off = Vec3::new(
-            a.cos() * 1.25 * ring,
-            (i as f32 / 9.0 - 0.35) * 2.6 + rng.f() * 0.5,
-            a.sin() * 1.25 * ring,
-        );
-        let lit = 0.8 + 0.6 * rng.f();
-        let g = Vec4::new(0.07 * k * lit, 0.17 * k * lit, 0.04 * k * lit, 1.0);
-        let r = rng.range(0.7, 1.05);
-        b.blob(
-            top + off,
-            Vec3::new(1.15, 0.95, 1.15) * r,
-            rng.int(1000),
-            cell::CONCRETE,
-            g,
-        );
-    }
-}
-
 // ----------------------------------------------------------------------------------------------
 // Pavements, lamps, parked cars
 // ----------------------------------------------------------------------------------------------
@@ -1290,7 +1297,7 @@ fn street_furniture(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut 
         for off in [-21.0f32, -4.0, 3.0, 20.0] {
             if rng.chance(0.75) {
                 let p = Vec3::new(c.x, KERB_H, c.y) + dir * (CURB - 1.6) + along * off;
-                tree(&mut ch.props_cold, p, rng);
+                crate::foliage::tree(&mut ch.props_cold, &mut ch.leaves, p, rng);
             }
         }
         for _ in 0..2 + rng.int(4) {

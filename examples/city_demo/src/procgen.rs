@@ -593,35 +593,70 @@ pub fn shop_textures(seed: u32) -> TextureSet {
         }
         // door in some shops (the left third of the bay)
         let door = kind > 0.55 && lx < 24;
-        // lit shop window
+        // the shop's interior light: soft, warm or cool, never a flat panel
         let warm = if accent < 0.3 {
-            Vec3::new(1.0, 0.72, 0.4)
+            Vec3::new(1.0, 0.7, 0.4)
         } else if accent < 0.6 {
-            Vec3::new(1.0, 0.9, 0.78)
+            Vec3::new(1.0, 0.86, 0.68)
         } else if accent < 0.8 {
-            Vec3::new(0.7, 0.85, 1.0)
+            Vec3::new(0.62, 0.78, 0.95)
         } else {
-            Vec3::new(1.0, 0.5, 0.7)
+            Vec3::new(1.0, 0.62, 0.55)
         };
-        let v = (y - 26) as f32 / 60.0;
-        let shelf = unit(hash(x / 3, y / 6, seed + cx));
-        let glow = if door {
-            0.55
-        } else {
-            (0.7 + 0.5 * shelf * (0.5 + 0.5 * (1.0 - v))).min(1.3)
-        };
-        t.base = Vec3::new(0.04, 0.05, 0.06);
-        t.rough = 0.04;
-        t.metal = 0.5;
+        let v = (y as f32 - 26.0) / 60.0;
+        let wx = (lx as f32 - 5.0) / 54.0;
+        // glass: dark, smooth, reflective; the interior is the emissive map behind it
+        t.base = Vec3::new(0.03, 0.035, 0.04);
+        t.rough = 0.05;
+        t.metal = 0.3;
         t.height = -2.0;
-        t.emis = warm * glow.min(1.0) * 0.5 * (0.6 + 0.4 * unit(hash(cx, y / 14, seed + 5)));
-        // mullions
+        // ceiling strip lights, a back wall that darkens to the floor, shelves with goods,
+        // and a mannequin or two
+        let ceiling = if (0.0..0.12).contains(&v) { 1.0 } else { 0.0 };
+        let mut glow = 0.18 + 0.32 * (1.0 - v) + 0.5 * ceiling * (0.5 + 0.5 * ((wx * 14.0).sin() > 0.4) as i32 as f32);
+        let mut tint = warm;
+        let shelf_row = ((v * 60.0) as u32) / 14;
+        let on_shelf = ((v * 60.0) as u32 % 14) < 3 && v > 0.15 && v < 0.8;
+        if on_shelf {
+            glow *= 0.35;
+        } else if v > 0.15 && v < 0.85 {
+            // goods: coloured blocks of random height on the shelf above
+            let item = unit(hash(x / 5, shelf_row, seed + cx));
+            if item > 0.45 {
+                let hue = unit(hash(x / 5, shelf_row + 9, seed + cx));
+                tint = Vec3::new(
+                    0.5 + 0.5 * hue,
+                    0.5 + 0.5 * (1.0 - hue),
+                    0.4 + 0.5 * ((hue * 3.0).fract()),
+                );
+                glow *= 0.8;
+            }
+        }
+        // a mannequin: dark head and body against the lit back wall
+        let m_x = unit(hash(cx, 11, seed)) * 30.0 + 12.0;
+        let dx = lx as f32 - m_x;
+        let head = (dx * dx + (y as f32 - 40.0).powi(2)) < 20.0;
+        let body = dx.abs() < 7.0 - (y as f32 - 48.0) * 0.1 && (48..80).contains(&y);
+        if kind > 0.3 && kind < 0.55 && !door && (head || body) {
+            glow *= 0.12;
+        }
+        if door {
+            // a glazed door with its frame and a handle
+            glow *= 0.8;
+            if lx == 6 || lx == 22 || lx.abs_diff(14) < 1 && y > 70 && y < 78 {
+                t.base = Vec3::splat(0.05);
+                glow = 0.0;
+            }
+        }
+        t.emis = tint * glow * 0.55;
+        // mullions and the frame
         if (lx.abs_diff(20) < 1 || lx.abs_diff(34) < 1 || lx.abs_diff(48) < 1) && !door
             || (y == 26 || y == 85 || y == 56)
         {
             t.emis = Vec3::ZERO;
             t.base = Vec3::splat(0.04);
             t.height = 0.5;
+            t.metal = 0.8;
         }
         t
     });

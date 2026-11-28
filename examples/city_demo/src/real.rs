@@ -16,10 +16,11 @@ pub struct Sky {
 }
 
 pub fn sky(low: bool, face: u32) -> Option<Sky> {
+    // (the web's Medium tier fetched the 1k sky only: take whichever came)
     let bytes = if low {
         asset!("hdri/sunset_jhbcentral_1k.hdr")
     } else {
-        asset!("hdri/sunset_jhbcentral_2k.hdr")
+        asset!("hdri/sunset_jhbcentral_2k.hdr").or_else(|| asset!("hdri/sunset_jhbcentral_1k.hdr"))
     }?;
     let hdr = HdrImageLoader
         .load(bytes, &LoadContext::new("sunset_jhbcentral.hdr"))
@@ -90,7 +91,7 @@ fn surface(diff: &[u8], arm: &[u8], nor: &[u8], low: bool, base_mul: f32, rough_
         decode_image(arm).ok()?,
         decode_image(nor).ok()?,
     );
-    if low {
+    if low && base.width > 512 {
         (base, orm, normal) = (halve(base), halve(orm), halve(normal));
     }
     for p in base.pixels.chunks_mut(4) {
@@ -131,8 +132,8 @@ pub fn asphalt(low: bool) -> Option<TextureSet> {
         a,
         n,
         low,
-        crate::knob("CITY_ROAD_BASE", 0.12),
-        crate::knob("CITY_ROAD_ROUGH", 0.18),
+        crate::knob("CITY_ROAD_BASE", 0.09),
+        crate::knob("CITY_ROAD_ROUGH", 0.13),
     )
 }
 
@@ -144,8 +145,8 @@ pub fn paving(low: bool) -> Option<TextureSet> {
         a,
         n,
         low,
-        crate::knob("CITY_PAVE_BASE", 0.3),
-        crate::knob("CITY_PAVE_ROUGH", 0.6),
+        crate::knob("CITY_PAVE_BASE", 0.26),
+        crate::knob("CITY_PAVE_ROUGH", 0.4),
     )
 }
 
@@ -164,6 +165,7 @@ use space3d::assets::render::{ModelUploadOptions, PreparedModel, prepare_model};
 
 /// One vehicle model: size in model units (before `scale`) and how common it is.
 pub struct CarModel {
+    pub name: &'static str,
     pub model: PreparedModel,
     pub half_len: f32,
     pub half_w: f32,
@@ -171,7 +173,17 @@ pub struct CarModel {
     pub weight: u32,
 }
 
+/// The cars' shared palette (Kenney's colour map) in several paint jobs, and the packed
+/// occlusion/roughness/metal map that makes the paint glossy and metallic and the trim chrome or
+/// rubber.
+pub struct CarPalette {
+    /// Paint jobs: 0 is the original colours, the rest recolour the paint swatches.
+    pub variants: Vec<ImageData>,
+    pub orm: ImageData,
+}
+
 pub struct Models {
+    pub palette: Option<CarPalette>,
     pub cars: Vec<CarModel>,
     pub hydrant: Option<PreparedModel>,
     pub trash: Option<PreparedModel>,
@@ -218,6 +230,7 @@ pub fn models() -> Models {
         .into_iter()
         .filter_map(|(name, bytes, half_len, half_w, scale, weight)| {
             Some(CarModel {
+                name,
                 model: prepared(bytes?, name)?,
                 half_len,
                 half_w,
@@ -227,6 +240,7 @@ pub fn models() -> Models {
         })
         .collect();
     Models {
+        palette: car_palette(),
         cars,
         hydrant: asset!("models/polyhaven_fire_hydrant.glb").and_then(|b| prepared(b, "hydrant.glb")),
         trash: asset!("models/polyhaven_metal_trash_can.glb").and_then(|b| prepared(b, "trash.glb")),
@@ -252,4 +266,109 @@ pub fn wall(kind: Facade, low: bool) -> Option<(TextureSet, f32)> {
         0.95,
     )
     .map(|s| (s, tile))
+}
+
+fn rgb_to_hsv(c: [f32; 3]) -> [f32; 3] {
+    let (mx, mn) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    let d = mx - mn;
+    let h = if d < 1e-6 {
+        0.0
+    } else if mx == c[0] {
+        ((c[1] - c[2]) / d).rem_euclid(6.0)
+    } else if mx == c[1] {
+        (c[2] - c[0]) / d + 2.0
+    } else {
+        (c[0] - c[1]) / d + 4.0
+    };
+    [h * 60.0, if mx > 0.0 { d / mx } else { 0.0 }, mx]
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
+    let f = |n: f32| {
+        let k = (n + h / 60.0).rem_euclid(6.0);
+        v - v * s * k.min(4.0 - k).clamp(0.0, 1.0)
+    };
+    [f(5.0), f(3.0), f(1.0)]
+}
+
+/// What a palette swatch is: paint, chrome, rubber/trim or a light.
+#[derive(Clone, Copy, PartialEq)]
+enum Swatch {
+    Paint,
+    Chrome,
+    Trim,
+    Light,
+}
+
+fn classify(rgb: [f32; 3]) -> Swatch {
+    let [_, s, v] = rgb_to_hsv(rgb);
+    let lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    if s > 0.18 && v > 0.28 {
+        Swatch::Paint
+    } else if lum < 0.45 {
+        Swatch::Trim
+    } else if lum > 0.75 {
+        Swatch::Light
+    } else {
+        Swatch::Chrome
+    }
+}
+
+/// Paint jobs: (hue, saturation, value factor); a saturation of 0 is white / grey / black.
+const PAINTS: [(f32, f32, f32); 8] = [
+    (0.0, -1.0, 1.0), // the original
+    (355.0, 0.8, 0.85),
+    (218.0, 0.7, 0.75),
+    (0.0, 0.0, 1.6),     // white
+    (0.0, 0.0, 0.5),     // charcoal
+    (210.0, 0.05, 1.15), // silver
+    (150.0, 0.6, 0.6),
+    (28.0, 0.8, 1.05),
+];
+
+fn car_palette() -> Option<CarPalette> {
+    let bytes = asset!("tex/kenney_car_colormap.png")?;
+    let base = decode_image(bytes).ok()?;
+    let mut orm = ImageData::new(base.width, base.height);
+    for (i, p) in base.pixels.chunks(4).enumerate() {
+        let rgb = [
+            f32::from(p[0]) / 255.0,
+            f32::from(p[1]) / 255.0,
+            f32::from(p[2]) / 255.0,
+        ];
+        // (roughness, metal); the occlusion channel stays open
+        let (r, m) = match classify(rgb) {
+            Swatch::Paint => (0.18, 0.6),
+            Swatch::Chrome => (0.26, 0.9),
+            Swatch::Trim => (0.55, 0.15),
+            Swatch::Light => (0.3, 0.0),
+        };
+        let (x, y) = (i as u32 % base.width, i as u32 / base.width);
+        orm.set(x, y, [255, (r * 255.0) as u8, (m * 255.0) as u8, 255]);
+    }
+    let variants = PAINTS
+        .iter()
+        .map(|&(hue, sat, val)| {
+            let mut img = base.clone();
+            for p in img.pixels.chunks_mut(4) {
+                let rgb = [
+                    f32::from(p[0]) / 255.0,
+                    f32::from(p[1]) / 255.0,
+                    f32::from(p[2]) / 255.0,
+                ];
+                let out = match classify(rgb) {
+                    Swatch::Paint if sat >= 0.0 => {
+                        let [_, s0, v0] = rgb_to_hsv(rgb);
+                        hsv_to_rgb(hue, (sat * (0.7 + 0.5 * s0)).min(1.0), (v0 * val).min(1.0))
+                    }
+                    _ => rgb,
+                };
+                for k in 0..3 {
+                    p[k] = (out[k] * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            img
+        })
+        .collect();
+    Some(CarPalette { variants, orm })
 }
