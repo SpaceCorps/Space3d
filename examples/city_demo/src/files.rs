@@ -60,7 +60,7 @@ pub fn needed(low: bool) -> Vec<String> {
             v.push(format!("models/polyhaven_{m}.glb"));
         }
     }
-    v.push("models/quaternius_human.bin".into());
+    v.push("models/quaternius_human_walk.bin".into());
     v
 }
 

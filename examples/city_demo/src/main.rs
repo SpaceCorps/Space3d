@@ -90,9 +90,10 @@ struct Loading {
 struct Pedestrian {
     entity: Entity,
     walker: people::Walker,
-    /// The two stride meshes of its outfit.
-    meshes: [MeshHandle; 2],
-    parity: usize,
+    /// The baked walk frames of its outfit and the ground distance of one cycle.
+    meshes: std::sync::Arc<Vec<MeshHandle>>,
+    cycle: f32,
+    frame: usize,
 }
 
 struct Car {
@@ -762,13 +763,11 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         GraphicsQuality::Medium => 350,
         _ => 700,
     };
-    let people_meshes: Vec<[MeshHandle; 2]> = (0..people::OUTFITS as u32)
+    let people_meshes: Vec<(std::sync::Arc<Vec<MeshHandle>>, f32)> = (0..people::OUTFITS as u32)
         .map_while(|i| {
-            let o = people::outfit(i);
-            Some([
-                assets.add_mesh(people::mesh(&o, false)?),
-                assets.add_mesh(people::mesh(&o, true)?),
-            ])
+            let (frames, cycle) = people::walk_cycle(&people::outfit(i))?;
+            let handles: Vec<MeshHandle> = frames.into_iter().map(|f| assets.add_mesh(f)).collect();
+            Some((std::sync::Arc::new(handles), cycle))
         })
         .collect();
     let mut pedestrians = Vec::new();
@@ -785,18 +784,20 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         if pedestrians.len() >= ped_cap {
             break;
         }
-        let meshes = people_meshes[w.outfit as usize];
-        let (p, yaw, parity) = people::pose(&w, 0.0);
+        let (meshes, cycle) = people_meshes[w.outfit as usize].clone();
+        let (p, yaw, phase) = people::pose(&w, 0.0, cycle);
+        let frame = (phase * meshes.len() as f32) as usize % meshes.len();
         let entity = ctx.world.spawn((
             Transform::from_xyz(p.x, p.y, p.z).with_rotation(Quat::from_rotation_y(yaw)),
-            Mesh3d(meshes[parity]),
+            Mesh3d(meshes[frame]),
             cold.clone(),
         ));
         pedestrians.push(Pedestrian {
             entity,
             walker: w,
             meshes,
-            parity,
+            cycle,
+            frame,
         });
     }
 
@@ -865,6 +866,11 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     d.sky = Some(sky);
     d.spots = city.lights;
     d.cars = cars;
+    if knob("CITY_DEBUG", 0.0) > 0.5 {
+        for p in pedestrians.iter().take(6) {
+            println!("ped at {:?} axis {:?}", p.walker.origin, p.walker.axis);
+        }
+    }
     d.walkers = pedestrians;
     d.dressed = 0;
 }
@@ -895,15 +901,16 @@ fn pedestrians(ctx: &mut SystemCtx) {
     let d = ctx.resources.expect_mut::<Demo>();
     let time = d.time;
     for p in &mut d.walkers {
-        let (pos, yaw, parity) = people::pose(&p.walker, time);
+        let (pos, yaw, phase) = people::pose(&p.walker, time, p.cycle);
+        let frame = (phase * p.meshes.len() as f32) as usize % p.meshes.len();
         if let Ok(mut t) = ctx.world.get::<&mut Transform>(p.entity) {
             t.translation = pos;
             t.rotation = Quat::from_rotation_y(yaw);
         }
-        if parity != p.parity {
-            p.parity = parity;
+        if frame != p.frame {
+            p.frame = frame;
             if let Ok(mut m) = ctx.world.get::<&mut Mesh3d>(p.entity) {
-                m.0 = p.meshes[parity];
+                m.0 = p.meshes[frame];
             }
         }
     }
@@ -1106,6 +1113,21 @@ fn controls(ctx: &mut SystemCtx) {
     ctx.resources.expect_mut::<FrameSettings>().gpu_timing = on;
 }
 
+/// `CITY_CAM="x,y,z,tx,ty,tz"` (native): a fixed camera for close-up captures.
+fn cam_override() -> Option<(Vec3, Vec3)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let v: Vec<f32> = std::env::var("CITY_CAM")
+            .ok()?
+            .split(',')
+            .filter_map(|s| s.trim().parse().ok())
+            .collect();
+        (v.len() == 6).then(|| (Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5])))
+    }
+    #[cfg(target_arch = "wasm32")]
+    None
+}
+
 /// The flythrough or the free camera.
 fn drive_camera(ctx: &mut SystemCtx) {
     let dt = (ctx.time().delta_secs()).min(0.1);
@@ -1150,7 +1172,15 @@ fn drive_camera(ctx: &mut SystemCtx) {
         d.pos.y = d.pos.y.max(0.6);
         Transform::from_xyz(d.pos.x, d.pos.y, d.pos.z).with_rotation(rot)
     } else {
-        let (p, t) = flight::sample(d.time);
+        let follow = (knob("CITY_FOLLOW", 0.0) > 0.5)
+            .then(|| d.walkers.first())
+            .flatten()
+            .map(|w| {
+                let (pos, yaw, _) = people::pose(&w.walker, d.time, w.cycle);
+                let side = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+                (pos + side * 2.6 + Vec3::Y * 0.9, pos + Vec3::Y * 0.9)
+            });
+        let (p, t) = follow.or_else(cam_override).unwrap_or_else(|| flight::sample(d.time));
         // a touch of handheld drift
         let s = if shot_time.is_some() { 0.0 } else { d.time };
         let sway = Vec3::new((s * 0.7).sin() * 0.08, (s * 0.9).sin() * 0.05, (s * 0.53).cos() * 0.06);
@@ -1216,10 +1246,17 @@ fn hud(ui: &egui::Context, ctx: &mut SystemCtx) {
             None if d.quality.is_some() => "Loading the city: generating…".to_string(),
             None => "Loading the city…".to_string(),
         };
+        // A fixed-width card: the text never wraps into a narrow column (the area otherwise
+        // sizes itself from the first, empty frame).
         egui::Area::new(egui::Id::new("city_loading"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui, |ui| {
-                ui.heading(what);
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(620.0);
+                    ui.vertical_centered(|ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(what).heading()).wrap_mode(egui::TextWrapMode::Extend));
+                    });
+                });
             });
     }
     if !d.hud {

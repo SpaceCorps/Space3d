@@ -1,7 +1,8 @@
-//! Pedestrians: the CC0 "Animated Human" by Quaternius (a low-poly walking pose, baked to
-//! `assets/models/quaternius_human.bin` with a colour zone per vertex), recoloured per outfit,
-//! with a mirrored copy so swapping the two every step reads as a walk cycle. Umbrellas are
-//! procedural.
+//! Pedestrians: the CC0 "Animated Human" by Quaternius (rigged mesh), its skeleton posed with a
+//! walk cycle and skinned into 12 baked frames (`assets/models/quaternius_human_walk.bin`, made
+//! by `tools/bake_human.py`; a colour zone per vertex), recoloured per outfit. Each walker swaps
+//! between the frames by the distance it has walked, so legs and arms swing in step with the
+//! ground. Umbrellas are procedural.
 
 use crate::mesh::MeshBuilder;
 use crate::procgen::{cell, cell_uv};
@@ -88,43 +89,58 @@ fn u32_at(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
 }
 
-/// The human in outfit `o`; `mirror` flips left and right (the other half of the stride).
-pub fn mesh(o: &Outfit, mirror: bool) -> Option<MeshData> {
-    let data: &[u8] = asset!("models/quaternius_human.bin")?;
-    let (nv, ni) = (u32_at(data, 0) as usize, u32_at(data, 4) as usize);
+fn i16_at(b: &[u8], o: usize) -> f32 {
+    f32::from(i16::from_le_bytes([b[o], b[o + 1]])) / 4096.0
+}
+
+/// One walk cycle of the human in outfit `o`: the baked frames (see `tools/bake_human.py`:
+/// the CC0 skeleton posed with a procedural walk, skinned on the CPU) and the ground distance
+/// one full cycle covers, so the feet do not slide.
+pub fn walk_cycle(o: &Outfit) -> Option<(Vec<MeshData>, f32)> {
+    let data: &[u8] = asset!("models/quaternius_human_walk.bin")?;
+    let (nv, ni, nf) = (u32_at(data, 0) as usize, u32_at(data, 4) as usize, u32_at(data, 8) as usize);
+    let cycle = f32_at(data, 12);
+    let zones = 16;
+    let idx = zones + nv * 4;
+    let pos = idx + ni * 4;
+    let nrm = pos + nf * nv * 6;
     let uv = cell_uv(cell::CONCRETE);
-    let mut b = MeshBuilder::new();
-    let flip = if mirror { -1.0 } else { 1.0 };
-    for i in 0..nv {
-        let at = 8 + i * 28;
-        let g = |k: usize| f32_at(data, at + k * 4);
-        let col = match u32_at(data, at + 24) {
-            0 => o.skin,
-            1 => o.pants,
-            2 => o.shirt,
-            3 => o.hair,
-            _ => Vec3::splat(0.01),
-        };
-        b.push_vertex(
-            Vec3::new(g(0) * flip, g(1), g(2)),
-            Vec3::new(g(3) * flip, g(4), g(5)),
-            uv,
-            col.extend(1.0),
-        );
-    }
-    let base = 8 + nv * 28;
-    for t in 0..ni / 3 {
-        let ix = |k: usize| u32_at(data, base + (t * 3 + k) * 4);
-        if mirror {
-            b.m.indices.extend_from_slice(&[ix(0), ix(2), ix(1)]);
-        } else {
+    let mut frames = Vec::with_capacity(nf);
+    for f in 0..nf {
+        let mut b = MeshBuilder::new();
+        for i in 0..nv {
+            let at = pos + (f * nv + i) * 6;
+            let na = nrm + (f * nv + i) * 4;
+            let n = Vec3::new(
+                f32::from(data[na] as i8),
+                f32::from(data[na + 1] as i8),
+                f32::from(data[na + 2] as i8),
+            )
+            .normalize_or_zero();
+            let col = match data[zones + i * 4] {
+                0 => o.skin,
+                1 => o.pants,
+                2 => o.shirt,
+                3 => o.hair,
+                _ => Vec3::splat(0.012),
+            };
+            b.push_vertex(
+                Vec3::new(i16_at(data, at), i16_at(data, at + 2), i16_at(data, at + 4)),
+                n,
+                uv,
+                col.extend(1.0),
+            );
+        }
+        for t in 0..ni / 3 {
+            let ix = |k: usize| u32_at(data, idx + (t * 3 + k) * 4);
             b.m.indices.extend_from_slice(&[ix(0), ix(1), ix(2)]);
         }
+        if let Some(c) = o.umbrella {
+            umbrella(&mut b, c);
+        }
+        frames.push(b.finish());
     }
-    if let Some(c) = o.umbrella {
-        umbrella(&mut b, c);
-    }
-    Some(b.finish())
+    Some((frames, cycle))
 }
 
 /// A canopy (two-sided cone) on a thin shaft, held over the right shoulder.
@@ -163,16 +179,15 @@ fn umbrella(b: &mut MeshBuilder, c: Vec3) {
     }
 }
 
-/// Position, yaw and stride parity of a walker at `time`.
-pub fn pose(w: &Walker, time: f32) -> (Vec3, f32, usize) {
+/// Position, yaw and the walk-cycle phase (0..1) of a walker at `time`; `cycle` is the ground
+/// distance of one full cycle.
+pub fn pose(w: &Walker, time: f32, cycle: f32) -> (Vec3, f32, f32) {
     let s = (w.phase + time * w.speed).rem_euclid(2.0 * w.len);
     let (u, sign) = if s < w.len { (s, 1.0) } else { (2.0 * w.len - s, -1.0) };
-    let step = 0.7;
-    let bob = (std::f32::consts::PI * u / step).sin().abs() * 0.035;
     let f = w.axis * sign;
     (
-        w.origin + w.axis * u + Vec3::Y * bob,
+        w.origin + w.axis * u,
         f.x.atan2(f.z),
-        ((u / step) as usize) % 2,
+        (u / cycle.max(0.1) + w.phase * 0.37).rem_euclid(1.0),
     )
 }
