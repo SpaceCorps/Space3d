@@ -21,14 +21,14 @@ console.log(`sync: ${docs.length} docs -> llms-full.txt (${body.length} bytes)`)
 
 // /play/<id>/index.html for every example in examples.json (the wasm is built by build-play.sh).
 const examples = JSON.parse(readFileSync(join(root, "site", "examples.json"), "utf8"));
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 for (const e of examples) {
   const dir = e.path ?? e.id;
   mkdirSync(join(pub, "play", dir), { recursive: true });
   writeFileSync(join(pub, "play", dir, "index.html"), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>${esc(e.title)} — Space3d</title><link rel="icon" href="/favicon.svg">
+<title>${esc(e.title)} — Space3d example</title><meta name="description" content="${esc(e.blurb)} A playable Space3d example that runs in your browser on WebGPU or WebGL2."><link rel="icon" href="/favicon.svg">
 <style>
 @font-face{font-family:"Geist Variable";font-display:swap;font-weight:100 900;src:url("/fonts/geist-latin.woff2") format("woff2-variations")}
 @font-face{font-family:"Geist Mono Variable";font-display:swap;font-weight:100 900;src:url("/fonts/geist-mono-latin.woff2") format("woff2-variations")}
@@ -42,7 +42,13 @@ canvas{position:fixed;inset:0;display:block;width:100vw!important;height:100vh!i
 #bar a:focus-visible{outline:2px solid #fff;outline-offset:2px}
 #status{z-index:10;position:fixed;left:12px;bottom:max(12px,env(safe-area-inset-bottom));max-width:calc(100vw - 175px);transition:opacity .6s;padding:8px 14px;border-radius:12px;background:rgb(4 7 10 / .72);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgb(255 255 255 / .16);color:#cfcfd6;font:12px/1.5 "Geist Mono Variable",ui-monospace,monospace;pointer-events:none}
 #status.gone{opacity:0}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 </style></head><body${e.chrome === "editor" ? ' class="editor"' : ""}>
+<main class="sr"><h1>${esc(e.title)}: a Space3d example</h1>
+<p>${esc(e.blurb)} This page runs the example in your browser with the Space3d engine, compiled from Rust to WebAssembly. It needs a browser with WebGPU or WebGL2 and JavaScript enabled.</p>
+<p>Controls: ${esc(e.controls)}.</p>
+<p>Read how it works in the <a href="/docs/">Space3d docs</a>, see all <a href="/examples.html">playable examples</a>, or browse the <a href="https://github.com/SpaceCorps/Space3d/tree/main/examples">source on GitHub</a>.</p>
+<noscript><p>This example is a real-time 3D program and cannot run without JavaScript. Enable JavaScript to play it.</p></noscript></main>
 <div id="bar"><a href="/examples.html" aria-label="Back to examples">← Examples</a></div>
 <div id="status">loading… (first load downloads the engine)</div>
 <script type="module">

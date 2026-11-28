@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "prebuild": "node scripts/sync.mjs && node scripts/build-docs.mjs",
+    "prebuild": "node scripts/sync.mjs && node scripts/build-docs.mjs && node scripts/build-pages.mjs && node scripts/build-api.mjs",
     "dev": "vp dev",
-    "build": "vp build",
+    "build": "vp build && node scripts/postbuild.mjs",
     "preview": "vp preview",
     "check": "vp check",
     "sync:tokens": "node scripts/sync-tokens.mjs"
@@ -17,6 +17,8 @@
   "packageManager": "pnpm@10.33.2",
   "dependencies": {
     "highlight.js": "11.12.0",
-    "marked": "18.2.1"
+    "marked": "18.2.1",
+    "turndown": "7.2.5",
+    "turndown-plugin-gfm": "1.0.2"
   }
 }

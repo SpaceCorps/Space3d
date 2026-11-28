@@ -1,0 +1,25 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://space3d.dev/api/",
+      "service-desc": [
+        {
+          "href": "https://space3d.dev/openapi.json",
+          "type": "application/json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://space3d.dev/docs/",
+          "type": "text/html"
+        }
+      ],
+      "describedby": [
+        {
+          "href": "https://space3d.dev/llms.txt",
+          "type": "text/plain"
+        }
+      ]
+    }
+  ]
+}
