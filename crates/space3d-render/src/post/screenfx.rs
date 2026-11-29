@@ -50,7 +50,7 @@ pub(crate) mod bits {
     pub const RT_SHADOW: u32 = 8;
 }
 
-/// Matches `Fx` in screenfx.wgsl (272 bytes, one 512-byte slot per group).
+/// Matches `Fx` in screenfx.wgsl (352 bytes, one 512-byte slot per group).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuFx {
@@ -71,6 +71,10 @@ pub(crate) struct GpuFx {
     pub rt_refl: [f32; 4],
     pub rt_refl2: [f32; 4],
     pub rt_ao: [f32; 4],
+    /// The previous frame's view-projection (temporal accumulation of the traced reflections).
+    pub rt_prev_vp: [[f32; 4]; 4],
+    /// x: history valid, y: blend factor of the current frame, z: camera moved.
+    pub rt_hist: [f32; 4],
 }
 
 /// Which effects run for a post group this frame.
@@ -282,6 +286,7 @@ enum Kind {
     RtAo,
     RtRefl,
     RtShadow,
+    RtAccum,
     ReflBlurH,
     ReflBlurV,
     Apply,
@@ -290,7 +295,7 @@ enum Kind {
 impl Kind {
     /// Passes of the ray-traced module (they bind the acceleration structure).
     fn traced(self) -> bool {
-        matches!(self, Self::RtAo | Self::RtRefl | Self::RtShadow)
+        matches!(self, Self::RtAo | Self::RtRefl | Self::RtShadow | Self::RtAccum)
     }
 
     fn entry(self) -> &'static str {
@@ -302,6 +307,7 @@ impl Kind {
             Self::RtAo => "fs_rt_ao",
             Self::RtRefl => "fs_rt_refl",
             Self::RtShadow => "fs_rt_shadow",
+            Self::RtAccum => "fs_rt_accum",
             Self::ReflBlurH => "fs_refl_blur_h",
             Self::ReflBlurV => "fs_refl_blur_v",
             Self::Apply => "fs_apply",
@@ -324,6 +330,18 @@ struct GBuffer {
     /// The sun target of the ray-traced shadows (`SUN_FORMAT`), created with the first request.
     sun: Option<wgpu::TextureView>,
     last_used: u64,
+}
+
+/// Persistent traced-reflection history of a camera: two targets (read the previous, write the
+/// current), swapped every frame.
+struct ReflHistory {
+    size: (u32, u32),
+    views: [wgpu::TextureView; 2],
+    /// Index of the target holding the last frame's result.
+    prev: usize,
+    prev_vp: glam::Mat4,
+    last_used: u64,
+    valid: bool,
 }
 
 /// Encoder and device access of [`ScreenFx::encode`].
@@ -354,6 +372,8 @@ pub(crate) struct FxInput<'a> {
     pub frame: u64,
     /// The ray-tracing scene when the plan traces (without it the plan falls back).
     pub rt: Option<&'a RtBindings>,
+    /// The settings camera's view-projection this frame.
+    pub view_proj: glam::Mat4,
 }
 
 /// Pipelines, layouts and the camera G-buffers of the city effects.
@@ -365,6 +385,7 @@ pub(crate) struct ScreenFx {
     params: wgpu::Buffer,
     pipelines: FastMap<(Kind, wgpu::TextureFormat), wgpu::RenderPipeline>,
     gbuffers: FastMap<Entity, GBuffer>,
+    history: FastMap<Entity, ReflHistory>,
     /// 1×1 stand-ins: AO = 1 (white), G-buffer = 0 (no reflection).
     white: wgpu::TextureView,
     black: wgpu::TextureView,
@@ -440,6 +461,7 @@ fn fx_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
         tex(5),
         tex(11),
         tex(12),
+        tex(13),
         wgpu::BindGroupLayoutEntry {
             binding: 4,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -513,6 +535,7 @@ impl ScreenFx {
             params,
             pipelines: FastMap::default(),
             gbuffers: FastMap::default(),
+            history: FastMap::default(),
             white: texel_texture(device, queue, AO_FORMAT, [255; 4]),
             black: texel_texture(device, queue, GBUFFER_FORMAT, [0; 4]),
             rt: None,
@@ -531,6 +554,7 @@ impl ScreenFx {
         self.slots = 0;
         self.counted.clear();
         self.gbuffers.retain(|_, g| g.last_used + 3 > frame);
+        self.history.retain(|_, h| h.last_used + 3 > frame);
     }
 
     /// The G-buffer-lite target of `camera` at `size` (created or resized on demand).
@@ -673,6 +697,7 @@ impl ScreenFx {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn inputs(
         &self,
         device: &wgpu::Device,
@@ -680,7 +705,7 @@ impl ScreenFx {
         ao: &wgpu::TextureView,
         gbuf: &wgpu::TextureView,
         refl: &wgpu::TextureView,
-        (sun, vis): (&wgpu::TextureView, &wgpu::TextureView),
+        (sun, vis, hist): (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView),
         rt: Option<&RtBindings>,
     ) -> wgpu::BindGroup {
         let layout = match (&self.rt, rt) {
@@ -723,6 +748,10 @@ impl ScreenFx {
             wgpu::BindGroupEntry {
                 binding: 12,
                 resource: wgpu::BindingResource::TextureView(vis),
+            },
+            wgpu::BindGroupEntry {
+                binding: 13,
+                resource: wgpu::BindingResource::TextureView(hist),
             },
         ];
         if let Some(rt) = rt {
@@ -771,7 +800,61 @@ impl ScreenFx {
         } else {
             ao_size(&input.settings.ssao, input.scene_size)
         };
-        let params = GpuFx::new(&input.settings, plan, input.rect, ao_dims, input.frame);
+        let mut params = GpuFx::new(&input.settings, plan, input.rect, ao_dims, input.frame);
+        // Temporal accumulation of the traced reflections: the history of this camera.
+        let mut hist_pair: Option<(wgpu::TextureView, wgpu::TextureView)> = None;
+        if plan.rt_refl {
+            let size = input.scene_size;
+            let fresh = self.history.get(&input.camera).is_none_or(|h| h.size != size);
+            if fresh {
+                let make = || {
+                    cx.device
+                        .create_texture(&wgpu::TextureDescriptor {
+                            label: Some("space3d rt reflection history"),
+                            size: wgpu::Extent3d {
+                                width: size.0.max(1),
+                                height: size.1.max(1),
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: REFL_FORMAT,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                            view_formats: &[],
+                        })
+                        .create_view(&Default::default())
+                };
+                self.history.insert(
+                    input.camera,
+                    ReflHistory {
+                        size,
+                        views: [make(), make()],
+                        prev: 0,
+                        prev_vp: input.view_proj,
+                        last_used: input.frame,
+                        valid: false,
+                    },
+                );
+                cx.stats.target_bytes += 16 * size.0 as u64 * size.1 as u64;
+            }
+            let h = self.history.get_mut(&input.camera).expect("inserted");
+            // A history older than a frame (the camera skipped some) is not reprojected.
+            let continuous = h.valid && h.last_used + 1 >= input.frame;
+            let moved = h.prev_vp != input.view_proj;
+            params.rt_prev_vp = h.prev_vp.to_cols_array_2d();
+            params.rt_hist = [
+                if continuous { 1.0 } else { 0.0 },
+                if moved { 0.35 } else { 0.1 },
+                if moved { 1.0 } else { 0.0 },
+                0.0,
+            ];
+            hist_pair = Some((h.views[h.prev].clone(), h.views[1 - h.prev].clone()));
+            h.prev = 1 - h.prev;
+            h.prev_vp = input.view_proj;
+            h.last_used = input.frame;
+            h.valid = true;
+        }
         let offset = self.slots * SLOT;
         self.slots += 1;
         cx.queue.write_buffer(&self.params, offset, bytemuck::bytes_of(&params));
@@ -825,7 +908,7 @@ impl ScreenFx {
                     src,
                     &this.black,
                     &this.black,
-                    (&this.black, &this.white),
+                    (&this.black, &this.white, &this.black),
                     input.rt.filter(|_| kind.traced()),
                 );
                 this.draw(
@@ -955,7 +1038,7 @@ impl ScreenFx {
                     src.unwrap_or(&white),
                     &gbuf,
                     &self.black,
-                    (&sun, &self.white),
+                    (&sun, &self.white, &self.black),
                     input.rt.filter(|_| kind.traced()),
                 );
                 self.draw(
@@ -983,7 +1066,9 @@ impl ScreenFx {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             };
             let a = cx.pool.acquire(cx.device, desc);
-            let denoise = params.ssr_b[3] > 0.0;
+            // (The traced reflection always runs the blur pair: radius 0 passes the accumulated
+            // history through to the pooled target the apply pass reads.)
+            let denoise = params.ssr_b[3] > 0.0 || plan.rt_refl;
             let b = denoise.then(|| cx.pool.acquire(cx.device, desc));
             let bytes = 8 * input.scene_size.0 as u64 * input.scene_size.1 as u64;
             let (a_view, a_gen) = {
@@ -1009,7 +1094,7 @@ impl ScreenFx {
                     src,
                     &gbuf,
                     &this.black,
-                    (&this.black, &this.white),
+                    (&this.black, &this.white, &this.black),
                     input.rt.filter(|_| kind.traced()),
                 );
                 this.draw(
@@ -1029,13 +1114,38 @@ impl ScreenFx {
             } else {
                 run(self, cx, Kind::Ssr, "post.ssr", &white, &a_view);
             }
+            // Accumulate: raw (A) + reprojected history -> the current history target.
+            let mut blur_src = a_view.clone();
+            if let Some((prev, cur)) = &hist_pair {
+                self.pipeline(cx.device, Kind::RtAccum, REFL_FORMAT);
+                let bg = self.inputs(
+                    cx.device,
+                    input.scene,
+                    &self.white,
+                    &gbuf,
+                    &a_view,
+                    (&self.black, &self.white, prev),
+                    input.rt,
+                );
+                self.draw(
+                    cx,
+                    ("space3d rt reflection accumulate", "post.rt_accum", camera),
+                    &self.pipelines[&(Kind::RtAccum, REFL_FORMAT)],
+                    cur,
+                    (input.scene_size, input.rect, clear),
+                    (input.view_bind_group, input.depth_bind_group, &bg),
+                    (offsets, fx_offset),
+                );
+                cx.stats.rt_passes += 1;
+                blur_src = cur.clone();
+            }
             if let Some(b) = b {
                 let (b_view, b_gen) = {
                     let t = cx.pool.get(b);
                     (t.view.clone(), t.generation)
                 };
                 self.count(cx.stats, b_gen, bytes);
-                run(self, cx, Kind::ReflBlurH, "post.ssr_blur", &a_view, &b_view);
+                run(self, cx, Kind::ReflBlurH, "post.ssr_blur", &blur_src, &b_view);
                 run(self, cx, Kind::ReflBlurV, "post.ssr_blur", &b_view, &a_view);
             }
             refl_view = Some(a_view);
@@ -1069,6 +1179,7 @@ impl ScreenFx {
             (
                 sun_view.as_ref().unwrap_or(&self.black),
                 vis_view.as_ref().unwrap_or(&self.white),
+                &self.black,
             ),
             None,
         );
@@ -1154,8 +1265,8 @@ mod tests {
     }
 
     #[test]
-    fn gpu_fx_is_272_bytes_and_fits_a_slot() {
-        assert_eq!(std::mem::size_of::<GpuFx>(), 272);
+    fn gpu_fx_is_352_bytes_and_fits_a_slot() {
+        assert_eq!(std::mem::size_of::<GpuFx>(), 352);
         assert!(std::mem::size_of::<GpuFx>() as u64 <= SLOT);
     }
 

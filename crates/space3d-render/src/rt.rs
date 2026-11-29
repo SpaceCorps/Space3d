@@ -295,7 +295,7 @@ impl RtScene {
             self.ready = false;
             return false;
         }
-        let storage_limit = cx.device.limits().max_storage_buffer_binding_size as u64;
+        let storage_limit = cx.device.limits().max_storage_buffer_binding_size;
         if vertex.size() > storage_limit || index.size() > storage_limit {
             self.ready = false;
             if !self.warned_limit {

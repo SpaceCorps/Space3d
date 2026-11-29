@@ -375,3 +375,47 @@ fn fs_rt_shadow(in: FullscreenOut) -> @location(0) vec4<f32> {
     let vis = lit / f32(rays);
     return vec4<f32>(vis, vis, vis, 1.0);
 }
+
+// ------------------------------------------------------------------------------------------
+// Temporal accumulation of the traced reflection (raw in `fx_refl`, last frame in `fx_hist`):
+// the history is reprojected with the previous view-projection; while the camera moves it is
+// clamped to the neighbourhood of the new samples (disocclusions and stale glare), while it
+// stands still it is trusted, so a 1-2 sample image converges to a smooth one.
+// ------------------------------------------------------------------------------------------
+
+@fragment
+fn fs_rt_accum(in: FullscreenOut) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.pos.xy);
+    let dims = vec2<i32>(textureDimensions(fx_refl));
+    let cur = textureLoad(fx_refl, px, 0).rgb;
+    let p = rt_pixel(in.pos.xy);
+    if (fx.rt_hist.x < 0.5 || !p.valid) {
+        return vec4<f32>(cur, 1.0);
+    }
+    let clip = fx.rt_prev_vp * vec4<f32>(p.pos, 1.0);
+    if (clip.w <= 1e-4) {
+        return vec4<f32>(cur, 1.0);
+    }
+    let ndc = clip.xy / clip.w;
+    let vuv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (any(vuv < vec2<f32>(0.0)) || any(vuv > vec2<f32>(1.0))) {
+        return vec4<f32>(cur, 1.0);
+    }
+    let suv = (vuv * view.viewport.zw + view.viewport.xy) / fx_scene_size();
+    var h = textureSampleLevel(fx_hist, fx_samp, suv, 0.0).rgb;
+    if (fx.rt_hist.z > 0.5) {
+        var lo = cur;
+        var hi = cur;
+        for (var y = -2; y <= 2; y++) {
+            for (var x = -2; x <= 2; x++) {
+                let q = clamp(px + vec2<i32>(x, y), vec2<i32>(0), dims - vec2<i32>(1));
+                let c = textureLoad(fx_refl, q, 0).rgb;
+                lo = min(lo, c);
+                hi = max(hi, c);
+            }
+        }
+        let pad = 0.05 * (hi - lo) + vec3<f32>(0.02);
+        h = clamp(h, lo - pad, hi + pad);
+    }
+    return vec4<f32>(mix(h, cur, fx.rt_hist.y), 1.0);
+}
