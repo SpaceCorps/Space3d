@@ -41,8 +41,8 @@ use space3d::particles::prelude::*;
 use space3d::prelude::*;
 use space3d::render::{
     Bloom, ColorGrading, CubemapHandle, DirectionalShadow, EnvironmentLight, FilmGrain, Fog, FrameSettings,
-    FxaaQuality, GpuTimings, GraphicsQuality, IblSettings, LightingSettings, RenderStats, Renderer, ShadingModel,
-    ShadowFit, Ssao, Ssr, Vignette,
+    FxaaQuality, GpuTimings, GraphicsQuality, IblSettings, LightingSettings, RayTracing, RenderStats, Renderer,
+    RtReflections, ShadingModel, ShadowFit, Ssao, Ssr, Vignette,
 };
 use space3d::tasks::Task;
 
@@ -347,6 +347,19 @@ fn setup(ctx: &mut SystemCtx) {
                 .with_hdr_boost(1.0)
                 .with_denoise(2),
         )
+        // Hardware ray tracing where the device has it and the tier allows it (Ultra; High
+        // reflections and AO): replaces SSR / SSAO / the shadow-map sun; the effects above stay
+        // as the fallback everywhere else. `CITY_RT=0` turns it off for A/B captures.
+        .with_ray_tracing(if knob("CITY_RT", 1.0) > 0.5 {
+            RayTracing::on().with_reflections(
+                RtReflections::on()
+                    .with_max_roughness(0.5)
+                    .with_hdr_boost(1.5)
+                    .with_distance(500.0),
+            )
+        } else {
+            RayTracing::default()
+        })
     } else {
         post
     };

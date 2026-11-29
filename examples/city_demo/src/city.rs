@@ -1194,7 +1194,6 @@ fn cornice(ch: &mut ChunkBuild, r: [f32; 4], y: f32, kind: Facade) {
     b.box_cell(Vec3::new(x1, lo, z0), Vec3::new(x1 + o, hi, z1), cell::CONCRETE, c);
 }
 
-/// A street tree: trunk and three lumpy crowns.
 // ----------------------------------------------------------------------------------------------
 // Pavements, lamps, parked cars
 // ----------------------------------------------------------------------------------------------
