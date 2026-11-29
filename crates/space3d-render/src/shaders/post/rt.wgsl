@@ -29,7 +29,8 @@ struct RtMaterial {
 @group(2) @binding(10) var<storage, read> rt_indices: array<u32>;
 
 const RT_MASK_OPAQUE: u32 = 1u;
-const RT_MASK_ALL: u32 = 255u;
+// Reflection rays see opaque and blended instances, not alpha-masked cards (no texture to test).
+const RT_MASK_ALL: u32 = 3u;
 const RT_MAX_RADIANCE: f32 = 64.0;
 
 // ------------------------------------------------------------------------------------------
@@ -73,9 +74,9 @@ struct RtHit {
     w2o: mat4x3<f32>,
 }
 
-fn rt_trace(origin: vec3<f32>, dir: vec3<f32>, tmin: f32, tmax: f32, mask: u32) -> RtHit {
+fn rt_trace(origin: vec3<f32>, dir: vec3<f32>, tmin: f32, tmax: f32, mask: u32, flags: u32) -> RtHit {
     var rq: ray_query;
-    rayQueryInitialize(&rq, rt_tlas, RayDesc(0u, mask, tmin, tmax, origin, dir));
+    rayQueryInitialize(&rq, rt_tlas, RayDesc(flags, mask, tmin, tmax, origin, dir));
     loop {
         if (!rayQueryProceed(&rq)) {
             break;
@@ -206,7 +207,7 @@ fn rt_shade(h: RtHit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
 
 // Radiance seen along a ray: the shaded hit, or the sky.
 fn rt_radiance(origin: vec3<f32>, dir: vec3<f32>, tmax: f32) -> vec3<f32> {
-    let h = rt_trace(origin, dir, 0.0, tmax, RT_MASK_ALL);
+    let h = rt_trace(origin, dir, 0.0, tmax, RT_MASK_ALL, 0u);
     if (!h.hit) {
         return rt_env_specular(dir, 0.0);
     }
@@ -311,8 +312,15 @@ fn fs_rt_ao(in: FullscreenOut) -> @location(0) vec4<f32> {
         return vec4<f32>(1.0);
     }
     let suv = frag / fx_scene_size();
-    let n_v = fx_normal(suv, px.view_pos);
-    let n = normalize(transpose(fx_view_rot()) * n_v);
+    // The true (normal-mapped) surface normal from the G-buffer; depth derivatives where there is
+    // none (unlit pixels, no G-buffer pass).
+    let g = textureLoad(fx_gbuf, vec2<i32>(frag), 0);
+    var n: vec3<f32>;
+    if (g.a > 0.0) {
+        n = fx_oct_decode(g.rg);
+    } else {
+        n = normalize(transpose(fx_view_rot()) * fx_normal(suv, px.view_pos));
+    }
     let rays = u32(fx.rt_ao.x);
     let radius = fx.rt_ao.y;
     let eps = 0.0015 * px.dist + 0.01;
@@ -321,7 +329,9 @@ fn fs_rt_ao(in: FullscreenOut) -> @location(0) vec4<f32> {
     var vis = 0.0;
     for (var i = 0u; i < rays; i++) {
         let dir = basis * rt_cosine_hemisphere(rt_rand2(frag, i));
-        let h = rt_trace(origin, dir, 0.0, radius, RT_MASK_OPAQUE);
+        // Back faces are skipped: an origin that ended up inside its own (closed) mesh sees the
+        // inside of it, which must not read as occlusion.
+        let h = rt_trace(origin, dir, 0.5 * eps, radius, RT_MASK_OPAQUE, RAY_FLAG_CULL_BACK_FACING);
         if (h.hit) {
             // Close hits occlude fully, distant ones fade (a smooth falloff to the radius).
             let x = clamp(h.t / radius, 0.0, 1.0);
@@ -333,6 +343,8 @@ fn fs_rt_ao(in: FullscreenOut) -> @location(0) vec4<f32> {
     var ao = vis / f32(rays);
     let max_d = fx.ao_b.x;
     ao = mix(ao, 1.0, smoothstep(0.7 * max_d, max_d, px.dist));
+    // Never pure black: a fully enclosed pixel keeps a sliver of its light.
+    ao = max(ao, 0.08);
     return vec4<f32>(ao, ao, ao, 1.0);
 }
 

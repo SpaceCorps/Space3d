@@ -61,10 +61,12 @@ impl RayTracing {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RtShadows {      // ray-traced sun shadow (the first directional light of the view)
     pub enabled: bool,      // false
-    pub rays: u32,          // 1..=8 shadow rays per pixel, cone-jittered, default 2
-    pub sun_angle: f32,     // angular DIAMETER of the sun disc in degrees (penumbra size), default 1.0 (real sun 0.53)
+    pub rays: u32,          // 1..=8 shadow rays per pixel, cone-jittered, default 4
+    pub sun_angle: f32,     // angular DIAMETER of the sun disc in degrees (penumbra size), default 2.0 (real sun 0.53)
     pub max_distance: f32,  // ray length in world units, default 2000
     pub strength: f32,      // 0..=1 how dark full shadow gets, default 1.0
+    pub range: f32,         // fades back to the shadow map between 0.7x and 1x of this view distance, default 600
+    pub min_light: f32,     // a shadow removes at most 1 - min_light of a pixel's colour (ambient never goes black), default 0.12
 }
 impl RtShadows { pub fn on() -> Self; pub fn with_rays(self, n: u32) -> Self; pub fn with_sun_angle(self, deg: f32) -> Self; }
 

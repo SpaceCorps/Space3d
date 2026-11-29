@@ -26,6 +26,10 @@ use space3d_core::{GlobalTransform, World};
 pub(crate) const MASK_OPAQUE: u8 = 1;
 /// Instance mask of blended / additive instances (seen by reflection rays only).
 pub(crate) const MASK_BLENDED: u8 = 2;
+/// Instance mask of alpha-masked instances (foliage cards, fences): the acceleration structure
+/// has no texture to test, so no ray sees them (they are solid quads to it, which would shade
+/// and occlude as walls).
+pub(crate) const MASK_MASKED: u8 = 4;
 
 /// Matches `RtInstance` in rt.wgsl: where the instance's mesh lives in the arena and its material.
 #[repr(C)]
@@ -48,7 +52,7 @@ pub(crate) struct GpuRtMaterial {
     pub base: [f32; 4],
     /// Emissive radiance (rgb), w: 1 for unlit.
     pub emissive: [f32; 4],
-    /// x metallic, y roughness, z 1 for blended, w unused.
+    /// x metallic, y roughness, z 1 for blended, w 1 for alpha-masked.
     pub params: [f32; 4],
 }
 
@@ -95,7 +99,7 @@ pub(crate) fn rt_material(m: &Material) -> GpuRtMaterial {
             m.metallic.clamp(0.0, 1.0),
             m.roughness.clamp(0.0, 1.0),
             if blended { 1.0 } else { 0.0 },
-            0.0,
+            if blend == BlendMode::AlphaMask { 1.0 } else { 0.0 },
         ],
     }
 }
@@ -251,7 +255,13 @@ impl RtScene {
                     mesh: mesh.0,
                     epoch,
                     material: id,
-                    mask: if rm.params[2] > 0.5 { MASK_BLENDED } else { MASK_OPAQUE },
+                    mask: if rm.params[3] > 0.5 {
+                        MASK_MASKED
+                    } else if rm.params[2] > 0.5 {
+                        MASK_BLENDED
+                    } else {
+                        MASK_OPAQUE
+                    },
                     transform: transform_3x4(&tf.0),
                 });
             }
@@ -532,6 +542,11 @@ mod tests {
             ..Material::default()
         });
         assert_eq!(m.params, [1.0, 0.0, 0.0, 0.0]);
+        let masked = rt_material(&Material {
+            blend: BlendMode::AlphaMask,
+            ..Material::default()
+        });
+        assert_eq!((masked.params[2], masked.params[3]), (0.0, 1.0));
         assert_eq!(m.emissive, [10.0, 0.0, 0.0, 1.0]);
         let glass = rt_material(&Material {
             alpha_blend: true,

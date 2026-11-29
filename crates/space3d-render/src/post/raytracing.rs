@@ -92,24 +92,33 @@ impl RayTracing {
 pub struct RtShadows {
     /// Default false.
     pub enabled: bool,
-    /// Shadow rays per pixel, 1..=8. Default 2.
+    /// Shadow rays per pixel, 1..=8. Default 4.
     pub rays: u32,
-    /// Angular diameter of the sun disc in degrees (0 = hard shadows). Default 1.0.
+    /// Angular diameter of the sun disc in degrees (0 = hard shadows; the real sun is 0.53, the
+    /// default is a softer, art-directed 2). Default 2.0.
     pub sun_angle: f32,
     /// Ray length in world units. Default 2000.
     pub max_distance: f32,
     /// How dark full shadow gets, 0..=1. Default 1.
     pub strength: f32,
+    /// The traced shadow fades back to the shadow map's between 0.7x and 1x of this view
+    /// distance (far geometry is not worth rays; the map covers it). Default 600.
+    pub range: f32,
+    /// A traced shadow never removes more than `1 - min_light` of a pixel's colour: the
+    /// ambient and image-based light the sun term leaves must not go black. Default 0.12.
+    pub min_light: f32,
 }
 
 impl Default for RtShadows {
     fn default() -> Self {
         Self {
             enabled: false,
-            rays: 2,
-            sun_angle: 1.0,
+            rays: 4,
+            sun_angle: 2.0,
             max_distance: 2000.0,
             strength: 1.0,
+            range: 600.0,
+            min_light: 0.12,
         }
     }
 }
@@ -125,6 +134,11 @@ impl RtShadows {
     /// Set [`Self::rays`].
     pub fn with_rays(mut self, n: u32) -> Self {
         self.rays = n;
+        self
+    }
+    /// Set [`Self::min_light`].
+    pub fn with_min_light(mut self, m: f32) -> Self {
+        self.min_light = m;
         self
     }
     /// Set [`Self::sun_angle`].
@@ -272,6 +286,8 @@ pub(crate) struct RtParams {
     pub refl2: [f32; 4],
     /// AO: rays, radius, intensity, power.
     pub ao: [f32; 4],
+    /// Shadows (2): range, minimum light kept, -, -.
+    pub shadow2: [f32; 4],
 }
 
 impl RtParams {
@@ -279,7 +295,7 @@ impl RtParams {
         let s = &rt.shadows;
         let r = &rt.reflections;
         let a = &rt.ao;
-        let half = finite(s.sun_angle, 1.0).clamp(0.0, 20.0).to_radians() * 0.5;
+        let half = finite(s.sun_angle, 2.0).clamp(0.0, 20.0).to_radians() * 0.5;
         Self {
             shadow: [
                 s.rays.clamp(1, 8) as f32,
@@ -297,6 +313,12 @@ impl RtParams {
                 finite(r.hdr_boost, 1.0).clamp(0.0, 8.0),
                 if r.hit_shadows { 1.0 } else { 0.0 },
                 r.denoise.min(4) as f32,
+                0.0,
+            ],
+            shadow2: [
+                finite(s.range, 600.0).max(1.0),
+                finite(s.min_light, 0.12).clamp(0.0, 1.0),
+                0.0,
                 0.0,
             ],
             ao: [
@@ -347,13 +369,20 @@ mod tests {
         let p = RtParams::new(&rt);
         assert_eq!(p.shadow[0], 8.0);
         assert!(
-            (p.shadow[1] - (0.5f32.to_radians()).tan()).abs() < 1e-6,
-            "NaN falls back to 1 degree"
+            (p.shadow[1] - (1.0f32.to_radians()).tan()).abs() < 1e-6,
+            "NaN falls back to 2 degrees"
         );
         assert_eq!((p.refl[0], p.refl[2]), (1.0, 1.0));
         assert_eq!(p.ao[0], 1.0);
         assert!(p.ao[1] > 0.0);
-        for v in p.shadow.iter().chain(&p.refl).chain(&p.refl2).chain(&p.ao) {
+        for v in p
+            .shadow
+            .iter()
+            .chain(&p.refl)
+            .chain(&p.refl2)
+            .chain(&p.ao)
+            .chain(&p.shadow2)
+        {
             assert!(v.is_finite());
         }
     }

@@ -35,6 +35,7 @@ struct Fx {
     rt_refl: vec4<f32>,         // samples, max distance, max roughness, intensity
     rt_refl2: vec4<f32>,        // hdr boost, hit shadows, denoise taps, frame seed
     rt_ao: vec4<f32>,           // rays, radius, intensity, power
+    rt_shadow2: vec4<f32>,      // shadow range, minimum light kept
     rt_prev_vp: mat4x4<f32>,    // the previous frame's view-projection
     rt_hist: vec4<f32>,         // history valid, blend of the current frame, camera moved
 }
@@ -532,9 +533,17 @@ fn fs_apply(in: FullscreenOut) -> @location(0) vec4<f32> {
 
     if (fx_has(FX_RT_SHADOW)) {
         // The sun's lit radiance times (traced visibility - the shadow map's visibility).
+        // The traced visibility only ever adds shadow to the shadow map's (min): foliage cards and
+        // everything the rays cannot see keep the map's shadow, and the far field (beyond the
+        // range) is the map's alone. It scales the sun term only (`sun.rgb`), and the pixel
+        // keeps at least `min_light` of its colour: ambient and image-based light stay.
         let sun = textureLoad(fx_sun, px, 0);
-        let vis = mix(1.0, textureLoad(fx_vis, px, 0).r, clamp(fx.rt_shadow.w, 0.0, 1.0));
-        col = vec4<f32>(max(col.rgb + sun.rgb * (vis - sun.a), vec3<f32>(0.0)), col.a);
+        let vis_rt = mix(1.0, textureLoad(fx_vis, px, 0).r, clamp(fx.rt_shadow.w, 0.0, 1.0));
+        let range = fx.rt_shadow2.x;
+        let near = 1.0 - smoothstep(0.7 * range, range, length(fx_view_pos(suv, d)));
+        let vis = mix(sun.a, min(vis_rt, sun.a), near);
+        let removed = sun.rgb * max(sun.a - vis, 0.0);
+        col = vec4<f32>(col.rgb - min(removed, col.rgb * (1.0 - clamp(fx.rt_shadow2.y, 0.0, 1.0))), col.a);
     }
 
     if (fx_has(FX_SSR)) {
