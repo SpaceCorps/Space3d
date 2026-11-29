@@ -50,7 +50,7 @@ pub(crate) mod bits {
     pub const RT_SHADOW: u32 = 8;
 }
 
-/// Matches `Fx` in screenfx.wgsl (352 bytes, one 512-byte slot per group).
+/// Matches `Fx` in screenfx.wgsl (368 bytes, one 512-byte slot per group).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuFx {
@@ -71,6 +71,8 @@ pub(crate) struct GpuFx {
     pub rt_refl: [f32; 4],
     pub rt_refl2: [f32; 4],
     pub rt_ao: [f32; 4],
+    /// Shadows (2): range, minimum light kept.
+    pub rt_shadow2: [f32; 4],
     /// The previous frame's view-projection (temporal accumulation of the traced reflections).
     pub rt_prev_vp: [[f32; 4]; 4],
     /// x: history valid, y: blend factor of the current frame, z: camera moved.
@@ -113,7 +115,7 @@ impl FxPlan {
     }
     /// The camera needs its G-buffer-lite this frame.
     pub fn gbuffer(self) -> bool {
-        self.ssr || self.rt_refl || self.rt_shadow
+        self.ssr || self.rt_refl || self.rt_shadow || self.rt_ao
     }
     /// A pass of the plan traces rays.
     pub fn traces(self) -> bool {
@@ -243,6 +245,7 @@ impl GpuFx {
             p.rt_refl2 = rt.refl2;
             p.rt_refl2[3] = (frame % 64) as f32;
             p.rt_ao = rt.ao;
+            p.rt_shadow2 = rt.shadow2;
         }
         if plan.rt_refl {
             // The traced reflection shares the blur and apply passes (SSR's denoise slot).
@@ -894,6 +897,15 @@ impl ScreenFx {
                 [x, y, x1.saturating_sub(x).max(1), y1.saturating_sub(y).max(1)]
             };
             let rect = scale(input.rect);
+            // The traced AO reads true surface normals from the G-buffer when it exists (the
+            // depth-derived normal of a small mesh is noise); unlit pixels fall back to depth.
+            let ao_gbuf = if plan.rt_ao {
+                self.gbuffer(input.camera)
+                    .cloned()
+                    .unwrap_or_else(|| self.black.clone())
+            } else {
+                self.black.clone()
+            };
             let run = |this: &mut Self,
                        cx: &mut FxEncode<'_>,
                        kind: Kind,
@@ -906,7 +918,7 @@ impl ScreenFx {
                     cx.device,
                     input.scene,
                     src,
-                    &this.black,
+                    &ao_gbuf,
                     &this.black,
                     (&this.black, &this.white, &this.black),
                     input.rt.filter(|_| kind.traced()),
@@ -934,7 +946,7 @@ impl ScreenFx {
                     cx,
                     Kind::BlurH,
                     "space3d ssao blur h",
-                    "post.ssao_blur",
+                    if plan.rt_ao { "post.rt_blur" } else { "post.ssao_blur" },
                     &a_view,
                     &b_view,
                 );
@@ -943,7 +955,7 @@ impl ScreenFx {
                     cx,
                     Kind::BlurV,
                     "space3d ssao blur v",
-                    "post.ssao_blur",
+                    if plan.rt_ao { "post.rt_blur" } else { "post.ssao_blur" },
                     &b_view,
                     &a_view,
                 );
@@ -961,7 +973,7 @@ impl ScreenFx {
             && self.slots < SLOTS
         {
             let mut blur = params;
-            blur.ao_b[3] = if params.rt_shadow[0] > 1.0 { 3.0 } else { 2.0 };
+            blur.ao_b[3] = if params.rt_shadow[0] > 1.0 { 4.0 } else { 3.0 };
             blur.ao_size = [
                 input.scene_size.0 as f32,
                 input.scene_size.1 as f32,
@@ -1145,8 +1157,9 @@ impl ScreenFx {
                     (t.view.clone(), t.generation)
                 };
                 self.count(cx.stats, b_gen, bytes);
-                run(self, cx, Kind::ReflBlurH, "post.ssr_blur", &blur_src, &b_view);
-                run(self, cx, Kind::ReflBlurV, "post.ssr_blur", &b_view, &a_view);
+                let blur_scope = if plan.rt_refl { "post.rt_blur" } else { "post.ssr_blur" };
+                run(self, cx, Kind::ReflBlurH, blur_scope, &blur_src, &b_view);
+                run(self, cx, Kind::ReflBlurV, blur_scope, &b_view, &a_view);
             }
             refl_view = Some(a_view);
         }
@@ -1265,8 +1278,8 @@ mod tests {
     }
 
     #[test]
-    fn gpu_fx_is_352_bytes_and_fits_a_slot() {
-        assert_eq!(std::mem::size_of::<GpuFx>(), 352);
+    fn gpu_fx_is_368_bytes_and_fits_a_slot() {
+        assert_eq!(std::mem::size_of::<GpuFx>(), 368);
         assert!(std::mem::size_of::<GpuFx>() as u64 <= SLOT);
     }
 

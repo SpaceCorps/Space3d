@@ -32,7 +32,7 @@ fn sky_panorama() -> HdrImageData {
     HdrImageData::new(w, h, pixels)
 }
 
-fn build(app: &mut App, post: PostProcess) -> Entity {
+fn build(app: &mut App, post: PostProcess) -> (Entity, Vec<Entity>, [MeshHandle; 2]) {
     let (cube, sphere, plane) = {
         let a = app.resources.expect_mut::<RenderAssets>();
         (
@@ -115,6 +115,53 @@ fn build(app: &mut App, post: PostProcess) -> Entity {
         Mesh3d(cube),
         Material::color(Vec4::new(0.3, 0.3, 0.32, 1.0)).with_metallic_roughness(0.0, 0.7),
     ));
+    // A tree: a trunk and alpha-masked leaf cards (solid quads to the acceleration structure:
+    // they must neither shade nor occlude).
+    let (card, ped_a, ped_b) = {
+        let a = app.resources.expect_mut::<RenderAssets>();
+        (
+            a.add_mesh(MeshData::plane(1.0)),
+            a.add_mesh(MeshData::sphere(1.0, 12, 8)),
+            a.add_mesh(MeshData::sphere(1.0, 16, 10)),
+        )
+    };
+    app.world.spawn((
+        Transform::from_xyz(5.2, 1.5, -3.0).with_scale(Vec3::new(0.25, 3.0, 0.25)),
+        Mesh3d(cube),
+        Material::color(Vec4::new(0.25, 0.15, 0.08, 1.0)).with_metallic_roughness(0.0, 0.9),
+    ));
+    for i in 0..14 {
+        let a = i as f32 * 0.9;
+        app.world.spawn((
+            Transform::from_xyz(5.2 + a.cos() * 0.8, 3.2 + (i % 3) as f32 * 0.4, -3.0 + a.sin() * 0.8)
+                .with_rotation(Quat::from_rotation_y(a) * Quat::from_rotation_x(0.6))
+                .with_scale(Vec3::splat(1.1)),
+            Mesh3d(card),
+            Material {
+                blend: BlendMode::AlphaMask,
+                double_sided: true,
+                ..Material::color(Vec4::new(0.1, 0.45, 0.12, 1.0))
+            },
+        ));
+    }
+    // Pedestrians: many small meshes whose mesh is swapped every frame (a walking pose).
+    let walkers: Vec<Entity> = (0..24)
+        .map(|i| {
+            let x = -4.0 + (i % 8) as f32 * 1.1;
+            let z = -1.0 - (i / 8) as f32 * 1.6;
+            app.world.spawn((
+                Transform::from_xyz(x, 0.9, z).with_scale(Vec3::new(0.25, 0.9, 0.2)),
+                Mesh3d(ped_a),
+                Material::color(Vec4::new(0.35, 0.3, 0.5, 1.0)).with_metallic_roughness(0.0, 0.7),
+            ))
+        })
+        .collect();
+    // A lone sphere on the street (it must not be darkened by its own ambient occlusion).
+    app.world.spawn((
+        Transform::from_xyz(-2.0, 1.2, -3.0).with_scale(Vec3::splat(0.7)),
+        Mesh3d(sphere),
+        Material::color(Vec4::new(0.8, 0.8, 0.8, 1.0)).with_metallic_roughness(0.0, 0.8),
+    ));
     app.world.spawn((
         Transform::from_xyz(0.0, 0.0, 0.0).looking_at(Vec3::new(-0.4, -0.5, -0.6), Vec3::Y),
         DirectionalLight {
@@ -123,13 +170,14 @@ fn build(app: &mut App, post: PostProcess) -> Entity {
         },
         DirectionalShadow::default(),
     ));
-    app.world.spawn((
+    let camera = app.world.spawn((
         Transform::from_xyz(0.0, 2.2, 14.0).looking_at(Vec3::new(0.0, 3.0, -20.0), Vec3::Y),
         Camera3d::default().with_clear_color(Vec4::new(0.5, 0.65, 0.95, 1.0)),
         post,
         Skybox::new(sky).with_ground(Vec3::new(0.60, 0.70, 0.82) * 0.9, 0.08),
         EnvironmentLight::new(sky),
-    ))
+    ));
+    (camera, walkers, [ped_a, ped_b])
 }
 
 fn main() {
@@ -153,7 +201,8 @@ fn main() {
     );
     app.insert_resource(FrameSettings::default().with_gpu_timing(true));
     let fxaa = |p: PostProcess| p.with_fxaa(FxaaQuality::Medium);
-    let camera = build(&mut app, fxaa(PostProcess::default()));
+    let (camera, walkers, poses) = build(&mut app, fxaa(PostProcess::default()));
+    let mut frame = 0usize;
     let fog = Fog::city_haze().with_density(0.006).with_height(0.0, 0.06);
     let screen = |p: PostProcess| {
         p.with_fog(fog)
@@ -196,15 +245,23 @@ fn main() {
         *app.world.get::<&mut PostProcess>(camera).expect("camera post") = fxaa(post);
         // A few frames: the timings arrive a frame or two late, the first frame builds the
         // acceleration structures.
-        for _ in 0..8 {
+        let mut swap = |app: &mut App| {
+            frame += 1;
+            for &w in &walkers {
+                app.world.get::<&mut Mesh3d>(w).expect("walker").0 = poses[frame % 2];
+            }
+        };
+        for _ in 0..24 {
+            swap(&mut app);
             render_to_image(&mut app).expect("capture");
         }
+        swap(&mut app);
         let img = render_to_image(&mut app).expect("capture");
         let timings = app.resources.expect::<GpuTimings>().clone();
         if timings.supported {
             let ms = |l: &str| timings.scope_ms(l);
             println!(
-                "{name}: gpu ms  total {:.3}  scene {:.3}  gbuffer {:.3}  shadow {:.3}  ssao {:.3}  ssr {:.3}  rt_shadow {:.3}  rt_reflect {:.3}  rt_ao {:.3}  blurs {:.3}  apply {:.3}",
+                "{name}: gpu ms  total {:.3}  scene {:.3}  gbuffer {:.3}  shadow {:.3}  ssao {:.3}  ssr {:.3}  rt_shadow {:.3}  rt_reflect {:.3}  rt_ao {:.3}  rt_accum {:.3}  blurs {:.3}  apply {:.3}",
                 timings.total_ms,
                 ms("scene"),
                 ms("gbuffer"),
@@ -214,6 +271,7 @@ fn main() {
                 ms("post.rt_shadow"),
                 ms("post.rt_reflect"),
                 ms("post.rt_ao"),
+                ms("post.rt_accum"),
                 ms("post.ssao_blur") + ms("post.ssr_blur") + ms("post.rt_blur"),
                 ms("post.screenfx"),
             );

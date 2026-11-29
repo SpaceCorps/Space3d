@@ -356,3 +356,261 @@ fn traced_ao_darkens_the_creases() {
     eprintln!("pixels darkened by the traced AO: {n}");
     assert!(n > 200, "the floor around the box and its walls darken ({n} pixels)");
 }
+
+fn frames(app: &mut App, n: usize) -> ImageData {
+    for _ in 1..n {
+        render(app);
+    }
+    render(app)
+}
+
+#[test]
+fn traced_shadows_scale_only_the_sun_term() {
+    let Some(mut app) = headless_app(W, H) else { return };
+    if !has_rt(&app) {
+        eprintln!("skipping GPU test: no hardware ray tracing");
+        return;
+    }
+    app.insert_resource(AmbientLight {
+        color: Vec3::ONE,
+        intensity: 0.5,
+    });
+    let sun = app.world.spawn((
+        Transform::from_xyz(0.0, 0.0, 0.0).looking_at(Vec3::new(-0.3, -1.0, -0.4), Vec3::Y),
+        DirectionalLight {
+            color: Vec3::ONE,
+            intensity: 2.0,
+        },
+    ));
+    floor(
+        &mut app,
+        Material::color(Vec4::new(0.6, 0.6, 0.6, 1.0)).with_metallic_roughness(0.0, 0.9),
+    );
+    cuboid(
+        &mut app,
+        Material::color(Vec4::new(0.3, 0.3, 0.3, 1.0)),
+        Vec3::new(0.0, 2.0, -2.0),
+        Vec3::new(2.5, 0.2, 2.5),
+    );
+    let cam = camera(&mut app, plain());
+    let base = render(&mut app);
+    // The same scene lit by the ambient light alone.
+    app.world.get::<&mut DirectionalLight>(sun).unwrap().intensity = 0.0;
+    let ambient = render(&mut app);
+    app.world.get::<&mut DirectionalLight>(sun).unwrap().intensity = 2.0;
+    set_post(
+        &mut app,
+        cam,
+        plain().with_ray_tracing(RayTracing {
+            enabled: true,
+            ..RayTracing::default().with_shadows(RtShadows::on())
+        }),
+    );
+    let traced = frames(&mut app, 12);
+    let mut shadowed = 0;
+    for y in 0..H {
+        for x in 0..W {
+            let (t, b, a) = (traced.get(x, y), base.get(x, y), ambient.get(x, y));
+            if (0..3).any(|c| b[c] > t[c].saturating_add(12)) {
+                shadowed += 1;
+                // The sun's shadow never takes the ambient light with it (display values).
+                for c in 0..3 {
+                    assert!(
+                        t[c] as i32 + 6 >= (a[c] as f32 * 0.9) as i32,
+                        "pixel ({x},{y}) channel {c}: traced {} below the ambient-only {}",
+                        t[c],
+                        a[c]
+                    );
+                }
+            }
+        }
+    }
+    assert!(shadowed > 200, "the canopy's shadow exists ({shadowed} pixels)");
+}
+
+#[test]
+fn traced_ao_leaves_a_lone_sphere_alone_even_when_its_mesh_is_swapped() {
+    let Some(mut app) = headless_app(W, H) else { return };
+    if !has_rt(&app) {
+        eprintln!("skipping GPU test: no hardware ray tracing");
+        return;
+    }
+    app.insert_resource(AmbientLight {
+        color: Vec3::ONE,
+        intensity: 0.8,
+    });
+    let (a, b) = {
+        let assets = app.resources.expect_mut::<RenderAssets>();
+        (
+            assets.add_mesh(MeshData::sphere(1.0, 24, 12)),
+            assets.add_mesh(MeshData::sphere(1.0, 32, 16)),
+        )
+    };
+    let ball = app.world.spawn((
+        Transform::from_xyz(0.0, 1.0, -3.0),
+        Mesh3d(a),
+        Material::color(Vec4::new(0.7, 0.7, 0.7, 1.0)).with_metallic_roughness(0.0, 0.9),
+    ));
+    let cam = camera(&mut app, plain());
+    let base = render(&mut app);
+    set_post(
+        &mut app,
+        cam,
+        plain().with_ray_tracing(RayTracing {
+            enabled: true,
+            ..RayTracing::default().with_ao(RtAo::on().with_rays(4))
+        }),
+    );
+    let mut traced = render(&mut app);
+    for i in 0..6 {
+        // A pose change every frame: the mesh handle swaps.
+        app.world.get::<&mut Mesh3d>(ball).unwrap().0 = if i % 2 == 0 { b } else { a };
+        traced = render(&mut app);
+    }
+    // The sphere has nothing around it: nothing may be darker than a little noise.
+    assert_eq!(darker(&traced, &base, 10), 0, "AO darkened a lone sphere");
+    let mut worst = 0u8;
+    for y in 0..H {
+        for x in 0..W {
+            for c in 0..3 {
+                worst = worst.max(base.get(x, y)[c].saturating_sub(traced.get(x, y)[c]));
+            }
+        }
+    }
+    assert!(worst <= 10, "worst darkening {worst}");
+    // Swapping the mesh rebuilt the acceleration structure of the swapped instance, no stale one.
+    assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
+}
+
+/// Total darkening (sum of channel drops) within `r` px of (cx, cy): the receiver sphere.
+fn darkening_in(a: &ImageData, b: &ImageData, cx: i32, cy: i32, r: i32) -> u64 {
+    let mut n = 0u64;
+    for y in 0..a.height {
+        for x in 0..a.width {
+            let (dx, dy) = (x as i32 - cx, y as i32 - cy);
+            if dx * dx + dy * dy > r * r {
+                continue;
+            }
+            let (p, q) = (a.get(x, y), b.get(x, y));
+            for c in 0..3 {
+                n += u64::from(q[c].saturating_sub(p[c]));
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn alpha_masked_cards_neither_occlude_nor_shade() {
+    let Some(mut app) = headless_app(W, H) else { return };
+    if !has_rt(&app) {
+        eprintln!("skipping GPU test: no hardware ray tracing");
+        return;
+    }
+    app.insert_resource(AmbientLight {
+        color: Vec3::ONE,
+        intensity: 0.8,
+    });
+    floor(
+        &mut app,
+        Material::color(Vec4::new(0.7, 0.7, 0.7, 1.0)).with_metallic_roughness(0.0, 0.9),
+    );
+    let mesh = app
+        .resources
+        .expect_mut::<RenderAssets>()
+        .add_mesh(MeshData::plane(1.0));
+    let card = app.world.spawn((
+        // A wall card standing on the floor: the crease at its foot is occluded when it is solid.
+        Transform::from_xyz(-0.75, 0.75, -3.0)
+            .with_rotation(Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2))
+            .with_scale(Vec3::new(1.5, 1.0, 3.0)),
+        Mesh3d(mesh),
+        Material {
+            double_sided: true,
+            ..Material::color(Vec4::new(0.1, 0.5, 0.1, 1.0))
+        },
+    ));
+    // A receiver right in front of the card: a solid card shades its wall side.
+    let ball = app
+        .resources
+        .expect_mut::<RenderAssets>()
+        .add_mesh(MeshData::sphere(0.5, 24, 12));
+    app.world.spawn((
+        Transform::from_xyz(0.0, 0.5, -3.0),
+        Mesh3d(ball),
+        Material::color(Vec4::new(0.7, 0.7, 0.7, 1.0)).with_metallic_roughness(0.0, 0.9),
+    ));
+    let cam = camera(&mut app, plain());
+    let base_opaque = render(&mut app);
+    set_post(
+        &mut app,
+        cam,
+        plain().with_ray_tracing(RayTracing {
+            enabled: true,
+            ..RayTracing::default().with_ao(RtAo::on().with_radius(1.5).with_intensity(1.5))
+        }),
+    );
+    let opaque = frames(&mut app, 3);
+    let n_opaque = darkening_in(&opaque, &base_opaque, 128, 75, 7);
+    // The same card, alpha-masked: no occluder to the rays.
+    app.world.get::<&mut Material>(card).unwrap().blend = BlendMode::AlphaMask;
+    set_post(&mut app, cam, plain());
+    let base_masked = render(&mut app);
+    set_post(
+        &mut app,
+        cam,
+        plain().with_ray_tracing(RayTracing {
+            enabled: true,
+            ..RayTracing::default().with_ao(RtAo::on().with_radius(1.5).with_intensity(1.5))
+        }),
+    );
+    let masked = frames(&mut app, 3);
+    let n_masked = darkening_in(&masked, &base_masked, 128, 75, 7);
+    eprintln!("receiver pixels darkened by the card: opaque {n_opaque}, masked {n_masked}");
+    assert!(
+        n_opaque * 10 > n_masked * 13,
+        "a solid card darkens the sphere beside it ({n_opaque} vs {n_masked})"
+    );
+}
+
+#[test]
+fn traced_passes_report_gpu_timing_scopes() {
+    let Some(mut app) = headless_app(W, H) else { return };
+    if !has_rt(&app) {
+        eprintln!("skipping GPU test: no hardware ray tracing");
+        return;
+    }
+    *post_common::frame_settings(&mut app) = FrameSettings::default().with_gpu_timing(true);
+    sun(&mut app);
+    floor(
+        &mut app,
+        Material::color(Vec4::new(0.3, 0.3, 0.35, 1.0)).with_metallic_roughness(0.0, 0.1),
+    );
+    cuboid(
+        &mut app,
+        Material::color(Vec4::new(0.8, 0.4, 0.2, 1.0)),
+        Vec3::new(0.0, 1.0, -3.0),
+        Vec3::splat(2.0),
+    );
+    camera(&mut app, plain().with_ray_tracing(RayTracing::on()));
+    frames(&mut app, 8);
+    let t = app.resources.expect::<GpuTimings>().clone();
+    if !t.supported {
+        eprintln!("skipping: no timestamp queries");
+        return;
+    }
+    for label in [
+        "gbuffer",
+        "post.rt_shadow",
+        "post.rt_reflect",
+        "post.rt_accum",
+        "post.rt_ao",
+        "post.rt_blur",
+    ] {
+        assert!(
+            t.scopes.iter().any(|s| s.label == label),
+            "no `{label}` scope in {:?}",
+            t.scopes
+        );
+    }
+}
