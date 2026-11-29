@@ -143,6 +143,14 @@ pub struct RenderStats {
     /// environment sources) and baked image-based lighting (specular and irradiance cubes),
     /// every mip.
     pub lighting_bytes: u64,
+    /// Bottom-level acceleration structures built this frame (hardware ray tracing).
+    pub rt_blas_builds: u32,
+    /// Top-level acceleration structures built this frame (0 while the scene is unchanged).
+    pub rt_tlas_builds: u32,
+    /// Instances in the top-level acceleration structure (0 without ray tracing).
+    pub rt_instances: u32,
+    /// Passes of the ray-traced effects this frame (shadows, reflections, AO, their blurs).
+    pub rt_passes: u32,
 }
 
 impl RenderStats {

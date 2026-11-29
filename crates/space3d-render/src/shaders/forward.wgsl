@@ -557,8 +557,20 @@ fn s3d_oct_encode(n: vec3<f32>) -> vec2<f32> {
     return e * 0.5 + vec2<f32>(0.5);
 }
 
-@fragment
-fn fs_gbuffer(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+// The material evaluation of the G-buffer passes: the facing, normal-mapped normal, base color,
+// metallic and roughness of an opaque surface (`valid` false: unlit, nothing to write).
+struct GSurface {
+    valid: bool,
+    n: vec3<f32>,
+    ng: vec3<f32>,
+    base: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+}
+
+fn s3d_gbuffer_surface(in: VsOut, front: bool) -> GSurface {
+    var out: GSurface;
+    out.valid = false;
     let flags = material.flags.x;
     let ext_tangent = s3d_frag_tangent(in);
     let uv1 = select(in.uv, s3d_frag_uv1(in), abs(ext_tangent.w) > 0.5);
@@ -569,7 +581,7 @@ fn fs_gbuffer(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec
         discard;
     }
     if (material.emissive.w > 0.5) {
-        return vec4<f32>(0.0);
+        return out;
     }
     var n = normalize(in.normal);
     if (S3D_NORMAL_MAPS && (flags & S3D_MAP_NORMAL) != 0u) {
@@ -585,8 +597,10 @@ fn fs_gbuffer(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec
         );
         n = normalize(frame * s3d_normal_ts(nt));
     }
+    var ng = normalize(in.normal);
     if (!front) {
         n = -n;
+        ng = -ng;
     }
     var metallic = material.params.x;
     var roughness = material.params.y;
@@ -598,7 +612,61 @@ fn fs_gbuffer(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec
         roughness = roughness * mr.g;
         metallic = metallic * mr.b;
     }
-    let f0 = mix(vec3<f32>(0.04), base.rgb, metallic);
+    out.valid = true;
+    out.n = n;
+    out.ng = ng;
+    out.base = base.rgb;
+    out.metallic = metallic;
+    out.roughness = roughness;
+    return out;
+}
+
+fn s3d_gbuffer_value(s: GSurface) -> vec4<f32> {
+    if (!s.valid) {
+        return vec4<f32>(0.0);
+    }
+    let f0 = mix(vec3<f32>(0.04), s.base, s.metallic);
     let f0_max = clamp(max(f0.r, max(f0.g, f0.b)), 0.04, 1.0);
-    return vec4<f32>(s3d_oct_encode(n), clamp(roughness, 0.0, 1.0), f0_max);
+    return vec4<f32>(s3d_oct_encode(s.n), clamp(s.roughness, 0.0, 1.0), f0_max);
+}
+
+@fragment
+fn fs_gbuffer(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return s3d_gbuffer_value(s3d_gbuffer_surface(in, front));
+}
+
+// The G-buffer plus the sun's contribution at the fragment (`PassKind::GBufferSun`, hardware ray
+// traced shadows): rgb = the sun light's lit radiance without any shadow (the forward shader's
+// own BRDF and light), a = the shadow map's visibility of it (1 without a shadow map). The ray
+// traced shadow pass replaces that visibility: `sun.rgb * (traced - sun.a)` is added to the scene.
+struct GBufferSunOut {
+    @location(0) g: vec4<f32>,
+    @location(1) sun: vec4<f32>,
+}
+
+@fragment
+fn fs_gbuffer_sun(in: VsOut, @builtin(front_facing) front: bool) -> GBufferSunOut {
+    let s = s3d_gbuffer_surface(in, front);
+    var out: GBufferSunOut;
+    out.g = s3d_gbuffer_value(s);
+    out.sun = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    if (!s.valid || view.counts.x == 0u) {
+        return out;
+    }
+    let v = normalize(view.camera_pos.xyz - in.world_pos);
+    if (S3D_SHADING_STANDARD) {
+        let ab = s3d_env_brdf(clamp(dot(s.n, v), 1e-4, 1.0), clamp(s.roughness, 0.045, 1.0));
+        let f0 = mix(vec3<f32>(0.04), s.base, s.metallic);
+        s3d_ms_energy = vec3<f32>(1.0) + f0 * (1.0 / max(ab.x + ab.y, 1e-4) - 1.0);
+    }
+    let casting = S3D_SHADOW_TAPS != 0u && view.shadow_info.x != 0u;
+    let index = select(0u, min(view.shadow_info.y, MAX_DIR_LIGHTS - 1u), casting);
+    let light = view.dir_lights[index];
+    let l = -light.direction.xyz;
+    var shadow = 1.0;
+    if (casting) {
+        shadow = s3d_shadow_factor(in.world_pos, s.ng, l);
+    }
+    out.sun = vec4<f32>(s3d_brdf(s.base, s.metallic, s.roughness, s.n, v, l) * light.color.rgb, shadow);
+    return out;
 }

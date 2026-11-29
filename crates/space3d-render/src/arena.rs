@@ -332,11 +332,18 @@ impl MeshArena {
         let new_i = self.indices.capacity();
         let grow_v = self.vertex.is_none() || new_v != old_v;
         let grow_i = self.index.is_none() || new_i != old_i;
+        // With hardware ray tracing the buffers also feed the BLAS builds and are read by the
+        // traced effects' hit shading (storage).
+        let rt = if device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+            wgpu::BufferUsages::BLAS_INPUT | wgpu::BufferUsages::STORAGE
+        } else {
+            wgpu::BufferUsages::empty()
+        };
         let make = |label, size: u64, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size,
-                usage: usage | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                usage: usage | rt | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             })
         };

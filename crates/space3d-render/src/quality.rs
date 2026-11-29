@@ -127,6 +127,8 @@ impl GraphicsQuality {
     ///   the fog's sun in-scatter (the fog itself stays: one cheap pass); Medium caps SSAO at
     ///   1 slice x 4 steps at half resolution with a 2-tap blur and drops SSR; High caps SSAO at
     ///   2 x 6 and SSR at 32 steps; Ultra caps SSAO at 3 x 8. Caps only lower what was authored.
+    ///   Ray tracing (`PostProcess::rt`): off on Low and Medium; High keeps reflections and AO at
+    ///   one ray and drops the shadows; Ultra caps the rays (shadows 4, reflections 2, AO 4).
     ///
     /// Everything else (tonemapper, exposure, bloom intensity, grading, distortion, dither)
     /// stays as authored.
@@ -165,6 +167,21 @@ impl GraphicsQuality {
                 p.ssr.enabled = false;
             }
             _ => p.ssr.steps = p.ssr.steps.min(ssr_steps),
+        }
+        // Ray tracing (docs/graphics/ray-tracing.md): Low and Medium never; High reflections and
+        // AO at one ray, no shadows; Ultra as authored with the ray counts capped.
+        match self {
+            Self::Low | Self::Medium => p.rt.enabled = false,
+            Self::High => {
+                p.rt.shadows.enabled = false;
+                p.rt.reflections.samples = p.rt.reflections.samples.min(1);
+                p.rt.ao.rays = p.rt.ao.rays.min(1);
+            }
+            Self::Ultra => {
+                p.rt.shadows.rays = p.rt.shadows.rays.min(4);
+                p.rt.reflections.samples = p.rt.reflections.samples.min(2);
+                p.rt.ao.rays = p.rt.ao.rays.min(4);
+            }
         }
         p
     }
@@ -341,6 +358,8 @@ mod tests {
             max_texture_2d: 8192,
             max_texture_cube: 8192,
             max_bind_groups: 4,
+            ray_tracing: false,
+            rt_max_instances: 0,
         }
     }
 
@@ -458,6 +477,41 @@ mod tests {
         assert_eq!((u.ssao.slices, u.ssao.steps), (1, 3));
         // Nothing enabled stays nothing enabled.
         assert!(!Q::Ultra.post(PostProcess::default()).screen_effects());
+    }
+
+    #[test]
+    fn ray_tracing_follows_the_tier_and_stays_lossless() {
+        use crate::post::api::{RayTracing, RtAo, RtReflections, RtShadows};
+        use GraphicsQuality as Q;
+        let authored = PostProcess::default().with_ray_tracing(
+            RayTracing::on()
+                .with_shadows(RtShadows::on().with_rays(8))
+                .with_reflections(RtReflections::on().with_samples(4))
+                .with_ao(RtAo::on().with_rays(8)),
+        );
+        for q in [Q::Low, Q::Medium] {
+            let p = q.post(authored);
+            assert!(!p.rt.any(), "{q:?}");
+            assert_eq!(p.rt.shadows, authored.rt.shadows, "settings kept, only the switch");
+        }
+        let high = Q::High.post(authored);
+        assert!(high.rt.any() && !high.rt.shadows.enabled && high.rt.reflections.enabled && high.rt.ao.enabled);
+        assert_eq!((high.rt.reflections.samples, high.rt.ao.rays), (1, 1));
+        let ultra = Q::Ultra.post(authored);
+        assert!(ultra.rt.shadows.enabled);
+        assert_eq!(
+            (ultra.rt.shadows.rays, ultra.rt.reflections.samples, ultra.rt.ao.rays),
+            (4, 2, 4)
+        );
+        // Lossless: the authored value is untouched and going back up restores it.
+        assert_eq!(authored.rt.shadows.rays, 8);
+        assert_eq!(Q::Ultra.post(Q::Low.post(authored)).rt.shadows.rays, 4);
+        assert!(
+            !Q::Ultra.post(Q::Low.post(authored)).rt.enabled,
+            "Low switched the master off in its copy"
+        );
+        // Nothing authored stays nothing.
+        assert!(!Q::Ultra.post(PostProcess::default()).rt.any());
     }
 
     #[test]

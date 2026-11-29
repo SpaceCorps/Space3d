@@ -54,6 +54,7 @@ mod post;
 mod quality;
 mod readback;
 mod renderer;
+mod rt;
 mod settings;
 mod shader;
 mod stats;

@@ -510,6 +510,9 @@ pub(super) fn material_bgls(device: &wgpu::Device) -> [wgpu::BindGroupLayout; 4]
     })
 }
 
+/// Format of the second target of the `GBufferSun` pass.
+pub(crate) const SUN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
 impl Pipelines {
     /// Forward and depth pipelines built so far (tests).
     #[cfg(test)]
@@ -576,7 +579,8 @@ impl Pipelines {
         let (_, kinds, ext, _, _) = module_key;
         let ext_attrs = ext_attributes(ext_location(layout));
         let mode = BlendMode::from_class(key.class);
-        let gbuffer = key.pass == super::PassKind::GBuffer;
+        let sun = key.pass == super::PassKind::GBufferSun;
+        let gbuffer = sun || key.pass == super::PassKind::GBuffer;
         // (Transparent classes without mode bits are the legacy alpha-blended class.)
         let blend = if key.class & CLASS_BLEND != 0 {
             mode.blend_state().or(Some(wgpu::BlendState::ALPHA_BLENDING))
@@ -638,16 +642,27 @@ impl Pipelines {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some(if gbuffer { "fs_gbuffer" } else { "fs_main" }),
+                entry_point: Some(match (gbuffer, sun) {
+                    (_, true) => "fs_gbuffer_sun",
+                    (true, false) => "fs_gbuffer",
+                    _ => "fs_main",
+                }),
                 compilation_options: wgpu::PipelineCompilationOptions {
                     constants: &constants[..n],
                     ..Default::default()
                 },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: key.format,
-                    blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: key.format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    sun.then_some(wgpu::ColorTargetState {
+                        format: SUN_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ][..if sun { 2 } else { 1 }],
             }),
             multiview_mask: None,
             cache: None,

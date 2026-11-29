@@ -25,6 +25,7 @@ mod exposure;
 mod fxaa;
 mod grading;
 mod lut;
+pub(crate) mod raytracing;
 mod readback;
 mod screenfx;
 
@@ -46,8 +47,14 @@ use fxaa::{FxaaModules, LDR_FORMAT};
 pub(crate) use screenfx::{FxEncode, FxInput, FxPlan, GBUFFER_FORMAT, ScreenFx};
 
 /// The city effects a post group runs (see `screenfx::plan`).
-pub(crate) fn screen_fx_plan(s: &PostProcess, mode: FrameMode, depth: bool, read_only_depth: bool) -> FxPlan {
-    screenfx::plan(s, mode, false, depth, read_only_depth)
+pub(crate) fn screen_fx_plan(
+    s: &PostProcess,
+    mode: FrameMode,
+    depth: bool,
+    read_only_depth: bool,
+    ray_tracing: bool,
+) -> FxPlan {
+    screenfx::plan(s, mode, false, depth, read_only_depth, ray_tracing)
 }
 use readback::ExposureReadback;
 use space3d_core::{Entity, World};
