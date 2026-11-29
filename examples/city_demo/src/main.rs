@@ -350,16 +350,7 @@ fn setup(ctx: &mut SystemCtx) {
         // Hardware ray tracing where the device has it and the tier allows it (Ultra; High
         // reflections and AO): replaces SSR / SSAO / the shadow-map sun; the effects above stay
         // as the fallback everywhere else. `CITY_RT=0` turns it off for A/B captures.
-        .with_ray_tracing(if knob("CITY_RT", 1.0) > 0.5 {
-            RayTracing::on().with_reflections(
-                RtReflections::on()
-                    .with_max_roughness(0.5)
-                    .with_hdr_boost(1.5)
-                    .with_distance(500.0),
-            )
-        } else {
-            RayTracing::default()
-        })
+        .with_ray_tracing(demo_rt())
     } else {
         post
     };
@@ -397,6 +388,28 @@ fn setup(ctx: &mut SystemCtx) {
     d.camera = Some(camera);
     d.pos = pos;
     d.slots = slots;
+}
+
+/// The ray-tracing settings: each effect can be switched off (`CITY_RT_SHADOWS`, `CITY_RT_AO`,
+/// `CITY_RT_REFL` = 0/1; reflections only by default: traced AO blackens pedestrians and traced
+/// shadows go ink-black on shaded facades, see the report) for A/B captures; `CITY_RT=0` turns
+/// all of it off.
+fn demo_rt() -> RayTracing {
+    if knob("CITY_RT", 1.0) < 0.5 {
+        return RayTracing::default();
+    }
+    let mut rt = RayTracing::on();
+    rt.reflections = RtReflections::on()
+        .with_max_roughness(knob("CITY_RT_ROUGH", 0.5))
+        .with_hdr_boost(1.5)
+        .with_distance(500.0)
+        .with_samples(knob("CITY_RT_SAMPLES", 1.0) as u32);
+    rt.reflections.denoise = knob("CITY_RT_DENOISE", 2.0) as u32;
+    rt.reflections.enabled = knob("CITY_RT_REFL", 1.0) > 0.5;
+    rt.shadows.enabled = knob("CITY_RT_SHADOWS", 0.0) > 0.5;
+    rt.shadows.strength = knob("CITY_RT_SHADOW_STRENGTH", 1.0);
+    rt.ao.enabled = knob("CITY_RT_AO", 0.0) > 0.5;
+    rt
 }
 
 /// Once the renderer exists: pick the tier and start generating.
@@ -1248,7 +1261,14 @@ fn drive_camera(ctx: &mut SystemCtx) {
     let Some(cam) = d.camera else {
         return;
     };
-    let shot_time = d.shots.as_ref().and_then(|s| s.times.get(s.index).copied());
+    // `CITY_LIVE=1`: the flythrough runs in real time while shots are taken (the shot times
+    // are only file labels), to judge temporal effects on a moving camera.
+    let live = knob("CITY_LIVE", 0.0) > 0.5;
+    let shot_time = if live {
+        None
+    } else {
+        d.shots.as_ref().and_then(|s| s.times.get(s.index).copied())
+    };
     if let Some(t) = shot_time {
         d.time = t;
     } else if !d.paused {
@@ -1299,7 +1319,7 @@ fn screenshots(ctx: &mut SystemCtx) {
         return;
     }
     if shots.pending.is_none() {
-        if shots.settle < 45 {
+        if shots.settle < if knob("CITY_LIVE", 0.0) > 0.5 { 4 } else { 45 } {
             shots.settle += 1;
             return;
         }
