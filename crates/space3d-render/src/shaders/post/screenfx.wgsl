@@ -35,6 +35,8 @@ struct Fx {
     rt_refl: vec4<f32>,         // samples, max distance, max roughness, intensity
     rt_refl2: vec4<f32>,        // hdr boost, hit shadows, denoise taps, frame seed
     rt_ao: vec4<f32>,           // rays, radius, intensity, power
+    rt_prev_vp: mat4x4<f32>,    // the previous frame's view-projection
+    rt_hist: vec4<f32>,         // history valid, blend of the current frame, camera moved
 }
 
 @group(0) @binding(1) var fx_env_specular: texture_cube<f32>;
@@ -48,7 +50,8 @@ struct Fx {
 @group(2) @binding(4) var fx_samp: sampler;
 @group(2) @binding(5) var fx_refl: texture_2d<f32>;   // the SSR contribution (signed radiance)
 @group(2) @binding(11) var fx_sun: texture_2d<f32>;   // ray-traced shadows: sun radiance (rgb), shadow-map visibility (a)
-@group(2) @binding(12) var fx_vis: texture_2d<f32>;   // ray-traced shadows: traced visibility (r)
+@group(2) @binding(12) var fx_vis: texture_2d<f32>;
+@group(2) @binding(13) var fx_hist: texture_2d<f32>;  // traced reflections: last frame's accumulated result   // ray-traced shadows: traced visibility (r)
 
 const FX_PI: f32 = 3.14159265358979;
 

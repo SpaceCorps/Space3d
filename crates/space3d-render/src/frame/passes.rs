@@ -704,6 +704,10 @@ impl Renderer {
                 depth_bind_group: &depth_bind_group,
                 frame: *frame_index,
                 rt: bindings.as_ref(),
+                view_proj: pg
+                    .view
+                    .and_then(|v| f.view_infos.get(v))
+                    .map_or(glam::Mat4::IDENTITY, |v| v.view_proj),
             },
         )
     }
