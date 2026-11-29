@@ -13,7 +13,7 @@ mod forward;
 mod instance;
 mod view;
 
-pub(crate) use forward::{GpuMaterial, lighting_globals};
+pub(crate) use forward::{GpuMaterial, SUN_FORMAT, lighting_globals};
 pub(crate) use instance::ext_fits;
 pub(crate) use view::{GpuDirLight, GpuPointLight, GpuView, MAX_DIR_LIGHTS, MAX_POINT_LIGHTS, VIEW_STRUCTS};
 
@@ -90,6 +90,9 @@ pub(crate) enum PassKind {
     /// The SSR G-buffer-lite pass (`fs_gbuffer`): normal, roughness and F0 of opaque surfaces
     /// into an `Rgba8Unorm` target, depth-tested (no depth writes) over the scene depth.
     GBuffer,
+    /// The G-buffer pass with a second target (`fs_gbuffer_sun`, `Rgba16Float`): the sun's
+    /// unshadowed radiance and its shadow-map visibility, for the ray-traced shadows.
+    GBufferSun,
 }
 
 /// `PipelineKey::kinds` bit: the color maps (base color, emissive) are multi-layer arrays

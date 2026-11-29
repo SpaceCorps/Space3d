@@ -67,9 +67,13 @@ pub struct PostProcess {
     /// Screen-space reflections on the HDR scene (needs scene depth and a G-buffer-lite pass;
     /// Hdr mode on devices with read-only depth only). Default off.
     pub ssr: Ssr,
+    /// Hardware ray-traced shadows, reflections and AO (needs `GraphicsCaps::ray_tracing`, else
+    /// the fields above and the shadow map run as authored). Default off.
+    pub rt: RayTracing,
 }
 
 pub use super::city::{Fog, Ssao, Ssr};
+pub use super::raytracing::{RayTracing, RtAo, RtReflections, RtShadows};
 
 /// The range [`PostProcess::display_gamma`] is clamped to (NaN and infinities count as 1).
 /// At any value but 1 the display color is clamped to 0..1 before the power, so a float output
@@ -97,6 +101,7 @@ impl Default for PostProcess {
             fog: Fog::default(),
             ssao: Ssao::default(),
             ssr: Ssr::default(),
+            rt: RayTracing::default(),
         }
     }
 }
@@ -244,6 +249,16 @@ impl PostProcess {
         self.ssr = s;
         self
     }
+    /// Set [`Self::rt`].
+    pub fn with_ray_tracing(mut self, r: RayTracing) -> Self {
+        self.rt = r;
+        self
+    }
+    /// Disable ray tracing.
+    pub fn without_ray_tracing(mut self) -> Self {
+        self.rt.enabled = false;
+        self
+    }
     /// Disable fog.
     pub fn without_fog(mut self) -> Self {
         self.fog.enabled = false;
@@ -259,9 +274,9 @@ impl PostProcess {
         self.ssr.enabled = false;
         self
     }
-    /// Whether fog, SSAO or SSR is enabled (the camera then needs the scene depth).
+    /// Whether fog, SSAO, SSR or ray tracing is enabled (the camera then needs the scene depth).
     pub fn screen_effects(&self) -> bool {
-        self.fog.enabled || self.ssao.enabled || self.ssr.enabled
+        self.fog.enabled || self.ssao.enabled || self.ssr.enabled || self.rt.any()
     }
     /// Grade through a 3D LUT.
     pub fn with_lut(mut self, lut: ColorLut) -> Self {

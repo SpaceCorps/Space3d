@@ -46,10 +46,37 @@ pub struct GraphicsCaps {
     pub max_texture_cube: u32,
     /// `max_bind_groups`.
     pub max_bind_groups: u32,
+    /// The device was granted `Features::EXPERIMENTAL_RAY_QUERY` (hardware ray tracing;
+    /// `PostProcess::rt`). False under `SPACE3D_RT=0`, on the GL backend and in the browser.
+    pub ray_tracing: bool,
+    /// Instances one top-level acceleration structure can hold (0 without ray tracing).
+    pub rt_max_instances: u32,
 }
 
 /// The features every area asks for on top of the renderer's own; optional, intersected with
 /// the adapter's.
+/// Whether the environment allows hardware ray tracing: `SPACE3D_RT=0` (or `off`/`false`) forces
+/// it off.
+pub(crate) fn rt_allowed_by_env() -> bool {
+    !matches!(
+        std::env::var("SPACE3D_RT").ok().as_deref().map(str::trim),
+        Some("0" | "off" | "false" | "no")
+    )
+}
+
+/// The ray-tracing feature set to request on `adapter`: `EXPERIMENTAL_RAY_QUERY` when the adapter
+/// has it, the backend is not GL and `SPACE3D_RT` does not forbid it; empty otherwise.
+pub(crate) fn ray_tracing_features(adapter: &wgpu::Adapter) -> wgpu::Features {
+    if cfg!(target_arch = "wasm32")
+        || !rt_allowed_by_env()
+        || adapter.get_info().backend == wgpu::Backend::Gl
+        || adapter.limits().max_tlas_instance_count == 0
+    {
+        return wgpu::Features::empty();
+    }
+    adapter.features() & wgpu::Features::EXPERIMENTAL_RAY_QUERY
+}
+
 pub(crate) const WANTED_FEATURES: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY
     .union(wgpu::Features::RG11B10UFLOAT_RENDERABLE)
     .union(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
@@ -99,6 +126,9 @@ impl GraphicsCaps {
                 let f = adapter.get_texture_format_features(F::Rg11b10Ufloat);
                 f.allowed_usages.contains(U::STORAGE_BINDING) && f.flags.contains(Flags::STORAGE_WRITE_ONLY)
             };
+        let ray_tracing = features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+            && limits.max_tlas_instance_count > 0
+            && adapter.get_info().backend != wgpu::Backend::Gl;
         Self {
             hdr_format,
             hdr_msaa: hdr_format.is_some_and(msaa),
@@ -118,6 +148,8 @@ impl GraphicsCaps {
             max_texture_2d: limits.max_texture_dimension_2d,
             max_texture_cube: limits.max_texture_dimension_2d,
             max_bind_groups: limits.max_bind_groups,
+            ray_tracing,
+            rt_max_instances: if ray_tracing { limits.max_tlas_instance_count } else { 0 },
         }
     }
 
@@ -156,6 +188,11 @@ impl GraphicsCaps {
             c.read_only_depth = false;
             c.msaa_depth_resolve = false;
         }
+        if downlevel.no_float_targets || downlevel.no_read_only_depth {
+            // The traced effects run in the HDR post chain on the scene depth.
+            c.ray_tracing = false;
+            c.rt_max_instances = 0;
+        }
         c
     }
 }
@@ -181,6 +218,8 @@ mod tests {
             max_texture_2d: 8192,
             max_texture_cube: 8192,
             max_bind_groups: 4,
+            ray_tracing: true,
+            rt_max_instances: 1 << 24,
         }
     }
 

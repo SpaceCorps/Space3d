@@ -370,6 +370,11 @@ pub struct Renderer {
     pub(crate) scene_inputs: crate::frame::SceneInputs,
     /// The city effects' pipelines and G-buffers, created by the first camera that enables one.
     pub(crate) screen_fx: Option<crate::post::ScreenFx>,
+    /// Hardware ray-tracing scene (acceleration structures); `Some` once a camera asked for a
+    /// traced effect on a device that has ray queries.
+    pub(crate) rt: Option<crate::rt::RtScene>,
+    /// Frames since a traced effect last ran.
+    pub(crate) rt_idle: u32,
     /// Submissions of the last [`crate::frame::MAX_FRAMES_IN_FLIGHT`] frames (slot: frame index
     /// modulo the count): `render_frame` waits for the oldest before it is replaced.
     pub(crate) in_flight: [Option<wgpu::SubmissionIndex>; crate::frame::MAX_FRAMES_IN_FLIGHT],
@@ -573,13 +578,20 @@ impl Renderer {
             required_limits.max_storage_buffer_binding_size =
                 binding.min(required_limits.max_storage_buffer_binding_size);
         }
+        let rt_features = crate::caps::ray_tracing_features(&adapter);
+        let mut descriptor = wgpu::DeviceDescriptor {
+            label: Some("space3d device"),
+            required_features: (adapter.features() & wanted) | rt_features,
+            required_limits,
+            ..Default::default()
+        };
+        if !rt_features.is_empty() {
+            // SAFETY: ray queries are wgpu's experimental feature; the renderer uses them behind
+            // `PostProcess::rt` only, with validated acceleration structures (docs/graphics/ray-tracing.md).
+            descriptor.experimental_features = unsafe { wgpu::ExperimentalFeatures::enabled() };
+        }
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("space3d device"),
-                required_features: adapter.features() & wanted,
-                required_limits,
-                ..Default::default()
-            })
+            .request_device(&descriptor)
             .await
             .map_err(|e| RenderError::Device(e.to_string()))?;
         let (gpu_errors, device_lost) = install_error_handler(&device, cfg!(debug_assertions));
@@ -657,6 +669,8 @@ impl Renderer {
             nodes: Default::default(),
             scene_inputs,
             screen_fx: None,
+            rt: None,
+            rt_idle: 0,
             in_flight: Default::default(),
             lighting,
             injected_depth_views: Vec::new(),
@@ -1142,6 +1156,7 @@ impl Renderer {
                 alloc,
                 sphere: entry.sphere,
             });
+            entry.epoch = entry.epoch.wrapping_add(1);
             self.stats.meshes_uploaded += 1;
         }
         // The extension stream (tangents, second UV set) of the meshes just placed, and of no

@@ -409,7 +409,13 @@ impl FrameState {
                         // The settings camera's depth must exist at one sample: a multisampled
                         // depth is resolved (not on GL, where it cannot be sampled).
                         let depth = samples <= 1 || graphics.msaa_depth_resolve;
-                        pg.fx = crate::post::screen_fx_plan(&post, mode, depth, graphics.read_only_depth);
+                        pg.fx = crate::post::screen_fx_plan(
+                            &post,
+                            mode,
+                            depth,
+                            graphics.read_only_depth,
+                            graphics.ray_tracing,
+                        );
                         if mode != FrameMode::Hdr && !warnings.screen_fx_mode {
                             warnings.screen_fx_mode = true;
                             tracing::warn!(

@@ -513,6 +513,39 @@ impl FrameState {
 }
 
 impl Renderer {
+    /// Update the acceleration structures when a post group of this frame traces rays; drop them
+    /// after a while without one (they hold the arena's geometry twice).
+    fn update_ray_tracing(&mut self, world: &World, assets: &RenderAssets, encoder: &mut wgpu::CommandEncoder) {
+        let max = self
+            .frame
+            .post_groups
+            .iter()
+            .filter(|p| p.fx.traces())
+            .map(|p| p.settings.rt.max_instances)
+            .max();
+        let Some(max_instances) = max else {
+            if self.rt.is_some() {
+                self.rt_idle += 1;
+                if self.rt_idle > 300 {
+                    self.rt = None;
+                }
+            }
+            return;
+        };
+        self.rt_idle = 0;
+        let rt = self.rt.get_or_insert_with(Default::default);
+        rt.update(&mut crate::rt::RtUpdate {
+            device: &self.device,
+            queue: &self.queue,
+            encoder,
+            world,
+            assets,
+            frame: self.frame_index,
+            max_instances,
+            stats: &mut self.stats,
+        });
+    }
+
     /// [`Renderer::prewarm`] (graphics spec §3.5): for every view of the last frame (and the
     /// primary target before the first frame), and for each requested extra format on primary
     /// views, the forward pipelines of the requested materials × instance layouts, every node's
@@ -693,6 +726,11 @@ impl Renderer {
             let _part = part("render.compute");
             self.encode_compute(&mut encoder);
             self.apply_gpu_cull_counts();
+        }
+        // Acceleration structures of the traced effects (only while a camera uses them).
+        {
+            let _part = part("render.rt");
+            self.update_ray_tracing(world, &assets, &mut encoder);
         }
         // Depth views (shadow maps) before every camera view (spec §1.4 step 11).
         {

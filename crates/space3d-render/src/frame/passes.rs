@@ -371,7 +371,7 @@ impl Renderer {
             self.frame.post_depths.resize(n, None);
             let offset = self.frame.view_infos[i].view_offset;
             self.frame.post_depths[pg] = depth_1x.clone().map(|d| (d, view.bind_group, offset));
-            if self.frame.post_groups[pg].fx.ssr
+            if self.frame.post_groups[pg].fx.gbuffer()
                 && let Some(depth) = &depth_1x
             {
                 self.encode_gbuffer(encoder, view, depth);
@@ -395,7 +395,12 @@ impl Renderer {
     fn encode_gbuffer(&mut self, encoder: &mut wgpu::CommandEncoder, view: &ViewData, depth: &wgpu::TextureView) {
         let camera = self.frame.cameras[view.camera].id;
         let extent = extent(depth);
-        let target = {
+        let sun = self
+            .frame
+            .post_groups
+            .iter()
+            .any(|p| p.camera == view.camera && p.fx.rt_shadow);
+        let (target, sun_target) = {
             let Renderer {
                 device,
                 queue,
@@ -407,21 +412,44 @@ impl Renderer {
             } = self;
             let fx = screen_fx.get_or_insert_with(|| crate::post::ScreenFx::new(device, queue, layouts, *frame_index));
             stats.target_bytes += 4 * extent.0 as u64 * extent.1 as u64;
-            fx.gbuffer_target(device, camera, extent)
+            if sun {
+                stats.target_bytes += 8 * extent.0 as u64 * extent.1 as u64;
+            }
+            fx.gbuffer_targets(device, camera, extent, sun)
+        };
+        let sun_target = sun_target.filter(|_| sun);
+        let clear = wgpu::Operations {
+            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            store: wgpu::StoreOp::Store,
+        };
+        // No sun: a light-less pixel has visibility 1 (alpha), nothing to correct (rgb 0).
+        let sun_clear = wgpu::Operations {
+            load: wgpu::LoadOp::Clear(wgpu::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            }),
+            store: wgpu::StoreOp::Store,
         };
         let mut pass = encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("space3d ssr g-buffer"),
                 timestamp_writes: self.timer.render("gbuffer", Some(camera)),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: clear,
+                    }),
+                    sun_target.as_ref().map(|t| wgpu::RenderPassColorAttachment {
+                        view: t,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: sun_clear,
+                    }),
+                ][..if sun_target.is_some() { 2 } else { 1 }],
                 // Read-only: tested by hardware, never written.
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth,
@@ -443,7 +471,11 @@ impl Renderer {
             crate::post::GBUFFER_FORMAT,
             1,
             OutputEncoding::Linear,
-            crate::pipeline::PassKind::GBuffer,
+            if sun_target.is_some() {
+                crate::pipeline::PassKind::GBufferSun
+            } else {
+                crate::pipeline::PassKind::GBuffer
+            },
         );
         drop(pass);
         self.stats.render_passes += 1;
@@ -631,6 +663,7 @@ impl Renderer {
             layouts,
             screen_fx,
             scene_inputs,
+            rt,
             frame: f,
             stats,
             timer,
@@ -640,7 +673,14 @@ impl Renderer {
         let fx = screen_fx.get_or_insert_with(|| crate::post::ScreenFx::new(device, queue, layouts, *frame_index));
         let depth_bind_group = scene_inputs.with_depth(device, layouts, &depth).0.clone();
         let mut plan = pg.fx;
-        plan.ssr &= fx.gbuffer(camera).is_some();
+        let has_gbuffer = fx.gbuffer(camera).is_some();
+        plan.ssr &= has_gbuffer;
+        plan.rt_refl &= has_gbuffer;
+        let bindings = if plan.traces() {
+            rt.as_ref().and_then(|r| r.bindings())
+        } else {
+            None
+        };
         let mut cx = crate::post::FxEncode {
             device,
             queue,
@@ -663,6 +703,7 @@ impl Renderer {
                 view_offset,
                 depth_bind_group: &depth_bind_group,
                 frame: *frame_index,
+                rt: bindings.as_ref(),
             },
         )
     }

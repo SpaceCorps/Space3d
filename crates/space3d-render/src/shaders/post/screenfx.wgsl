@@ -13,6 +13,7 @@
 const FX_FOG: u32 = 1u;
 const FX_AO: u32 = 2u;
 const FX_SSR: u32 = 4u;
+const FX_RT_SHADOW: u32 = 8u;
 
 // Matches `GpuFx` (post/screenfx.rs): one 256-byte slot per post group.
 struct Fx {
@@ -29,6 +30,11 @@ struct Fx {
     ssr_c: vec4<f32>,           // roughness blur, vertical stretch, HDR boost, -
     flags: vec4<u32>,           // x effect bits
     rect: vec4<f32>,            // the group's rect in scene pixels (x, y, w, h)
+    // Hardware ray tracing (rt.wgsl; zero otherwise).
+    rt_shadow: vec4<f32>,       // rays, tan(half sun angle), max distance, strength
+    rt_refl: vec4<f32>,         // samples, max distance, max roughness, intensity
+    rt_refl2: vec4<f32>,        // hdr boost, hit shadows, denoise taps, frame seed
+    rt_ao: vec4<f32>,           // rays, radius, intensity, power
 }
 
 @group(0) @binding(1) var fx_env_specular: texture_cube<f32>;
@@ -41,6 +47,8 @@ struct Fx {
 @group(2) @binding(3) var fx_gbuf: texture_2d<f32>;
 @group(2) @binding(4) var fx_samp: sampler;
 @group(2) @binding(5) var fx_refl: texture_2d<f32>;   // the SSR contribution (signed radiance)
+@group(2) @binding(11) var fx_sun: texture_2d<f32>;   // ray-traced shadows: sun radiance (rgb), shadow-map visibility (a)
+@group(2) @binding(12) var fx_vis: texture_2d<f32>;   // ray-traced shadows: traced visibility (r)
 
 const FX_PI: f32 = 3.14159265358979;
 
@@ -518,6 +526,13 @@ fn fs_apply(in: FullscreenOut) -> @location(0) vec4<f32> {
     let dist = length(p);
     let world_off = transpose(rot) * p;
     let dir_w = world_off / max(dist, 1e-6);
+
+    if (fx_has(FX_RT_SHADOW)) {
+        // The sun's lit radiance times (traced visibility - the shadow map's visibility).
+        let sun = textureLoad(fx_sun, px, 0);
+        let vis = mix(1.0, textureLoad(fx_vis, px, 0).r, clamp(fx.rt_shadow.w, 0.0, 1.0));
+        col = vec4<f32>(max(col.rgb + sun.rgb * (vis - sun.a), vec3<f32>(0.0)), col.a);
+    }
 
     if (fx_has(FX_SSR)) {
         let refl = textureSampleLevel(fx_refl, fx_samp, suv, 0.0).rgb;
