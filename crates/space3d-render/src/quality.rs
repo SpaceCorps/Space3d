@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(authored.rt.shadows.rays, 8);
         assert_eq!(Q::Ultra.post(Q::Low.post(authored)).rt.shadows.rays, 4);
         assert!(
-            Q::Ultra.post(Q::Low.post(authored)).rt.enabled == false,
+            !Q::Ultra.post(Q::Low.post(authored)).rt.enabled,
             "Low switched the master off in its copy"
         );
         // Nothing authored stays nothing.

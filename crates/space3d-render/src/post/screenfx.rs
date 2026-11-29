@@ -673,6 +673,7 @@ impl ScreenFx {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn inputs(
         &self,
         device: &wgpu::Device,
