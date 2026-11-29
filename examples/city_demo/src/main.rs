@@ -390,10 +390,11 @@ fn setup(ctx: &mut SystemCtx) {
     d.slots = slots;
 }
 
-/// The ray-tracing settings: each effect can be switched off (`CITY_RT_SHADOWS`, `CITY_RT_AO`,
-/// `CITY_RT_REFL` = 0/1; reflections only by default: traced AO blackens pedestrians and traced
-/// shadows go ink-black on shaded facades, see the report) for A/B captures; `CITY_RT=0` turns
-/// all of it off.
+/// The ray-tracing settings: traced reflections and sun shadows (soft, with the engine's
+/// `min_light` floor); traced AO stays off by default because it still blackens the pedestrians
+/// (SSAO covers it). Each effect can be switched (`CITY_RT_SHADOWS`, `CITY_RT_AO`, `CITY_RT_REFL`
+/// = 0/1) and tuned for A/B captures; `CITY_RT=0` turns all of it off. The tiers keep it cheap
+/// on their own: High has no traced shadows, Low and Medium none at all.
 fn demo_rt() -> RayTracing {
     if knob("CITY_RT", 1.0) < 0.5 {
         return RayTracing::default();
@@ -406,7 +407,7 @@ fn demo_rt() -> RayTracing {
         .with_samples(knob("CITY_RT_SAMPLES", 1.0) as u32);
     rt.reflections.denoise = knob("CITY_RT_DENOISE", 2.0) as u32;
     rt.reflections.enabled = knob("CITY_RT_REFL", 1.0) > 0.5;
-    rt.shadows.enabled = knob("CITY_RT_SHADOWS", 0.0) > 0.5;
+    rt.shadows.enabled = knob("CITY_RT_SHADOWS", 1.0) > 0.5;
     rt.shadows.strength = knob("CITY_RT_SHADOW_STRENGTH", 1.0);
     rt.ao.enabled = knob("CITY_RT_AO", 0.0) > 0.5;
     rt
