@@ -28,6 +28,11 @@ Every page of this site is also served as Markdown: send `Accept: text/markdown`
 - [Testing](https://space3d.dev/docs/testing/)
 - [Examples you can play in the browser](https://space3d.dev/examples.html)
 
+## Blog
+- [Blog index](https://space3d.dev/blog/): patch notes, new examples and engineering write-ups, each linked to its pull requests
+- [RSS feed](https://space3d.dev/feed.xml)
+- [Posts as JSON](https://space3d.dev/api/posts.json)
+
 ## Data for agents (read-only static JSON, no authentication)
 - [OpenAPI description](https://space3d.dev/openapi.json): describes exactly the JSON files below
 - [Examples](https://space3d.dev/api/examples.json)

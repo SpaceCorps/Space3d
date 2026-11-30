@@ -110,6 +110,11 @@ for (const file of htmlFiles) {
   const desc = descOf(html);
   const isNotFound = path === "/404/";
   const noindex = /<meta name="robots" content="[^"]*noindex/.test(html) || isNotFound;
+  if (html.includes("<!--LATEST_POSTS-->")) {
+    const posts = JSON.parse(readFileSync(join(site, "public", "api", "posts.json"), "utf8")).posts.slice(0, 3);
+    html = html.replace("<!--LATEST_POSTS-->", posts.map((p) => `<li><a href="${p.url.replace(ORIGIN, "")}">${esc(p.title)}</a>: ${esc(p.description)}</li>`).join(""));
+    writeFileSync(file, html);
+  }
   const add = [];
   const canonical = /<link rel="canonical"/.test(html) ? null : isNotFound ? null : ORIGIN + path;
   if (canonical) add.push(`<link rel="canonical" href="${canonical}">`);
@@ -117,6 +122,7 @@ for (const file of htmlFiles) {
   const has = (p) => html.includes(`property="${p}"`) || html.includes(`name="${p}"`);
   const og = { "og:type": path === "/" ? "website" : html.includes('"BlogPosting"') ? "article" : "website", "og:site_name": "Space3d", "og:title": title, "og:description": desc, "og:url": ORIGIN + path, "og:image": ORIGIN + "/img/og.png" };
   for (const [k, v] of Object.entries(og)) if (!has(k)) add.push(`<meta property="${k}" content="${esc(v)}">`);
+  if (!html.includes("application/rss+xml")) add.push(`<link rel="alternate" type="application/rss+xml" title="Space3d blog" href="${ORIGIN}/feed.xml">`);
   if (!has("twitter:card")) add.push('<meta name="twitter:card" content="summary_large_image">');
   if (!has("twitter:title")) add.push(`<meta name="twitter:title" content="${esc(title)}">`);
   if (!has("twitter:description")) add.push(`<meta name="twitter:description" content="${esc(desc)}">`);
@@ -143,11 +149,9 @@ for (const file of htmlFiles) {
 }
 
 sitemap.sort((a, b) => (a === "/" ? -1 : b === "/" ? 1 : a.localeCompare(b)));
-const extra = existsSync(join(dist, "feed.xml")) ? [] : [];
 writeFileSync(
   join(dist, "sitemap.xml"),
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemap
-    .concat(extra)
     .map((p) => `  <url><loc>${ORIGIN}${p}</loc><lastmod>${lastmod}</lastmod></url>`)
     .join("\n")}\n</urlset>\n`,
 );
