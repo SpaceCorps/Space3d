@@ -139,6 +139,21 @@ const schemas = {
   },
 };
 
+// Inline every $ref under `paths` so each operation carries its full typed schema (tools that build
+// function-calling definitions read the operation, not components). `components` stays for humans.
+const inline = (o, seen = []) => {
+  if (Array.isArray(o)) return o.map((x) => inline(x, seen));
+  if (o && typeof o === "object") {
+    if (o.$ref) {
+      const name = o.$ref.split("/").pop();
+      return seen.includes(name) ? {} : inline(schemas[name], [...seen, name]);
+    }
+    return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, inline(v, seen)]));
+  }
+  return o;
+};
+const typedPaths = inline(paths);
+
 write("openapi.json", {
   openapi: "3.1.0",
   info: {
@@ -152,7 +167,7 @@ write("openapi.json", {
   },
   servers: [{ url: ORIGIN }],
   externalDocs: { description: "Documentation", url: `${ORIGIN}/docs/` },
-  paths,
+  paths: typedPaths,
   components: { schemas },
 });
 
