@@ -1,0 +1,76 @@
+name: release-notes-post
+
+# When a release is published (or on demand for a tag), open a pull request that adds a DRAFT blog post
+# listing the release notes and the pull requests merged since the previous release. A human edits it
+# before merging: nothing is published automatically.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to draft a post for (e.g. v0.1.0)
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - name: Draft the post
+        run: |
+          set -euo pipefail
+          prev=$(git tag --sort=-creatordate | grep -vx "$TAG" | head -1 || true)
+          date=$(date -u +%F)
+          slug="release-$(echo "$TAG" | tr -c 'a-zA-Z0-9\n' '-' | tr '[:upper:]' '[:lower:]' | sed 's/-*$//')"
+          file="site/content/blog/${date}-${slug}.md"
+          notes=$(gh release view "$TAG" --json body --jq .body 2>/dev/null || echo "")
+          if [ -n "$prev" ]; then range="$prev..$TAG"; else range="$TAG"; fi
+          prs=$(git log "$range" --merges --format='%s' | grep -oE '#[0-9]+' | tr -d '#' | sort -un || true)
+          {
+            echo "---"
+            echo "title: Space3d $TAG release notes"
+            echo "description: DRAFT - replace with 120 to 160 characters that say what $TAG changes for people building games with the Space3d Rust engine."
+            echo "date: $date"
+            echo "slug: $slug"
+            echo "tags: [release-notes]"
+            echo "---"
+            echo "<!-- DRAFT generated from the release notes and merged pull requests. Edit, verify every claim, then merge. -->"
+            echo "Space3d $TAG is out: [release on GitHub](https://github.com/${{ github.repository }}/releases/tag/$TAG)."
+            echo
+            echo "## Release notes"
+            echo
+            echo "${notes:-No release notes were written for this tag.}"
+            echo
+            echo "## Merged pull requests"
+            echo
+            for n in $prs; do
+              t=$(gh pr view "$n" --json title --jq .title 2>/dev/null || echo "")
+              [ -n "$t" ] && echo "- [#$n](https://github.com/${{ github.repository }}/pull/$n): $t"
+            done
+            echo
+            echo "## Upgrading"
+            echo
+            echo "See the [getting-started guide](/docs/getting-started/) and the [CLI reference](/cli/)."
+          } > "$file"
+          echo "FILE=$file" >> "$GITHUB_ENV"
+          echo "SLUG=$slug" >> "$GITHUB_ENV"
+      - name: Open the pull request
+        run: |
+          branch="blog/${SLUG}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add "$FILE"
+          git commit -m "blog: draft release notes post for $TAG"
+          git push -u origin "$branch"
+          gh pr create --title "blog: release notes for $TAG (draft)" --base main --head "$branch" \
+            --body "Drafted from the release notes and the pull requests merged since the previous release. Edit the description and text, check every claim against the linked pull requests, then merge to publish."
