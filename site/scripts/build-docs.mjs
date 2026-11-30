@@ -1,29 +1,15 @@
-// Renders ../docs/**/*.md to site/docs/<slug>/index.html (vite inputs, see vite.config.ts) using the
-// header/footer/head of site/docs.html, so the docs share the site's chrome whatever it looks like.
+// Renders ../docs/**/*.md to site/docs/ (vite inputs, see vite.config.ts), with the site's chrome:
+//   /docs/                  a light index of every page (agents read it without truncation)
+//   /docs/<page>/           one page per markdown file, with sidebar, outline, previous/next
+//   /docs/all/              the nine guides on one long page (the "read everything" view, noindex)
+// plus the markdown twins (public/docs/**/index.md), the search index and api/docs.json.
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, posix, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import hljs from "highlight.js/lib/core";
-import bash from "highlight.js/lib/languages/bash";
-import ini from "highlight.js/lib/languages/ini";
-import json from "highlight.js/lib/languages/json";
-import rust from "highlight.js/lib/languages/rust";
-import { Marked } from "marked";
+import { dirname, join, posix, relative } from "node:path";
+import { GH, ORIGIN, describe, esc, loadChrome, page, renderMarkdown, root, site } from "./lib/render.mjs";
 
-hljs.registerLanguage("rust", rust);
-hljs.registerLanguage("sh", bash);
-hljs.registerLanguage("bash", bash);
-hljs.registerLanguage("json", json);
-hljs.registerLanguage("toml", ini);
-hljs.registerLanguage("wgsl", rust);
-hljs.registerLanguage("ron", rust);
-
-const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const root = resolve(site, "..");
 const docsDir = join(root, "docs");
 const outDir = join(site, "docs");
-const GH = "https://github.com/SpaceCorps/Space3d";
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const pub = join(site, "public");
 
 const walk = (d) =>
   readdirSync(d).flatMap((f) => {
@@ -34,48 +20,37 @@ const files = walk(docsDir)
   .map((p) => relative(docsDir, p).replaceAll("\\", "/"))
   .sort();
 const slugOf = (f) => f.replace(/\.md$/, "");
+const urlOf = (f) => `/docs/${slugOf(f)}/`;
 
-// Chrome (head, header, footer) from the docs index page.
-const chromeSrc = readFileSync(join(site, "docs.html"), "utf8").replace(/\r\n/g, "\n");
-const headEnd = chromeSrc.indexOf("<main");
-const footStart = chromeSrc.indexOf("<footer");
-if (headEnd < 0 || footStart < 0) throw new Error("docs.html needs <main> and <footer>");
-const top = chromeSrc
-  .slice(0, headEnd)
-  .replace(/<title>.*?<\/title>/s, "<title>@TITLE@</title>")
-  .replace(/<meta name="description"[^>]*>/, '<meta name="description" content="@DESC@">')
-  .replace("</head>", '<link rel="stylesheet" href="/src/docs.css"><script type="module" src="/src/docs.js"></script></head>');
-const bottom = chromeSrc.slice(footStart);
-
+const chrome = loadChrome();
 const titles = {};
 const parsed = files.map((f) => {
   const md = readFileSync(join(docsDir, f), "utf8").replace(/\r\n/g, "\n");
   const title = (md.match(/^#\s+(.+)$/m)?.[1] ?? slugOf(f)).replace(/[`*]/g, "");
   titles[f] = title;
-  return { f, md, title };
+  return { f, md, title, desc: describe(md, title) };
 });
 
-// The nine top-level guides are ONE page (/docs/), a section each; the reference pages stay separate.
+// The nine top-level guides also appear on the one long page.
 const MAIN = ["getting-started.md", "platforms.md", "graphics.md", "networking.md", "server.md", "testing.md", "ui.md", "storybook.md", "performance.md"].filter((f) => files.includes(f));
 const isMain = (f) => MAIN.includes(f);
-const urlOf = (f) => (isMain(f) ? `/docs/#${slugOf(f)}` : `/docs/${slugOf(f)}/`);
 
-function fixLink(href, from) {
+/** Where a markdown link of `from` points on the site (`all`: the long page keeps its anchors). */
+function fixLink(href, from, all) {
   if (/^(https?:|mailto:)/.test(href)) return href;
-  if (href.startsWith("#")) return isMain(from) ? `#${slugOf(from)}--${href.slice(1)}` : href;
+  if (href.startsWith("#")) return all ? `#${slugOf(from)}--${href.slice(1)}` : href;
   const [path, hash = ""] = href.split("#");
   const frag = hash ? "#" + hash : "";
   const target = posix.normalize(posix.join(posix.dirname(from), path)); // relative to docs/
-  if (target.startsWith("..")) {
-    return `${GH}/blob/main/${posix.normalize(posix.join("docs", posix.dirname(from), path))}${frag}`;
-  }
-  if (isMain(target)) return `/docs/#${slugOf(target)}${hash ? "--" + hash : ""}`;
-  if (target.endsWith(".md") && files.includes(target)) return `/docs/${slugOf(target)}/${frag}`;
+  if (target.startsWith("..")) return `${GH}/blob/main/${posix.normalize(posix.join("docs", posix.dirname(from), path))}${frag}`;
+  if (all && isMain(target)) return `#${slugOf(target)}${hash ? "--" + hash : ""}`;
+  if (target.endsWith(".md") && files.includes(target)) return `${urlOf(target)}${frag}`;
   return `${GH}/blob/main/docs/${target}${frag}`;
 }
+const imageSrc = (f) => (h) => (/^https?:/.test(h) ? h : `https://raw.githubusercontent.com/SpaceCorps/Space3d/main/${posix.normalize(posix.join("docs", posix.dirname(f), h))}`);
 
 const groups = [
-  ["Guides (one page)", MAIN],
+  ["Guides", MAIN],
   ["Graphics reference", files.filter((f) => f.startsWith("graphics/"))],
   ["Design documents", files.filter((f) => f.startsWith("design/"))],
 ];
@@ -83,100 +58,50 @@ const known = new Set(groups.flatMap(([, l]) => l));
 const rest = files.filter((f) => !known.has(f));
 if (rest.length) groups.push(["More", rest]);
 const order = groups.flatMap(([, l]) => l).filter((f) => titles[f]);
+
 const sidebar = (cur) =>
   `<button class="doc-drawer-btn" type="button" aria-expanded="false" aria-controls="doc-nav">Docs menu</button>
-<nav class="doc-nav" id="doc-nav" aria-label="Docs"><label class="doc-search"><span class="sr">Search the docs</span><input type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false"></label><div class="doc-results" role="listbox" hidden></div>${groups
+<nav class="doc-nav" id="doc-nav" aria-label="Docs"><label class="doc-search"><span class="sr">Search the docs</span><input type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false"></label><div class="doc-results" role="listbox" hidden></div><ul><li><a href="/docs/"${cur === "index" ? ' aria-current="page"' : ""}>Docs home</a></li><li><a href="/cli/">CLI reference</a></li></ul>${groups
     .filter(([, l]) => l.length)
     .map(
       ([g, l]) =>
         `<h4>${g}</h4><ul>${l
           .filter((f) => titles[f])
-          .map((f) => `<li><a href="${isMain(f) && cur === "all" ? "#" + slugOf(f) : urlOf(f)}"${f === cur ? ' aria-current="page"' : ""}>${esc(titles[f])}</a></li>`)
+          .map((f) => `<li><a href="${cur === "all" && isMain(f) ? "#" + slugOf(f) : urlOf(f)}"${f === cur ? ' aria-current="page"' : ""}>${esc(titles[f])}</a></li>`)
           .join("")}</ul>`,
     )
-    .join("")}</nav>`;
+    .join("")}${cur === "all" ? "" : '<ul><li><a href="/docs/all/">All guides on one page</a></li></ul>'}</nav>`;
 
-rmSync(outDir, { recursive: true, force: true });
-const searchIndex = [];
-const sections = [];
 const write = (rel, html) => {
   const out = join(outDir, rel, "index.html");
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, html);
 };
-const wrap = (title, desc, inner) =>
-  `${top.replace("@TITLE@", () => esc(title)).replace("@DESC@", () => esc(desc))}<main id="main" class="wrap doc-layout">\n${inner}\n</main>\n${bottom}`;
+const writeTwin = (rel, md) => {
+  const out = join(pub, "docs", rel, "index.md");
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, md);
+};
 
-for (const { f, md, title } of parsed) {
-  const main = isMain(f);
+rmSync(outDir, { recursive: true, force: true });
+rmSync(join(pub, "docs"), { recursive: true, force: true });
+const searchIndex = [];
+const sections = [];
+
+for (const { f, md, title, desc } of parsed) {
   const slug = slugOf(f);
-  const toc = [];
-  const used = new Set();
-  const marked = new Marked({
-    gfm: true,
-    renderer: {
-      heading({ tokens, depth, text }) {
-        const inner = this.parser.parseInline(tokens);
-        const base =
-          text
-            .toLowerCase()
-            .replace(/<[^>]+>/g, "")
-            .replace(/[^\p{L}\p{N}\s-]/gu, "")
-            .trim()
-            .replace(/\s+/g, "-") || "section";
-        let id = base,
-          i = 1;
-        while (used.has(id)) id = `${base}-${i++}`;
-        used.add(id);
-        if (main) {
-          // One page: ids are namespaced by section, the section's # title becomes the section heading.
-          const full = depth === 1 ? slug : `${slug}--${id}`;
-          if (depth === 2) toc.push([full, text.replace(/[`*]/g, "")]);
-          const d = Math.min(depth + 1, 6);
-          return `<h${d} id="${full}"${depth === 1 ? ' class="sec-title"' : ""}><a class="anchor" href="#${full}" aria-label="Link to this section">#</a>${inner}</h${d}>\n`;
-        }
-        if (depth === 2) toc.push([id, text.replace(/[`*]/g, "")]);
-        return `<h${depth} id="${id}"><a class="anchor" href="#${id}" aria-label="Link to this section">#</a>${inner}</h${depth}>\n`;
-      },
-      link({ href, title: t, tokens }) {
-        const inner = this.parser.parseInline(tokens);
-        const h = fixLink(href, f);
-        return `<a href="${esc(h)}"${t ? ` title="${esc(t)}"` : ""}${h.startsWith("http") ? ' rel="noopener"' : ""}>${inner}</a>`;
-      },
-      image({ href, text }) {
-        const p = posix.normalize(posix.join("docs", posix.dirname(f), href));
-        const src = /^https?:/.test(href) ? href : `https://raw.githubusercontent.com/SpaceCorps/Space3d/main/${p}`;
-        return `<img src="${esc(src)}" alt="${esc(text)}"${main ? "" : ' loading="lazy"'}>`;
-      },
-      code({ text, lang }) {
-        const l = (lang ?? "").split(/\s/)[0];
-        const body = l && hljs.getLanguage(l) ? hljs.highlight(text, { language: l }).value : esc(text);
-        return `<pre><code class="hljs${l ? " language-" + l : ""}">${body}</code></pre>\n`;
-      },
-      table({ header, rows }) {
-        const cell = (c, tag) =>
-          `<${tag}${c.align ? ` style="text-align:${c.align}"` : ""}>${this.parser.parseInline(c.tokens)}</${tag}>`;
-        const head = header.map((c) => cell(c, "th")).join("");
-        const body = rows.map((r) => `<tr>${r.map((c) => cell(c, "td")).join("")}</tr>`).join("");
-        return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>\n`;
-      },
-    },
-  });
-  const body = marked.parse(md);
-  const desc = (md.match(/^(?!#|\s|[-*>|`])(.{40,})$/m)?.[1] ?? title).replace(/[`*[\]]/g, "").slice(0, 200);
+  const { html: body, toc } = renderMarkdown(md, { slug, fixLink: (h) => fixLink(h, f, false), imageSrc: imageSrc(f) });
   const plain = body.replace(/<pre>[\s\S]*?<\/pre>/g, " ").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/g, " ").replace(/\s+/g, " ");
-  searchIndex.push({ s: slug, u: main ? "/docs/" : `/docs/${slug}/`, t: title, h: toc, x: plain.slice(0, 6000) });
-  if (main) {
-    sections.push({ f, slug, title, body, toc });
-    // The old per-section URL keeps working: it forwards to the section on the one page.
-    write(
-      slug,
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)} — Space3d docs</title><link rel="canonical" href="https://space3d.dev/docs/#${slug}"><meta http-equiv="refresh" content="0; url=/docs/#${slug}"><script>location.replace("/docs/#${slug}")</script></head><body><p>Moved to <a href="/docs/#${slug}">${esc(title)}</a>.</p></body></html>`,
-    );
-    continue;
+  searchIndex.push({ s: slug, u: urlOf(f), t: title, h: toc, x: plain.slice(0, 6000) });
+  if (isMain(f)) {
+    const all = renderMarkdown(md, { slug, namespaced: true, fixLink: (h) => fixLink(h, f, true), imageSrc: imageSrc(f), lazy: false });
+    sections.push({ f, slug, title, body: all.html, toc: all.toc });
   }
   const k = order.indexOf(f);
-  const pn = (g, lab) => (g ? `<a class="${lab === "Previous" ? "prev" : "next"}" href="${urlOf(g)}" rel="${lab === "Previous" ? "prev" : "next"}"><small>${lab}</small><span>${esc(titles[g])}</span></a>` : "<span></span>");
+  const pn = (g, lab) =>
+    g
+      ? `<a class="${lab === "Previous" ? "prev" : "next"}" href="${urlOf(g)}" rel="${lab === "Previous" ? "prev" : "next"}"><small>${lab}</small><span>${esc(titles[g])}</span></a>`
+      : "<span></span>";
   const pager = `<nav class="doc-pager" aria-label="Previous and next">${pn(order[k - 1], "Previous")}${pn(order[k + 1], "Next")}</nav>`;
   const tocHtml =
     toc.length > 2
@@ -184,11 +109,55 @@ for (const { f, md, title } of parsed) {
       : "";
   write(
     slug,
-    wrap(`${title} — Space3d docs`, desc, `${sidebar(f)}\n<article class="doc">${body}<p class="doc-edit"><a href="${GH}/edit/main/docs/${f}">Edit this page on GitHub</a></p>${pager}</article>\n${tocHtml}`),
+    page(chrome, {
+      title: `${title} — Space3d docs`,
+      desc,
+      mainClass: "wrap doc-layout",
+      inner: `${sidebar(f)}\n<article class="doc">${body}<p class="doc-edit"><a href="${GH}/edit/main/docs/${f}">Edit this page on GitHub</a></p>${pager}</article>\n${tocHtml}`,
+    }),
   );
+  // The markdown twin: the source, with its links made absolute.
+  const absLink = (h) => {
+    const x = fixLink(h, f, false);
+    return x.startsWith("/") ? ORIGIN + x : x;
+  };
+  const twin = md.replace(/(!?\[[^\]]*\]\()([^)\s]+)(\))/g, (m, a, h, c) => (a.startsWith("!") ? `${a}${imageSrc(f)(h)}${c}` : `${a}${absLink(h)}${c}`));
+  writeTwin(slug, `${twin.trimEnd()}\n\n---\nCanonical: ${ORIGIN}${urlOf(f)} · Source: ${GH}/blob/main/docs/${f} · All docs: ${ORIGIN}/docs/\n`);
 }
 
-// The one page: all nine guides, sidebar of sections, right-hand outline of the section in view.
+// /docs/ : the index.
+const li = (f) => {
+  const p = parsed.find((x) => x.f === f);
+  return `<li><a href="${urlOf(f)}"><strong>${esc(p.title)}</strong></a> — ${esc(p.desc)}</li>`;
+};
+const indexBody = `<h1>Space3d docs and API reference</h1>
+<p class="lead">Documentation for the Space3d game engine (Rust, wgpu): guides for desktop, web, Android and iOS, the graphics reference, the dedicated server, testing with golden screenshots, and the <a href="/cli/"><code>space3d</code> command-line tool</a>. Every page is also available as Markdown: add <code>index.md</code> to its URL or send <code>Accept: text/markdown</code>.</p>
+<p><a href="/docs/getting-started/">Start with Getting started</a> · <a href="/cli/">CLI reference</a> · <a href="/docs/all/">all nine guides on one long page</a> · <a href="/llms.txt">llms.txt</a> · <a href="/api/docs.json">docs as JSON</a> · <a href="${GH}">source on GitHub</a></p>
+${groups
+  .filter(([, l]) => l.length)
+  .map(([g, l]) => `<h2 id="${g.toLowerCase().replace(/\s+/g, "-")}">${g}</h2>\n<ul class="doc-list">${l.map(li).join("\n")}</ul>`)
+  .join("\n")}
+<h2 id="machine-readable">Machine-readable</h2>
+<ul class="doc-list"><li><a href="/llms.txt">llms.txt</a> — the index for agents, with when to use Space3d</li><li><a href="/llms-full.txt">llms-full.txt</a> — the README and every doc in one file</li><li><a href="/openapi.json">openapi.json</a> — the read-only JSON endpoints under <code>/api/</code></li><li><a href="/sitemap.xml">sitemap.xml</a></li></ul>
+<script>(function(){var h=location.hash.slice(1);if(!h)return;var g=h.split("--");var ok=${JSON.stringify(MAIN.map(slugOf))};if(ok.indexOf(g[0])>=0)location.replace("/docs/"+g[0]+"/"+(g[1]?"#"+g[1]:""))})()</script>`;
+write(
+  "",
+  page(chrome, {
+    title: "Space3d docs and API reference",
+    desc: "Documentation for the Space3d game engine: guides, graphics reference, dedicated server, testing and the space3d CLI.",
+    mainClass: "wrap doc-layout",
+    inner: `${sidebar("index")}\n<article class="doc">${indexBody}</article>`,
+  }),
+);
+writeTwin(
+  "",
+  `# Space3d docs and API reference\n\nDocumentation for the Space3d game engine (Rust, wgpu). Each page is Markdown at its URL plus \`index.md\`.\n\n${groups
+    .filter(([, l]) => l.length)
+    .map(([g, l]) => `## ${g}\n\n${l.map((f) => `- [${titles[f]}](${ORIGIN}${urlOf(f)}index.md): ${parsed.find((x) => x.f === f).desc}`).join("\n")}`)
+    .join("\n\n")}\n\n## More\n\n- [space3d CLI](${ORIGIN}/cli/index.md)\n- [llms.txt](${ORIGIN}/llms.txt)\n- [llms-full.txt](${ORIGIN}/llms-full.txt): everything in one file\n- [openapi.json](${ORIGIN}/openapi.json)\n- [Source](${GH})\n`,
+);
+
+// /docs/all/ : the nine guides on one page (noindex: the same text lives at the page URLs above).
 const art = sections
   .map((x) => `<section class="doc-sec" id="sec-${x.slug}" data-sec="${x.slug}">${x.body}<p class="doc-edit"><a href="${GH}/edit/main/docs/${x.f}">Edit this section on GitHub</a></p></section>`)
   .join("\n");
@@ -196,14 +165,38 @@ const outline = sections
   .map((x) => `<ul data-for="${x.slug}" hidden>${x.toc.map(([id, t]) => `<li><a href="#${id}">${esc(t)}</a></li>`).join("")}</ul>`)
   .join("");
 write(
-  "",
-  wrap(
-    "Space3d docs",
-    "Everything about building with Space3d on one page: getting started, platforms, graphics, networking, server, testing, UI, storybook and performance.",
-    `${sidebar("all")}\n<article class="doc doc-all">${art}</article>\n<aside class="doc-toc" aria-label="On this page"><h4>On this page</h4>${outline}</aside>`,
+  "all",
+  page(chrome, {
+    title: "All Space3d guides on one page",
+    desc: "The nine Space3d guides (getting started, platforms, graphics, networking, server, testing, UI, storybook, performance) on one long page.",
+    mainClass: "wrap doc-layout",
+    head: '<meta name="robots" content="noindex, follow"><link rel="canonical" href="https://space3d.dev/docs/">',
+    inner: `${sidebar("all")}\n<article class="doc doc-all">${art}</article>\n<aside class="doc-toc" aria-label="On this page"><h4>On this page</h4>${outline}</aside>`,
+  }),
+);
+writeTwin(
+  "all",
+  `# All Space3d guides\n\nThis long page exists for people; for agents each guide is its own Markdown page:\n\n${MAIN.map((f) => `- [${titles[f]}](${ORIGIN}${urlOf(f)}index.md)`).join("\n")}\n\nEverything in one file: ${ORIGIN}/llms-full.txt\n`,
+);
+
+mkdirSync(join(pub, "api"), { recursive: true });
+writeFileSync(join(pub, "docs-search.json"), JSON.stringify(searchIndex));
+writeFileSync(
+  join(pub, "api", "docs.json"),
+  JSON.stringify(
+    {
+      docs: parsed.map(({ f, title, desc }) => ({
+        slug: slugOf(f),
+        title,
+        description: desc,
+        group: groups.find(([, l]) => l.includes(f))?.[0] ?? "More",
+        url: `${ORIGIN}${urlOf(f)}`,
+        markdown_url: `${ORIGIN}${urlOf(f)}index.md`,
+        source_url: `${GH}/blob/main/docs/${f}`,
+      })),
+    },
+    null,
+    2,
   ),
 );
-mkdirSync(join(site, "public"), { recursive: true });
-writeFileSync(join(site, "public", "docs-search.json"), JSON.stringify(searchIndex));
-writeFileSync(join(outDir, "index.json"), JSON.stringify(parsed.map(({ f, title }) => ({ slug: slugOf(f), title })), null, 1));
-console.log(`docs: ${files.length} pages (${sections.length} guides on one page) -> site/docs/`);
+console.log(`docs: ${files.length} pages + index + all-guides page -> site/docs/`);

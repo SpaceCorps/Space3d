@@ -214,3 +214,6 @@ footer.foot{margin-top:clamp(72px,10vw,140px);border-top:1px solid var(--line);p
 .card .tag.play{margin-left:8px;vertical-align:2px;color:var(--accent-text);border-color:color-mix(in oklab,var(--sc-green) 45%,transparent)}
 .card h3{display:flex;align-items:center;justify-content:space-between;gap:8px}
 a.card:hover .tag.play{background:var(--sc-green);color:var(--sc-green-foreground);border-color:var(--sc-green)}
+.doc-list{list-style:none;margin:0 auto;padding:0;max-width:760px;display:grid;gap:12px}
+.doc-list li{padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface);line-height:1.55}
+.doc-list a{font-weight:600}

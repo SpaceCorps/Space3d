@@ -80,20 +80,49 @@ jobs:
         working-directory: site
       - run: pnpm install --frozen-lockfile && pnpm run build
         working-directory: site
-      - name: Serve dist with site/nginx.conf and crawl the docs
+      - name: Serve dist with site/nginx.conf and crawl the site
         run: |
           docker run -d --name s3d -p 8080:8080             -v "$PWD/site/dist:/usr/share/nginx/html:ro"             -v "$PWD/site/nginx.conf:/etc/nginx/conf.d/default.conf:ro"             nginxinc/nginx-unprivileged:stable-alpine
           sleep 3
+          B=http://localhost:8080
           fail=0
-          for p in / /play/editor/ /docs /docs/ /docs.html /docs/getting-started/ /docs/graphics/frame/ /examples.html /llms.txt; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -L "http://localhost:8080$p")
-            echo "$code $p"; [ "$code" = 200 ] || fail=1
+          bad() { echo "FAIL: $*"; fail=1; }
+          # routes that must answer 200 (redirects followed)
+          for p in / /play/editor/ /docs /docs/ /docs.html /docs/getting-started/ /docs/graphics/frame/ /examples.html /claude-code.html                    /cli/ /about/ /contact/ /privacy/ /agents/ /llms.txt /llms-full.txt /robots.txt /sitemap.xml /openapi.json                    /api/examples.json /api/docs.json /.well-known/api-catalog /.well-known/agent-skills/index.json; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -L "$B$p")
+            echo "$code $p"; [ "$code" = 200 ] || bad "$p -> $code"
           done
-          # every internal link on the docs landing and on each docs page resolves
-          for page in /docs/ $(find site/dist/docs -name index.html | sed 's#site/dist##; s#index.html$##'); do
-            for l in $(curl -s "http://localhost:8080$page" | grep -o 'href="/[^"#]*' | cut -d'"' -f2 | sort -u); do
-              code=$(curl -s -o /dev/null -w '%{http_code}' -L "http://localhost:8080$l")
-              [ "$code" = 200 ] || { echo "BROKEN $code $l (on $page)"; fail=1; }
+          # Markdown negotiation: Markdown for Accept: text/markdown, HTML otherwise, Vary: Accept on both
+          for p in / /docs/getting-started/ /cli/ /examples.html /play/editor/; do
+            h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" )
+            echo "$h" | grep -qi '^content-type: text/markdown' || bad "$p: no text/markdown"
+            echo "$h" | grep -qi '^vary:.*accept' || bad "$p: no Vary: Accept"
+            [ "$(wc -c < /tmp/md)" -gt 100 ] || bad "$p: markdown body too short"
+            curl -s -D - -o /dev/null "$B$p" | grep -qi '^content-type: text/html' || bad "$p: HTML lost"
+          done
+          # a real 404 in three forms
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$B/__nope__")" = 404 ] || bad "html 404 status"
+          curl -s "$B/__nope__" | grep -q 'Page not found' || bad "html 404 body"
+          curl -s -o /tmp/md -w '%{http_code} %{content_type}' -H 'Accept: text/markdown' "$B/__nope__" | grep -q '^404 text/markdown' || bad "markdown 404"
+          [ "$(wc -c < /tmp/md)" -ge 20 ] || bad "markdown 404 body"
+          curl -s -o /tmp/js -w '%{http_code} %{content_type}' "$B/api/nope" | grep -q '^404 application/json' || bad "json 404"
+          python3 -c "import json;e=json.load(open('/tmp/js'))['error'];assert e['code'] and e['message']" || bad "json 404 body"
+          # JSON endpoints parse; the sitemap lists only pages that resolve
+          for p in /openapi.json /api/examples.json /api/docs.json /.well-known/api-catalog /.well-known/agent-skills/index.json; do
+            curl -s "$B$p" | python3 -m json.tool > /dev/null || bad "$p is not JSON"
+          done
+          for u in $(curl -s $B/sitemap.xml | grep -o '<loc>[^<]*' | sed 's/<loc>//; s#https://space3d.dev##'); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$B$u"); [ "$code" = 200 ] || bad "sitemap url $u -> $code"
+          done
+          # every page has a canonical URL, one H1 and JSON-LD; every internal link on the main pages resolves
+          for page in $(curl -s $B/sitemap.xml | grep -o '<loc>[^<]*' | sed 's/<loc>//; s#https://space3d.dev##'); do
+            html=$(curl -s "$B$page")
+            echo "$html" | grep -q 'rel="canonical"' || bad "$page: no canonical"
+            echo "$html" | grep -q 'application/ld+json' || bad "$page: no JSON-LD"
+            [ "$(echo "$html" | grep -o '<h1[ >]' | wc -l)" = 1 ] || bad "$page: not exactly one h1"
+            for l in $(echo "$html" | grep -o 'href="/[^"#]*' | cut -d'"' -f2 | sort -u); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' -L "$B$l")
+              [ "$code" = 200 ] || bad "BROKEN $code $l (on $page)"
             done
           done
           exit $fail

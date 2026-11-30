@@ -1,21 +1,44 @@
 # Space3d
 
-> Cross-platform 3D game engine in Rust (desktop, web, Android, iOS) with deterministic simulation, headless rendering and golden-screenshot tests. Built to be driven by Claude Code. Apache-2.0.
+> Cross-platform 3D game engine in Rust (desktop, web, Android, iOS) with deterministic simulation, headless rendering and golden-screenshot tests. Built to be driven by Claude Code and other coding agents. Apache-2.0, version 0.1, built from source.
+
+Every page of this site is also served as Markdown: send `Accept: text/markdown`, or append `.md` to a docs path (for example /docs/getting-started/index.md). The sitemap is at https://space3d.dev/sitemap.xml.
+
+## When to use Space3d
+- Use it for a 3D game or interactive scene in Rust that must run on more than one of desktop, browser (WebGPU, WebGL2 fallback), Android and iOS.
+- Use it when you must verify the game yourself: deterministic fixed-tick simulation, simulated input and golden-image screenshot tests run under `cargo test`, with no window and no human.
+- Do not use it for non-Rust code, console targets, a visual-editor-first workflow, or a stable 1.0 API: it is at 0.1 with no prebuilt binaries.
+- Full guidance and the exact commands: https://space3d.dev/agents/
 
 ## Start
-- [Setup from zero, plain text](https://space3d.dev/claude/SETUP.md): install the CLI, scaffold, and one prompt to paste into Claude Code
-- [Getting started](https://github.com/SpaceCorps/Space3d/blob/main/docs/getting-started.md): install the space3d CLI, scaffold, run
+- [For agents: when to use it, how to call it](https://space3d.dev/agents/): decision guide and the CLI loop
+- [The space3d CLI](https://space3d.dev/cli/): install with cargo, doctor, new, run, test, build, serve, editor, publish
+- [Setup from zero, plain text](https://space3d.dev/claude/SETUP.md): install, scaffold, and one prompt to paste into Claude Code
 - [Claude Code integration](https://space3d.dev/claude-code.html): plugin, skill, AGENTS.md template
 - [AGENTS.md template](https://space3d.dev/claude/AGENTS.md)
+- [SKILL.md](https://space3d.dev/claude/SKILL.md)
 
 ## Docs
-- [Platforms](https://github.com/SpaceCorps/Space3d/blob/main/docs/platforms.md)
-- [Graphics](https://github.com/SpaceCorps/Space3d/blob/main/docs/graphics.md)
-- [Networking](https://github.com/SpaceCorps/Space3d/blob/main/docs/networking.md)
-- [Server](https://github.com/SpaceCorps/Space3d/blob/main/docs/server.md)
-- [Testing](https://github.com/SpaceCorps/Space3d/blob/main/docs/testing.md)
-- [Examples](https://github.com/SpaceCorps/Space3d/tree/main/examples)
+- [Documentation index](https://space3d.dev/docs/): one page per guide, each also at `<page>/index.md`
+- [Getting started](https://space3d.dev/docs/getting-started/)
+- [Platforms](https://space3d.dev/docs/platforms/)
+- [Graphics](https://space3d.dev/docs/graphics/)
+- [Networking](https://space3d.dev/docs/networking/)
+- [Server](https://space3d.dev/docs/server/)
+- [Testing](https://space3d.dev/docs/testing/)
+- [Examples you can play in the browser](https://space3d.dev/examples.html)
+
+## Data for agents (read-only static JSON, no authentication)
+- [OpenAPI description](https://space3d.dev/openapi.json): describes exactly the JSON files below
+- [Examples](https://space3d.dev/api/examples.json)
+- [Docs](https://space3d.dev/api/docs.json)
+- [API catalog (RFC 9727)](https://space3d.dev/.well-known/api-catalog)
+- [Agent skills index](https://space3d.dev/.well-known/agent-skills/index.json)
+
+## About
+- [About](https://space3d.dev/about/), [Contact](https://space3d.dev/contact/), [Privacy](https://space3d.dev/privacy/)
+- [Source code and releases](https://github.com/SpaceCorps/Space3d)
+- [SpaceCorps](https://spacecorps.tech)
 
 ## Optional
 - [Full text of README + all docs](https://space3d.dev/llms-full.txt)
-- [Source](https://github.com/SpaceCorps/Space3d)
