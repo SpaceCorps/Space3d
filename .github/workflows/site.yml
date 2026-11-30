@@ -94,7 +94,7 @@ jobs:
           done
           # Markdown negotiation: Markdown for Accept: text/markdown, HTML otherwise, Vary: Accept on both
           for p in / /docs/getting-started/ /cli/ /examples.html /play/editor/; do
-            h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" | tr -d '')
+            h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" | sed 's/$//')
             echo "$h" | grep -qi '^content-type: text/markdown' || bad "$p: no text/markdown"
             echo "$h" | grep -qi '^vary:.*accept' || bad "$p: no Vary: Accept"
             [ "$(wc -c < /tmp/md)" -gt 100 ] || bad "$p: markdown body too short"
