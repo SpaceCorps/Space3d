@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           prev=$(git tag --sort=-creatordate | grep -vx "$TAG" | head -1 || true)
           date=$(date -u +%F)
-          slug="release-$(echo "$TAG" | tr -c 'a-zA-Z0-9\n' '-' | tr 'A-Z' 'a-z' | sed 's/-*$//')"
+          slug="release-$(echo "$TAG" | tr -c 'a-zA-Z0-9\n' '-' | tr '[:upper:]' '[:lower:]' | sed 's/-*$//')"
           file="site/content/blog/${date}-${slug}.md"
           notes=$(gh release view "$TAG" --json body --jq .body 2>/dev/null || echo "")
           if [ -n "$prev" ]; then range="$prev..$TAG"; else range="$TAG"; fi
