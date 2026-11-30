@@ -59,7 +59,7 @@ jobs:
           fi
           echo "ASSET=$name.${{ matrix.ext }}" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
-        with: { name: "${{ matrix.target }}", path: "${{ env.ASSET }}" }
+        with: { name: "bin-${{ matrix.target }}", path: "${{ env.ASSET }}" }
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
@@ -68,7 +68,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
-        with: { path: dist, merge-multiple: true }
+        # Only the binaries: the site-image job runs in the same workflow run and uploads a
+        # `*.dockerbuild` artifact that cannot be extracted (this broke the v0.1.0 attempt).
+        with: { path: dist, pattern: "bin-*", merge-multiple: true }
       - name: Checksums
         run: cd dist && sha256sum -- * > SHA256SUMS
       - name: GitHub Release (changelog generated from merged PRs)
