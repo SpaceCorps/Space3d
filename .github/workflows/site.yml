@@ -108,7 +108,7 @@ jobs:
           curl -s -o /tmp/js -w '%{http_code} %{content_type}' "$B/api/nope" | grep -q '^404 application/json' || bad "json 404"
           python3 -c "import json;e=json.load(open('/tmp/js'))['error'];assert e['code'] and e['message']" || bad "json 404 body"
           # JSON endpoints parse; the sitemap lists only pages that resolve
-          for p in /openapi.json /api/examples.json /api/docs.json /api/posts.json /feed.xml /blog/ /.well-known/api-catalog /.well-known/agent-skills/index.json; do
+          for p in /openapi.json /api/examples.json /api/docs.json /api/posts.json /.well-known/api-catalog /.well-known/agent-skills/index.json; do
             curl -s "$B$p" | python3 -m json.tool > /dev/null || bad "$p is not JSON"
           done
           for u in $(curl -s $B/sitemap.xml | grep -o '<loc>[^<]*' | sed 's/<loc>//; s#https://space3d.dev##'); do
