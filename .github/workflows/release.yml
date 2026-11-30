@@ -26,6 +26,9 @@ jobs:
           - { os: macos-latest, target: aarch64-apple-darwin, ext: tar.gz }
           - { os: macos-latest, target: x86_64-apple-darwin, ext: tar.gz }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: zip }
+          # Native ARM64 runners (free for public repositories); the PR rehearsal builds them too.
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, ext: tar.gz }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, ext: zip }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -36,6 +39,10 @@ jobs:
       - name: System deps
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev
+      - name: clang for crates that compile C or assembly on Windows on ARM (for example ring)
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: bash
+        run: command -v clang >/dev/null || choco install llvm -y --no-progress
       - run: cargo build --release --locked -p space3d-cli --target ${{ matrix.target }}
       - name: Package
         shell: bash
