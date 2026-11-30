@@ -52,7 +52,10 @@ const org = {
   "@type": "Organization",
   "@id": `${ORIGIN}/#organization`,
   name: "SpaceCorps",
+  legalName: "SpaceCorps Technology AB",
   url: "https://spacecorps.tech",
+  // only the country is public (spacecorps.tech: "SpaceCorps Technology AB · Sweden"); no street address is published
+  address: { "@type": "PostalAddress", addressCountry: "SE" },
   logo: `${ORIGIN}/favicon.svg`,
   sameAs: ["https://github.com/SpaceCorps"],
   contactPoint: [{ "@type": "ContactPoint", contactType: "customer support", email: "support@spacecorpstechnology.com", url: `${ORIGIN}/contact/` }],

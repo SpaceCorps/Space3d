@@ -18,6 +18,9 @@ Every page of this site is also served as Markdown: send `Accept: text/markdown`
 - [AGENTS.md template](https://space3d.dev/claude/AGENTS.md)
 - [SKILL.md](https://space3d.dev/claude/SKILL.md)
 
+## CLI
+- [The space3d command-line tool](https://space3d.dev/cli/): install with `cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli`, then `space3d doctor`, `new`, `run`, `test`, `build`, `serve`, `editor`, `publish`
+
 ## Docs
 - [Documentation index](https://space3d.dev/docs/): one page per guide, each also at `<page>/index.md`
 - [Getting started](https://space3d.dev/docs/getting-started/)
