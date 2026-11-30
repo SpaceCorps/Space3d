@@ -94,7 +94,7 @@ jobs:
           done
           # Markdown negotiation: Markdown for Accept: text/markdown, HTML otherwise, Vary: Accept on both
           for p in / /docs/getting-started/ /cli/ /examples.html /play/editor/; do
-            h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" | sed 's/$//')
+            h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" )
             echo "$h" | grep -qi '^content-type: text/markdown' || bad "$p: no text/markdown"
             echo "$h" | grep -qi '^vary:.*accept' || bad "$p: no Vary: Accept"
             [ "$(wc -c < /tmp/md)" -gt 100 ] || bad "$p: markdown body too short"
@@ -103,11 +103,9 @@ jobs:
           # a real 404 in three forms
           [ "$(curl -s -o /dev/null -w '%{http_code}' "$B/__nope__")" = 404 ] || bad "html 404 status"
           curl -s "$B/__nope__" | grep -q 'Page not found' || bad "html 404 body"
-          curl -s -o /tmp/md -w '%{http_code} %{content_type}
-' -H 'Accept: text/markdown' "$B/__nope__" | grep -q '^404 text/markdown' || bad "markdown 404"
+          curl -s -o /tmp/md -w '%{http_code} %{content_type}' -H 'Accept: text/markdown' "$B/__nope__" | grep -q '^404 text/markdown' || bad "markdown 404"
           [ "$(wc -c < /tmp/md)" -ge 20 ] || bad "markdown 404 body"
-          curl -s -o /tmp/js -w '%{http_code} %{content_type}
-' "$B/api/nope" | grep -q '^404 application/json' || bad "json 404"
+          curl -s -o /tmp/js -w '%{http_code} %{content_type}' "$B/api/nope" | grep -q '^404 application/json' || bad "json 404"
           python3 -c "import json;e=json.load(open('/tmp/js'))['error'];assert e['code'] and e['message']" || bad "json 404 body"
           # JSON endpoints parse; the sitemap lists only pages that resolve
           for p in /openapi.json /api/examples.json /api/docs.json /.well-known/api-catalog /.well-known/agent-skills/index.json; do
