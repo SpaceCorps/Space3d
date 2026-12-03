@@ -85,7 +85,7 @@ pub use layout::{
 pub use mobile::{AndroidApp, android_app, android_main_entry};
 pub use mobile::{immersive, set_immersive};
 #[cfg(target_arch = "wasm32")]
-pub use web::{find_canvas, init_web_logging, web_log_config};
+pub use web::{find_canvas, init_web_logging, is_web_paused, set_web_paused, web_log_config};
 pub use window::{
     AppliedCursor, CursorIcon, KeyboardInset, PlatformEvent, SafeArea, TextInput, WindowCursor, WindowIcon,
     WindowPlugin, WindowState,
