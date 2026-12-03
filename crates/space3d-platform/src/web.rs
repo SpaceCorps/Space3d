@@ -14,15 +14,30 @@
 //! The renderer is created asynchronously (WebGPU when available, WebGL2 otherwise) and
 //! inserted as soon as it is ready; frames before that run simulation only.
 
+use tracing_subscriber::layer::SubscriberExt;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 use winit::platform::web::{WindowAttributesExtWebSys, WindowExtWebSys};
 use winit::window::{Window, WindowAttributes};
 
-/// Route panics to `console.error` and `tracing` to the browser console. Safe to call twice.
+/// The `tracing-wasm` config the engine uses: console output at INFO and above, and **no**
+/// `performance.mark`/`measure` entries. The crate's default records every span and event as
+/// a timing entry, which the browser keeps for the life of the page (tens of MB per second
+/// in a busy frame loop).
+pub fn web_log_config() -> tracing_wasm::WASMLayerConfig {
+    let mut b = tracing_wasm::WASMLayerConfigBuilder::new();
+    b.set_report_logs_in_timings(false).set_max_level(tracing::Level::INFO);
+    b.build()
+}
+
+/// Route panics to `console.error` and `tracing` to the browser console (no performance
+/// timing entries, see [`web_log_config`]). Safe to call twice; a subscriber you installed
+/// before stays.
 pub fn init_web_logging() {
     console_error_panic_hook::set_once();
-    let _ = tracing_wasm::try_set_as_global_default();
+    let _ = tracing::subscriber::set_global_default(
+        tracing_subscriber::registry().with(tracing_wasm::WASMLayer::new(web_log_config())),
+    );
 }
 
 /// Find `<canvas id=...>` in the document.
