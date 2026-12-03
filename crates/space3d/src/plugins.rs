@@ -62,13 +62,12 @@ impl Plugin for LogPlugin {
             // No performance.mark/measure per span (the crate default): the browser keeps
             // them for the life of the page, tens of MB per second.
             let mut cfg = tracing_wasm::WASMLayerConfigBuilder::new();
-            cfg.set_report_logs_in_timings(false).set_max_level(tracing::Level::INFO);
-            let _ = tracing::subscriber::set_global_default(
-                tracing_subscriber::layer::SubscriberExt::with(
-                    tracing_subscriber::registry(),
-                    tracing_wasm::WASMLayer::new(cfg.build()),
-                ),
-            );
+            cfg.set_report_logs_in_timings(false)
+                .set_max_level(tracing::Level::INFO);
+            let _ = tracing::subscriber::set_global_default(tracing_subscriber::layer::SubscriberExt::with(
+                tracing_subscriber::registry(),
+                tracing_wasm::WASMLayer::new(cfg.build()),
+            ));
         }
     }
 }
