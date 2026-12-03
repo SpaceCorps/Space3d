@@ -14,15 +14,68 @@
 //! The renderer is created asynchronously (WebGPU when available, WebGL2 otherwise) and
 //! inserted as soon as it is ready; frames before that run simulation only.
 
+use tracing_subscriber::layer::SubscriberExt;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 use winit::platform::web::{WindowAttributesExtWebSys, WindowExtWebSys};
 use winit::window::{Window, WindowAttributes};
 
-/// Route panics to `console.error` and `tracing` to the browser console. Safe to call twice.
+/// The `tracing-wasm` config the engine uses: console output at INFO and above, and **no**
+/// `performance.mark`/`measure` entries. The crate's default records every span and event as
+/// a timing entry, which the browser keeps for the life of the page (tens of MB per second
+/// in a busy frame loop).
+pub fn web_log_config() -> tracing_wasm::WASMLayerConfig {
+    let mut b = tracing_wasm::WASMLayerConfigBuilder::new();
+    b.set_report_logs_in_timings(false).set_max_level(tracing::Level::INFO);
+    b.build()
+}
+
+/// Route panics to `console.error` and `tracing` to the browser console (no performance
+/// timing entries, see [`web_log_config`]). Safe to call twice; a subscriber you installed
+/// before stays.
 pub fn init_web_logging() {
     console_error_panic_hook::set_once();
-    let _ = tracing_wasm::try_set_as_global_default();
+    let _ = tracing::subscriber::set_global_default(
+        tracing_subscriber::registry().with(tracing_wasm::WASMLayer::new(web_log_config())),
+    );
+}
+
+static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RESUMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    static WINDOW: std::cell::RefCell<Option<std::sync::Arc<Window>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn register_window(w: &std::sync::Arc<Window>) {
+    WINDOW.with(|c| *c.borrow_mut() = Some(w.clone()));
+}
+
+/// Pause (`true`) or resume (`false`) the frame loop. While paused no frame is requested, so
+/// the page makes no `requestAnimationFrame` calls and the game's systems stand still; on
+/// resume the first frame gets `dt = 0` (no catch-up for the time spent paused). Call it from
+/// the page thread, e.g. on `visibilitychange` or when a host app hides the view.
+pub fn set_web_paused(paused: bool) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let was = PAUSED.swap(paused, SeqCst);
+    if was && !paused {
+        RESUMED.store(true, SeqCst);
+        WINDOW.with(|c| {
+            if let Some(w) = c.borrow().as_ref() {
+                w.request_redraw();
+            }
+        });
+    }
+}
+
+/// Whether [`set_web_paused`] has paused the loop.
+pub fn is_web_paused() -> bool {
+    PAUSED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// True once after a resume: the runner then forgets the last frame time.
+pub(crate) fn take_resumed() -> bool {
+    RESUMED.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Find `<canvas id=...>` in the document.

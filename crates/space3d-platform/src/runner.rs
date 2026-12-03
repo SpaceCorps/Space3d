@@ -461,6 +461,15 @@ impl WinitRunner {
         if self.exiting || self.state().suspended {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if crate::web::is_web_paused() {
+                return;
+            }
+            if crate::web::take_resumed() {
+                self.last_frame = None;
+            }
+        }
         let now = Instant::now();
         let dt = self.last_frame.map_or(Duration::ZERO, |last| now - last);
         self.last_frame = Some(now);
@@ -712,6 +721,8 @@ impl ApplicationHandler for WinitRunner {
             // iOS: the window joins the app's scene (`crate::ios`).
             #[cfg(target_os = "ios")]
             crate::ios::attach(&w);
+            #[cfg(target_arch = "wasm32")]
+            crate::web::register_window(&w);
             self.window = Some(w);
         }
         let window = self.window.clone().expect("window");
@@ -957,6 +968,15 @@ impl ApplicationHandler for WinitRunner {
             }
             _event_loop.set_control_flow(if suspended { ControlFlow::Wait } else { FRAME_FLOW });
             if suspended {
+                return;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Paused: no redraw request, so the browser stops calling requestAnimationFrame.
+            let paused = crate::web::is_web_paused();
+            _event_loop.set_control_flow(if paused { ControlFlow::Wait } else { FRAME_FLOW });
+            if paused {
                 return;
             }
         }

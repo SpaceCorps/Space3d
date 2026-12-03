@@ -86,8 +86,7 @@ pub fn install_tracing(filter: &str) -> TracingInstall {
             .with_writer(std::io::stderr)
             .with_filter(env_filter(filter));
         #[cfg(target_arch = "wasm32")]
-        let output =
-            tracing_wasm::WASMLayer::new(tracing_wasm::WASMLayerConfig::default()).with_filter(env_filter(filter));
+        let output = tracing_wasm::WASMLayer::new(space3d_platform::web_log_config()).with_filter(env_filter(filter));
         let subscriber = Registry::default()
             .with(output)
             .with(ProfilerLayer::new().with_filter(profiler_filter()))

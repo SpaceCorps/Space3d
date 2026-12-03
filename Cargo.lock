@@ -5230,6 +5230,7 @@ dependencies = [
  "space3d-render",
  "space3d-tasks",
  "tracing",
+ "tracing-subscriber",
  "tracing-wasm",
  "vigem-client",
  "wasm-bindgen",
