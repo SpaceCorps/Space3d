@@ -1,6 +1,8 @@
 // Renders ../docs/**/*.md to site/docs/ (vite inputs, see vite.config.ts), with the site's chrome:
 //   /docs/                  a light index of every page (agents read it without truncation)
 //   /docs/<page>/           one page per markdown file, with sidebar, outline, previous/next
+//   /docs/<page>/part-<n>/  a page longer than LONG characters is split at its `##` headings into
+//                           parts under the limit; /docs/<page>/ becomes the overview of its parts
 //   /docs/all/              the nine guides on one long page (the "read everything" view, noindex)
 // plus the markdown twins (public/docs/**/index.md), the search index and api/docs.json.
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -23,6 +25,38 @@ const slugOf = (f) => f.replace(/\.md$/, "");
 const urlOf = (f) => `/docs/${slugOf(f)}/`;
 
 const chrome = loadChrome();
+
+// Agents read a page's extracted text into a context window; past ~100K characters it is cut off.
+// A source file longer than LONG is served as an overview plus parts of at most PART characters.
+const LONG = 90_000;
+const PART = 60_000;
+/** Split markdown at its `##` headings: `{ intro, parts: [{ md, first, last }] }`, or null if short. */
+function splitLong(md) {
+  if (md.length <= LONG) return null;
+  const fence = /^```/;
+  const lines = md.split("\n");
+  const chunks = [[]];
+  let inCode = false;
+  for (const line of lines) {
+    if (fence.test(line)) inCode = !inCode;
+    if (!inCode && /^## /.test(line)) chunks.push([]);
+    chunks[chunks.length - 1].push(line);
+  }
+  const [introLines, ...sections] = chunks.map((c) => c.join("\n"));
+  if (sections.length < 2) return null;
+  const parts = [];
+  for (const sec of sections) {
+    const cur = parts[parts.length - 1];
+    if (cur && cur.md.length + sec.length + 1 <= PART) cur.md += "\n" + sec;
+    else parts.push({ md: sec });
+  }
+  for (const part of parts) {
+    const heads = [...part.md.matchAll(/^## (.+)$/gm)].map((m) => m[1].replace(/[`*]/g, ""));
+    part.first = heads[0];
+    part.last = heads[heads.length - 1];
+  }
+  return { intro: introLines, parts };
+}
 const titles = {};
 const parsed = files.map((f) => {
   const md = readFileSync(join(docsDir, f), "utf8").replace(/\r\n/g, "\n");
@@ -83,6 +117,78 @@ const writeTwin = (rel, md) => {
   writeFileSync(out, md);
 };
 
+/** A long page: an overview at /docs/<page>/ and each part at /docs/<page>/part-<n>/. */
+function writeSplit({ f, md, title, desc, slug, split }) {
+  const n = split.parts.length;
+  const partUrl = (i) => `${urlOf(f)}part-${i + 1}/`;
+  const partTitle = (p, i) => `${title}, part ${i + 1} of ${n}: ${p.first}${p.last !== p.first ? ` to ${p.last}` : ""}`;
+  // First pass: which heading ids each part holds, so `#id` links reach the right part.
+  const where = {};
+  split.parts.forEach((p, i) => {
+    for (const [, id] of renderMarkdown(p.md, { slug }).html.matchAll(/ id="([^"]+)"/g)) where[id] ??= i;
+  });
+  const linkFor = (h) => (h.startsWith("#") && where[h.slice(1)] !== undefined ? `${partUrl(where[h.slice(1)])}${h}` : fixLink(h, f, false));
+  const k = order.indexOf(f);
+  const pn = (url, label, lab) =>
+    url ? `<a class="${lab === "Previous" ? "prev" : "next"}" href="${url}" rel="${lab === "Previous" ? "prev" : "next"}"><small>${lab}</small><span>${esc(label)}</span></a>` : "<span></span>";
+  const pager = (prev, next) => `<nav class="doc-pager" aria-label="Previous and next">${prev}${next}</nav>`;
+  const absLink = (h) => {
+    const x = linkFor(h);
+    return x.startsWith("/") ? ORIGIN + x : x;
+  };
+  const twinOf = (text) => text.replace(/(!?\[[^\]]*\]\()([^)\s]+)(\))/g, (m, a, h, c) => (a.startsWith("!") ? `${a}${imageSrc(f)(h)}${c}` : `${a}${absLink(h)}${c}`));
+
+  // The overview: the intro and the list of parts. Old links to /docs/<page>/#id are sent to their part.
+  const list = split.parts.map((p, i) => [partUrl(i), partTitle(p, i), [...p.md.matchAll(/^## (.+)$/gm)].map((m) => m[1].replace(/[`*]/g, ""))]);
+  const intro = renderMarkdown(split.intro, { slug, fixLink: linkFor, imageSrc: imageSrc(f) });
+  const listHtml = `<h2 id="parts">Parts</h2>\n<p>This document is long, so it is split into ${n} parts. Each part is also Markdown at its URL plus <code>index.md</code>.</p>\n<ol class="doc-list">${list
+    .map(([u, t, heads]) => `<li><a href="${u}"><strong>${esc(t)}</strong></a><br><small>${heads.map(esc).join(" · ")}</small></li>`)
+    .join("\n")}</ol>\n<script>(function(){var h=location.hash.slice(1);var w=${JSON.stringify(where)};if(h&&w[h]!==undefined)location.replace("${urlOf(f)}part-"+(w[h]+1)+"/#"+h)})()</script>`;
+  searchIndex.push({ s: slug, u: urlOf(f), t: title, h: [["parts", "Parts"]], x: split.intro.replace(/[#*`>|]/g, " ").replace(/\s+/g, " ").slice(0, 6000) });
+  write(
+    slug,
+    page(chrome, {
+      title: `${title} — Space3d docs`,
+      desc,
+      mainClass: "wrap doc-layout",
+      inner: `${sidebar(f)}\n<article class="doc">${intro.html}${listHtml}<p class="doc-edit"><a href="${GH}/edit/main/docs/${f}">Edit this document on GitHub</a></p>${pager(
+        order[k - 1] ? pn(urlOf(order[k - 1]), titles[order[k - 1]], "Previous") : "<span></span>",
+        pn(partUrl(0), partTitle(split.parts[0], 0), "Next"),
+      )}</article>`,
+    }),
+  );
+  writeTwin(
+    slug,
+    `${twinOf(split.intro).trimEnd()}\n\n## Parts\n\nThis document is long, so it is split into ${n} parts:\n\n${list
+      .map(([u, t]) => `- [${t}](${ORIGIN}${u}index.md)`)
+      .join("\n")}\n\n---\nCanonical: ${ORIGIN}${urlOf(f)} · Source: ${GH}/blob/main/docs/${f} · All docs: ${ORIGIN}/docs/\n`,
+  );
+
+  split.parts.forEach((p, i) => {
+    const t = partTitle(p, i);
+    const { html: body, toc } = renderMarkdown(p.md, { slug, fixLink: linkFor, imageSrc: imageSrc(f) });
+    const plain = body.replace(/<pre>[\s\S]*?<\/pre>/g, " ").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/g, " ").replace(/\s+/g, " ");
+    searchIndex.push({ s: `${slug}/part-${i + 1}`, u: partUrl(i), t, h: toc, x: plain.slice(0, 6000) });
+    const tocHtml =
+      toc.length > 2 ? `<aside class="doc-toc" aria-label="On this page"><h4>On this page</h4><ul>${toc.map(([id, x]) => `<li><a href="#${id}">${esc(x)}</a></li>`).join("")}</ul></aside>` : "";
+    const prev = pn(i === 0 ? urlOf(f) : partUrl(i - 1), i === 0 ? `${title}: overview` : partTitle(split.parts[i - 1], i - 1), "Previous");
+    const next = i + 1 < n ? pn(partUrl(i + 1), partTitle(split.parts[i + 1], i + 1), "Next") : order[k + 1] ? pn(urlOf(order[k + 1]), titles[order[k + 1]], "Next") : "<span></span>";
+    write(
+      `${slug}/part-${i + 1}`,
+      page(chrome, {
+        title: `${t} — Space3d docs`,
+        desc: `Part ${i + 1} of ${n} of ${title}: ${list[i][2].join(", ")}`.slice(0, 200),
+        mainClass: "wrap doc-layout",
+        inner: `${sidebar(f)}\n<article class="doc"><p class="doc-crumb"><a href="${urlOf(f)}">${esc(title)}</a>, part ${i + 1} of ${n}</p>${body}<p class="doc-edit"><a href="${GH}/edit/main/docs/${f}">Edit this document on GitHub</a></p>${pager(prev, next)}</article>\n${tocHtml}`,
+      }),
+    );
+    writeTwin(
+      `${slug}/part-${i + 1}`,
+      `# ${t}\n\n${twinOf(p.md).trimEnd()}\n\n---\nPart ${i + 1} of ${n} of ${ORIGIN}${urlOf(f)} · Source: ${GH}/blob/main/docs/${f} · All docs: ${ORIGIN}/docs/\n`,
+    );
+  });
+}
+
 rmSync(outDir, { recursive: true, force: true });
 rmSync(join(pub, "docs"), { recursive: true, force: true });
 const searchIndex = [];
@@ -90,6 +196,11 @@ const sections = [];
 
 for (const { f, md, title, desc } of parsed) {
   const slug = slugOf(f);
+  const split = splitLong(md);
+  if (split) {
+    writeSplit({ f, md, title, desc, slug, split });
+    continue;
+  }
   const { html: body, toc } = renderMarkdown(md, { slug, fixLink: (h) => fixLink(h, f, false), imageSrc: imageSrc(f) });
   const plain = body.replace(/<pre>[\s\S]*?<\/pre>/g, " ").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/g, " ").replace(/\s+/g, " ");
   searchIndex.push({ s: slug, u: urlOf(f), t: title, h: toc, x: plain.slice(0, 6000) });
