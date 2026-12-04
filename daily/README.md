@@ -1,0 +1,28 @@
+# Space3d daily post
+
+One runnable example a day, rendered headless by the engine itself, with a long search-friendly post on https://space3d.dev/blog/.
+
+```
+scripts/daily.py prepare [--example ID]   render the next example (SPACE3D_SCREENSHOT), write a DRAFT in daily/drafts/
+(someone writes the post: status: published, then it is moved into site/content/blog/ with the image)
+scripts/daily.py publish                  move every published draft into site/content/blog + site/public/img/blog, build the blog
+```
+
+`examples.json` is the rotation; `state.json` records the last use. Drafts and shots live in `daily/` (not built) until published.
+
+## Writing the post (the rules)
+
+Same as the game's (`marketing/daily/README.md` in the game repo): long, SEO-optimised, facts only from sources.
+
+- **900 to 1,400 words**, `##` sections only (no `# ` in the body: the title comes from the front matter), 5 to 8 sections,
+  each answering one question a developer would search ("How do I ...", "Why ...", "What does it cost").
+- Open with 2 to 3 sentences with the main keyword and what the picture shows.
+- Must contain **a code snippet from the example's real source** (copy it from `examples/<id>/src`, never write API from memory), a
+  command to run it (`cargo run -p <example> --release`) and the headless capture command
+  (`SPACE3D_HEADLESS=1920x1080 SPACE3D_SCREENSHOT=out.png SPACE3D_SCREENSHOT_AT_FRAME=N cargo run -p <example> --release`).
+- A `## Questions developers ask` section with 3 `###` questions, and a closing `## Try it` with the GitHub link and the docs link.
+- Link inside the site: `/docs/` pages for the features, earlier blog posts when related.
+- Every number, API name and claim must be in the example code or docs. No hype, no emoji, no invented benchmarks.
+- Front matter: `title` (<60 chars, keyword first), `description` (120 to 165 chars), `date`, `slug`, `tags: [..]` (include `daily`),
+  `image`, `alt`, `image_width`, `image_height`; the script fills the image fields and the draft's machine fields.
+- Look at the image before publishing; reject a black, empty or broken frame.

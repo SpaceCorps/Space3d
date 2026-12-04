@@ -59,6 +59,8 @@
 //!   to `1..=`[`MAX_HEADLESS_SIZE`])
 //! * `SPACE3D_HEADLESS_UNPACED=1` — the headless runner runs as fast as possible, one fixed
 //!   step per frame ([`space3d_core::HeadlessPacing::Unpaced`]; default: real-time deadline pacing)
+//! * `SPACE3D_SCREENSHOT=path.png` (+ `_AT_FRAME`, `_COUNT`, `_EVERY`) — [`ScreenshotPlugin`]: save frames, then exit
+//!   (native, `render` + `test` features)
 //! * `SPACE3D_AUDIO=off|mock` — audio backend override (`audio` crate)
 //! * `RUST_LOG` — log filter ([`LogPlugin`], native)
 
@@ -66,6 +68,13 @@
 
 pub mod entry;
 mod plugins;
+
+#[cfg(all(feature = "render", feature = "test", not(target_arch = "wasm32")))]
+mod screenshot;
+#[cfg(all(feature = "render", feature = "test", not(target_arch = "wasm32")))]
+pub use screenshot::{
+    ENV_SCREENSHOT, ENV_SCREENSHOT_AT_FRAME, ENV_SCREENSHOT_COUNT, ENV_SCREENSHOT_EVERY, ScreenshotPlugin,
+};
 
 pub use plugins::{
     AutoExitPlugin, DefaultPlugins, ENV_EXIT_AFTER_FRAMES, ENV_EXIT_AFTER_SECS, ENV_HEADLESS, LogPlugin,

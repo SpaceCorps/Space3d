@@ -22,6 +22,7 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) {
   for (const k of ["title", "description", "date", "slug"]) if (!data[k]) throw new Error(`${f}: frontmatter needs ${k}`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date)) throw new Error(`${f}: date must be YYYY-MM-DD`);
   if (!Array.isArray(data.tags) || !data.tags.length) throw new Error(`${f}: tags must be a list, e.g. tags: [rust, webgpu]`);
+  if (data.image) for (const k of ["alt", "image_width", "image_height"]) if (!data[k]) throw new Error(`${f}: an image needs ${k}`);
   if (/^#\s/m.test(body)) throw new Error(`${f}: the title comes from the frontmatter; start the body at ## headings`);
   posts.push({ ...data, body, words: body.split(/\s+/).length });
 }
@@ -32,6 +33,11 @@ const url = (p) => `/blog/${p.slug}/`;
 const tagHtml = (tags) => `<ul class="tags">${tags.map((t) => `<li><a href="/blog/tag/${tagSlug(t)}/">${esc(t)}</a></li>`).join("")}</ul>`;
 const card = (p) =>
   `<li class="post-card"><h2><a href="${url(p)}">${esc(p.title)}</a></h2><p class="post-meta"><time datetime="${p.date}">${dateFmt(p.date)}</time> · ${Math.max(1, Math.round(p.words / 220))} min read</p><p>${esc(p.description)}</p>${tagHtml(p.tags)}</li>`;
+const imgUrl = (p) => (p.image ? ORIGIN + p.image : `${ORIGIN}/img/og.png`);
+const hero = (p) =>
+  p.image
+    ? `<figure class="post-hero"><img src="${esc(p.image)}" alt="${esc(p.alt ?? p.title)}" width="${p.image_width}" height="${p.image_height}" fetchpriority="high">${p.alt ? `<figcaption>${esc(p.alt)}</figcaption>` : ""}</figure>\n`
+    : "";
 const feedLink = `<link rel="alternate" type="application/rss+xml" title="Space3d blog" href="${ORIGIN}/feed.xml">`;
 const ld = (o) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, "\\u003c")}</script>`;
 const crumb = (items) => ({ "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: items.map(([name, u], i) => ({ "@type": "ListItem", position: i + 1, name, item: ORIGIN + u })) });
@@ -61,7 +67,7 @@ posts.forEach((p, i) => {
 <h1>${esc(p.title)}</h1>
 <p class="post-meta"><time datetime="${p.date}">${dateFmt(p.date)}</time> · ${Math.max(1, Math.round(p.words / 220))} min read · by <a href="/about/">SpaceCorps</a></p>
 ${tagHtml(p.tags)}
-${html}
+${hero(p)}${html}
 ${related.length ? `<aside class="related"><h2>Related posts</h2><ul>${related.map((q) => `<li><a href="${url(q)}">${esc(q.title)}</a></li>`).join("")}</ul></aside>` : ""}
 <nav class="doc-pager" aria-label="Posts">${older ? `<a class="prev" href="${url(older)}"><small>Older</small>${esc(older.title)}</a>` : "<span></span>"}${newer ? `<a class="next" href="${url(newer)}"><small>Newer</small>${esc(newer.title)}</a>` : ""}</nav>
 <p class="post-meta">Read this post <a href="${url(p)}index.md">as Markdown</a>, follow the <a href="/feed.xml">RSS feed</a>, or see <a href="${GH}/releases">the releases on GitHub</a>.</p>
@@ -76,14 +82,14 @@ ${related.length ? `<aside class="related"><h2>Related posts</h2><ul>${related.m
       dateModified: p.updated ?? p.date,
       url: ORIGIN + url(p),
       mainEntityOfPage: ORIGIN + url(p),
-      image: `${ORIGIN}/img/og.png`,
+      image: imgUrl(p),
       keywords: p.tags.join(", "),
       inLanguage: "en",
       wordCount: p.words,
       author: org,
       publisher: { ...org, logo: { "@type": "ImageObject", url: `${ORIGIN}/favicon.svg` } },
     }) + ld(crumb([["Space3d", "/"], ["Blog", "/blog/"], [p.title, url(p)]]));
-  out(`blog/${p.slug}`, page(chrome, { title: `${p.title} — Space3d`, desc: p.description, inner, head: `<link rel="canonical" href="${ORIGIN}${url(p)}"><meta property="og:type" content="article"><meta property="article:published_time" content="${p.date}">${feedLink}${jsonld}`, mainClass: "wrap" }));
+  out(`blog/${p.slug}`, page(chrome, { title: `${p.title} — Space3d`, desc: p.description, inner, head: `<link rel="canonical" href="${ORIGIN}${url(p)}"><meta property="og:type" content="article"><meta property="article:published_time" content="${p.date}">${p.image ? `<meta property="og:image" content="${imgUrl(p)}"><meta property="og:image:alt" content="${esc(p.alt)}"><meta name="twitter:image" content="${imgUrl(p)}">` : ""}${feedLink}${jsonld}`, mainClass: "wrap" }));
   const related_md = related.map((q) => `- [${q.title}](${ORIGIN}${url(q)})`).join("\n");
   md2(
     join(pub, "blog", p.slug, "index.md"),
@@ -135,7 +141,7 @@ writeFileSync(
 <lastBuildDate>${rfc(posts[0].date)}</lastBuildDate>
 <atom:link href="${ORIGIN}/feed.xml" rel="self" type="application/rss+xml"/>
 ${posts
-  .map((p) => `<item><title>${esc(p.title)}</title><link>${ORIGIN}${url(p)}</link><guid isPermaLink="true">${ORIGIN}${url(p)}</guid><pubDate>${rfc(p.date)}</pubDate><description>${esc(p.description)}</description>${p.tags.map((t) => `<category>${esc(t)}</category>`).join("")}</item>`)
+  .map((p) => `<item><title>${esc(p.title)}</title><link>${ORIGIN}${url(p)}</link><guid isPermaLink="true">${ORIGIN}${url(p)}</guid><pubDate>${rfc(p.date)}</pubDate><description>${esc(p.description)}</description>${p.image ? `<enclosure url="${imgUrl(p)}" type="${/\.png$/.test(p.image) ? "image/png" : /\.jpe?g$/.test(p.image) ? "image/jpeg" : "image/webp"}" length="0"/>` : ""}${p.tags.map((t) => `<category>${esc(t)}</category>`).join("")}</item>`)
   .join("\n")}
 </channel>
 </rss>
@@ -144,6 +150,6 @@ ${posts
 mkdirSync(join(pub, "api"), { recursive: true });
 writeFileSync(
   join(pub, "api", "posts.json"),
-  JSON.stringify({ count: posts.length, posts: posts.map((p) => ({ slug: p.slug, title: p.title, description: p.description, date: p.date, tags: p.tags, url: ORIGIN + url(p), markdown: `${ORIGIN}${url(p)}index.md` })) }, null, 2) + "\n",
+  JSON.stringify({ count: posts.length, posts: posts.map((p) => ({ slug: p.slug, title: p.title, description: p.description, date: p.date, tags: p.tags, image: p.image ? imgUrl(p) : undefined, url: ORIGIN + url(p), markdown: `${ORIGIN}${url(p)}index.md` })) }, null, 2) + "\n",
 );
 console.log(`blog: ${posts.length} posts, ${tags.length} tags`);

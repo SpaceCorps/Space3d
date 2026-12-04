@@ -534,6 +534,10 @@ impl Plugin for DefaultPlugins {
                 app.add_plugin(space3d_render::RenderPlugin { headless });
             }
         }
+        #[cfg(all(feature = "render", feature = "test", not(target_arch = "wasm32")))]
+        if let Some(shot) = crate::screenshot::ScreenshotPlugin::from_env() {
+            app.add_plugin(shot);
+        }
         #[cfg(feature = "assets")]
         if let Some(assets) = &self.assets {
             #[allow(unused_mut)]
