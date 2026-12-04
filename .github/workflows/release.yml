@@ -67,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         # Only the binaries: the site-image job runs in the same workflow run and uploads a
         # `*.dockerbuild` artifact that cannot be extracted (this broke the v0.1.0 attempt).
         with: { path: dist, pattern: "bin-*", merge-multiple: true }
