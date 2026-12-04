@@ -166,7 +166,7 @@ function writeSplit({ f, md, title, desc, slug, split }) {
 
   split.parts.forEach((p, i) => {
     const t = partTitle(p, i);
-    const { html: body, toc } = renderMarkdown(p.md, { slug, fixLink: linkFor, imageSrc: imageSrc(f) });
+    const { html: body, toc } = renderMarkdown(`# ${t}\n\n${p.md}`, { slug, fixLink: linkFor, imageSrc: imageSrc(f) });
     const plain = body.replace(/<pre>[\s\S]*?<\/pre>/g, " ").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/g, " ").replace(/\s+/g, " ");
     searchIndex.push({ s: `${slug}/part-${i + 1}`, u: partUrl(i), t, h: toc, x: plain.slice(0, 6000) });
     const tocHtml =
