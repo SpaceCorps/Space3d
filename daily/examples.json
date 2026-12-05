@@ -170,6 +170,40 @@
     "examples/shield_demo/src",
     "examples/shield_demo/README.md"
    ]
+  },
+  {
+   "id": "async-loading",
+   "example": "async_loading",
+   "frame": 240,
+   "size": "1920x1080",
+   "title": "Async asset loading in a Rust game engine",
+   "tags": [
+    "assets",
+    "async",
+    "examples"
+   ],
+   "blurb": "Textures and an OBJ model streamed over HTTP with artificial latency while the frame loop keeps running.",
+   "sources": [
+    "examples/async_loading/src",
+    "docs/performance.md"
+   ]
+  },
+  {
+   "id": "save-game",
+   "example": "save_game",
+   "frame": 300,
+   "size": "1920x1080",
+   "title": "Save slots and settings in Rust",
+   "tags": [
+    "database",
+    "save",
+    "examples"
+   ],
+   "blurb": "Save slots and a settings KvStore with space3d-db, every call a Task on the database worker.",
+   "sources": [
+    "examples/save_game/src",
+    "docs/getting-started.md"
+   ]
   }
  ]
 }
