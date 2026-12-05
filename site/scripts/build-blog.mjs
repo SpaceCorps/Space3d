@@ -82,7 +82,7 @@ ${related.length ? `<aside class="related"><h2>Related posts</h2><ul>${related.m
       dateModified: p.updated ?? p.date,
       url: ORIGIN + url(p),
       mainEntityOfPage: ORIGIN + url(p),
-      image: imgUrl(p),
+      image: [imgUrl(p), ...[...p.body.matchAll(/!\[[^\]]*\]\((\/img\/[^)\s]+)\)/g)].map((m) => ORIGIN + m[1])],
       keywords: p.tags.join(", "),
       inLanguage: "en",
       wordCount: p.words,
