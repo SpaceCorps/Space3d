@@ -10,7 +10,8 @@
 //! ```
 //! Keys: `1` bloom, `2` auto exposure, `3` FXAA, `4` vignette, `5` chromatic aberration, `6` film
 //! grain, `7` color grading, `8` distortion, `9` dither, `T` next tonemapper, `G` GPU timings
-//! (printed once per second with the active effects), `Esc` quit. Headless, the example renders
+//! (printed once per second with the active effects), `Esc` quit. `SPACE3D_POST_EFFECTS=none` (or `1,4,7`)
+//! and `SPACE3D_POST_TONEMAPPER=<n>` choose the starting state. Headless, the example renders
 //! 30 frames, writes `post_processing.png` (or `$SPACE3D_SCREENSHOT`) and exits.
 
 use space3d::prelude::*;
@@ -236,12 +237,28 @@ fn setup(ctx: &mut SystemCtx) {
         color: Vec3::new(0.6, 0.7, 1.0),
         intensity: 0.04,
     });
-    let effects = Effects {
+    let mut effects = Effects {
         on: [true, true, true, true, true, false, true, true, true],
         tonemapper: 0,
         lut,
         timings: false,
     };
+    // `SPACE3D_POST_EFFECTS=none` or a list of the key digits (`1,4,7`) picks the starting effects,
+    // `SPACE3D_POST_TONEMAPPER=<n>` the starting tonemapper (the `T` cycle): for captures and comparisons.
+    if let Ok(list) = std::env::var("SPACE3D_POST_EFFECTS") {
+        effects.on = [false; 9];
+        for n in list.split(',').filter_map(|d| d.trim().parse::<usize>().ok()) {
+            if (1..=9).contains(&n) {
+                effects.on[n - 1] = true;
+            }
+        }
+    }
+    if let Some(n) = std::env::var("SPACE3D_POST_TONEMAPPER")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        effects.tonemapper = n % TONEMAPPERS.len();
+    }
     let camera = ctx.world.spawn((
         Transform::from_xyz(0.0, 12.0, 0.0).looking_at(Vec3::ZERO, Vec3::NEG_Z),
         Camera3d::default().with_clear_color(Vec4::new(0.004, 0.005, 0.012, 1.0)),

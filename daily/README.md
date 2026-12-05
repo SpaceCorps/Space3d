@@ -22,6 +22,10 @@ Same as the game's (`marketing/daily/README.md` in the game repo): long, SEO-opt
   (`SPACE3D_HEADLESS=1920x1080 SPACE3D_SCREENSHOT=out.png SPACE3D_SCREENSHOT_AT_FRAME=N cargo run -p <example> --release`).
 - A `## Questions developers ask` section with 3 `###` questions, and a closing `## Try it` with the GitHub link and the docs link.
 - Link inside the site: `/docs/` pages for the features, earlier blog posts when related.
+- **At least 10 links in the body** (`daily.py publish` refuses fewer): the example's source files on GitHub (`https://github.com/SpaceCorps/Space3d/blob/main/...`),
+  2 or more `/docs/` pages, earlier posts in `/blog/` that really relate, the wgpu / glTF / Rust references the text depends on (official docs, Khronos, Wikipedia),
+  and the other SpaceCorps sites when relevant (the game: https://play.spacecorps.tech/blog/). Each URL must be one you know exists.
+- **One topic, one post.** Never write about an example that already has a post; if the subject overlaps an old post, link to it instead of repeating it.
 - Every number, API name and claim must be in the example code or docs. No hype, no emoji, no invented benchmarks.
 - Front matter: `title` (<60 chars, keyword first), `description` (120 to 165 chars), `date`, `slug`, `tags: [..]` (include `daily`),
   `image`, `alt`, `image_width`, `image_height`; the script fills the image fields and the draft's machine fields.

@@ -37,7 +37,10 @@ def prepare(a):
     if a.example:
         e = next((x for x in ex if x["id"] == a.example), None) or sys.exit("unknown example")
     else:
-        e = sorted(ex, key=lambda x: st["used"].get(x["id"], ""))[0]
+        fresh = [x for x in ex if x["id"] not in st["used"]]
+        if not fresh and not a.repeat:
+            sys.exit("every example has a post: add new examples to daily/examples.json (or pass --repeat)")
+        e = (fresh or sorted(ex, key=lambda x: st["used"].get(x["id"], "")))[0]
     name = f"{a.date}-{e['id']}"
     (D / "drafts").mkdir(exist_ok=True)
     out = D / "drafts" / f"{name}.png"
@@ -73,6 +76,9 @@ def publish(a):
         d = re.search(r"^description: (.*)$", t, re.M).group(1)
         if len(d) > 170 or len(re.search(r"^title: (.*)$", t, re.M).group(1)) > 70:
             sys.exit(f"{p.name}: title or description too long")
+        n_links = len(re.findall(r"\]\((?:https?://|/)", t))
+        if n_links < 10:
+            sys.exit(f"{p.name}: {n_links} links; an article needs at least 10 (docs, other posts, the source on GitHub, outside references)")
         if "DRAFT:" in t:
             sys.exit(f"{p.name}: the draft marker is still in the text")
         IMG.mkdir(parents=True, exist_ok=True)
@@ -89,7 +95,7 @@ def publish(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", nargs="?", choices=["prepare", "publish"])
-    ap.add_argument("--example"); ap.add_argument("--date", default=datetime.date.today().isoformat()); ap.add_argument("--list", action="store_true")
+    ap.add_argument("--example"); ap.add_argument("--date", default=datetime.date.today().isoformat()); ap.add_argument("--list", action="store_true"); ap.add_argument("--repeat", action="store_true")
     a = ap.parse_args()
     if a.list:
         for e in json.loads((D / "examples.json").read_text())["examples"]:
