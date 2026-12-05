@@ -1,5 +1,6 @@
 {
  "used": {
+  "async-loading": "2026-12-05",
   "graphics-showcase": "2026-12-05",
   "hello-cube": "2026-12-05",
   "instancing-million": "2026-12-05",
@@ -7,6 +8,7 @@
   "particles-stress": "2026-12-05",
   "pbr-showcase": "2026-12-04",
   "physics-playground": "2026-12-05",
-  "post-processing": "2026-12-05"
+  "post-processing": "2026-12-05",
+  "save-game": "2026-12-05"
  }
 }

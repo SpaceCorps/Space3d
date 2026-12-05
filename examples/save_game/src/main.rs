@@ -6,6 +6,7 @@
 //! cargo run -p save_game -- --reset           # delete every save first
 //! SPACE3D_EXIT_AFTER_FRAMES=240 cargo run -p save_game   # smoke test (autosaves after 1 s)
 //! ```
+//! `SPACE3D_SAVE_DEMO_WALK=1` walks the player along a scripted loop (headless captures).
 //! Controls: arrows/WASD move · **F5** quicksave · **F9** quickload · **Delete** removes all
 //! saves · **Esc** quits. An autosave is written every 5 seconds and restored on the next
 //! launch. The number of launches lives in a [`KvStore`] (`settings` namespace).
@@ -321,6 +322,13 @@ fn movement(ctx: &mut SystemCtx) {
         axis([KeyCode::ArrowUp, KeyCode::KeyW], [KeyCode::ArrowDown, KeyCode::KeyS]),
     )
     .normalize_or_zero();
+    // `SPACE3D_SAVE_DEMO_WALK=1`: the player walks a scripted loop (for captures: no input needed).
+    let dir = if std::env::var_os("SPACE3D_SAVE_DEMO_WALK").is_some() {
+        let t = ctx.time().tick as f32 * 0.02;
+        Vec3::new(t.cos(), 0.0, (t * 1.3).sin()).normalize_or_zero()
+    } else {
+        dir
+    };
     let mut position = None;
     for (transform, _) in ctx.world.query_mut::<(&mut Transform, &Player)>() {
         transform.translation =
