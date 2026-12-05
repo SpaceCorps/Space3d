@@ -1,6 +1,7 @@
 // Runs after `vp build` on dist/: for every page it adds what agents and search engines look for
 // (canonical URL, Open Graph + Twitter tags, JSON-LD, a Markdown twin), then writes sitemap.xml and robots.txt.
 import { execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import TurndownService from "turndown";
@@ -24,13 +25,50 @@ const urlOf = (file) => {
 };
 const twinOf = (file) => (file.endsWith("index.html") ? file.slice(0, -"index.html".length) + "index.md" : file.slice(0, -".html".length) + ".md");
 
-let lastmod = new Date().toISOString().slice(0, 10);
-try {
-  lastmod = execSync("git log -1 --format=%cs", { cwd: site, stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || lastmod;
-} catch {
-  // not a git checkout (Docker build): keep today's date
+// Dates must not move on a redeploy: Google reads sitemap <lastmod> and JSON-LD dateModified as
+// "this page changed". The Docker build has no .git, so neither the build time nor `git log` can be
+// the source. Blog posts use their front-matter date (`updated` or `date`). Every other page is
+// matched by a hash of its <main> against site/lastmod.json, which a build in a git checkout keeps
+// up to date (commit it with the change): an unchanged page keeps its date, a changed one gets the
+// date of that build. A page with no recorded date gets no <lastmod> rather than a wrong one.
+const manifestFile = join(site, "lastmod.json");
+const manifest = existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, "utf8")) : {};
+const inGit = existsSync(join(site, "..", ".git"));
+const today = new Date().toISOString().slice(0, 10);
+const git = (args) => {
+  try {
+    return execSync(`git log -1 --format=%cs ${args}`, { cwd: site, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    return "";
+  }
+};
+const postDates = new Map(
+  JSON.parse(readFileSync(join(site, "public", "api", "posts.json"), "utf8")).posts.map((p) => [`/blog/${p.slug}/`, p.updated ?? p.date]),
+);
+// The file a page is made from, for the first date of a page that lastmod.json does not know yet.
+const sourceOf = (path) => {
+  const doc = path.match(/^\/docs\/(.+?)\/(part-\d+\/)?$/);
+  if (doc && existsSync(join(site, "..", "docs", `${doc[1]}.md`))) return join("..", "docs", `${doc[1]}.md`);
+  for (const f of [join(path.slice(1), "index.html"), `${path.slice(1).replace(/\/$/, "")}.html`]) if (f && existsSync(join(site, f))) return f;
+  if (path.startsWith("/blog/")) return "content/blog";
+  return ".";
+};
+const usedPaths = new Set();
+let manifestChanged = false;
+function lastmodOf(path, html) {
+  if (postDates.has(path)) return postDates.get(path);
+  usedPaths.add(path);
+  const main = (html.match(/<main[^>]*>([\s\S]*?)<\/main>/)?.[1] ?? html).replace(/\s+/g, " ").trim();
+  const hash = createHash("sha256").update(main).digest("hex").slice(0, 16);
+  const known = manifest[path];
+  if (known?.hash === hash) return known.date;
+  if (!inGit) return undefined;
+  const date = known ? today : git(`-- "${sourceOf(path)}"`) || today;
+  manifest[path] = { hash, date };
+  manifestChanged = true;
+  return date;
 }
-
+let lastmod; // the date of the page being processed (set in the loop below)
 const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-" });
 turndown.use(gfm);
 turndown.remove(["script", "style", "noscript"]);
@@ -94,7 +132,7 @@ function jsonLd(path, title, desc) {
     ];
   const out = [];
   if (path.startsWith("/docs/") && path !== "/docs/" && path !== "/docs/all/")
-    out.push({ ...base, "@type": "TechArticle", headline: clean, description: desc, url: ORIGIN + path, inLanguage: "en", dateModified: lastmod, author: { "@id": `${ORIGIN}/#organization` }, publisher: { "@id": `${ORIGIN}/#organization` }, isPartOf: { "@id": `${ORIGIN}/#website` } });
+    out.push({ ...base, "@type": "TechArticle", headline: clean, description: desc, url: ORIGIN + path, inLanguage: "en", ...(lastmod ? { dateModified: lastmod } : {}), author: { "@id": `${ORIGIN}/#organization` }, publisher: { "@id": `${ORIGIN}/#organization` }, isPartOf: { "@id": `${ORIGIN}/#website` } });
   else if (path.startsWith("/play/"))
     out.push({ ...base, "@type": "WebApplication", name: clean, description: desc, url: ORIGIN + path, applicationCategory: "GameApplication", operatingSystem: "Any (WebGPU or WebGL2 browser)", offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }, author: { "@id": `${ORIGIN}/#organization` } });
   else
@@ -106,6 +144,7 @@ function jsonLd(path, title, desc) {
 let tagged = 0;
 let twins = 0;
 const sitemap = [];
+const dates = new Map();
 for (const file of htmlFiles) {
   let html = readFileSync(file, "utf8");
   const path = urlOf(file);
@@ -118,6 +157,8 @@ for (const file of htmlFiles) {
     html = html.replace("<!--LATEST_POSTS-->", posts.map((p) => `<li><a href="${p.url.replace(ORIGIN, "")}">${esc(p.title)}</a>: ${esc(p.description)}</li>`).join(""));
     writeFileSync(file, html);
   }
+  lastmod = noindex ? undefined : lastmodOf(path, html);
+  dates.set(path, lastmod);
   const add = [];
   const canonical = /<link rel="canonical"/.test(html) ? null : isNotFound ? null : ORIGIN + path;
   if (canonical) add.push(`<link rel="canonical" href="${canonical}">`);
@@ -155,8 +196,12 @@ sitemap.sort((a, b) => (a === "/" ? -1 : b === "/" ? 1 : a.localeCompare(b)));
 writeFileSync(
   join(dist, "sitemap.xml"),
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemap
-    .map((p) => `  <url><loc>${ORIGIN}${p}</loc><lastmod>${lastmod}</lastmod></url>`)
+    .map((p) => `  <url><loc>${ORIGIN}${p}</loc>${dates.get(p) ? `<lastmod>${dates.get(p)}</lastmod>` : ""}</url>`)
     .join("\n")}\n</urlset>\n`,
 );
+if (inGit) {
+  for (const p of Object.keys(manifest)) if (!usedPaths.has(p)) (delete manifest[p], (manifestChanged = true));
+  if (manifestChanged) writeFileSync(manifestFile, JSON.stringify(Object.fromEntries(Object.entries(manifest).sort()), null, 1) + "\n");
+}
 writeFileSync(join(dist, "robots.txt"), `User-agent: *\nAllow: /\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\n\nSitemap: ${ORIGIN}/sitemap.xml\n`);
 console.log(`postbuild: ${htmlFiles.length} pages, ${tagged} tagged, ${twins} markdown twins, ${sitemap.length} in sitemap`);
