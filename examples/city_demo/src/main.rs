@@ -32,6 +32,7 @@ mod people;
 mod procgen;
 mod props;
 mod real;
+mod traffic;
 
 use city::{CityData, LightSpot};
 use mesh::MeshBuilder;
@@ -99,17 +100,10 @@ struct Pedestrian {
     frame: usize,
 }
 
+/// A moving vehicle: its entity and its car in [`traffic::Traffic`].
 struct Car {
     entity: Entity,
-    along_z: bool,
-    dir: f32,
-    /// Street line coordinate and lane offset from it.
-    line: f32,
-    lane: f32,
-    base: f32,
-    speed: f32,
-    /// Half the vehicle's length in meters.
-    half_len: f32,
+    id: usize,
 }
 
 struct Slot {
@@ -143,6 +137,13 @@ struct Demo {
     pos: Vec3,
     spots: Vec<LightSpot>,
     cars: Vec<Car>,
+    traffic: Option<traffic::Traffic>,
+    /// Each chunk's signal heads and their reflections, one mesh per signal phase, and the
+    /// phase showing.
+    signals: Vec<(Entity, [MeshHandle; 5])>,
+    signal_phase: usize,
+    /// The signal lamps' red positions and whether each faces traffic along Z.
+    signals_spots: Vec<(Vec3, bool)>,
     walkers: Vec<Pedestrian>,
     /// The web build fetching its assets, and the tier it will generate for.
     fetching: Option<(std::sync::Arc<files::Progress>, bool, u32)>,
@@ -218,6 +219,10 @@ fn add_game(app: &mut App, headless: bool) {
         pos: Vec3::ZERO,
         spots: Vec::new(),
         cars: Vec::new(),
+        traffic: None,
+        signals: Vec::new(),
+        signal_phase: usize::MAX,
+        signals_spots: Vec::new(),
         fetching: None,
         walkers: Vec::new(),
         slots: Vec::new(),
@@ -640,6 +645,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     spawn_mesh(ctx.world, assets, city.far_ground, &far_mat);
     spawn_mesh(ctx.world, assets, city.far_city, &props(0.0));
     let mut parked = Vec::new();
+    let mut signal_meshes = Vec::new();
     let mut street_props = Vec::new();
     let mut walkers: Vec<people::Walker> = Vec::new();
     for chunk in city.chunks {
@@ -660,6 +666,11 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         spawn_mesh(ctx.world, assets, chunk.props_hot, &hot);
         spawn_mesh(ctx.world, assets, chunk.props_cold, &cold);
         spawn_mesh(ctx.world, assets, chunk.glow, &glow_mat);
+        for (meshes, mat) in [(chunk.signals, &hot), (chunk.signal_glow, &glow_mat)] {
+            let handles = meshes.map(|m| assets.add_mesh(m));
+            let e = ctx.world.spawn((Transform::IDENTITY, Mesh3d(handles[0]), mat.clone()));
+            signal_meshes.push((e, handles));
+        }
         if !chunk.puddle.indices.is_empty() {
             let h = assets.add_mesh(chunk.puddle);
             ctx.world
@@ -761,55 +772,60 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         0
     };
 
-    // Traffic on the streets around the center.
+    // Traffic on the streets around the center: a lane loop each way, two lanes a side.
     let mut cars = Vec::new();
     let mut rng = city::Rng::new(4242);
-    let span = 600.0;
+    let mut lanes = Vec::new();
+    let mut lane_cars = Vec::new();
     for s in 6..=10 {
         for along_z in [true, false] {
             for dir in [1.0f32, -1.0] {
-                for lane in [1.75f32, 5.25] {
-                    let speed = rng.range(8.0, 14.0) * if lane > 3.0 { 1.15 } else { 1.0 };
+                for (li, offset) in city::LANES.into_iter().enumerate() {
+                    let v0 = rng.range(9.0, 14.0) * if li == 1 { 1.12 } else { 1.0 };
                     let n = if s == 8 { 7 } else { 4 };
                     for k in 0..n {
-                        let bus = rng.chance(0.07);
-                        let (entity, half_len) = if bus || car_assets.is_empty() {
-                            let variant = if bus {
-                                vehicle_handles.len() - 1
-                            } else {
-                                rng.int(vehicle_handles.len() as u32 - 1) as usize
-                            };
-                            let e =
-                                ctx.world
-                                    .spawn((Transform::IDENTITY, Mesh3d(vehicle_handles[variant]), hot.clone()));
-                            (e, if bus { 5.5 } else { 2.2 })
-                        } else {
-                            let a = &car_assets[pick(&mut rng)];
-                            let e = spawn_model(
-                                ctx.world,
-                                &a.variants[rng.int(a.variants.len() as u32) as usize],
-                                Transform::IDENTITY.with_scale(Vec3::splat(a.scale)),
-                            );
-                            ctx.world
-                                .spawn((Transform::IDENTITY, Mesh3d(a.lights), hot.clone(), Parent(e)));
-                            ctx.world
-                                .spawn((Transform::IDENTITY, Mesh3d(a.streaks), glow_mat.clone(), Parent(e)));
-                            (e, a.half_len)
-                        };
-                        cars.push(Car {
-                            entity,
-                            along_z,
-                            dir,
-                            line: city::street(s),
-                            lane,
-                            base: -span * 0.5 + span / n as f32 * k as f32 + rng.range(-12.0, 12.0),
-                            speed,
-                            half_len,
-                        });
+                        let along = -traffic::SPAN * 0.5 + traffic::SPAN / n as f32 * k as f32 + rng.range(-12.0, 12.0);
+                        lane_cars.push((lanes.len(), along));
                     }
+                    lanes.push(traffic::Lane {
+                        along_z,
+                        dir,
+                        line: city::street(s),
+                        offset,
+                        v0,
+                    });
                 }
             }
         }
+    }
+    let mut sim = traffic::Traffic::new(lanes);
+    for (lane, along) in lane_cars {
+        let bus = rng.chance(0.07);
+        let (entity, half_len) = if bus || car_assets.is_empty() {
+            let variant = if bus {
+                vehicle_handles.len() - 1
+            } else {
+                rng.int(vehicle_handles.len() as u32 - 1) as usize
+            };
+            let e = ctx
+                .world
+                .spawn((Transform::IDENTITY, Mesh3d(vehicle_handles[variant]), hot.clone()));
+            (e, if bus { 5.5 } else { 2.2 })
+        } else {
+            let a = &car_assets[pick(&mut rng)];
+            let e = spawn_model(
+                ctx.world,
+                &a.variants[rng.int(a.variants.len() as u32) as usize],
+                Transform::IDENTITY.with_scale(Vec3::splat(a.scale)),
+            );
+            ctx.world
+                .spawn((Transform::IDENTITY, Mesh3d(a.lights), hot.clone(), Parent(e)));
+            ctx.world
+                .spawn((Transform::IDENTITY, Mesh3d(a.streaks), glow_mat.clone(), Parent(e)));
+            (e, a.half_len)
+        };
+        let id = sim.add(lane, along, half_len);
+        cars.push(Car { entity, id });
     }
     // Parked cars (no lights on).
     for (pos, yaw, seed) in parked.into_iter().take(1500) {
@@ -850,48 +866,55 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         spawn_model(ctx.world, model, t);
     }
 
-    // Pedestrians near the flythrough: the walking human in 16 outfits, two stride meshes each.
+    // Pedestrians near the flythrough: the walking human (its frames shared by everyone) in
+    // 16 outfits (a palette texture each), some under an umbrella.
     let ped_cap = match quality0 {
         GraphicsQuality::Low => 150,
         GraphicsQuality::Medium => 350,
         _ => 700,
     };
-    let people_meshes: Vec<(std::sync::Arc<Vec<MeshHandle>>, f32)> = (0..people::OUTFITS as u32)
-        .map_while(|i| {
-            let (frames, cycle) = people::walk_cycle(&people::outfit(i))?;
-            let handles: Vec<MeshHandle> = frames.into_iter().map(|f| assets.add_mesh(f)).collect();
-            Some((std::sync::Arc::new(handles), cycle))
-        })
-        .collect();
     let mut pedestrians = Vec::new();
     // (no pedestrian file: no pedestrians)
-    let walkers = if people_meshes.len() == people::OUTFITS {
-        walkers
-    } else {
-        Vec::new()
-    };
-    for w in walkers
-        .into_iter()
-        .filter(|w| path.iter().any(|q| q.distance_squared(w.origin) < 75.0 * 75.0))
-    {
-        if pedestrians.len() >= ped_cap {
-            break;
+    if let Some((frames, cycle)) = people::walk_cycle() {
+        let meshes: std::sync::Arc<Vec<MeshHandle>> =
+            std::sync::Arc::new(frames.into_iter().map(|f| assets.add_mesh(f)).collect());
+        let outfits: Vec<(Material, Option<MeshHandle>)> = (0..people::OUTFITS as u32)
+            .map(|i| {
+                let o = people::outfit(i);
+                let tex = assets.add_image(people::outfit_palette(&o));
+                let cloth = Material::color(Vec4::ONE)
+                    .with_texture(tex)
+                    .with_metallic_roughness(0.0, 0.85);
+                (cloth, people::umbrella_mesh(&o).map(|m| assets.add_mesh(m)))
+            })
+            .collect();
+        for w in walkers
+            .into_iter()
+            .filter(|w| path.iter().any(|q| q.distance_squared(w.origin) < 75.0 * 75.0))
+        {
+            if pedestrians.len() >= ped_cap {
+                break;
+            }
+            let (cloth, umbrella) = &outfits[w.outfit as usize];
+            let (p, yaw, phase) = people::pose(&w, 0.0, cycle);
+            let frame = (phase * meshes.len() as f32) as usize % meshes.len();
+            let entity = ctx.world.spawn((
+                Transform::from_xyz(p.x, p.y, p.z).with_rotation(Quat::from_rotation_y(yaw)),
+                Mesh3d(meshes[frame]),
+                cloth.clone(),
+            ));
+            if let Some(u) = umbrella {
+                ctx.world
+                    .spawn((Transform::IDENTITY, Mesh3d(*u), cold.clone(), Parent(entity)));
+            }
+            pedestrians.push(Pedestrian {
+                entity,
+                walker: w,
+                meshes: meshes.clone(),
+                cycle,
+                frame,
+            });
         }
-        let (meshes, cycle) = people_meshes[w.outfit as usize].clone();
-        let (p, yaw, phase) = people::pose(&w, 0.0, cycle);
-        let frame = (phase * meshes.len() as f32) as usize % meshes.len();
-        let entity = ctx.world.spawn((
-            Transform::from_xyz(p.x, p.y, p.z).with_rotation(Quat::from_rotation_y(yaw)),
-            Mesh3d(meshes[frame]),
-            cold.clone(),
-        ));
-        pedestrians.push(Pedestrian {
-            entity,
-            walker: w,
-            meshes,
-            cycle,
-            frame,
-        });
     }
 
     // Particle effects: steam on the streets and roofs, drizzle and mist around the camera.
@@ -958,7 +981,11 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     let d = ctx.resources.expect_mut::<Demo>();
     d.sky = Some(sky);
     d.spots = city.lights;
+    d.signals_spots = city.signals;
     d.cars = cars;
+    d.traffic = Some(sim);
+    d.signals = signal_meshes;
+    d.signal_phase = usize::MAX;
     if knob("CITY_DEBUG", 0.0) > 0.5 {
         for p in pedestrians.iter().take(6) {
             println!("ped at {:?} axis {:?}", p.walker.origin, p.walker.axis);
@@ -967,28 +994,6 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     d.walkers = pedestrians;
     d.ripples = ripple_handles;
     d.dressed = 0;
-}
-
-/// Where a car is at `time`: position and heading (yaw about +Y, 0 = +Z).
-fn car_pose(c: &Car, time: f32) -> (Vec3, f32) {
-    let span = 600.0;
-    let along = (c.base + c.dir * c.speed * time + span * 0.5).rem_euclid(span) - span * 0.5;
-    if c.along_z {
-        // Right-hand traffic: heading +Z drives on the −X side of the street line.
-        (
-            Vec3::new(c.line - c.dir * c.lane, 0.0, along),
-            if c.dir > 0.0 { 0.0 } else { std::f32::consts::PI },
-        )
-    } else {
-        (
-            Vec3::new(along, 0.0, c.line + c.dir * c.lane),
-            if c.dir > 0.0 {
-                std::f32::consts::FRAC_PI_2
-            } else {
-                -std::f32::consts::FRAC_PI_2
-            },
-        )
-    }
 }
 
 fn pedestrians(ctx: &mut SystemCtx) {
@@ -1027,10 +1032,25 @@ fn ripples(ctx: &mut SystemCtx) {
     }
 }
 
+/// Steps the traffic to the demo's time and switches the signals to the phase showing.
 fn traffic(ctx: &mut SystemCtx) {
-    let d = ctx.resources.expect::<Demo>();
+    let d = ctx.resources.expect_mut::<Demo>();
+    let time = d.time;
+    let phase = city::signal_phase(time);
+    if phase != d.signal_phase {
+        d.signal_phase = phase;
+        for (e, meshes) in &d.signals {
+            if let Ok(mut m) = ctx.world.get::<&mut Mesh3d>(*e) {
+                m.0 = meshes[phase];
+            }
+        }
+    }
+    let Some(sim) = d.traffic.as_mut() else {
+        return;
+    };
+    sim.advance_to(time);
     for c in &d.cars {
-        let (p, yaw) = car_pose(c, d.time);
+        let (p, yaw) = sim.pose(c.id, time);
         if let Ok(mut t) = ctx.world.get::<&mut Transform>(c.entity) {
             t.translation = p;
             t.rotation = Quat::from_rotation_y(yaw);
@@ -1058,13 +1078,36 @@ fn street_lights(ctx: &mut SystemCtx) {
             cands.push((i as u32, d2, *s));
         }
     }
+    let (sz, sx) = city::SIGNAL_PHASES[city::signal_phase(d.time)];
+    for (i, &(red, along_z)) in d.signals_spots.iter().enumerate() {
+        let state = if along_z { sz } else { sx };
+        let pos = red - Vec3::Y * (0.36 * state as f32);
+        let d2 = pos.distance_squared(cam_pos);
+        if d2 < 110.0 * 110.0 {
+            cands.push((
+                3_000_000 + i as u32,
+                d2,
+                LightSpot {
+                    pos,
+                    color: city::signal_color(state),
+                    intensity: 3.0,
+                    range: 11.0,
+                },
+            ));
+        }
+    }
+    let sim = d.traffic.as_ref();
     for (i, c) in d.cars.iter().enumerate() {
-        let (p, yaw) = car_pose(c, d.time);
+        let Some(sim) = sim else {
+            break;
+        };
+        let (p, yaw) = sim.pose(c.id, d.time);
+        let half_len = sim.half_len(c.id);
         if p.distance_squared(cam_pos) > 90.0 * 90.0 {
             continue;
         }
         let fwd = Vec3::new(yaw.sin(), 0.0, yaw.cos());
-        let head = p + fwd * (c.half_len + 1.8) + Vec3::Y * 0.8;
+        let head = p + fwd * (half_len + 1.8) + Vec3::Y * 0.8;
         cands.push((
             1_000_000 + i as u32,
             head.distance_squared(cam_pos),
@@ -1075,7 +1118,7 @@ fn street_lights(ctx: &mut SystemCtx) {
                 range: 17.0,
             },
         ));
-        let tail = p - fwd * (c.half_len + 0.6) + Vec3::Y * 0.7;
+        let tail = p - fwd * (half_len + 0.6) + Vec3::Y * 0.7;
         cands.push((
             2_000_000 + i as u32,
             tail.distance_squared(cam_pos) + 400.0,

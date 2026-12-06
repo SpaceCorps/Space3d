@@ -17,6 +17,10 @@ pub const CURB: f32 = 30.0;
 pub const GRID: i32 = 16;
 /// Blocks per chunk side.
 pub const CHUNK: i32 = 4;
+/// The dashed line between the two driving lanes (meters from the street's center line).
+pub const LANE_LINE: f32 = 2.85;
+/// The driving lanes' centers (meters from the street's center line): clear of the parked cars.
+pub const LANES: [f32; 2] = [1.6, 4.1];
 /// Height of the pavement above the road.
 pub const KERB_H: f32 = 0.16;
 
@@ -34,6 +38,7 @@ fn chunk_index(x: f32, z: f32) -> usize {
     c(z) * (GRID / CHUNK) as usize + c(x)
 }
 
+#[derive(Clone)]
 pub struct Rng(u32);
 
 impl Rng {
@@ -64,6 +69,33 @@ pub struct LightSpot {
     pub range: f32,
 }
 
+/// The traffic signals' cycle (every intersection in step), in seconds.
+pub const SIGNAL_CYCLE: f32 = 34.0;
+
+/// The phases of the cycle: (signal for traffic along Z, along X), 0 red, 1 amber, 2 green.
+pub const SIGNAL_PHASES: [(u32, u32); 5] = [(2, 0), (1, 0), (0, 0), (0, 2), (0, 1)];
+
+/// The phase showing at `time`: Z green 12 s, amber 3 s, all red 2 s, then the same for X.
+pub fn signal_phase(time: f32) -> usize {
+    match time.rem_euclid(SIGNAL_CYCLE) {
+        t if t < 12.0 => 0,
+        t if t < 15.0 => 1,
+        t if t < 17.0 => 2,
+        t if t < 29.0 => 3,
+        t if t < 32.0 => 4,
+        _ => 2,
+    }
+}
+
+/// A signal lamp's colour in `state` (0 red, 1 amber, 2 green).
+pub fn signal_color(state: u32) -> Vec3 {
+    match state {
+        2 => Vec3::new(0.15, 1.0, 0.35),
+        1 => Vec3::new(1.0, 0.55, 0.05),
+        _ => Vec3::new(1.0, 0.08, 0.04),
+    }
+}
+
 /// What one chunk draws.
 pub struct ChunkMeshes {
     pub facade: [MeshData; 4],
@@ -75,6 +107,9 @@ pub struct ChunkMeshes {
     pub props_hot: MeshData,
     pub props_cold: MeshData,
     pub glow: MeshData,
+    /// The signal heads and their reflections, one mesh per phase of [`SIGNAL_PHASES`].
+    pub signals: [MeshData; 5],
+    pub signal_glow: [MeshData; 5],
     pub puddle: MeshData,
     /// Alpha-masked leaf cards of the street trees.
     pub leaves: MeshData,
@@ -95,6 +130,8 @@ struct ChunkBuild {
     props_hot: MeshBuilder,
     props_cold: MeshBuilder,
     glow: MeshBuilder,
+    signals: [MeshBuilder; 5],
+    signal_glow: [MeshBuilder; 5],
     puddle: MeshBuilder,
     leaves: MeshBuilder,
     parked: Vec<(Vec3, f32, u32)>,
@@ -115,6 +152,8 @@ impl ChunkBuild {
             props_hot: self.props_hot.finish(),
             props_cold: self.props_cold.finish(),
             glow: self.glow.finish(),
+            signals: self.signals.map(MeshBuilder::finish),
+            signal_glow: self.signal_glow.map(MeshBuilder::finish),
             puddle: self.puddle.finish(),
             leaves: self.leaves.finish(),
             parked: self.parked,
@@ -131,6 +170,8 @@ pub struct CityData {
     /// Dark boxes on rings beyond the city: the distant skyline.
     pub far_city: MeshData,
     pub lights: Vec<LightSpot>,
+    /// The signal lamps: where each lamp is when red and whether it faces traffic along Z.
+    pub signals: Vec<(Vec3, bool)>,
     /// Places that steam: manholes and roof vents.
     pub steam: Vec<Vec3>,
     /// Vehicle meshes: nine sedans (the last a taxi) and a bus.
@@ -144,6 +185,7 @@ pub fn generate() -> CityData {
     let n_chunks = (GRID / CHUNK) as usize;
     let mut chunks: Vec<ChunkBuild> = (0..n_chunks * n_chunks).map(|_| ChunkBuild::default()).collect();
     let mut lights = Vec::new();
+    let mut signals = Vec::new();
     let mut steam = Vec::new();
 
     for j in 0..GRID {
@@ -157,7 +199,7 @@ pub fn generate() -> CityData {
         for sx in 0..=GRID {
             let (x, z) = (street(sx), street(sz));
             let ch = &mut chunks[chunk_index(x, z)];
-            intersection(ch, &mut lights, &mut steam, sx, sz, x, z);
+            intersection(ch, &mut signals, &mut steam, sx, sz, x, z);
         }
     }
     // road markings along every street segment
@@ -194,6 +236,7 @@ pub fn generate() -> CityData {
         far_ground,
         far_city: far_city(),
         lights,
+        signals,
         steam,
         vehicles,
         extent: street(GRID) - street(0),
@@ -321,7 +364,8 @@ fn lane_marks(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32) {
     for w in [-0.3, 0.15] {
         rect(b, w - 0.0, w + 0.15, a, c, cell::PAINT_YELLOW);
     }
-    for off in [-3.5, 3.5] {
+    // lanes 0.3..2.85 and 2.85..5.35 each way; the parking lane runs along the kerb
+    for off in [-LANE_LINE, LANE_LINE] {
         let mut l = a + 2.0;
         while l + 3.0 < c - 2.0 {
             rect(b, off - 0.08, off + 0.08, l, l + 3.0, cell::PAINT_WHITE);
@@ -392,9 +436,10 @@ fn wire(b: &mut MeshBuilder, a: Vec3, c: Vec3, sag: f32) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn intersection(
     ch: &mut ChunkBuild,
-    lights: &mut Vec<LightSpot>,
+    signals: &mut Vec<(Vec3, bool)>,
     steam: &mut Vec<Vec3>,
     sx: i32,
     sz: i32,
@@ -423,7 +468,9 @@ fn intersection(
         if rng.chance(0.9) {
             let across = Vec3::new(az.abs(), 0.0, ax.abs());
             let mid = Vec3::new(x + ax * 10.0, y, z + az * 10.0);
-            let (len, speed) = (13.0, rng.range(1.1, 1.5));
+            let (len, speed) = (13.0, rng.range(1.25, 1.5));
+            // they cross the street running along the arm: while its traffic has red
+            let gate = if ax == 0.0 { 17.0 } else { 0.0 };
             for k in 0..1 + rng.int(3) {
                 ch.walkers.push(crate::people::Walker {
                     origin: mid - across * 6.5 + Vec3::new(ax, 0.0, az) * (k as f32 * 0.8 - 0.8),
@@ -432,6 +479,7 @@ fn intersection(
                     speed,
                     phase: rng.range(0.0, 2.0 * len),
                     outfit: rng.int(crate::people::OUTFITS as u32),
+                    gate: Some(gate),
                 });
             }
         }
@@ -463,51 +511,39 @@ fn intersection(
             );
         }
     }
-    // signals on the four corners: each pole shows the two approaches that pass it
-    let z_green = rng.chance(0.5);
+    // signals on the four corners: each pole shows the two approaches that pass it; every
+    // phase of the cycle has its own heads and road reflections (shown in turn)
+    let _ = rng.chance(0.5);
     for (cx, cz) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         let p = Vec3::new(x + cx * 8.8, 0.0, z + cz * 8.8);
-        let state_z = if z_green { 2 } else { 0 };
-        let state_x = if z_green { 0 } else { 2 };
-        let h1 = props::add_signal(&mut ch.props_hot, p, Vec3::new(0.0, 0.0, cz), state_z);
-        let h2 = props::add_signal_head(&mut ch.props_hot, p, Vec3::new(cx, 0.0, 0.0), state_x);
-        for (h, s) in [(h1, state_z), (h2, state_x)] {
-            let color = if s == 2 {
-                Vec3::new(0.2, 1.0, 0.4)
-            } else {
-                Vec3::new(1.0, 0.1, 0.06)
-            };
-            lights.push(LightSpot {
-                pos: h,
-                color,
-                intensity: 3.0,
-                range: 11.0,
-            });
-        }
-        // their reflections run down both streets
-        let col = |s: u32| {
-            if s == 2 {
-                Vec3::new(0.15, 1.0, 0.35)
-            } else {
-                Vec3::new(1.0, 0.08, 0.04)
+        ch.props_hot.cylinder(p, Vec3::Y, 0.09, 5.2, 8, cell::STEEL, Vec4::ONE);
+        let (face_z, face_x) = (Vec3::new(0.0, 0.0, cz), Vec3::new(cx, 0.0, 0.0));
+        for (phase, &(state_z, state_x)) in SIGNAL_PHASES.iter().enumerate() {
+            let h1 = props::add_signal_head(&mut ch.signals[phase], p, face_z, state_z);
+            let h2 = props::add_signal_head(&mut ch.signals[phase], p, face_x, state_x);
+            if phase == 0 {
+                // the lamp's place when red (it moves down a lamp per state)
+                signals.push((h1 + Vec3::Y * 0.72, true));
+                signals.push((h2, false));
             }
-        };
-        streak(
-            &mut ch.glow,
-            Vec3::new(x + cx * 4.5, 0.05, z + cz * 6.5),
-            Vec3::Z,
-            9.0,
-            0.55,
-            col(state_z) * 1.8,
-        );
-        streak(
-            &mut ch.glow,
-            Vec3::new(x + cx * 6.5, 0.05, z + cz * 4.5),
-            Vec3::X,
-            9.0,
-            0.55,
-            col(state_x) * 1.8,
-        );
+            // their reflections run down both streets
+            streak(
+                &mut ch.signal_glow[phase],
+                Vec3::new(x + cx * 4.5, 0.05, z + cz * 6.5),
+                Vec3::Z,
+                9.0,
+                0.55,
+                signal_color(state_z) * 1.8,
+            );
+            streak(
+                &mut ch.signal_glow[phase],
+                Vec3::new(x + cx * 6.5, 0.05, z + cz * 4.5),
+                Vec3::X,
+                9.0,
+                0.55,
+                signal_color(state_x) * 1.8,
+            );
+        }
     }
     // overhead wires between the signal poles (sagging catenaries)
     if x.abs() < 330.0 && z.abs() < 330.0 {
@@ -596,6 +632,7 @@ fn block(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, steam: &mut Vec<Vec3>
         c.x - lots_bays as f32 * BAY_M * 0.5,
         c.y - lots_bays as f32 * BAY_M * 0.5,
     );
+    let mut planned = Vec::new();
     for (k, lot) in lots.iter().enumerate() {
         let (w, d) = (lot.bx1 - lot.bx0, lot.bz1 - lot.bz0);
         if w < 3 || d < 3 {
@@ -624,7 +661,19 @@ fn block(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, steam: &mut Vec<Vec3>
             (x0 - (c.x - 25.0)).abs() < 2.5,
             (x1 - (c.x + 25.0)).abs() < 2.5,
         ];
-        building(ch, lights, steam, &mut r, [x0, z0, x1, z1], floors, kind, perimeter);
+        let parts = plan_parts(&mut r, [x0, z0, x1, z1], floors);
+        planned.push((r, parts, floors, kind, perimeter));
+    }
+    // Every building knows its neighbours: the walls they stand against are never seen.
+    for (k, (r, parts, floors, kind, perimeter)) in planned.iter().enumerate() {
+        let others: Vec<&Part> = planned
+            .iter()
+            .enumerate()
+            .filter(|(o, _)| *o != k)
+            .flat_map(|(_, p)| p.1.iter())
+            .collect();
+        let mut r = r.clone();
+        building(ch, lights, steam, &mut r, parts, &others, *floors, *kind, *perimeter);
     }
 }
 
@@ -675,17 +724,8 @@ struct Part {
     nf: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn building(
-    ch: &mut ChunkBuild,
-    lights: &mut Vec<LightSpot>,
-    steam: &mut Vec<Vec3>,
-    rng: &mut Rng,
-    rect: [f32; 4],
-    floors: u32,
-    kind: Facade,
-    perimeter: [bool; 4],
-) {
+/// The masses of one building: a podium, the tower on it and its crown (or one block).
+fn plan_parts(rng: &mut Rng, rect: [f32; 4], floors: u32) -> Vec<Part> {
     let [x0, z0, x1, z1] = rect;
     let (wb, db) = (((x1 - x0) / BAY_M).round() as i32, ((z1 - z0) / BAY_M).round() as i32);
     let mut parts = Vec::new();
@@ -758,6 +798,76 @@ fn building(
             nf: floors,
         });
     }
+    parts
+}
+
+impl Part {
+    /// Bottom and top of its walls (the ground for a podium: the shop floor is under it).
+    fn span(&self) -> (f32, f32) {
+        let y0 = if self.fs == 0 {
+            0.0
+        } else {
+            SHOP_M + self.fs as f32 * FLOOR_M
+        };
+        (y0, SHOP_M + (self.fs + self.nf) as f32 * FLOOR_M)
+    }
+}
+
+/// How high from the ground the neighbouring buildings hide a wall (its bottom corner `a`,
+/// running along `right` for `len` meters, facing `n`): the lowest cover over its length,
+/// sampled once per bay. Lots tile the block on the bay grid, so walls that touch share a plane.
+fn hidden_height(others: &[&Part], a: Vec3, right: Vec3, n: Vec3, len: f32) -> f32 {
+    let mut lowest = f32::MAX;
+    let mut t = BAY_M * 0.5;
+    let mut spans: Vec<(f32, f32)> = Vec::new();
+    while t < len {
+        let p = a + right * t;
+        spans.clear();
+        for q in others {
+            let touches = if n.z < -0.5 {
+                (q.z1 - p.z).abs() < 0.01 && q.x0 < p.x && p.x < q.x1
+            } else if n.z > 0.5 {
+                (q.z0 - p.z).abs() < 0.01 && q.x0 < p.x && p.x < q.x1
+            } else if n.x < -0.5 {
+                (q.x1 - p.x).abs() < 0.01 && q.z0 < p.z && p.z < q.z1
+            } else {
+                (q.x0 - p.x).abs() < 0.01 && q.z0 < p.z && p.z < q.z1
+            };
+            if touches {
+                spans.push(q.span());
+            }
+        }
+        spans.sort_by(|u, v| u.0.total_cmp(&v.0));
+        let mut cover = 0.0f32;
+        for (y0, y1) in &spans {
+            if *y0 > cover + 0.01 {
+                break;
+            }
+            cover = cover.max(*y1);
+        }
+        lowest = lowest.min(cover);
+        if lowest <= 0.0 {
+            return 0.0;
+        }
+        t += BAY_M;
+    }
+    if lowest == f32::MAX { 0.0 } else { lowest }
+}
+
+/// One building: its parts' walls (with the window atlas), shop fronts, details and roofs.
+/// Walls (or their lower parts) that the buildings in `others` stand against are not built.
+#[allow(clippy::too_many_arguments)]
+fn building(
+    ch: &mut ChunkBuild,
+    lights: &mut Vec<LightSpot>,
+    steam: &mut Vec<Vec3>,
+    rng: &mut Rng,
+    parts: &[Part],
+    others: &[&Part],
+    floors: u32,
+    kind: Facade,
+    perimeter: [bool; 4],
+) {
     let slot = facade_slot(kind);
     let tint = {
         let v = rng.range(0.82, 1.1);
@@ -778,11 +888,15 @@ fn building(
             (Vec3::new(px1, 0.0, pz1), Vec3::NEG_Z, Vec3::X, pz1 - pz0),
         ];
         for (si, (corner, right, n, len)) in sides.into_iter().enumerate() {
+            let hidden = hidden_height(others, corner, right, n, len);
+            if hidden >= y1 - 0.01 {
+                continue;
+            }
             let uoff = rng.int(BAYS) as f32;
             let u0 = uoff / BAYS as f32;
             let u1 = u0 + (len / BAY_M) / BAYS as f32;
             let v = |y: f32| (voff + (top_ref - y) / FLOOR_M) / FLOORS as f32;
-            let wall_y0 = if part.fs == 0 { SHOP_M } else { y0 };
+            let wall_y0 = if part.fs == 0 { SHOP_M } else { y0 }.max(hidden);
             let bl = Vec3::new(corner.x, wall_y0, corner.z);
             let uvs = |ya: f32, yb: f32| [[u0, v(ya)], [u1, v(ya)], [u1, v(yb)], [u0, v(yb)]];
             // Two layers: the real wall texture tiled at world scale, and the window atlas just
@@ -810,7 +924,7 @@ fn building(
                     );
                 }
             };
-            if part.fs == 0 {
+            if part.fs == 0 && wall_y0 < SHOP_M + 9.0 {
                 // baked ambient occlusion: the wall darkens toward the street
                 let ym = wall_y0 + (y1 - wall_y0).min(9.0);
                 let dark = tint * Vec4::new(0.45, 0.45, 0.45, 1.0);
@@ -831,7 +945,7 @@ fn building(
                 y1,
                 part.fs == 0 && perimeter[si],
             );
-            if part.fs == 0 {
+            if part.fs == 0 && hidden < SHOP_M {
                 let bl = Vec3::new(corner.x, 0.0, corner.z);
                 let br = bl + right * len;
                 let up = Vec3::Y * SHOP_M;
@@ -1081,7 +1195,8 @@ fn wall_box(
     let e = bl + right * (along + w) + n * depth;
     let min = Vec3::new(a.x.min(e.x), y0, a.z.min(e.z));
     let max = Vec3::new(a.x.max(e.x), y1, a.z.max(e.z));
-    b.box_cell(min, max, cell, c);
+    // the back stands against the wall
+    b.box_against(min, max, cell, c, -n);
 }
 
 /// Pilasters, string courses, balconies and wall-mounted air conditioners on one wall.
@@ -1178,20 +1293,35 @@ fn cornice(ch: &mut ChunkBuild, r: [f32; 4], y: f32, kind: Facade) {
     let c = Vec4::new(0.8, 0.78, 0.76, 1.0);
     let (lo, hi) = (y - 0.55, y + 0.05);
     let b = &mut ch.props_cold;
-    b.box_cell(
+    // each strip's back stands against the wall
+    b.box_against(
         Vec3::new(x0 - o, lo, z0 - o),
         Vec3::new(x1 + o, hi, z0),
         cell::CONCRETE,
         c,
+        Vec3::Z,
     );
-    b.box_cell(
+    b.box_against(
         Vec3::new(x0 - o, lo, z1),
         Vec3::new(x1 + o, hi, z1 + o),
         cell::CONCRETE,
         c,
+        Vec3::NEG_Z,
     );
-    b.box_cell(Vec3::new(x0 - o, lo, z0), Vec3::new(x0, hi, z1), cell::CONCRETE, c);
-    b.box_cell(Vec3::new(x1, lo, z0), Vec3::new(x1 + o, hi, z1), cell::CONCRETE, c);
+    b.box_against(
+        Vec3::new(x0 - o, lo, z0),
+        Vec3::new(x0, hi, z1),
+        cell::CONCRETE,
+        c,
+        Vec3::X,
+    );
+    b.box_against(
+        Vec3::new(x1, lo, z0),
+        Vec3::new(x1 + o, hi, z1),
+        cell::CONCRETE,
+        c,
+        Vec3::NEG_X,
+    );
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -1318,6 +1448,7 @@ fn street_furniture(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut 
                     } else {
                         rng.int(crate::people::OUTFITS as u32)
                     },
+                    gate: None,
                 });
             }
         }
@@ -1325,7 +1456,7 @@ fn street_furniture(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut 
         let n = rng.int(5);
         for k in 0..n {
             let t = -22.0 + k as f32 * 9.5 + rng.range(-1.0, 1.0);
-            let pos = Vec3::new(c.x, 0.0, c.y) + dir * (CURB + 1.15) + along * t;
+            let pos = Vec3::new(c.x, 0.0, c.y) + dir * (CURB + 1.05) + along * t;
             // cars face along the curb, a random way
             let fwd = if rng.chance(0.5) { along } else { -along };
             ch.parked.push((pos, fwd.x.atan2(fwd.z), rng.int(1000)));
@@ -1352,3 +1483,54 @@ pub fn glow_rect(b: &mut MeshBuilder, center: Vec3, e1: Vec3, e2: Vec3, color: V
 
 #[allow(dead_code)]
 const _: (u32, u32) = (BAYS, FLOORS);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A wall another building stands against is not built: two lots sharing a wall, the lower
+    /// one's wall is gone, the taller one keeps only the part above its neighbour's roof.
+    #[test]
+    fn walls_against_neighbours_are_not_built() {
+        let low = Part {
+            x0: 0.0,
+            z0: 0.0,
+            x1: 3.6 * 4.0,
+            z1: 3.6 * 4.0,
+            fs: 0,
+            nf: 3,
+        };
+        let tall = Part {
+            x0: 3.6 * 4.0,
+            z0: 0.0,
+            x1: 3.6 * 8.0,
+            z1: 3.6 * 4.0,
+            fs: 0,
+            nf: 10,
+        };
+        let len = 3.6 * 4.0;
+        // the low building's +X wall (facing the tall one): hidden all the way up
+        let h = hidden_height(&[&tall], Vec3::new(low.x1, 0.0, low.z1), Vec3::NEG_Z, Vec3::X, len);
+        assert!(h >= low.span().1);
+        // the tall one's −X wall: hidden up to the low roof only
+        let h = hidden_height(&[&low], Vec3::new(tall.x0, 0.0, tall.z0), Vec3::Z, Vec3::NEG_X, len);
+        assert!((h - low.span().1).abs() < 1e-3, "{h}");
+        // a street wall: nothing hides it
+        let h = hidden_height(&[&tall], Vec3::new(low.x0, 0.0, low.z0), Vec3::Z, Vec3::NEG_X, len);
+        assert_eq!(h, 0.0);
+    }
+
+    /// The whole city: how many triangles the buildings take (printed for comparisons).
+    #[test]
+    fn city_triangles() {
+        let c = generate();
+        let tris = |m: &MeshData| m.indices.len() / 3;
+        let (mut walls, mut props) = (0, 0);
+        for ch in &c.chunks {
+            walls += ch.facade.iter().chain(&ch.wall).map(tris).sum::<usize>() + tris(&ch.shop);
+            props += tris(&ch.props_cold);
+        }
+        println!("building walls {walls} triangles, cold props {props} triangles");
+        assert!(walls > 0);
+    }
+}
