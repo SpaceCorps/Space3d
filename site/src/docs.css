@@ -19,6 +19,7 @@
 .doc code.hljs{background:none;padding:0}
 .doc :not(pre)>code{background:var(--surface);border:1px solid var(--line);padding:1px 5px;border-radius:5px;font-size:.88em}
 .doc img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line)}
+.doc video{width:100%;height:auto;border-radius:8px;border:1px solid var(--line);background:#000}
 .doc blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--line-strong);color:color-mix(in oklab,var(--foreground) 80%,transparent)}
 .doc .table-wrap{overflow:auto;margin:1.2em 0}
 .doc table{border-collapse:collapse;font-size:14px;min-width:100%}

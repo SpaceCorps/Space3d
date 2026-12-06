@@ -12,7 +12,7 @@ This page describes what the Space3d website, space3d.dev, does with your data. 
 - **Theme.** If you switch between light and dark mode, the choice is kept in your browser's local storage under the key `s3d-theme` so that the next page opens in the same theme. It never leaves your browser.
 - **Example saves.** The playable examples run entirely in your browser. The *Save game* example keeps its save in your browser's local storage. Nothing is uploaded.
 
-The site sets no cookies. The fonts, scripts and example code are served from space3d.dev itself. The one exception is a few documentation pages that show screenshots stored in the GitHub repository: loading those images makes your browser contact GitHub (raw.githubusercontent.com).
+The site sets no cookies. The fonts, scripts and example code are served from space3d.dev itself. The one exception is a few documentation pages that show screenshots stored in the GitHub repository: loading those images makes your browser contact GitHub (raw.githubusercontent.com). Some blog posts also include the Space3d engine reel, a video hosted on our company site spacecorps.tech; your browser fetches it only when you press play.
 
 ## What the server records
 
