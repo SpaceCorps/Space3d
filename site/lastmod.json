@@ -12,63 +12,71 @@
   "date": "2026-12-04"
  },
  "/blog/": {
-  "hash": "4e2c51fa65d7cc2b",
+  "hash": "cfb7c1b0871bc999",
   "date": "2026-12-06"
  },
  "/blog/tag/agents/": {
-  "hash": "166c829a37c5280f",
+  "hash": "8fb7a9a011a0c60b",
+  "date": "2026-12-06"
+ },
+ "/blog/tag/comparison/": {
+  "hash": "cfbb24d452e8fb98",
   "date": "2026-12-06"
  },
  "/blog/tag/daily/": {
-  "hash": "0ea97b59b950ea89",
+  "hash": "950474409cf2e92e",
   "date": "2026-12-06"
  },
  "/blog/tag/deterministic-simulation/": {
-  "hash": "ae5fd1c06b881bc2",
+  "hash": "4e8a61527df5ab13",
+  "date": "2026-12-06"
+ },
+ "/blog/tag/engines/": {
+  "hash": "3ed74baa57c13963",
   "date": "2026-12-06"
  },
  "/blog/tag/examples/": {
-  "hash": "d3a3e66967a865d7",
+  "hash": "c4899f0dfee6ab84",
   "date": "2026-12-06"
  },
  "/blog/tag/networking/": {
-  "hash": "5bdf9e1d87e543cc",
+  "hash": "60c1793fd70e3608",
   "date": "2026-12-06"
  },
  "/blog/tag/particles/": {
-  "hash": "02779a23ab0fb14f",
+  "hash": "98667ef3d59ddd51",
   "date": "2026-12-06"
  },
  "/blog/tag/performance/": {
-  "hash": "326a615b5401ec4b",
+  "hash": "d4dcd862472eb8d2",
   "date": "2026-12-06"
  },
  "/blog/tag/post-processing/": {
-  "hash": "397db9c31715b334",
+  "hash": "82c2a5b1a7213546",
   "date": "2026-12-06"
  },
  "/blog/tag/release-notes/": {
-  "hash": "95d0c2cc620d02e8",
+  "hash": "b363b453642e837d",
   "date": "2026-12-06"
  },
  "/blog/tag/rendering/": {
-  "hash": "b922e70d461b083a",
+  "hash": "f017fbf5c0929074",
   "date": "2026-12-06"
  },
  "/blog/tag/rust/": {
-  "hash": "3ffc887586fc80c8",
+  "hash": "df9012baace9a107",
   "date": "2026-12-06"
  },
  "/blog/tag/testing/": {
-  "hash": "c961a4b2638755fe",
+  "hash": "e4bd6f953af4fdad",
   "date": "2026-12-06"
  },
  "/blog/tag/web/": {
-  "hash": "5e3113e66aff8057",
+  "hash": "fe0f7f8873c06b90",
   "date": "2026-12-06"
  },
  "/blog/tag/webgpu/": {
-  "hash": "1c0b6a19e45d923d",
+  "hash": "e6fe31f9e87d6403",
   "date": "2026-12-06"
  },
  "/claude-code.html": {
@@ -252,7 +260,7 @@
   "date": "2026-12-04"
  },
  "/privacy/": {
-  "hash": "5ba75afb3f822f8d",
-  "date": "2026-12-04"
+  "hash": "579e5f622b195e39",
+  "date": "2026-12-06"
  }
 }
