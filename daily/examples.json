@@ -204,6 +204,189 @@
     "examples/save_game/src",
     "docs/getting-started.md"
    ]
+  },
+  {
+   "id": "ray-tracing",
+   "example": "city_demo",
+   "frame": 120,
+   "size": "1920x1080",
+   "title": "Hardware ray tracing in Rust and wgpu",
+   "tags": [
+    "rendering",
+    "ray-tracing",
+    "examples"
+   ],
+   "blurb": "Traced sun shadows, reflections and AO per camera with SSR, SSAO and the shadow map as lossless fallback.",
+   "sources": [
+    "crates/space3d-render/examples/rt_effects.rs",
+    "docs/graphics/ray-tracing.md",
+    "docs/graphics/ray-tracing-api.md"
+   ],
+   "note": "Posted 2026-12-06 with captures from the space3d-render example binary (cargo run -p space3d-render --example ...), not the ScreenshotPlugin: prepare is not meant to run for this entry."
+  },
+  {
+   "id": "city-effects-api",
+   "example": "city_demo",
+   "frame": 120,
+   "size": "1920x1080",
+   "title": "Fog, SSAO and SSR API in a Rust renderer",
+   "tags": [
+    "rendering",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "The three city effects as PostProcess builders, defaults, pass order and limits on a wet street.",
+   "sources": [
+    "crates/space3d-render/examples/city_effects.rs",
+    "docs/graphics/city-effects-api.md"
+   ],
+   "note": "Posted 2026-12-06 with captures from the space3d-render example binary (cargo run -p space3d-render --example ...), not the ScreenshotPlugin: prepare is not meant to run for this entry."
+  },
+  {
+   "id": "frame-nodes",
+   "example": "hello_cube",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Custom render nodes in a Rust wgpu engine",
+   "tags": [
+    "rendering",
+    "render-graph",
+    "examples"
+   ],
+   "blurb": "A RenderNode that reads scene depth, its phase slots, and the MSAA and WebGL2 depth paths.",
+   "sources": [
+    "crates/space3d-render/examples/frame_nodes.rs",
+    "docs/graphics/frame.md"
+   ],
+   "note": "Posted 2026-12-06 with captures from the space3d-render example binary (cargo run -p space3d-render --example ...), not the ScreenshotPlugin: prepare is not meant to run for this entry."
+  },
+  {
+   "id": "networking-chat",
+   "example": "multiplayer_chat",
+   "frame": 0,
+   "size": "1920x1080",
+   "title": "WebSocket chat in Rust: non-blocking game networking",
+   "tags": [
+    "networking",
+    "websocket",
+    "examples"
+   ],
+   "blurb": "WsServer, WsClient and Http in one binary with no window; the frame never waits on the network.",
+   "sources": [
+    "examples/multiplayer_chat/src/main.rs",
+    "docs/networking.md"
+   ],
+   "note": "No window: the images are renders of the real terminal output (cargo run -p multiplayer_chat). Posted 2026-12-06."
+  },
+  {
+   "id": "arena-server",
+   "example": "multiplayer_arena",
+   "frame": 0,
+   "size": "1920x1080",
+   "title": "Dedicated game server in Rust: authoritative arena",
+   "tags": [
+    "networking",
+    "server",
+    "examples"
+   ],
+   "blurb": "Player service, game server, rooms, prediction and interpolation, run locally with bots.",
+   "sources": [
+    "examples/multiplayer_arena/src/lib.rs",
+    "docs/server.md",
+    "docs/design/game-server.md"
+   ],
+   "note": "The arena client has no ScreenshotPlugin: the images are renders of the real server, bot and admin API output. Posted 2026-12-06."
+  },
+  {
+   "id": "storybook",
+   "example": "hello_cube",
+   "frame": 0,
+   "size": "1920x1080",
+   "title": "Storybook for a Rust game engine",
+   "tags": [
+    "tooling",
+    "testing",
+    "examples"
+   ],
+   "blurb": "Stories, knobs, the headless PNG gallery and golden tests; 91 engine stories in one run.",
+   "sources": [
+    "crates/space3d-stories/examples/gallery.rs",
+    "docs/storybook.md"
+   ],
+   "note": "Captured with cargo run -p space3d-stories --features ui --example gallery. Posted 2026-12-06."
+  },
+  {
+   "id": "ui-tools",
+   "example": "hello_cube",
+   "frame": 0,
+   "size": "1920x1080",
+   "title": "egui UI in a Rust game engine: compact theme and dev tools",
+   "tags": [
+    "ui",
+    "egui",
+    "examples"
+   ],
+   "blurb": "UiPlugin, the opt-in compact theme and the F3 overlay, F4 profiler and console.",
+   "sources": [
+    "crates/space3d-stories/src/engine/ui.rs",
+    "docs/ui.md"
+   ],
+   "note": "Captured with the stories gallery (Engine/UI/*). Posted 2026-12-06."
+  },
+  {
+   "id": "web-demo",
+   "example": "web_demo",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Rust game in the browser: wasm, WebGPU and WebGL2",
+   "tags": [
+    "web",
+    "wasm",
+    "examples"
+   ],
+   "blurb": "One build function for desktop and web: the wasm build steps and the WebGL2 downlevel paths, with a 4,096-cube demo.",
+   "sources": [
+    "examples/web_demo/src/main.rs",
+    "docs/platforms.md"
+   ]
+  },
+  {
+   "id": "mobile-android-ios",
+   "example": "hello_cube",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Rust game on Android and iOS: space3d::main! and hello_cube_mobile",
+   "tags": [
+    "mobile",
+    "android",
+    "ios",
+    "examples"
+   ],
+   "blurb": "The same build function as a NativeActivity (android_main) and an iOS program (start_app): packaging, assets, lifecycle, touch input, SafeArea and what was run on emulators.",
+   "sources": [
+    "examples/hello_cube_mobile/src/lib.rs",
+    "docs/platforms.md"
+   ]
+  },
+  {
+   "id": "quality-tiers",
+   "example": "graphics_showcase",
+   "frame": 120,
+   "size": "1920x1080",
+   "title": "Graphics quality tiers and WebGL2 downlevel paths in Rust",
+   "tags": [
+    "rendering",
+    "quality",
+    "examples"
+   ],
+   "blurb": "Low, Medium, High and Ultra over the same battle scene, GraphicsQuality::recommended and DownlevelOverride::webgl2(); link the older graphics-showcase post instead of repeating it.",
+   "sources": [
+    "examples/graphics_showcase/src/main.rs",
+    "docs/graphics.md"
+   ],
+   "env": {
+    "SPACE3D_QUALITY": "low"
+   }
   }
  ]
 }
