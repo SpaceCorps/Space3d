@@ -30,3 +30,9 @@ Same as the game's (`marketing/daily/README.md` in the game repo): long, SEO-opt
 - Front matter: `title` (<60 chars, keyword first), `description` (120 to 165 chars), `date`, `slug`, `tags: [..]` (include `daily`),
   `image`, `alt`, `image_width`, `image_height`; the script fills the image fields and the draft's machine fields.
 - Look at the image before publishing; reject a black, empty or broken frame.
+
+## Entries that are not run by `prepare`
+
+An entry can carry a `note`: it says how the images of an already published post were captured when the topic comes from a
+`space3d-render` example binary, the storybook gallery or a server's own output rather than from the ScreenshotPlugin.
+Those ids are marked used in `state.json`. Entries without a note (`mobile-android-ios`, `quality-tiers`) are the open topics.
