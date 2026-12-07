@@ -85,7 +85,17 @@ fn halve(img: ImageData) -> ImageData {
 
 /// A Poly Haven PBR set (diffuse, `arm` = AO/roughness/metal, GL normal), made wetter: the
 /// albedo scaled by `base_mul` and the roughness by `rough_mul`. Halved in size on `low`.
-fn surface(diff: &[u8], arm: &[u8], nor: &[u8], low: bool, base_mul: f32, rough_mul: f32) -> Option<TextureSet> {
+/// `rough_min` (0..1) keeps the glossiest texels from going to a mirror: on a grainy normal map
+/// those glitter in sharp highlights.
+fn surface(
+    diff: &[u8],
+    arm: &[u8],
+    nor: &[u8],
+    low: bool,
+    base_mul: f32,
+    rough_mul: f32,
+    rough_min: f32,
+) -> Option<TextureSet> {
     let (mut base, mut orm, mut normal) = (
         decode_image(diff).ok()?,
         decode_image(arm).ok()?,
@@ -100,7 +110,7 @@ fn surface(diff: &[u8], arm: &[u8], nor: &[u8], low: bool, base_mul: f32, rough_
         }
     }
     for p in orm.pixels.chunks_mut(4) {
-        p[1] = (f32::from(p[1]) * rough_mul).clamp(4.0, 255.0) as u8;
+        p[1] = (f32::from(p[1]) * rough_mul).clamp((rough_min * 255.0).max(4.0), 255.0) as u8;
     }
     Some(TextureSet {
         base,
@@ -134,6 +144,7 @@ pub fn asphalt(low: bool) -> Option<TextureSet> {
         low,
         crate::knob("CITY_ROAD_BASE", 0.09),
         crate::knob("CITY_ROAD_ROUGH", 0.13),
+        crate::knob("CITY_ROAD_ROUGH_MIN", 0.14),
     )
 }
 
@@ -147,13 +158,14 @@ pub fn paving(low: bool) -> Option<TextureSet> {
         low,
         crate::knob("CITY_PAVE_BASE", 0.26),
         crate::knob("CITY_PAVE_ROUGH", 0.4),
+        0.0,
     )
 }
 
 /// Roofs (`bitumen`).
 pub fn roof(low: bool) -> Option<TextureSet> {
     let (d, a, n) = set!("bitumen");
-    surface(d, a, n, low, 0.7, 0.85)
+    surface(d, a, n, low, 0.7, 0.85, 0.0)
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -168,10 +180,15 @@ pub struct CarModel {
     pub name: &'static str,
     pub model: PreparedModel,
     pub half_len: f32,
-    pub half_w: f32,
     pub scale: f32,
     pub weight: u32,
+    /// The painted head and tail light of the right side, model units: (x centre, half width,
+    /// y low, y high, z of the end face); the left side mirrors them.
+    pub lights: [LightBox; 2],
 }
+
+/// (x centre, half width, y low, y high, z) of one painted car light.
+pub type LightBox = (f32, f32, f32, f32, f32);
 
 /// The cars' shared palette (Kenney's colour map) in several paint jobs, and the packed
 /// occlusion/roughness/metal map that makes the paint glossy and metallic and the trim chrome or
@@ -201,41 +218,96 @@ fn prepared(bytes: &[u8], name: &str) -> Option<PreparedModel> {
 }
 
 macro_rules! car {
-    ($name:literal, $half_len:expr, $half_w:expr, $scale:expr, $weight:expr) => {
+    ($name:literal, $half_len:expr, $scale:expr, $weight:expr) => {
         (
             $name,
             asset!(concat!("models/kenney_", $name, ".glb")),
             $half_len,
-            $half_w,
             $scale,
             $weight,
         )
     };
 }
 
+/// Where each model's head and tail lights are painted (`tools/car_lights.py` prints this from
+/// the models' palette texture): front, back.
+const CAR_LIGHTS: [(&str, LightBox, LightBox); 10] = [
+    (
+        "sedan",
+        (0.413, 0.138, 0.600, 0.717, 1.150),
+        (0.413, 0.138, 0.600, 0.700, -1.250),
+    ),
+    (
+        "sedan-sports",
+        (0.413, 0.138, 0.600, 0.700, 1.150),
+        (0.481, 0.069, 0.600, 0.700, -1.250),
+    ),
+    (
+        "hatchback-sports",
+        (0.450, 0.100, 0.500, 0.600, 1.300),
+        (0.450, 0.100, 0.800, 0.900, -1.300),
+    ),
+    (
+        "taxi",
+        (0.413, 0.138, 0.500, 0.800, 1.250),
+        (0.413, 0.138, 0.600, 0.700, -1.350),
+    ),
+    (
+        "suv",
+        (0.412, 0.100, 0.550, 0.750, 1.250),
+        (0.450, 0.100, 0.500, 0.600, -1.150),
+    ),
+    (
+        "suv-luxury",
+        (0.378, 0.172, 0.500, 0.800, 1.300),
+        (0.450, 0.100, 0.700, 0.800, -1.400),
+    ),
+    (
+        "van",
+        (0.447, 0.103, 0.600, 0.725, 1.250),
+        (0.413, 0.138, 0.600, 0.700, -1.350),
+    ),
+    (
+        "delivery",
+        (0.413, 0.138, 0.600, 0.725, 1.500),
+        (0.550, 0.100, 0.400, 0.500, -1.600),
+    ),
+    (
+        "truck",
+        (0.481, 0.069, 0.500, 0.708, 1.350),
+        (0.413, 0.138, 0.600, 0.700, -1.450),
+    ),
+    (
+        "police",
+        (0.450, 0.100, 0.500, 0.600, 1.300),
+        (0.450, 0.100, 0.650, 0.750, -1.500),
+    ),
+];
+
 pub fn models() -> Models {
     let list = [
-        car!("sedan", 1.3, 0.75, 1.3, 4),
-        car!("sedan-sports", 1.3, 0.65, 1.3, 1),
-        car!("hatchback-sports", 1.45, 0.65, 1.3, 2),
-        car!("taxi", 1.4, 0.75, 1.3, 3),
-        car!("suv", 1.35, 0.75, 1.32, 3),
-        car!("suv-luxury", 1.45, 0.75, 1.32, 1),
-        car!("van", 1.4, 0.75, 1.38, 1),
-        car!("delivery", 1.65, 0.75, 1.5, 1),
-        car!("truck", 1.5, 0.75, 1.5, 1),
-        car!("police", 1.57, 0.75, 1.3, 1),
+        car!("sedan", 1.3, 1.3, 4),
+        car!("sedan-sports", 1.3, 1.3, 1),
+        car!("hatchback-sports", 1.45, 1.3, 2),
+        car!("taxi", 1.4, 1.3, 3),
+        car!("suv", 1.35, 1.32, 3),
+        car!("suv-luxury", 1.45, 1.32, 1),
+        car!("van", 1.4, 1.38, 1),
+        car!("delivery", 1.65, 1.5, 1),
+        car!("truck", 1.5, 1.5, 1),
+        car!("police", 1.57, 1.3, 1),
     ];
     let cars = list
         .into_iter()
-        .filter_map(|(name, bytes, half_len, half_w, scale, weight)| {
+        .filter_map(|(name, bytes, half_len, scale, weight)| {
+            let (_, front, back) = CAR_LIGHTS.iter().find(|l| l.0 == name)?;
             Some(CarModel {
                 name,
                 model: prepared(bytes?, name)?,
                 half_len,
-                half_w,
                 scale,
                 weight,
+                lights: [*front, *back],
             })
         })
         .collect();
@@ -264,6 +336,7 @@ pub fn wall(kind: Facade, low: bool) -> Option<(TextureSet, f32)> {
         low,
         if kind == Facade::Brick { 1.0 } else { 0.95 },
         0.95,
+        0.0,
     )
     .map(|s| (s, tile))
 }

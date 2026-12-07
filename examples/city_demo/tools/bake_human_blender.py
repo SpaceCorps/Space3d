@@ -4,7 +4,11 @@ Runs inside Blender (tested with 5.2), on the .blend from the CC0 zip
 (https://opengameart.org/content/animated-human-low-poly):
 
   blender -b --disable-autoexec --factory-startup "Animated Human.blend" \
-      --python bake_human_blender.py -- <out.bin> [frames]
+      --python bake_human_blender.py -- <out.bin> [frames] [hold]
+
+With `hold` the right arm is held still, forearm raised in front of the chest (holding an
+umbrella); the bake then also prints where that fist is (`HAND x y z`, metres, our axes) for
+the umbrella shaft in `people.rs`.
 
 Blender skins the mesh (its own armature modifier) at `frames` evenly spaced times of one loop
 of the Walk action, plus one standing frame after them (Idle pose, legs as in the rest pose),
@@ -23,6 +27,7 @@ import struct
 import sys
 
 import bpy
+from mathutils import Vector
 
 HEIGHT = 1.72
 TEX_H = 32  # the zone rows below are texel rows of the 32 x 32 Clothed*.png
@@ -33,7 +38,7 @@ def zone_of_v(v):
     return 0 if y < 6 else 4 if y < 11 else 3 if y < 17 else 2 if y < 23 else 1
 
 
-def main(out, count):
+def main(out, count, hold):
     sc = bpy.context.scene
     arm = bpy.data.objects['Human Armature']
     body = bpy.data.objects['Human_Mesh']
@@ -48,8 +53,32 @@ def main(out, count):
     start, end = act.frame_range  # the last frame repeats the first: one loop is [start, end)
     times = [start + (end - start) * i / count for i in range(count)]
 
+    def hold_arm():
+        # the walk's own frame (Blender world: z up, it faces -y, its right is -x), in armature space
+        to_arm = arm.matrix_world.to_3x3().inverted()
+        up, fwd, side = (to_arm @ Vector(v) for v in ((0, 0, 1), (0, -1, 0), (-1, 0, 0)))
+        fore = fwd * 0.8 + up * 0.55 - side * 0.25
+        for name, d in (('RightArm', -up * 0.92 + fwd * 0.3 + side * 0.12),
+                        ('RightForeArm', fore), ('RightHand', fore)):
+            bpy.context.view_layer.update()
+            pb = arm.pose.bones[name]
+            m = pb.matrix.copy()
+            rot = m.to_3x3().col[1].normalized().rotation_difference(d.normalized()).to_matrix() @ m.to_3x3()
+            n = rot.to_4x4()
+            n.translation = m.translation
+            pb.matrix = n
+        bpy.context.view_layer.update()
+
     def frame(t):
         sc.frame_set(int(math.floor(t)), subframe=t - math.floor(t))
+        if hold:
+            # the walk everywhere but the held arm: freeze this frame's pose, then bend the arm
+            act = arm.animation_data.action
+            basis = {b.name: b.matrix_basis.copy() for b in arm.pose.bones}
+            arm.animation_data.action = None
+            for b in arm.pose.bones:
+                b.matrix_basis = basis[b.name]
+            hold_arm()
         ev = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
         me = ev.to_mesh()
         me.calc_loop_triangles()
@@ -61,9 +90,11 @@ def main(out, count):
         tris = [(t.loops[:], t.vertices[:]) for t in me.loop_triangles]
         loop_uv = [uv[i].uv[1] for i in range(len(me.loops))]
         ev.to_mesh_clear()
-        return pos, nrm, tris, loop_uv
+        if hold and act is not None:
+            use(act.name)
+        return pos, nrm, tris, loop_uv, None
 
-    pos0, nrm0, tris, loop_uv = frame(times[0])
+    pos0, nrm0, tris, loop_uv, _ = frame(times[0])
     # one output vertex per (mesh vertex, colour zone, corner normal): flat facets stay flat
     key, verts, idx = {}, [], []
     for loops, vs in tris:
@@ -92,6 +123,7 @@ def main(out, count):
         else:
             b.matrix_basis = basis[b.name]
     stand = frame(sc.frame_current)
+    use('Walk')
     lo = min(conv(frames[0][0][v])[1] for v, _, _ in verts)
     hi = max(conv(frames[0][0][v])[1] for v, _, _ in verts)
     s = HEIGHT / (hi - lo)
@@ -109,19 +141,34 @@ def main(out, count):
         slides.append((conv(a[v])[2] - conv(b[v])[2]) * s)
     cycle = sorted(slides)[count // 2] * count
 
+    if hold:
+        # the fist: the front-most skin of the raised forearm (in front of the chest, right side)
+        hands = []
+        for pos, _, _, _, _ in frames:
+            q = [conv(pos[v]) for v, _, _ in verts]
+            ground = min(p[1] for p in q)
+            q = [((p[0] - cx) * s, (p[1] - ground) * s, (p[2] - cz) * s) for p in q]
+            arm_skin = [p for p, (_, _, z) in zip(q, verts) if z == 0 and p[2] > 0.12 and 0.9 < p[1] < 1.5 and p[0] < 0.05]
+            front = max(p[2] for p in arm_skin)
+            fist = [p for p in arm_skin if p[2] > front - 0.09]
+            hands.append([sum(p[i] for p in fist) / len(fist) for i in range(3)])
+        avg = [sum(h[i] for h in hands) / len(hands) for i in range(3)]
+        spread = max(max(abs(h[i] - avg[i]) for h in hands) for i in range(3))
+        print('HAND %.3f %.3f %.3f spread %.3f' % (avg[0], avg[1], avg[2], spread))
+
     with open(out, 'wb') as f:
         f.write(struct.pack('<IIIf', len(verts), len(idx), count, cycle))
         for _, _, z in verts:
             f.write(struct.pack('<B3x', z))
         for i in idx:
             f.write(struct.pack('<I', i))
-        for pos, _, _, _ in frames + [stand]:
+        for pos, _, _, _, _ in frames + [stand]:
             q = [conv(pos[v]) for v, _, _ in verts]
             ground = min(p[1] for p in q)
             for p in q:
                 c = ((p[0] - cx) * s, (p[1] - ground) * s, (p[2] - cz) * s)
                 f.write(struct.pack('<hhh', *[max(-32767, min(32767, round(x * 4096))) for x in c]))
-        for _, nrm, _, _ in frames + [stand]:
+        for _, nrm, _, _, _ in frames + [stand]:
             for _, l, _ in verts:
                 n = conv(nrm[l])
                 f.write(struct.pack('<bbbx', *[max(-127, min(127, round(x * 127))) for x in n]))
@@ -131,4 +178,4 @@ def main(out, count):
 
 if __name__ == '__main__':
     a = sys.argv[sys.argv.index('--') + 1:]
-    main(a[0], int(a[1]) if len(a) > 1 else 24)
+    main(a[0], int(a[1]) if len(a) > 1 else 24, len(a) > 2 and a[2] == 'hold')
