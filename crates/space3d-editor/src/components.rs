@@ -828,6 +828,13 @@ pub fn register_editor_components(r: &mut ComponentRegistry) {
                         Projection::Orthographic { height, near, far } => {
                             ProjectionRepr::Orthographic { height, near, far }
                         }
+                        // XR eye cameras (set per frame by the runtime): saved as the symmetric
+                        // perspective of the same vertical field of view.
+                        p @ Projection::Asymmetric { near, far, .. } => ProjectionRepr::Perspective {
+                            fov_y_degrees: p.fov_y().unwrap_or(1.0).to_degrees(),
+                            near,
+                            far,
+                        },
                     },
                     clear_color: c.clear_color.map(|c| c.to_array()),
                     order: c.order,

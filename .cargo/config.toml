@@ -1,0 +1,9 @@
+# Build speed (docs/build-speed.md).
+#
+# Windows (MSVC): link with rust-lld, which ships with the Rust toolchain, instead of link.exe;
+# links of the big test binaries are several times faster. Opt out for one shell with
+#   CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=link.exe
+# (an environment variable beats this file). Linux x86_64 already links with rust-lld by default
+# (Rust 1.90+) and macOS with Apple's ld-prime, so nothing is set for them.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"

@@ -917,5 +917,5 @@ at 1080p (process footprint after 600 frames, one scene per process):
 A window keeps two to three frames in flight (`desired_maximum_frame_latency` 2), so budget about
 100–150 MB for a post group's default bloom on Apple GPUs; split screens multiply it. Fewer bloom
 levels (`Bloom::mip_count`, `GraphicsQuality::Low`: 4 levels, 8 passes) cost proportionally less.
-Run `cargo test -p space3d-render --release --test footprint -- --ignored --nocapture` to measure
+Run `cargo test -p space3d-render --release --test it -- --ignored --nocapture footprint::` to measure
 (it fails when bloom holds more than 80 MB at one frame in flight or 200 MB at three).

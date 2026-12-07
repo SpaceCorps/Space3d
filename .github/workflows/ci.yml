@@ -47,11 +47,18 @@ jobs:
       # Hosted runners have no real GPU (lavapipe, WARP, paravirtual Metal): GPU tests render
       # differently there or crash the driver, so they take their documented skip path
       # (SPACE3D_NO_GPU, see space3d-render). Everything else runs. GPU tests run in gpu-tests.yml (nightly).
-      - run: cargo test --workspace --exclude hello_cube_mobile --no-fail-fast
+      # cargo-nextest: every test in its own process, all binaries at once (docs/build-speed.md);
+      # it does not run doctests, so they run next with cargo test --doc.
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-nextest }
+      - run: cargo nextest run --workspace --exclude hello_cube_mobile --no-fail-fast
         env:
           SPACE3D_NO_GPU: "1"
           # Shared runners are slower than the dev machine the timing gates are calibrated on.
           SPACE3D_PERF_BUDGET_SCALE: "4"
+      - run: cargo test --workspace --exclude hello_cube_mobile --doc
+        env:
+          SPACE3D_NO_GPU: "1"
       - name: Upload screenshot diffs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -89,11 +96,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Room panics are contained (profile server)
         run: |
-          cargo test --profile server -p space3d-server --test cluster -- \
+          cargo test --profile server -p space3d-server --test it -- \
             room_crash_is_contained a_crash_looping_room_is_closed a_room_crash_during_its_drain_handoff \
             a_stale_copy_rebuilt_after_a_crash
-          cargo test --profile server -p space3d-server --test handoff -- crash
-          cargo test --profile server -p space3d-server --test e2e
+          cargo test --profile server -p space3d-server --test it -- handoff::a_crash
+          cargo test --profile server -p space3d-server --test it -- e2e::
 
   mobile:
     runs-on: macos-latest

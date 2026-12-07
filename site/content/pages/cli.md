@@ -9,15 +9,24 @@ path: cli
 
 ## Install
 
-The CLI is built from source. You need Rust 1.98 or newer (install it from [rustup.rs](https://rustup.rs)), git and a C linker. There are no prebuilt binaries and no npm, PyPI or Homebrew packages yet.
+Prebuilt binaries for Windows, macOS and Linux (x64 and arm64) are attached to every [GitHub Release](https://github.com/SpaceCorps/Space3d/releases) with SHA-256 checksums. The install scripts download the latest one, check the checksum and put `space3d` on your PATH:
 
 ```sh
-cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.sh | sh
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.ps1 | iex
 space3d --version
 space3d doctor
 ```
 
-The first install compiles for a few minutes. `space3d doctor` lists what is installed for each platform (desktop, web, Android, iOS) and prints the exact command for anything missing, such as `rustup target add wasm32-unknown-unknown`.
+Games still build with Rust 1.98 or newer (install it from [rustup.rs](https://rustup.rs)). To build the CLI from source instead (git and a C linker; it compiles for a few minutes the first time):
+
+```sh
+cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli --locked
+```
+
+There are no npm, PyPI or Homebrew packages yet. `space3d doctor` lists what is installed for each platform (desktop, web, Android, iOS) and prints the exact command for anything missing, such as `rustup target add wasm32-unknown-unknown`.
 
 ## Commands
 

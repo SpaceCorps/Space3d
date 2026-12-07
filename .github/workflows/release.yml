@@ -31,7 +31,7 @@ jobs:
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc, ext: zip }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       # rust-toolchain.toml pins the toolchain, so add the target to *that* one.
       - run: rustup target add ${{ matrix.target }}
@@ -44,35 +44,37 @@ jobs:
         shell: bash
         run: command -v clang >/dev/null || choco install llvm -y --no-progress
       - run: cargo build --release --locked -p space3d-cli --target ${{ matrix.target }}
-      - name: Package
+      - name: Package (scripts/package-cli.sh; the same script packages a local build)
         shell: bash
         run: |
-          name="space3d-${VERSION}-${{ matrix.target }}"
-          mkdir "$name"
-          cp LICENSE NOTICE README.md "$name/"
-          if [ "${{ runner.os }}" = Windows ]; then
-            cp "target/${{ matrix.target }}/release/space3d.exe" "$name/"
-            7z a "$name.zip" "$name" >/dev/null
-          else
-            cp "target/${{ matrix.target }}/release/space3d" "$name/"
-            tar czf "$name.tar.gz" "$name"
-          fi
-          echo "ASSET=$name.${{ matrix.ext }}" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
-        with: { name: "bin-${{ matrix.target }}", path: "${{ env.ASSET }}" }
+          asset=$(scripts/package-cli.sh "${{ matrix.target }}" "$VERSION")
+          echo "ASSET=$(basename "$asset")" >> "$GITHUB_ENV"
+      - name: Smoke test the packaged binary
+        # x86_64-apple-darwin is cross-compiled on an Apple silicon runner.
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          mkdir smoke && cd smoke
+          if [ "${{ matrix.ext }}" = zip ]; then unzip -q "../dist/$ASSET"; else tar xzf "../dist/$ASSET"; fi
+          "./${ASSET%.${{ matrix.ext }}}/space3d" --version
+      - uses: actions/upload-artifact@v7
+        with: { name: "bin-${{ matrix.target }}", path: "dist/${{ env.ASSET }}*" }
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
     needs: binaries
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         # Only the binaries: the site-image job runs in the same workflow run and uploads a
         # `*.dockerbuild` artifact that cannot be extracted (this broke the v0.1.0 attempt).
         with: { path: dist, pattern: "bin-*", merge-multiple: true }
-      - name: Checksums
-        run: cd dist && sha256sum -- * > SHA256SUMS
+      - name: Checksums (every archive has its own .sha256; SHA256SUMS lists them all)
+        run: |
+          cd dist
+          cat -- *.sha256 > SHA256SUMS
+          sha256sum -c SHA256SUMS
       - name: GitHub Release (changelog generated from merged PRs)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |

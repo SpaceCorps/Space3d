@@ -95,12 +95,26 @@ def main(out, count, hold):
         return pos, nrm, tris, loop_uv, None
 
     pos0, nrm0, tris, loop_uv, _ = frame(times[0])
+    # the model is barefoot (its feet map to the skin row): skin that follows a foot or toe bone
+    # most is a shoe
+    groups = {g.index: g.name for g in body.vertex_groups}
+    shod = set()
+    for v in body.data.vertices:
+        if v.groups:
+            g = max(v.groups, key=lambda g: g.weight)
+            if any(k in groups.get(g.group, '') for k in ('Foot', 'Toe')):
+                shod.add(v.index)
+
+    def zone(v, l):
+        z = zone_of_v(loop_uv[l])
+        return 4 if z == 0 and v in shod else z
+
     # one output vertex per (mesh vertex, colour zone, corner normal): flat facets stay flat
     key, verts, idx = {}, [], []
     for loops, vs in tris:
         for l, v in zip(loops, vs):
             n = nrm0[l]
-            k = (v, zone_of_v(loop_uv[l]), round(n.x, 2), round(n.y, 2), round(n.z, 2))
+            k = (v, zone(v, l), round(n.x, 2), round(n.y, 2), round(n.z, 2))
             if k not in key:
                 key[k] = len(verts)
                 verts.append((v, l, k[1]))

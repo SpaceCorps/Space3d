@@ -492,7 +492,7 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
             ],
             glow: procgen::glow_texture(),
             leaf: foliage::leaf_texture(),
-            ripples: foliage::ripple_frames(12, if low { 96 } else { 160 }),
+            ripples: foliage::ripple_frames(24, if low { 192 } else { 384 }),
         })),
         city: Some(space3d::tasks::spawn_compute(city::generate)),
         ..Loading::default()
@@ -1044,7 +1044,7 @@ fn ripples(ctx: &mut SystemCtx) {
     if d.ripples.is_empty() {
         return;
     }
-    let frame = (d.time * 12.0) as usize % d.ripples.len();
+    let frame = (d.time * foliage::RIPPLE_FPS) as usize % d.ripples.len();
     if frame == d.ripple_frame {
         return;
     }

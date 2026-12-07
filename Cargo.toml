@@ -38,6 +38,7 @@ space3d-replication = { path = "crates/space3d-replication" }
 space3d-server = { path = "crates/space3d-server" }
 space3d-particles = { path = "crates/space3d-particles" }
 space3d-graph = { path = "crates/space3d-graph" }
+space3d-xr = { path = "crates/space3d-xr" }
 
 # core / ecs / math
 hecs = "0.11.1"
@@ -68,6 +69,10 @@ egui-wgpu = { version = "0.36.2", features = ["winit"] }
 egui-winit = "0.36.2"
 egui_extras = "0.36.2"
 raw-window-handle = "0.6.2"
+# XR (space3d-xr, opt-in `openxr` feature): the Khronos loader is loaded at run time (`loaded`),
+# nothing is linked or built from C++. ash is the version wgpu-hal 30 uses (its raw handles).
+openxr = { version = "0.23.0", default-features = false, features = ["loaded"] }
+ash = { version = "0.38.0", default-features = false, features = ["std", "loaded"] }
 
 # assets
 image = "0.25.10"

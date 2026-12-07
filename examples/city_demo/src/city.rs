@@ -396,13 +396,14 @@ fn lane_marks(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32) {
 /// Standing water on a street segment: mirror-smooth irregular patches, mostly along the lanes.
 fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u32) {
     let mut rng = Rng::new(seed + 90_001);
-    for _ in 0..70 {
+    for _ in 0..140 {
         let along = rng.range(a + 2.0, c - 2.0);
         let across = rng.range(-6.6, 6.6);
         if across.abs() < 0.6 {
             continue;
         }
-        let (rl, rw) = (rng.range(2.5, 11.0), rng.range(1.2, 3.4));
+        // at most about one ripple tile long, so the tile never repeats inside one puddle
+        let (rl, rw) = (rng.range(2.0, 3.5), rng.range(1.2, 3.0));
         let n = 14;
         let center = if along_z {
             Vec3::new(at + across, 0.02, along)
@@ -423,7 +424,15 @@ fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u3
             })
             .collect();
         let base = b.m.positions.len() as u32;
-        let uv = |p: Vec3| [p.x / crate::foliage::RIPPLE_TILE_M, p.z / crate::foliage::RIPPLE_TILE_M];
+        // each puddle shows its own part of the ripple tile, so neighbours do not repeat
+        // each puddle reads the ripple tile at its own offset and angle, so neighbours do not
+        // show the same rings in step (the cotangent frame follows the turned UVs)
+        let (ou, ov) = (rng.f(), rng.f());
+        let (rs, rc) = (std::f32::consts::TAU * rng.f()).sin_cos();
+        let uv = |p: Vec3| {
+            let (x, z) = (p.x / crate::foliage::RIPPLE_TILE_M, p.z / crate::foliage::RIPPLE_TILE_M);
+            [rc * x - rs * z + ou, rs * x + rc * z + ov]
+        };
         b.push_vertex(center, Vec3::Y, uv(center), Vec4::ONE);
         for p in &ring {
             b.push_vertex(*p, Vec3::Y, uv(*p), Vec4::ONE);
