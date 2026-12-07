@@ -349,6 +349,30 @@ pub fn inspector_ui(
                     )
                 });
             }
+            Projection::Asymmetric {
+                left,
+                right,
+                up,
+                down,
+                near,
+                far,
+            } => {
+                ui.label(format!(
+                    "Asymmetric (XR eye): L {:.1}° R {:.1}° U {:.1}° D {:.1}°",
+                    left.to_degrees(),
+                    right.to_degrees(),
+                    up.to_degrees(),
+                    down.to_degrees()
+                ));
+                r |= property(ui, "Near / far", |ui| {
+                    pair(
+                        ui,
+                        egui::DragValue::new(near).speed(0.01).range(0.0001..=100.0),
+                        egui::DragValue::new(far).speed(1.0).range(0.01..=1e6),
+                        0,
+                    )
+                });
+            }
             Projection::Orthographic { height, near, far } => {
                 r |= property(ui, "Height", |ui| {
                     fill_drag(ui, egui::DragValue::new(height).speed(0.1).range(0.01..=1e5))

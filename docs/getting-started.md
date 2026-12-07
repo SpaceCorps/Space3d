@@ -3,9 +3,11 @@
 ## 1. Install
 
 * Rust **1.98+** (`rustup update stable`).
-* The CLI: `cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli` (builds the
-  `space3d` binary from source into `~/.cargo/bin`; a few minutes the first time, there are no
-  prebuilt binaries yet). From a Space3d checkout: `cargo install --path crates/space3d-cli`.
+* The CLI, prebuilt (Windows, macOS, Linux; x64 and arm64), checksum-verified by the script:
+  `curl -fsSL https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.sh | sh`, or on
+  Windows `irm https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.ps1 | iex`.
+  From source instead: `cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli --locked`
+  (a few minutes the first time), or `cargo install --path crates/space3d-cli` in a checkout.
 * Run `space3d doctor` — it lists what is installed for each platform and prints the exact
   command for anything missing (wasm target, `wasm-bindgen-cli`, Android NDK, Xcode, …).
 

@@ -256,10 +256,11 @@ pub(crate) fn select_lods(world: &mut World, resources: &Resources) {
         } as f32;
         let height = target_height * camera.viewport.map_or(1.0, |v| v[3]);
         cameras[count] = match camera.projection {
-            Projection::Perspective { fov_y, .. } => {
+            Projection::Orthographic { height: world, .. } => Scale::Orthographic(height / world.max(1e-6)),
+            p => {
+                let fov_y = p.fov_y().unwrap_or(1.0);
                 Scale::Perspective(at.0.w_axis.truncate(), height * 0.5 / (fov_y * 0.5).tan().max(1e-6))
             }
-            Projection::Orthographic { height: world, .. } => Scale::Orthographic(height / world.max(1e-6)),
         };
         count += 1;
     }
