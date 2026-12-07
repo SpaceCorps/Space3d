@@ -169,11 +169,7 @@ fn main() {
         }
     });
     config.exit_after_frames = exit_after;
-    if let Some(scene) = args
-        .iter()
-        .position(|a| a == "--scene")
-        .and_then(|i| args.get(i + 1))
-    {
+    if let Some(scene) = args.iter().position(|a| a == "--scene").and_then(|i| args.get(i + 1)) {
         config.scene_path = scene.clone();
     }
     if !args.iter().any(|a| a == "--no-layout") {

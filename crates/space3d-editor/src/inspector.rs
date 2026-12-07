@@ -574,6 +574,7 @@ pub fn inspector_ui(
             MeshSource::Data(m) => property(ui, "Data", |ui| {
                 ui.label(format!("{} verts · {} tris", m.vertex_count(), m.triangle_count()))
             }),
+            MeshSource::File { path } => property(ui, "File", |ui| ui.label(path.as_str())),
         };
         property(ui, "Kind", |ui| ui.label(kind));
         Some(r)

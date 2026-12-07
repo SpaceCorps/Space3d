@@ -84,7 +84,9 @@ fn stop_restores_the_scene_from_before_play() {
         .expect_mut::<space3d_scene::ComponentRegistry>()
         .register::<Mover>("Mover");
     let cube = app.world.spawn((Name("Cube".into()), Transform::IDENTITY, Mover));
-    let doomed = app.world.spawn((Name("Doomed".into()), Transform::from_xyz(5.0, 0.0, 0.0)));
+    let doomed = app
+        .world
+        .spawn((Name("Doomed".into()), Transform::from_xyz(5.0, 0.0, 0.0)));
     app.add_system(Stage::FixedUpdate, |sys| {
         for (t, _) in sys.world.query_mut::<(&mut Transform, &Mover)>() {
             t.translation.x += 1.0;
@@ -105,7 +107,11 @@ fn stop_restores_the_scene_from_before_play() {
     });
     app.step_ticks(3);
     assert!(!state(&mut app).is_playing());
-    assert_eq!(app.world.get::<&Transform>(cube).unwrap().translation.x, 0.0, "paused in edit mode");
+    assert_eq!(
+        app.world.get::<&Transform>(cube).unwrap().translation.x,
+        0.0,
+        "paused in edit mode"
+    );
 
     tap(&mut app, &[], KeyCode::Space);
     assert!(state(&mut app).is_playing());
@@ -118,8 +124,14 @@ fn stop_restores_the_scene_from_before_play() {
     tap(&mut app, &[KeyCode::ShiftLeft], KeyCode::Space);
     assert!(!state(&mut app).is_playing());
     assert_eq!(app.world.get::<&Transform>(cube).unwrap().translation.x, 0.0);
-    assert!(named(&app, "Spawned").is_none(), "entities spawned while playing are gone");
-    assert!(app.world.contains(doomed), "despawned entities come back with their handle");
+    assert!(
+        named(&app, "Spawned").is_none(),
+        "entities spawned while playing are gone"
+    );
+    assert!(
+        app.world.contains(doomed),
+        "despawned entities come back with their handle"
+    );
     assert_eq!(app.world.get::<&Name>(doomed).unwrap().0, "Doomed");
     app.step_ticks(5);
     assert_eq!(
@@ -163,7 +175,10 @@ fn delete_and_duplicate_act_on_the_whole_selection_in_one_undo_step() {
     assert!(named(&app, "A copy").is_some() && named(&app, "B copy").is_some());
     let s = state(&mut app);
     assert_eq!(s.selection.len(), 2, "the copies are selected");
-    assert_eq!(app.resources.expect::<EditorHistory>().undo_label(), Some("Duplicate 2 entities"));
+    assert_eq!(
+        app.resources.expect::<EditorHistory>().undo_label(),
+        Some("Duplicate 2 entities")
+    );
 }
 
 #[test]
@@ -215,13 +230,20 @@ fn the_dock_layout_is_saved_and_restored() {
 
     let mut again = ui_editor(plugin, |_| {});
     pump_until(&mut again, "the layout to load", |app| {
-        app.resources.expect::<EditorState>().layout.find(panels::builtin::CONSOLE) == Some(DockArea::Left)
+        app.resources
+            .expect::<EditorState>()
+            .layout
+            .find(panels::builtin::CONSOLE)
+            == Some(DockArea::Left)
     });
     let layout = &state(&mut again).layout;
     assert_eq!(layout, &saved);
     assert!(!layout.is_open(panels::builtin::HISTORY), "closed tabs stay closed");
     // The left area shows the console now (it was moved there and made active).
-    assert_eq!(layout.active_tab(DockArea::Left, |_| true), Some(panels::builtin::CONSOLE));
+    assert_eq!(
+        layout.active_tab(DockArea::Left, |_| true),
+        Some(panels::builtin::CONSOLE)
+    );
 }
 
 struct CountPanel {
@@ -327,10 +349,7 @@ fn project_settings_load_and_set_the_tick_rate() {
     });
     app.step_ticks(1);
     assert_eq!(app.resources.expect::<TickRate>().hz, 30.0);
-    assert_eq!(
-        app.resources.expect::<Time>().fixed_delta,
-        TickRate::new(30.0).step()
-    );
+    assert_eq!(app.resources.expect::<Time>().fixed_delta, TickRate::new(30.0).step());
 }
 
 /// The editor with the bottom dock and a two-entity selection, for review

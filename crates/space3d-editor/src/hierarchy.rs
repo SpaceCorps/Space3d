@@ -2,6 +2,7 @@
 //! Shift-click selects a range), in-place rename (F2 / double-click), drag-and-drop reparenting
 //! and context menus.
 
+use crate::asset_browser::AssetDrag;
 use crate::components::{EditorInternal, display_name};
 use crate::panels::Selection;
 use crate::scene_ops::{AddKind, subtree};
@@ -34,6 +35,10 @@ pub enum HierarchyAction {
     Duplicate(Entity),
     /// Add a new entity, optionally as a child.
     Add(AddKind, Option<Entity>),
+    /// Save the entity (with children) as a prefab file and make it an instance.
+    CreatePrefab(Entity),
+    /// An asset was dropped on an entity (`Some`: child / material target) or on the list.
+    DropAsset(AssetDrag, Option<Entity>),
 }
 
 struct Tree {
@@ -225,6 +230,9 @@ pub fn hierarchy_ui(
             parent: None,
         });
     }
+    if let Some(asset) = response.dnd_release_payload::<AssetDrag>() {
+        d.actions.push(HierarchyAction::DropAsset((*asset).clone(), None));
+    }
     d.actions
         .into_iter()
         .filter(|a| match *a {
@@ -310,6 +318,9 @@ fn entity_label(ui: &mut egui::Ui, e: Entity, name: &str, d: &mut Draw) {
             parent: Some(e),
         });
     }
+    if let Some(asset) = response.dnd_release_payload::<AssetDrag>() {
+        d.actions.push(HierarchyAction::DropAsset((*asset).clone(), Some(e)));
+    }
     response.context_menu(|ui| {
         if ui.button("Rename (F2)").clicked() {
             d.rename.start(d.world, e);
@@ -323,6 +334,10 @@ fn entity_label(ui: &mut egui::Ui, e: Entity, name: &str, d: &mut Draw) {
                 }
             }
         });
+        if ui.button("Create prefab").clicked() {
+            d.actions.push(HierarchyAction::CreatePrefab(e));
+            ui.close();
+        }
         if ui.button("Duplicate").clicked() {
             d.actions.push(HierarchyAction::Duplicate(e));
             ui.close();

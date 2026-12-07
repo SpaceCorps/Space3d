@@ -24,14 +24,14 @@ origin/main `afe5d72` (2026-12-07); "After" is this branch (see the PR).
 | Inspector for any component | reflection | yes: typed editors for engine components, JSON editor for anything in the scene `ComponentRegistry`, add / remove component | unchanged |
 | Gizmos: translate | yes | translate only, world axes | translate / rotate / scale (W / E / R) |
 | Gizmos: local / world | yes | **no** | toggle (X) |
-| Gizmos: snapping | yes | **no** | grid / angle / scale snap (toolbar, hold Ctrl to invert) |
+| Gizmos: snapping | yes | **no** | translate / rotate / scale steps (toolbar "Snap", hold Ctrl to invert while dragging) |
 | Undo / redo for every edit | yes | yes (`EditorHistory`, stable-id commands, merged drags) | yes, plus grouped multi-entity commands |
-| Scene new / open / save | yes | yes (RON or JSON, background I/O) | yes, plus "Save as" and opening from the asset browser |
-| Asset browser | yes, thumbnails, drag into scene | **no** | Assets panel: folder tree of the project's asset dir, image thumbnails, drag a mesh / prefab / texture / scene into the viewport or hierarchy |
+| Scene new / open / save | yes | yes (RON or JSON, background I/O) | yes; scenes also open from the asset browser (double-click or drop) |
+| Asset browser | yes, thumbnails, drag into scene | **no** | Assets tab: grid of the project's asset folder (breadcrumb, search), image thumbnails decoded off the frame; drag a mesh (OBJ / glTF, saved by path) / prefab into the viewport (placed at the pointer) or onto a hierarchy entity (as a child), a texture onto an entity (saved by path), double-click a scene to open it |
 | Play / pause / stop with state restore | yes | play / pause / step-N, **no stop / restore** | Stop restores the scene as it was when Play was pressed (`WorldSnapshot`) |
 | Docking layout, saved | yes | fixed side panels, nothing saved | tabbed dock areas (left / right / bottom), drag a tab to another area, layout saved to `editor_layout.json` |
-| Editor camera: fly / orbit / focus | yes | **no** (the editor looked through the game's camera) | editor camera: orbit (Alt/middle drag), pan, zoom, fly (right drag + WASD), F focuses the selection; "Game camera" toggle |
-| Prefabs: create / instance / apply | yes | `Prefab` type in `space3d-scene`, **no editor UI** | create from selection, instance from the asset browser, "Apply to prefab" / "Revert" on an instance |
+| Editor camera: fly / orbit / focus | yes | **no** (the editor looked through the game's camera) | editor camera (`EditorCamera`): orbit (Alt + left / middle drag), pan (Shift + middle), zoom (wheel), fly (hold right button + WASD / QE), F frames the selection; toolbar toggle back to the game camera. Scene cameras are switched off only around rendering, so scene data never changes |
+| Prefabs: create / instance / apply | yes | `Prefab` type in `space3d-scene`, **no editor UI** | create (Edit menu / hierarchy context menu, writes `<assets>/<name>.prefab.ron`), instance (drag or double-click in Assets), inspector section with Apply (updates the file and every other instance, one undo step) / Revert / Select asset |
 | Console / log panel | yes | engine console overlay (`` ` ``), tracing log | console is also a dock tab (log + commands) |
 | Project settings | yes | **no** | Project settings panel: name, tick rate, startup scene, asset dir; saved to `project.ron` |
 | Extension API for panels | EditorPlugin / EditorWindow | **no** | `EditorPanel` trait + `App::add_editor_panel` (see below) |

@@ -1,7 +1,10 @@
 //! [`EditorPlugin`], [`EditorState`] and the main editor UI system: the menu bar, the play
 //! toolbar, the dock areas with their tabs ([`crate::panels`]) and the viewport.
 
-use crate::camera::{EditorCamera, add_editor_camera, editor_camera_input};
+use crate::asset_browser::{
+    AssetAction, AssetBrowser, AssetDrag, AssetJobs, AssetKind, EditorAssetsPlugin, spawn_asset,
+};
+use crate::camera::{EditorCamera, add_editor_camera, editor_camera_input, shown_camera};
 use crate::components::{MeshSource, ensure_stable_id, register_editor_components};
 use crate::files::{IoJobs, read_file_with, write_file, write_file_with};
 use crate::hierarchy::{HierarchyAction, RenameState, hierarchy_ui};
@@ -56,6 +59,8 @@ pub struct EditorState {
     pub project_path: String,
     /// Gizmo mode, space and snapping.
     pub gizmo_settings: GizmoSettings,
+    /// The asset browser (its root follows `project.asset_dir`).
+    pub assets: AssetBrowser,
     rename: RenameState,
     status: String,
     inspector: InspectorState,
@@ -94,10 +99,11 @@ impl std::fmt::Debug for EditorState {
 }
 
 /// The default tabs and where they open.
-const BUILTIN_TABS: [(&str, &str, DockArea); 5] = [
+const BUILTIN_TABS: [(&str, &str, DockArea); 6] = [
     (builtin::HIERARCHY, "Hierarchy", DockArea::Left),
     (builtin::INSPECTOR, "Inspector", DockArea::Right),
     (builtin::PROJECT, "Project", DockArea::Right),
+    (builtin::ASSETS, "Assets", DockArea::Bottom),
     (builtin::CONSOLE, "Console", DockArea::Bottom),
     (builtin::HISTORY, "History", DockArea::Bottom),
 ];
@@ -126,6 +132,7 @@ impl EditorState {
             project: ProjectSettings::default(),
             project_path: plugin.project_path.clone(),
             gizmo_settings: GizmoSettings::default(),
+            assets: AssetBrowser::new(ProjectSettings::default().asset_dir),
             rename: RenameState::default(),
             status: String::new(),
             inspector: InspectorState::default(),
@@ -247,6 +254,7 @@ impl Plugin for EditorPlugin {
         app.insert_resource(state);
         app.init_resource::<EditorHistory>();
         add_editor_camera(app);
+        app.add_plugin(EditorAssetsPlugin);
         let mut tex = TextureEditor::default();
         tex.open = self.show_texture_editor;
         app.insert_resource(tex);
@@ -551,6 +559,78 @@ impl Tools<'_> {
         );
     }
 
+    // ----- assets and prefabs -----
+
+    /// Keep the asset browser on the project's asset folder; report background asset work.
+    fn poll_assets(&mut self, sys: &mut SystemCtx) {
+        let dir = std::path::PathBuf::from(&self.state.project.asset_dir);
+        if self.state.assets.root() != dir {
+            self.state.assets.set_root(dir);
+        }
+        self.state.assets.poll();
+        if let Some(jobs) = sys.resources.get_mut::<AssetJobs>() {
+            let messages = jobs.take_messages();
+            let spawned = jobs.take_spawned();
+            if let Some(m) = messages.last() {
+                self.state.set_status(m.clone());
+            }
+            if !spawned.is_empty() {
+                self.state.selection.set(spawned);
+                self.state.selected = self.state.selection.primary();
+            }
+        }
+    }
+
+    fn drop_asset(&mut self, sys: &mut SystemCtx, drag: &AssetDrag, at: Transform, target: Option<Entity>) {
+        match drag.kind {
+            AssetKind::Scene => {
+                self.state.scene_path = crate::prefab::path_string(&drag.path);
+                self.open_scene(sys);
+            }
+            _ => match spawn_asset(sys, self.history, drag, at, target) {
+                Ok(spawned) => {
+                    if drag.kind == AssetKind::Mesh && !spawned.is_empty() {
+                        self.state.selection.set(spawned);
+                        self.state.selected = self.state.selection.primary();
+                    }
+                    let what = match drag.kind {
+                        AssetKind::Texture => "texture set",
+                        AssetKind::Prefab => "instancing prefab...",
+                        _ => "added",
+                    };
+                    self.state.set_status(format!("{what}: {}", drag.path.display()));
+                }
+                Err(e) => self.state.set_status(e),
+            },
+        }
+    }
+
+    fn asset_actions(&mut self, sys: &mut SystemCtx, actions: Vec<AssetAction>) {
+        for a in actions {
+            match a {
+                AssetAction::OpenScene(path) => {
+                    self.state.scene_path = crate::prefab::path_string(&path);
+                    self.open_scene(sys);
+                }
+                AssetAction::Instantiate(path) => {
+                    let drag = AssetDrag::from_path(path);
+                    self.drop_asset(sys, &drag, Transform::IDENTITY, None);
+                }
+            }
+        }
+    }
+
+    fn create_prefab(&mut self, sys: &mut SystemCtx, e: Entity) {
+        let dir = std::path::PathBuf::from(&self.state.project.asset_dir);
+        match crate::prefab::create_prefab(sys, self.history, e, &dir) {
+            Ok(path) => {
+                self.state.set_status(format!("prefab {path}"));
+                self.state.assets.rescan();
+            }
+            Err(err) => self.state.set_status(format!("create prefab: {err}")),
+        }
+    }
+
     // ----- play mode -----
 
     /// Play: from edit mode, remember the world first (Stop restores it).
@@ -702,7 +782,7 @@ impl Tools<'_> {
             return;
         };
         let before = sys.world.get::<&Name>(e).ok().map(|n| Name(n.0.clone()));
-        let after = (!text.is_empty()).then(|| Name(text));
+        let after = (!text.is_empty()).then_some(Name(text));
         if before.as_ref().map(|n| &n.0) == after.as_ref().map(|n| &n.0) {
             return;
         }
@@ -734,6 +814,11 @@ impl Tools<'_> {
                 self.duplicate(sys, targets);
             }
             HierarchyAction::Add(kind, parent) => self.add(sys, kind, parent),
+            HierarchyAction::CreatePrefab(e) => self.create_prefab(sys, e),
+            HierarchyAction::DropAsset(drag, target) => {
+                // Under an entity: at its origin (local identity); else at the world origin.
+                self.drop_asset(sys, &drag, Transform::IDENTITY, target);
+            }
             HierarchyAction::Reparent { child, parent } => {
                 let targets = self.targets(sys, child);
                 let start = self.history.undo_len();
@@ -872,6 +957,15 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, panels: &Edit
                 }
                 if ui.add_enabled(has_sel, egui::Button::new("Delete")).clicked() {
                     t.delete_selected(sys);
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(has_sel, egui::Button::new("Create prefab from selection"))
+                    .clicked()
+                {
+                    if let Some(e) = t.state.selected {
+                        t.create_prefab(sys, e);
+                    }
                     ui.close();
                 }
                 if ui.add_enabled(has_sel, egui::Button::new("Deselect all")).clicked() {
@@ -1068,6 +1162,7 @@ fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools,
             };
             tab_info(ui, &info);
             crate::widgets::visible_scroll_bars(ui);
+            let mut prefab_action = None;
             // Full width whatever is selected: the panel keeps its width.
             egui::ScrollArea::vertical()
                 .id_salt("space3d_inspector_scroll")
@@ -1075,6 +1170,7 @@ fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools,
                 .show(ui, |ui| {
                     match (t.state.selected, sys.resources.get::<ComponentRegistry>()) {
                         (Some(e), Some(registry)) => {
+                            prefab_action = crate::prefab::prefab_section_ui(ui, sys.world, e);
                             // MeshSource edits are picked up by `sync_mesh_sources`.
                             let _mesh_changed = inspector_ui(
                                 ui,
@@ -1091,6 +1187,20 @@ fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools,
                         }
                     }
                 });
+            if let Some(action) = prefab_action {
+                match crate::prefab::run_prefab_action(sys, &action) {
+                    Ok(Some(path)) => {
+                        t.state.assets.reveal(path);
+                        t.state.layout.open(builtin::ASSETS, DockArea::Bottom);
+                    }
+                    Ok(None) => t.state.set_status("prefab: working..."),
+                    Err(e) => t.state.set_status(format!("prefab: {e}")),
+                }
+            }
+        }
+        builtin::ASSETS => {
+            let actions = t.state.assets.ui(ui);
+            t.asset_actions(sys, actions);
         }
         builtin::CONSOLE => {
             if let Some(c) = sys.resources.get_mut::<Console>() {
@@ -1307,6 +1417,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             model: &mut model,
         };
         t.poll_io(sys);
+        t.poll_assets(sys);
         // `selected` set from outside (games, tests) selects just that entity.
         if t.state.selected != t.state.selection.primary() {
             let e = t.state.selected;
@@ -1376,6 +1487,41 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
         // The engine tools (F3 / F4 / console) dock inside the viewport, clear of the menu bar
         // and the side panels (the whole screen while the editor UI is hidden).
         set_tool_dock_area(sys.resources, viewport);
+
+        // Assets dropped on the viewport: meshes / prefabs where the pointer ray meets the
+        // picked surface (or the ground plane), textures onto the entity under the pointer.
+        if t.state.visible
+            && ctx.input(|i| i.pointer.any_released())
+            && let Some(p) = ctx.pointer_interact_pos().filter(|p| viewport.contains(*p))
+            && ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)
+            && let Some(drag) = egui::DragAndDrop::take_payload::<AssetDrag>(&ctx)
+        {
+            let aspect = sys
+                .resources
+                .get::<Renderer>()
+                .map(|r| r.size())
+                .map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32);
+            let screen = ctx.content_rect().size();
+            let size = space3d_core::glam::Vec2::new(screen.x, screen.y);
+            let cam = shown_camera(sys.world, sys.resources.get::<EditorCamera>(), aspect);
+            let (at, target) = match cam {
+                Some(cam) => {
+                    let (o, d) = cam.ray(space3d_core::glam::Vec2::new(p.x, p.y), size);
+                    let hit = crate::viewport::pick(sys.world, sys.resources.get::<RenderAssets>(), o, d);
+                    let point = match hit {
+                        Some((_, dist)) => o + d * dist,
+                        None if d.y < -1e-4 => o + d * (-o.y / d.y),
+                        None => o + d * 5.0,
+                    };
+                    (Transform::from_xyz(point.x, point.y, point.z), hit.map(|h| h.0))
+                }
+                None => (Transform::IDENTITY, None),
+            };
+            // A texture goes onto the entity under the pointer; meshes and prefabs are placed
+            // at the hit point, not parented.
+            let target = if drag.kind == AssetKind::Texture { target } else { None };
+            t.drop_asset(sys, &drag, at, target);
+        }
 
         // Viewport: gizmo + picking.
         if t.state.visible {

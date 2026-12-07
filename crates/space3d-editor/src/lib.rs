@@ -39,6 +39,7 @@
 //! }));
 //! ```
 
+mod asset_browser;
 pub mod camera;
 pub mod components;
 mod editor;
@@ -48,6 +49,7 @@ pub mod history;
 mod inspector;
 mod model_editor;
 pub mod panels;
+mod prefab;
 mod project;
 pub mod scene_ops;
 pub mod sim;
@@ -57,8 +59,12 @@ mod texture_editor;
 pub mod viewport;
 mod widgets;
 
+pub use asset_browser::{
+    AssetAction, AssetBrowser, AssetDrag, AssetEntry, AssetJobs, AssetKind, EditorAssetsPlugin, THUMBNAIL_SIZE,
+    asset_browser_story, poll_editor_assets, scan_dir, scan_dir_task, spawn_asset,
+};
 pub use camera::{EDITOR_CAMERA_ORDER, EditorCamera};
-pub use components::{EditorInternal, MeshSource, register_editor_components};
+pub use components::{EditorInternal, MeshSource, TextureSource, register_editor_components};
 pub use editor::{EditorPlugin, EditorState, camera_transform};
 pub use files::{read_file, read_file_with, sanitize_file_name, write_file, write_file_with};
 pub use hierarchy::{HierarchyAction, RenameState, can_reparent, hierarchy_ui};
@@ -68,6 +74,10 @@ pub use model_editor::{
     Axis, MeshOpParams, ModelEditor, PREVIEW_ORIGIN, faces_facing, raycast_mesh, raycast_mesh_face,
 };
 pub use panels::{DockArea, DockLayout, EditorAppExt, EditorPanel, EditorPanels, PanelCtx, Selection};
+pub use prefab::{
+    PREFAB_SUFFIX, PrefabAction, PrefabInstance, apply_prefab, create_prefab, instantiate_prefab, parse_prefab,
+    prefab_from_entity, prefab_path, prefab_section_ui, revert_prefab, run_prefab_action, spawn_prefab_instance,
+};
 pub use project::ProjectSettings;
 pub use scene_ops::AddKind;
 pub use sim::{SimControl, SimControlPlugin};
