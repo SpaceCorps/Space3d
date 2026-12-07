@@ -8,7 +8,7 @@
 //! [`StableId`] — but a scene file opened in a new session cannot restore them
 //! ([`session_only_render_state`] counts such entities).
 
-use crate::components::{EditorInternal, MeshSource, ensure_stable_id};
+use crate::components::{EditorInternal, MeshSource, TextureSource, ensure_stable_id};
 use crate::history::{EditCommand, EditorHistory, EntitySnapshot};
 use space3d_core::glam::{Vec3, Vec4};
 use space3d_core::hecs::{Entity, World};
@@ -251,7 +251,12 @@ fn session_local(world: &World, e: Entity) -> SessionLocal {
     } else {
         world.get::<&Mesh3d>(e).ok().map(|m| *m)
     };
-    let texture = world.get::<&Material>(e).ok().and_then(|m| m.base_color_texture);
+    // A texture with a `TextureSource` is reloaded from its file.
+    let texture = if world.satisfies::<&TextureSource>(e) {
+        None
+    } else {
+        world.get::<&Material>(e).ok().and_then(|m| m.base_color_texture)
+    };
     SessionLocal { mesh, texture }
 }
 
@@ -361,12 +366,15 @@ pub fn clear_scene(world: &mut World, registry: &ComponentRegistry, assets: Opti
 }
 
 /// Give every entity with a [`MeshSource`] but no `Mesh3d` its mesh (and a default material).
+///
+/// [`MeshSource::File`] entities are skipped: their files are read in the background by
+/// [`crate::poll_editor_assets`] ([`crate::EditorAssetsPlugin`]).
 pub fn resolve_mesh_sources(world: &mut World, assets: Option<&mut RenderAssets>) {
     let Some(assets) = assets else { return };
     let pending: Vec<(Entity, MeshSource, bool)> = world
         .query::<(Entity, &MeshSource, Option<&Mesh3d>, Option<&Material>)>()
         .iter()
-        .filter(|(_, _, m, _)| m.is_none())
+        .filter(|(_, s, m, _)| m.is_none() && s.file_path().is_none())
         .map(|(e, s, _, mat)| (e, s.clone(), mat.is_some()))
         .collect();
     for (e, source, has_material) in pending {
