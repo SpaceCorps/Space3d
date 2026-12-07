@@ -203,21 +203,23 @@ pub fn add_signal_head(b: &mut MeshBuilder, p: Vec3, face: Vec3, state: u32) -> 
 
 /// Head and tail lights for a vehicle model (model units, facing +Z): the glowing parts the
 /// glTF's flat-colored faces cannot be.
-pub fn add_car_lights(b: &mut MeshBuilder, half_w: f32, half_len: f32, y: f32) {
-    for side in [-1.0f32, 1.0] {
-        let x = side * half_w * 0.62;
-        let (lo, hi) = (x - 0.12, x + 0.12);
-        b.box_cell(
-            Vec3::new(lo, y, half_len - 0.02),
-            Vec3::new(hi, y + 0.09, half_len + 0.03),
-            cell::HEADLIGHT,
-            WHITE,
-        );
-        b.box_cell(
-            Vec3::new(lo, y + 0.03, -half_len - 0.03),
-            Vec3::new(hi, y + 0.11, -half_len + 0.02),
-            cell::RED,
-            WHITE,
-        );
+pub fn add_car_lights(b: &mut MeshBuilder, lights: [crate::real::LightBox; 2]) {
+    // a thin glowing plate just proud of each painted light (both sides mirrored)
+    for (k, (xc, hw, y0, y1, z)) in lights.into_iter().enumerate() {
+        let (cell, out) = if k == 0 {
+            (cell::HEADLIGHT, 1.0)
+        } else {
+            (cell::RED, -1.0)
+        };
+        let (za, zb) = (z - 0.01 * out, z + 0.025 * out);
+        for side in [-1.0f32, 1.0] {
+            let x = side * xc;
+            b.box_cell(
+                Vec3::new(x - hw, y0, za.min(zb)),
+                Vec3::new(x + hw, y1, za.max(zb)),
+                cell,
+                WHITE,
+            );
+        }
     }
 }

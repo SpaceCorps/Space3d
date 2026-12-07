@@ -145,6 +145,9 @@ struct Demo {
     /// The signal lamps' red positions and whether each faces traffic along Z.
     signals_spots: Vec<(Vec3, bool)>,
     walkers: Vec<Pedestrian>,
+    /// The road reflection streaks (street lamps, signs, car lights) and their current strength.
+    streaks: Vec<Entity>,
+    streak_fade: f32,
     /// The web build fetching its assets, and the tier it will generate for.
     fetching: Option<(std::sync::Arc<files::Progress>, bool, u32)>,
     slots: Vec<Slot>,
@@ -225,6 +228,8 @@ fn add_game(app: &mut App, headless: bool) {
         signals_spots: Vec::new(),
         fetching: None,
         walkers: Vec::new(),
+        streaks: Vec::new(),
+        streak_fade: 1.0,
         slots: Vec::new(),
         hud: !headless,
         shots: shots_from_env(),
@@ -487,7 +492,7 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
             ],
             glow: procgen::glow_texture(),
             leaf: foliage::leaf_texture(),
-            ripples: foliage::ripple_frames(12, if low { 96 } else { 160 }),
+            ripples: foliage::ripple_frames(24, if low { 192 } else { 384 }),
         })),
         city: Some(space3d::tasks::spawn_compute(city::generate)),
         ..Loading::default()
@@ -607,7 +612,10 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         });
     }
     let shop_mat = lit_material(&upload(assets, rest.shop), knob("CITY_SHOPS", 1.4));
-    let road_mat = lit_material(&upload(assets, rest.asphalt), 0.0);
+    // the water film on the wet road fills the grain: a full-strength gravel normal map under a
+    // near-mirror finish glitters in the low sun like a patch of sparks (`CITY_ROAD_NORMAL`)
+    let mut road_mat = lit_material(&upload(assets, rest.asphalt), 0.0);
+    road_mat.normal_scale = knob("CITY_ROAD_NORMAL", 0.2);
     let paving_mat = lit_material(&upload(assets, rest.paving), 0.0);
     let roof_mat = lit_material(&upload(assets, rest.roof), 0.0);
     let (pb, po, pe) = (
@@ -646,6 +654,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     spawn_mesh(ctx.world, assets, city.far_city, &props(0.0));
     let mut parked = Vec::new();
     let mut signal_meshes = Vec::new();
+    let mut streaks = Vec::new();
     let mut street_props = Vec::new();
     let mut walkers: Vec<people::Walker> = Vec::new();
     for chunk in city.chunks {
@@ -666,6 +675,10 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         spawn_mesh(ctx.world, assets, chunk.props_hot, &hot);
         spawn_mesh(ctx.world, assets, chunk.props_cold, &cold);
         spawn_mesh(ctx.world, assets, chunk.glow, &glow_mat);
+        if !chunk.streaks.indices.is_empty() {
+            let h = assets.add_mesh(chunk.streaks);
+            streaks.push(ctx.world.spawn((Transform::IDENTITY, Mesh3d(h), glow_mat.clone())));
+        }
         for (meshes, mat) in [(chunk.signals, &hot), (chunk.signal_glow, &glow_mat)] {
             let handles = meshes.map(|m| assets.add_mesh(m));
             let e = ctx.world.spawn((Transform::IDENTITY, Mesh3d(handles[0]), mat.clone()));
@@ -728,26 +741,27 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             }
         }
         let mut lb = MeshBuilder::new();
-        props::add_car_lights(&mut lb, m.half_w, m.half_len, 0.45);
-        // the lights' reflections on the wet road, ahead of and behind the car
+        props::add_car_lights(&mut lb, m.lights);
+        // the lights' reflections on the wet road, ahead of and behind the car, in line with them
         let mut sb = MeshBuilder::new();
         let ys = 0.05 / m.scale;
+        let [(hx, ..), (tx, ..)] = m.lights;
+        let (zf, zb) = (m.lights[0].4, m.lights[1].4);
         for side in [-1.0f32, 1.0] {
-            let x = side * m.half_w * 0.62;
             city::streak(
                 &mut sb,
-                Vec3::new(x, ys, m.half_len + 3.5),
+                Vec3::new(side * hx, ys, zf + 3.4),
                 Vec3::Z,
-                4.0,
-                0.3,
+                3.3,
+                0.22,
                 Vec3::new(1.0, 0.92, 0.75) * 1.4,
             );
             city::streak(
                 &mut sb,
-                Vec3::new(x, ys, -m.half_len - 2.5),
+                Vec3::new(side * tx, ys, zb - 2.3),
                 Vec3::Z,
-                3.0,
-                0.25,
+                2.2,
+                0.2,
                 Vec3::new(1.0, 0.06, 0.03) * 1.4,
             );
         }
@@ -820,8 +834,10 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             );
             ctx.world
                 .spawn((Transform::IDENTITY, Mesh3d(a.lights), hot.clone(), Parent(e)));
-            ctx.world
-                .spawn((Transform::IDENTITY, Mesh3d(a.streaks), glow_mat.clone(), Parent(e)));
+            streaks.push(
+                ctx.world
+                    .spawn((Transform::IDENTITY, Mesh3d(a.streaks), glow_mat.clone(), Parent(e))),
+            );
             (e, a.half_len)
         };
         let id = sim.add(lane, along, half_len);
@@ -875,9 +891,12 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     };
     let mut pedestrians = Vec::new();
     // (no pedestrian file: no pedestrians)
-    if let Some((frames, cycle)) = people::walk_cycle() {
+    if let (Some((frames, cycle)), Some((held, _))) = (people::walk_cycle(false), people::walk_cycle(true)) {
         let meshes: std::sync::Arc<Vec<MeshHandle>> =
             std::sync::Arc::new(frames.into_iter().map(|f| assets.add_mesh(f)).collect());
+        // umbrella carriers walk with the right forearm raised, the shaft in that hand
+        let held: std::sync::Arc<Vec<MeshHandle>> =
+            std::sync::Arc::new(held.into_iter().map(|f| assets.add_mesh(f)).collect());
         let outfits: Vec<(Material, Option<MeshHandle>)> = (0..people::OUTFITS as u32)
             .map(|i| {
                 let o = people::outfit(i);
@@ -896,6 +915,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
                 break;
             }
             let (cloth, umbrella) = &outfits[w.outfit as usize];
+            let meshes = if umbrella.is_some() { &held } else { &meshes };
             let (p, yaw, phase) = people::pose(&w, 0.0, cycle);
             let frame = people::frame_index(phase, meshes.len());
             let entity = ctx.world.spawn((
@@ -945,7 +965,8 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
                 ParticleEmitter::new(handles[0]).with_prewarm(5.0),
             ));
         }
-        if let Some(cam) = camera {
+        // `CITY_RAIN=0`: no drizzle and mist (A/B captures)
+        if let Some(cam) = camera.filter(|_| knob("CITY_RAIN", 1.0) > 0.5) {
             for (h, prewarm) in [(handles[1], 1.2), (handles[2], 8.0)] {
                 let e = ctx
                     .world
@@ -992,6 +1013,8 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         }
     }
     d.walkers = pedestrians;
+    d.streaks = streaks;
+    d.streak_fade = 1.0;
     d.ripples = ripple_handles;
     d.dressed = 0;
 }
@@ -1021,7 +1044,7 @@ fn ripples(ctx: &mut SystemCtx) {
     if d.ripples.is_empty() {
         return;
     }
-    let frame = (d.time * 12.0) as usize % d.ripples.len();
+    let frame = (d.time * foliage::RIPPLE_FPS) as usize % d.ripples.len();
     if frame == d.ripple_frame {
         return;
     }
@@ -1333,20 +1356,38 @@ fn drive_camera(ctx: &mut SystemCtx) {
         d.pos.y = d.pos.y.max(0.6);
         Transform::from_xyz(d.pos.x, d.pos.y, d.pos.z).with_rotation(rot)
     } else {
-        let follow = (knob("CITY_FOLLOW", 0.0) > 0.5)
-            .then(|| d.walkers.first())
-            .flatten()
-            .map(|w| {
-                let (pos, yaw, _) = people::pose(&w.walker, d.time, w.cycle);
-                let side = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
-                (pos + side * 2.6 + Vec3::Y * 0.9, pos + Vec3::Y * 0.9)
-            });
+        // `CITY_FOLLOW=1`: the camera walks beside the first walker; `=2`: the first one under
+        // an umbrella
+        let follow = match knob("CITY_FOLLOW", 0.0).round() as i32 {
+            1 => d.walkers.first(),
+            2 => d
+                .walkers
+                .iter()
+                .find(|w| people::outfit(w.walker.outfit).umbrella.is_some()),
+            _ => None,
+        }
+        .map(|w| {
+            let (pos, yaw, _) = people::pose(&w.walker, d.time, w.cycle);
+            let side = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+            (pos + side * 2.6 + Vec3::Y * 0.9, pos + Vec3::Y * 0.9)
+        });
         let (p, t) = follow.or_else(cam_override).unwrap_or_else(|| flight::sample(d.time));
         // a touch of handheld drift
         let s = if shot_time.is_some() { 0.0 } else { d.time };
         let sway = Vec3::new((s * 0.7).sin() * 0.08, (s * 0.9).sin() * 0.05, (s * 0.53).cos() * 0.06);
         Transform::from_xyz(p.x + sway.x, p.y + sway.y, p.z + sway.z).looking_at(t, Vec3::Y)
     };
+    // A light's long reflection on a wet road is seen from near the ground only: fade the
+    // streaks out between 6 m and 20 m of camera height (from above they read as painted lines).
+    let fade = ((20.0 - transform.translation.y) / 14.0).clamp(0.0, 1.0);
+    if (fade - d.streak_fade).abs() > 0.01 || (fade == 0.0) != (d.streak_fade == 0.0) {
+        d.streak_fade = fade;
+        for &e in &d.streaks {
+            if let Ok(mut m) = ctx.world.get::<&mut Material>(e) {
+                m.base_color = Vec4::new(fade, fade, fade, 1.0);
+            }
+        }
+    }
     if let Ok(mut t) = ctx.world.get::<&mut Transform>(cam) {
         *t = transform;
     }

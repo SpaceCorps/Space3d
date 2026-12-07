@@ -71,6 +71,7 @@ pub fn needed(tier: u8) -> Vec<(String, String)> {
         }
     }
     v.push(same("models/quaternius_human_walk.bin".into()));
+    v.push(same("models/quaternius_human_umbrella.bin".into()));
     v
 }
 

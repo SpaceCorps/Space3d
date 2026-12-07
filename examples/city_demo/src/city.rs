@@ -110,6 +110,9 @@ pub struct ChunkMeshes {
     /// The signal heads and their reflections, one mesh per phase of [`SIGNAL_PHASES`].
     pub signals: [MeshData; 5],
     pub signal_glow: [MeshData; 5],
+    /// Long light reflections on the wet road (street lamps, signs): they only read from street
+    /// level, so the demo fades them out as the camera climbs.
+    pub streaks: MeshData,
     pub puddle: MeshData,
     /// Alpha-masked leaf cards of the street trees.
     pub leaves: MeshData,
@@ -118,6 +121,10 @@ pub struct ChunkMeshes {
     /// Street props (0 hydrant, 1 bin, 2 bench): kind, position, yaw.
     pub props: Vec<(u8, Vec3, f32)>,
     pub walkers: Vec<crate::people::Walker>,
+    /// Footprints of what stands on the ground (buildings, trees, poles, street furniture,
+    /// parked cars): `[x0, z0, x1, z1]` and what it is. Walkers keep clear of them.
+    #[allow(dead_code)]
+    pub solids: Vec<([f32; 4], &'static str)>,
 }
 
 #[derive(Default)]
@@ -132,11 +139,21 @@ struct ChunkBuild {
     glow: MeshBuilder,
     signals: [MeshBuilder; 5],
     signal_glow: [MeshBuilder; 5],
+    streaks: MeshBuilder,
     puddle: MeshBuilder,
     leaves: MeshBuilder,
     parked: Vec<(Vec3, f32, u32)>,
     props: Vec<(u8, Vec3, f32)>,
     walkers: Vec<crate::people::Walker>,
+    solids: Vec<([f32; 4], &'static str)>,
+}
+
+impl ChunkBuild {
+    /// Something `half` wide each way around `p` stands on the ground.
+    fn solid(&mut self, p: Vec3, half: f32, what: &'static str) {
+        self.solids
+            .push(([p.x - half, p.z - half, p.x + half, p.z + half], what));
+    }
 }
 
 impl ChunkBuild {
@@ -154,11 +171,13 @@ impl ChunkBuild {
             glow: self.glow.finish(),
             signals: self.signals.map(MeshBuilder::finish),
             signal_glow: self.signal_glow.map(MeshBuilder::finish),
+            streaks: self.streaks.finish(),
             puddle: self.puddle.finish(),
             leaves: self.leaves.finish(),
             parked: self.parked,
             props: self.props,
             walkers: self.walkers,
+            solids: self.solids,
         }
     }
 }
@@ -377,13 +396,14 @@ fn lane_marks(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32) {
 /// Standing water on a street segment: mirror-smooth irregular patches, mostly along the lanes.
 fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u32) {
     let mut rng = Rng::new(seed + 90_001);
-    for _ in 0..70 {
+    for _ in 0..140 {
         let along = rng.range(a + 2.0, c - 2.0);
         let across = rng.range(-6.6, 6.6);
         if across.abs() < 0.6 {
             continue;
         }
-        let (rl, rw) = (rng.range(2.5, 11.0), rng.range(1.2, 3.4));
+        // at most about one ripple tile long, so the tile never repeats inside one puddle
+        let (rl, rw) = (rng.range(2.0, 3.5), rng.range(1.2, 3.0));
         let n = 14;
         let center = if along_z {
             Vec3::new(at + across, 0.02, along)
@@ -404,7 +424,15 @@ fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u3
             })
             .collect();
         let base = b.m.positions.len() as u32;
-        let uv = |p: Vec3| [p.x / crate::foliage::RIPPLE_TILE_M, p.z / crate::foliage::RIPPLE_TILE_M];
+        // each puddle shows its own part of the ripple tile, so neighbours do not repeat
+        // each puddle reads the ripple tile at its own offset and angle, so neighbours do not
+        // show the same rings in step (the cotangent frame follows the turned UVs)
+        let (ou, ov) = (rng.f(), rng.f());
+        let (rs, rc) = (std::f32::consts::TAU * rng.f()).sin_cos();
+        let uv = |p: Vec3| {
+            let (x, z) = (p.x / crate::foliage::RIPPLE_TILE_M, p.z / crate::foliage::RIPPLE_TILE_M);
+            [rc * x - rs * z + ou, rs * x + rc * z + ov]
+        };
         b.push_vertex(center, Vec3::Y, uv(center), Vec4::ONE);
         for p in &ring {
             b.push_vertex(*p, Vec3::Y, uv(*p), Vec4::ONE);
@@ -517,6 +545,7 @@ fn intersection(
     for (cx, cz) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         let p = Vec3::new(x + cx * 8.8, 0.0, z + cz * 8.8);
         ch.props_hot.cylinder(p, Vec3::Y, 0.09, 5.2, 8, cell::STEEL, Vec4::ONE);
+        ch.solid(p, 0.15, "signal pole");
         let (face_z, face_x) = (Vec3::new(0.0, 0.0, cz), Vec3::new(cx, 0.0, 0.0));
         for (phase, &(state_z, state_x)) in SIGNAL_PHASES.iter().enumerate() {
             let h1 = props::add_signal_head(&mut ch.signals[phase], p, face_z, state_z);
@@ -526,22 +555,19 @@ fn intersection(
                 signals.push((h1 + Vec3::Y * 0.72, true));
                 signals.push((h2, false));
             }
-            // their reflections run down both streets
-            streak(
+            // their light on the wet road in front of the stop bar: soft round pools (a long
+            // reflection streak only reads from a driver's eye; from above it is a painted line)
+            pool(
                 &mut ch.signal_glow[phase],
-                Vec3::new(x + cx * 4.5, 0.05, z + cz * 6.5),
-                Vec3::Z,
-                9.0,
-                0.55,
-                signal_color(state_z) * 1.8,
+                Vec3::new(x + cx * 4.0, 0.05, z + cz * 11.0),
+                3.2,
+                (signal_color(state_z) * 0.55).extend(1.0),
             );
-            streak(
+            pool(
                 &mut ch.signal_glow[phase],
-                Vec3::new(x + cx * 6.5, 0.05, z + cz * 4.5),
-                Vec3::X,
-                9.0,
-                0.55,
-                signal_color(state_x) * 1.8,
+                Vec3::new(x + cx * 11.0, 0.05, z + cz * 4.0),
+                3.2,
+                (signal_color(state_x) * 0.55).extend(1.0),
             );
         }
     }
@@ -874,6 +900,9 @@ fn building(
         Vec4::new(v * rng.range(0.96, 1.04), v, v * rng.range(0.94, 1.04), 1.0)
     };
     let n_parts = parts.len();
+    for part in parts.iter().filter(|p| p.fs == 0) {
+        ch.solids.push(([part.x0, part.z0, part.x1, part.z1], "building"));
+    }
     for (pi, part) in parts.iter().enumerate() {
         let y0 = SHOP_M + part.fs as f32 * FLOOR_M;
         let y1 = SHOP_M + (part.fs + part.nf) as f32 * FLOOR_M;
@@ -1062,7 +1091,7 @@ fn blade_sign(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut Rng, r
         Vec3::new(normal, 0.0, 0.0)
     };
     let sc = Vec3::new(c.x, KERB_H + 0.02, c.z) + out * 3.5;
-    streak(&mut ch.glow, sc, axis, 7.0, 0.6, color * 0.7);
+    streak(&mut ch.streaks, sc, axis, 7.0, 0.6, color * 0.7);
     lights.push(LightSpot {
         pos: c + Vec3::new(0.0, 0.0, 0.0),
         color,
@@ -1384,6 +1413,7 @@ fn street_furniture(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut 
             let off = off + if (si + k) % 2 == 0 { 2.0 } else { -2.0 };
             let p = Vec3::new(c.x, 0.0, c.y) + dir * inset + along * off + Vec3::Y * KERB_H;
             let head = props::add_street_lamp(&mut ch.props_hot, p, dir);
+            ch.solid(p, 0.15, "lamp post");
             lights.push(LightSpot {
                 pos: head,
                 color: Vec3::new(1.0, 0.66, 0.34),
@@ -1398,7 +1428,7 @@ fn street_furniture(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut 
             // the lamp's long reflection on the wet road, stretched along the street
             let streak_c = Vec3::new(head.x, 0.045, head.z) + dir * 3.0;
             glow_rect(
-                &mut ch.glow,
+                &mut ch.streaks,
                 streak_c,
                 along * 14.0,
                 dir * 0.9,
@@ -1408,34 +1438,41 @@ fn street_furniture(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut 
         // hydrants, bins and benches face the road
         let yaw = dir.x.atan2(dir.z);
         let spot = |rng: &mut Rng, lo: f32| {
-            Vec3::new(c.x, KERB_H, c.y) + dir * rng.range(CURB - 3.2, CURB - 1.0) + along * rng.range(lo, lo + 8.0)
+            Vec3::new(c.x, KERB_H, c.y) + dir * rng.range(CURB - 2.2, CURB - 1.0) + along * rng.range(lo, lo + 8.0)
         };
         if rng.chance(0.5) {
             let p = spot(rng, -22.0);
             ch.props.push((0, p, yaw));
+            ch.solid(p, 0.35, "hydrant");
         }
         if rng.chance(0.6) {
             let p = spot(rng, 0.0);
             ch.props.push((1, p, yaw));
+            ch.solid(p, 0.35, "bin");
         }
         if rng.chance(0.35) {
             let p = spot(rng, 8.0);
             ch.props.push((2, p, yaw));
+            ch.solid(p, 1.0, "bench");
         }
         // street trees and pedestrians on the pavement
         for off in [-21.0f32, -4.0, 3.0, 20.0] {
             if rng.chance(0.75) {
                 let p = Vec3::new(c.x, KERB_H, c.y) + dir * (CURB - 1.6) + along * off;
                 crate::foliage::tree(&mut ch.props_cold, &mut ch.leaves, p, rng);
+                ch.solid(p, 0.3, "tree");
             }
         }
+        // they walk in the clear lane between the shop fronts and the furniture strip by the
+        // kerb (trees, lamps, benches), and turn back before the corner
         for _ in 0..2 + rng.int(4) {
-            let p =
-                Vec3::new(c.x, KERB_H, c.y) + dir * rng.range(CURB - 4.8, CURB - 2.2) + along * rng.range(-22.0, 22.0);
+            let group = if rng.chance(0.35) { 2 + rng.int(2) } else { 1 };
             let len = rng.range(5.0, 16.0);
+            let (lane0, lane1) = (CURB - 5.9, CURB - 3.6 - 0.5 * (group - 1) as f32);
+            let end = CURB - 1.0 - len;
+            let p = Vec3::new(c.x, KERB_H, c.y) + dir * rng.range(lane0, lane1) + along * rng.range(-(CURB - 1.0), end);
             let speed = rng.range(1.0, 1.6);
             let outfit = rng.int(crate::people::OUTFITS as u32);
-            let group = if rng.chance(0.35) { 2 + rng.int(2) } else { 1 };
             for k in 0..group {
                 ch.walkers.push(crate::people::Walker {
                     origin: p + dir * (k as f32 * 0.5),
@@ -1460,6 +1497,16 @@ fn street_furniture(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut 
             // cars face along the curb, a random way
             let fwd = if rng.chance(0.5) { along } else { -along };
             ch.parked.push((pos, fwd.x.atan2(fwd.z), rng.int(1000)));
+            let (a, b) = (along * 2.4, dir * 1.0);
+            ch.solids.push((
+                [
+                    pos.x - a.x.abs() - b.x.abs(),
+                    pos.z - a.z.abs() - b.z.abs(),
+                    pos.x + a.x.abs() + b.x.abs(),
+                    pos.z + a.z.abs() + b.z.abs(),
+                ],
+                "parked car",
+            ));
         }
     }
 }
@@ -1487,6 +1534,54 @@ const _: (u32, u32) = (BAYS, FLOORS);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No walker's path runs through a building, a pole, a tree, a bench or a parked car, and
+    /// pavement walkers stay on their pavement.
+    #[test]
+    fn walkers_keep_clear_of_solids() {
+        let city = generate();
+        let solids: Vec<_> = city.chunks.iter().flat_map(|c| c.solids.iter()).collect();
+        let mut hits = std::collections::BTreeMap::<&str, usize>::new();
+        let mut off_pavement = 0;
+        let mut first = Vec::new();
+        let mut n = 0;
+        for w in city.chunks.iter().flat_map(|c| c.walkers.iter()) {
+            n += 1;
+            let steps = (w.len / 0.25).ceil() as usize;
+            let mut hit = None;
+            for k in 0..=steps {
+                let p = w.origin + w.axis * (w.len * k as f32 / steps as f32);
+                if let Some((_, what)) = solids
+                    .iter()
+                    .find(|(r, _)| p.x > r[0] - 0.25 && p.x < r[2] + 0.25 && p.z > r[1] - 0.25 && p.z < r[3] + 0.25)
+                {
+                    hit = Some((*what, p));
+                    break;
+                }
+                if w.gate.is_none() {
+                    // on the block's pavement: within CURB of some block's center
+                    let on = (0..GRID).any(|i| {
+                        (0..GRID).any(|j| {
+                            let c = block_center(i, j);
+                            (p.x - c.x).abs() < CURB - 0.3 && (p.z - c.y).abs() < CURB - 0.3
+                        })
+                    });
+                    if !on {
+                        off_pavement += 1;
+                        break;
+                    }
+                }
+            }
+            if let Some((what, p)) = hit {
+                *hits.entry(what).or_default() += 1;
+                if first.len() < 6 {
+                    first.push((what, p));
+                }
+            }
+        }
+        println!("walkers {n}, hits {hits:?}, off pavement {off_pavement}, e.g. {first:?}");
+        assert!(hits.is_empty() && off_pavement == 0);
+    }
 
     /// A wall another building stands against is not built: two lots sharing a wall, the lower
     /// one's wall is gone, the taller one keeps only the part above its neighbour's roof.
