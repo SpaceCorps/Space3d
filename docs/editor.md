@@ -66,4 +66,11 @@ app.add_editor_panel(MyPanel);   // after EditorPlugin (or before: it is picked 
 `PanelCtx` gives the panel the world, the resources, the selection, the undo history
 (`cx.history.execute(EditCommand::..)` for undoable edits) and `cx.set_status(..)`. The API is
 stable: new fields are added to `PanelCtx`, never removed; `EditorPanel` gets new methods only
-with default bodies.
+with default bodies. Optional methods: `update` (every frame, also while the tab is closed) and
+`shortcut` (a key that opens / closes the tab, shown in the Window menu).
+
+While the pointer is over an added panel, the editor leaves its plain-key shortcuts (Delete,
+Space, Escape, period, Ctrl+Z / Y / D) to the panel; Ctrl+S, Ctrl+O, F1 and F2 work everywhere.
+
+The script graph editor (`GraphEditorPlugin`, added by `EditorPlugin`) is such a panel: id
+`visual_script.graph`, bottom dock, F6.

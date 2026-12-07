@@ -319,6 +319,11 @@ the [`instancing_million`](examples/instancing_million) example:
 `RenderStats` (draw calls, instances, triangles, bytes uploaded, draw path, …) is a resource, and
 the debug overlay (F3) shows it live. More: [docs/performance.md](docs/performance.md).
 
+**Web download size.** `space3d build --target web --release` builds with a size-tuned profile,
+runs `wasm-opt` and writes `.br`/`.gz` copies, which `space3d serve` sends with
+`Content-Encoding`. The `basic` template's wasm went from 16.1 MB to 9.5 MB uncompressed
+(3.0 MB as brotli). Measurements and hosting notes: [docs/web-size.md](docs/web-size.md).
+
 ## Examples
 
 | example | shows |

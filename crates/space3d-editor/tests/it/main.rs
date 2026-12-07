@@ -3,4 +3,5 @@
 //! run one file with `cargo test -p space3d-editor --test it -- <file>::`.
 
 mod editor;
+mod graph_editor;
 mod shell;

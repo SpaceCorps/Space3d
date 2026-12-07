@@ -74,6 +74,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "alloca"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -621,6 +636,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
 dependencies = [
  "objc2 0.6.4",
+]
+
+[[package]]
+name = "brotli"
+version = "9.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+ "brotli-decompressor",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "6.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -1519,9 +1555,9 @@ checksum = "ef25905e51abafe4dcea6c15fec58c57b601cdbd0ee53d22ea1d3016c587d39b"
 
 [[package]]
 name = "flate2"
-version = "1.1.10"
+version = "1.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e634e2e0ebac1ee034020da1ca582e17ffe4e0f5e985823721e168928136dcb"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
@@ -1931,6 +1967,20 @@ dependencies = [
  "presser",
  "thiserror 2.0.21",
  "windows",
+]
+
+[[package]]
+name = "graph_demo"
+version = "0.1.0"
+dependencies = [
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor",
+ "space3d-graph",
+ "space3d-physics",
+ "space3d-render",
+ "space3d-tasks",
+ "space3d-ui",
 ]
 
 [[package]]
@@ -5091,10 +5141,13 @@ name = "space3d-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "brotli",
  "clap",
+ "flate2",
  "include_dir",
  "serde",
  "serde_json",
+ "sha2",
  "space3d-github",
  "space3d-net",
  "space3d-tasks",
@@ -5147,6 +5200,7 @@ dependencies = [
  "serde_json",
  "space3d-assets",
  "space3d-core",
+ "space3d-graph",
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
@@ -5179,6 +5233,20 @@ dependencies = [
  "web-sys",
  "web-time",
  "yaml-rust2",
+]
+
+[[package]]
+name = "space3d-graph"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "serde",
+ "space3d-audio",
+ "space3d-core",
+ "space3d-physics",
+ "space3d-platform",
+ "space3d-scene",
+ "tracing",
 ]
 
 [[package]]

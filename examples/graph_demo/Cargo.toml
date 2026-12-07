@@ -1,0 +1,17 @@
+[package]
+name = "graph_demo"
+description = "Space3d example: visual scripting — a door that opens on a trigger and a score counter, edited live in the graph editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+space3d-core.workspace = true
+space3d-tasks.workspace = true
+space3d-render.workspace = true
+space3d-assets.workspace = true
+space3d-physics.workspace = true
+space3d-ui.workspace = true
+space3d-editor.workspace = true
+space3d-graph = { workspace = true, features = ["physics"] }

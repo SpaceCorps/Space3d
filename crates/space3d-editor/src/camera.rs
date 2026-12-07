@@ -186,9 +186,7 @@ impl EditorCamera {
                 self.distance = self.distance.max(radius * 2.0);
             }
             // XR eye frusta: frame by the vertical field of view.
-            Projection::Asymmetric { up, down, .. } => {
-                self.distance = frame_distance(radius, (*up - *down).abs())
-            }
+            Projection::Asymmetric { up, down, .. } => self.distance = frame_distance(radius, (*up - *down).abs()),
         }
     }
 

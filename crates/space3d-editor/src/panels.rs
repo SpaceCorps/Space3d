@@ -360,6 +360,10 @@ pub trait EditorPanel: Send + Sync + 'static {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelCtx);
     /// Called every frame, also while the tab is hidden or closed (background work).
     fn update(&mut self, _cx: &mut PanelCtx) {}
+    /// Key that opens / closes the tab (also shown in the Window menu).
+    fn shortcut(&self) -> Option<egui::KeyboardShortcut> {
+        None
+    }
 }
 
 /// Panels added with [`EditorAppExt::add_editor_panel`] (resource).

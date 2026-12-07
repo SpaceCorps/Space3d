@@ -77,6 +77,9 @@ pub struct EditorState {
     layout_save_at: Option<f64>,
     /// Apply the layout's panel sizes this frame (after loading one).
     apply_sizes: bool,
+    /// Where the added panels were drawn last frame: plain-key editor shortcuts (Delete, Space,
+    /// Ctrl+Z, ...) are left to a panel while the pointer is over it.
+    panel_rects: Vec<egui::Rect>,
     mesh_fingerprints: HashMap<Entity, u64>,
     /// Textures the editor uploaded ("Use on selection"); freed when unused after the undo
     /// history is cleared (new/open scene).
@@ -145,6 +148,7 @@ impl EditorState {
             other_writes: IoJobs::default(),
             layout_save_at: None,
             apply_sizes: false,
+            panel_rects: Vec::new(),
             mesh_fingerprints: HashMap::new(),
             owned_textures: Vec::new(),
             applied_texture: None,
@@ -265,6 +269,8 @@ impl Plugin for EditorPlugin {
             scene_ops::resolve_mesh_sources(sys.world, sys.resources.get_mut::<RenderAssets>());
         });
         app.add_system_named(Stage::Update, "editor::ui", editor_ui_system);
+        // Visual scripting: the script graph tab (Window menu, F6).
+        app.add_plugin(crate::GraphEditorPlugin);
     }
 }
 
@@ -994,7 +1000,11 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, panels: &Edit
                 }
                 for p in &panels.panels {
                     let mut open = t.state.layout.is_open(p.id());
-                    if ui.checkbox(&mut open, p.title()).changed() {
+                    let label = match p.shortcut() {
+                        Some(sc) => format!("{} ({})", p.title(), ui.ctx().format_shortcut(&sc)),
+                        None => p.title(),
+                    };
+                    if ui.checkbox(&mut open, label).changed() {
                         t.state.layout.set_open(p.id(), open, p.default_area());
                     }
                 }
@@ -1076,28 +1086,31 @@ fn toolbar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
     });
 }
 
-fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools) {
+fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools, panels: &EditorPanels) {
     if ctx.egui_wants_keyboard_input() {
         return;
     }
     use egui::{Key, KeyboardShortcut, Modifiers};
-    let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
-    if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
-        t.redo(sys);
-    } else if pressed(Modifiers::COMMAND, Key::Z) {
-        t.undo(sys);
+    // Panel toggles (e.g. F6: the script graph).
+    for p in &panels.panels {
+        if let Some(sc) = p.shortcut()
+            && ctx.input_mut(|i| i.consume_shortcut(&sc))
+        {
+            let open = !t.state.layout.is_open(p.id());
+            t.state.layout.set_open(p.id(), open, p.default_area());
+        }
     }
+    // Ctrl+S / Ctrl+O / F1 / F2 work everywhere; the rest belong to an added panel under the
+    // pointer (a graph canvas has its own Delete, Space and undo).
+    let over_panel = ctx
+        .pointer_hover_pos()
+        .is_some_and(|p| t.state.panel_rects.iter().any(|r| r.contains(p)));
+    let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
     if pressed(Modifiers::COMMAND, Key::S) {
         t.save_scene(sys);
     }
     if pressed(Modifiers::COMMAND, Key::O) {
         t.open_scene(sys);
-    }
-    if pressed(Modifiers::COMMAND, Key::D) {
-        t.duplicate_selected(sys);
-    }
-    if pressed(Modifiers::NONE, Key::Delete) {
-        t.delete_selected(sys);
     }
     if pressed(Modifiers::NONE, Key::F2)
         && let Some(e) = t.state.selected
@@ -1105,11 +1118,25 @@ fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools) {
         t.state.rename.start(sys.world, e);
         t.state.layout.open(builtin::HIERARCHY, DockArea::Left);
     }
-    if pressed(Modifiers::NONE, Key::Escape) {
-        t.state.select(None);
-    }
     if pressed(Modifiers::NONE, Key::F1) {
         t.state.visible = !t.state.visible;
+    }
+    if over_panel {
+        return;
+    }
+    if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
+        t.redo(sys);
+    } else if pressed(Modifiers::COMMAND, Key::Z) {
+        t.undo(sys);
+    }
+    if pressed(Modifiers::COMMAND, Key::D) {
+        t.duplicate_selected(sys);
+    }
+    if pressed(Modifiers::NONE, Key::Delete) {
+        t.delete_selected(sys);
+    }
+    if pressed(Modifiers::NONE, Key::Escape) {
+        t.state.select(None);
     }
     if pressed(Modifiers::SHIFT, Key::Space) {
         t.stop(sys);
@@ -1227,6 +1254,7 @@ fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools,
         }
         other => {
             if let Some(panel) = panels.get_mut(other) {
+                t.state.panel_rects.push(ui.max_rect());
                 let mut status = None;
                 let mut cx = PanelCtx {
                     world: sys.world,
@@ -1444,7 +1472,8 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             }
         }
         t.state.selected = t.state.selection.primary();
-        shortcuts(&ctx, sys, &mut t);
+        shortcuts(&ctx, sys, &mut t, &panels);
+        t.state.panel_rects.clear();
 
         let mut viewport = ctx.content_rect();
         if t.state.visible {

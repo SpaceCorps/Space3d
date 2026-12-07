@@ -37,6 +37,7 @@ space3d-test = { path = "crates/space3d-test" }
 space3d-replication = { path = "crates/space3d-replication" }
 space3d-server = { path = "crates/space3d-server" }
 space3d-particles = { path = "crates/space3d-particles" }
+space3d-graph = { path = "crates/space3d-graph" }
 space3d-xr = { path = "crates/space3d-xr" }
 
 # core / ecs / math
@@ -122,6 +123,9 @@ argon2 = "0.6.0"
 clap = { version = "4.6.7", features = ["derive"] }
 include_dir = "0.7.4"
 tempfile = "3.27.0"
+# `space3d build --target web --release` writes .br / .gz copies (docs/web-size.md).
+brotli = "9.1.5"
+flate2 = "1.1.11"
 
 # web / wasm
 wasm-bindgen = "0.2.128"
