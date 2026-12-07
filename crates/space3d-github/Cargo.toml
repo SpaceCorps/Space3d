@@ -20,8 +20,7 @@ semver = { version = "1.0.28", features = ["serde"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, features = ["fs"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
+# The engine's HTTPS client setup (rustls crypto provider; Android roots).
 space3d-net.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
