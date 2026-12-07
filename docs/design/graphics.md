@@ -2082,15 +2082,15 @@ background and poll):
 ```sh
 cargo fmt --all -- --check
 cargo clippy -p <crate> --all-targets -- -D warnings          # workspace-wide before each merge
-cargo test -p <crate> [--test <name>]
+cargo test -p <crate> [--test it -- <file>::]
 cargo check -p <crate> --target wasm32-unknown-unknown         # every runtime crate touched
 # WebGL2-class GL (ANGLE, GLES 3.0) on this Mac:
 export ANGLE_LIB="/Applications/Antigravity IDE.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries"
-DYLD_FALLBACK_LIBRARY_PATH="$ANGLE_LIB" cargo test -p space3d-render --features angle --test gl -- --test-threads=1
-DYLD_FALLBACK_LIBRARY_PATH="$ANGLE_LIB" WGPU_BACKEND=gl cargo test -p <crate> --features space3d-render/angle --test <t> -- --test-threads=1
+DYLD_FALLBACK_LIBRARY_PATH="$ANGLE_LIB" cargo test -p space3d-render --features angle --test it -- gl:: --test-threads=1
+DYLD_FALLBACK_LIBRARY_PATH="$ANGLE_LIB" WGPU_BACKEND=gl cargo test -p <crate> --features space3d-render/angle --test it -- <file>:: --test-threads=1
 # goldens: first run writes missing goldens (not in CI). Inspect every new PNG (Read it) before committing.
-cargo test -p space3d-stories --test storybook
-SPACE3D_UPDATE_SNAPSHOTS=1 cargo test -p space3d-stories --test storybook            # re-bless, intentional only
+cargo test -p space3d-stories --test it -- storybook::
+SPACE3D_UPDATE_SNAPSHOTS=1 cargo test -p space3d-stories --test it -- storybook::  # re-bless, intentional only
 SPACE3D_UPDATE_SNAPSHOTS=1 SPACE3D_SNAPSHOT_VARIANT=backend WGPU_BACKEND=gl ...      # GL variants
 ```
 

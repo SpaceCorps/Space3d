@@ -791,7 +791,7 @@ paravirtual GPUs) cannot measure Dev-machine budgets. Run it alone on an idle De
 
 ```sh
 cargo test -p space3d-particles --lib gpu_100k_within_budget -- --ignored --nocapture
-cargo test -p space3d-particles --test battle battle_gpu_cost -- --ignored --nocapture
+cargo test -p space3d-particles --test it battle_gpu_cost -- --ignored --nocapture
 ```
 
 

@@ -1025,8 +1025,8 @@ impl Runtime {
             if best.is_none_or(|b| key < (b.0, b.1)) {
                 let (pos, rot, _) = world_pose(world, t, parent);
                 let (perspective, extent) = match cam.projection {
-                    Projection::Perspective { fov_y, .. } => (true, (0.5 * fov_y).tan()),
                     Projection::Orthographic { height, .. } => (false, 0.5 * height),
+                    p => (true, (0.5 * p.fov_y().unwrap_or(1.0)).tan()),
                 };
                 let aspect = target_aspect * cam.viewport.map_or(1.0, |v| v[2] / v[3].max(1e-6));
                 let view = CameraView {
