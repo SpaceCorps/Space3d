@@ -776,6 +776,7 @@ impl FrameState {
             gv.view_proj = view_proj.to_cols_array_2d();
             gv.camera_pos = cam.transform.w_axis.to_array();
             gv.ambient = (ambient.color * ambient.intensity).extend(1.0).to_array();
+            gv.globals = f.globals;
             gv.dir_lights = dir;
             let np = select_point_lights(
                 &f.point_lights,

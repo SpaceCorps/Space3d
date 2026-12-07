@@ -416,6 +416,14 @@ impl Default for PointLight {
     }
 }
 
+/// Four floats of the game's own for [`crate::CustomShader`]s and render nodes (resource,
+/// optional): every view sees them as `view.globals`. Custom shaders cannot declare bindings,
+/// so this is how they get a clock, a wind direction or any other per-frame value (a foliage
+/// `vertex_hook` swaying with `view.globals.x` = seconds, say). The engine never reads them.
+/// Without the resource they are zero and the view uniform holds no per-frame data.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShaderGlobals(pub Vec4);
+
 /// Global ambient term (resource). Defaults to a dim neutral light.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AmbientLight {

@@ -156,6 +156,8 @@ pub(crate) struct FrameState {
     cameras: Vec<CameraItem>,
     /// Every point light of the frame, in query order (see `views::select_point_lights`).
     point_lights: Vec<GpuPointLight>,
+    /// This frame's `ShaderGlobals`, written into every camera view's uniform.
+    globals: [f32; 4],
     /// Scratch of the per-view point-light selection: (squared distance, light index).
     light_order: Vec<(f32, u32)>,
     /// The frame plan (graphics spec §1.3): target groups, post groups and every camera's
@@ -318,6 +320,7 @@ impl FrameState {
             sources: Vec::new(),
             cameras: Vec::new(),
             point_lights: Vec::new(),
+            globals: [0.0; 4],
             light_order: Vec::new(),
             groups: Vec::new(),
             post_groups: Vec::new(),
@@ -628,6 +631,9 @@ impl Renderer {
         self.frame.readback.collect();
         let settings = resources.get::<RenderSettings>().cloned().unwrap_or_default();
         let ambient = resources.get::<AmbientLight>().copied().unwrap_or_default();
+        self.frame.globals = resources
+            .get::<crate::components::ShaderGlobals>()
+            .map_or([0.0; 4], |g| g.0.to_array());
         let best = self.caps.best_draw_path;
         let path = settings.draw_path.map_or(best, |p| p.min(best));
         self.stats.reset(self.frame_index, path);
