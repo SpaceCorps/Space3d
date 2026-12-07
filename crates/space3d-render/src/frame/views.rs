@@ -285,10 +285,8 @@ pub(super) fn write_view_info(
     size: (u32, u32),
     output: OutputEncoding,
 ) {
-    let (near, far, ortho) = match *projection {
-        Projection::Perspective { near, far, .. } => (near, far, 0.0),
-        Projection::Orthographic { near, far, .. } => (near, far, 1.0),
-    };
+    let (near, far) = projection.near_far();
+    let ortho = if projection.is_orthographic() { 1.0 } else { 0.0 };
     let viewport = rect.map_or([0.0, 0.0, size.0 as f32, size.1 as f32], |r| {
         [r.x as f32, r.y as f32, r.w as f32, r.h as f32]
     });
@@ -834,10 +832,8 @@ impl FrameState {
             } else {
                 (group.display_format, group.display_samples)
             };
-            let (near, far, orthographic) = match cam.camera.projection {
-                Projection::Perspective { near, far, .. } => (near, far, false),
-                Projection::Orthographic { near, far, .. } => (near, far, true),
-            };
+            let (near, far) = cam.camera.projection.near_far();
+            let orthographic = cam.camera.projection.is_orthographic();
             f.view_infos.push(ViewInfo {
                 camera: cam.id,
                 order: cam.order,

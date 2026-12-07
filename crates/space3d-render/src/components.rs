@@ -284,6 +284,24 @@ pub enum Projection {
         /// Far plane distance.
         far: f32,
     },
+    /// Off-axis perspective with four half-angles (radians) measured from the view axis, as XR
+    /// runtimes report each eye's field of view (OpenXR `XrFovf`, WebXR's projection matrix):
+    /// `left` and `down` are usually negative. The target's aspect ratio is ignored: the angles
+    /// define it.
+    Asymmetric {
+        /// Angle of the left edge (negative to the left).
+        left: f32,
+        /// Angle of the right edge.
+        right: f32,
+        /// Angle of the top edge.
+        up: f32,
+        /// Angle of the bottom edge (negative below).
+        down: f32,
+        /// Near plane distance.
+        near: f32,
+        /// Far plane distance.
+        far: f32,
+    },
 }
 
 impl Default for Projection {
@@ -308,6 +326,48 @@ impl Projection {
                 let w = h * aspect;
                 glam::camera::rh::proj::directx::orthographic(-w, w, -h, h, near, far)
             }
+            Projection::Asymmetric {
+                left,
+                right,
+                up,
+                down,
+                near,
+                far,
+            } => {
+                let (l, r, u, d) = (left.tan(), right.tan(), up.tan(), down.tan());
+                let (w, h) = ((r - l).max(1e-6), (u - d).max(1e-6));
+                let z = far / (near - far);
+                Mat4::from_cols(
+                    Vec4::new(2.0 / w, 0.0, 0.0, 0.0),
+                    Vec4::new(0.0, 2.0 / h, 0.0, 0.0),
+                    Vec4::new((r + l) / w, (u + d) / h, z, -1.0),
+                    Vec4::new(0.0, 0.0, z * near, 0.0),
+                )
+            }
+        }
+    }
+
+    /// Near and far plane distances.
+    pub fn near_far(&self) -> (f32, f32) {
+        match *self {
+            Projection::Perspective { near, far, .. }
+            | Projection::Orthographic { near, far, .. }
+            | Projection::Asymmetric { near, far, .. } => (near, far),
+        }
+    }
+
+    /// Whether this is an orthographic projection.
+    pub fn is_orthographic(&self) -> bool {
+        matches!(self, Projection::Orthographic { .. })
+    }
+
+    /// Vertical field of view in radians of a perspective projection (`up - down` for an
+    /// asymmetric one); `None` for orthographic.
+    pub fn fov_y(&self) -> Option<f32> {
+        match *self {
+            Projection::Perspective { fov_y, .. } => Some(fov_y),
+            Projection::Asymmetric { up, down, .. } => Some(up - down),
+            Projection::Orthographic { .. } => None,
         }
     }
 }
@@ -471,6 +531,49 @@ mod tests {
             Material::premultiplied(Vec4::ONE).effective_blend(),
             BlendMode::Premultiplied
         );
+    }
+
+    #[test]
+    fn asymmetric_projection_maps_its_edges_to_the_clip_edges() {
+        let p = Projection::Asymmetric {
+            left: -0.9,
+            right: 0.7,
+            up: 0.8,
+            down: -0.85,
+            near: 0.1,
+            far: 100.0,
+        };
+        let m = p.matrix(123.0);
+        let ndc = |v: Vec3| {
+            let c = m * v.extend(1.0);
+            c.truncate() / c.w
+        };
+        let z = -2.0;
+        let at = |ax: f32, ay: f32| ndc(Vec3::new(ax.tan() * -z, ay.tan() * -z, z));
+        assert!((at(0.7, 0.0).x - 1.0).abs() < 1e-5);
+        assert!((at(-0.9, 0.0).x + 1.0).abs() < 1e-5);
+        assert!((at(0.0, 0.8).y - 1.0).abs() < 1e-5);
+        assert!((at(0.0, -0.85).y + 1.0).abs() < 1e-5);
+        assert!(ndc(Vec3::new(0.0, 0.0, -0.1)).z.abs() < 1e-5);
+        assert!((ndc(Vec3::new(0.0, 0.0, -100.0)).z - 1.0).abs() < 1e-4);
+        // A symmetric one equals the plain perspective of the same field of view.
+        let half = 0.6f32;
+        let sym = Projection::Asymmetric {
+            left: -half,
+            right: half,
+            up: half,
+            down: -half,
+            near: 0.1,
+            far: 100.0,
+        };
+        let plain = Projection::Perspective {
+            fov_y: 2.0 * half,
+            near: 0.1,
+            far: 100.0,
+        };
+        assert!(sym.matrix(1.0).abs_diff_eq(plain.matrix(1.0), 1e-5));
+        assert_eq!(sym.fov_y(), Some(2.0 * half));
+        assert_eq!(sym.near_far(), (0.1, 100.0));
     }
 
     #[test]
