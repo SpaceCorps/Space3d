@@ -413,3 +413,42 @@ fn dock_layout_screenshot() {
     assert_eq!(in_bottom, 0, "the bottom dock covers the scene");
     assert!(above > 1000, "the viewport shows the scene");
 }
+
+#[test]
+fn the_script_graph_is_a_dock_tab_that_owns_keys_under_the_pointer() {
+    let mut app = ui_editor(EditorPlugin::default(), |_| {});
+    let a = app.world.spawn((Name("A".into()), Transform::IDENTITY));
+    app.step_ticks(2);
+    let id = GraphEditor::PANEL_ID;
+    assert_eq!(
+        state(&mut app).layout.find(id),
+        Some(DockArea::Bottom),
+        "docked at the bottom"
+    );
+
+    // F6 closes and reopens (and shows) the tab.
+    tap(&mut app, &[], KeyCode::F6);
+    assert!(!state(&mut app).layout.is_open(id), "F6 closes the tab");
+    tap(&mut app, &[], KeyCode::F6);
+    assert_eq!(state(&mut app).layout.active_tab(DockArea::Bottom, |_| true), Some(id));
+
+    // Delete with the pointer over the graph: the canvas's key, the scene is untouched.
+    select(&mut app, &[a]);
+    app.resources
+        .expect_mut::<Input>()
+        .inject_mouse_move(Vec2::new(900.0, 650.0));
+    app.step_ticks(2);
+    tap(&mut app, &[], KeyCode::Delete);
+    assert!(
+        app.world.contains(a),
+        "Delete over the graph does not delete the entity"
+    );
+
+    // Over the viewport it deletes the selection again.
+    app.resources
+        .expect_mut::<Input>()
+        .inject_mouse_move(Vec2::new(640.0, 300.0));
+    app.step_ticks(2);
+    tap(&mut app, &[], KeyCode::Delete);
+    assert!(!app.world.contains(a), "Delete over the viewport deletes the selection");
+}
