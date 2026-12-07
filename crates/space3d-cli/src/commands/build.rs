@@ -134,7 +134,10 @@ fn web(ctx: &Ctx, project: &Project, args: &BuildArgs, out: &Path) -> Result<()>
     copy_assets(ctx, project, out)?;
     if sel.release && !args.no_precompress {
         if ctx.exec.dry_run {
-            eprintln!("[dry-run] precompress {}/ (.br + .gz next to each compressible file)", out.display());
+            eprintln!(
+                "[dry-run] precompress {}/ (.br + .gz next to each compressible file)",
+                out.display()
+            );
         } else {
             precompress_dir(out)?;
         }
@@ -192,8 +195,8 @@ fn install_binaryen(ctx: &Ctx) -> Result<PathBuf> {
     if exe.is_file() {
         return Ok(exe);
     }
-    let archive = tools::binaryen_archive(version, std::env::consts::OS, std::env::consts::ARCH)
-        .with_context(|| {
+    let archive =
+        tools::binaryen_archive(version, std::env::consts::OS, std::env::consts::ARCH).with_context(|| {
             format!(
                 "binaryen has no prebuilt wasm-opt for {}-{}; install it with your package manager",
                 std::env::consts::OS,
@@ -202,7 +205,10 @@ fn install_binaryen(ctx: &Ctx) -> Result<PathBuf> {
         })?;
     let url = format!("https://github.com/WebAssembly/binaryen/releases/download/{version}/{archive}");
     if ctx.exec.dry_run {
-        eprintln!("[dry-run] download {url} (checking {url}.sha256) and unpack it into {}", dir.display());
+        eprintln!(
+            "[dry-run] download {url} (checking {url}.sha256) and unpack it into {}",
+            dir.display()
+        );
         return Ok(exe);
     }
     eprintln!("downloading binaryen {version} ({url})");
@@ -227,9 +233,7 @@ fn install_binaryen(ctx: &Ctx) -> Result<PathBuf> {
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     std::fs::write(dir.join(&archive), &bytes)?;
     // Relative paths with `cwd`: GNU tar (Git Bash on Windows) reads `C:\…` as a remote host.
-    let unpacked = ctx
-        .exec
-        .run(&Cmd::new("tar").args(["-xzf", &archive]).cwd(&dir));
+    let unpacked = ctx.exec.run(&Cmd::new("tar").args(["-xzf", &archive]).cwd(&dir));
     let _ = std::fs::remove_file(dir.join(&archive));
     unpacked?;
     anyhow::ensure!(exe.is_file(), "{} is missing after unpacking {archive}", exe.display());
@@ -246,8 +250,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// Extensions `precompress_dir` compresses (already-compressed formats such as PNG, JPEG, KTX2
 /// with supercompression, MP3 or OGG gain nothing).
 pub const COMPRESSIBLE: [&str; 18] = [
-    "wasm", "js", "mjs", "html", "css", "json", "ron", "txt", "svg", "wgsl", "gltf", "glb", "bin", "obj",
-    "ttf", "otf", "hdr", "wav",
+    "wasm", "js", "mjs", "html", "css", "json", "ron", "txt", "svg", "wgsl", "gltf", "glb", "bin", "obj", "ttf", "otf",
+    "hdr", "wav",
 ];
 
 /// `file.wasm` → `file.wasm.br`.
@@ -266,7 +270,11 @@ pub fn precompress_dir(dir: &Path) -> Result<()> {
     let mut files = Vec::new();
     collect_files(dir, &mut files)?;
     for file in files {
-        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let ext = file
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         if !COMPRESSIBLE.contains(&ext.as_str()) {
             continue;
         }
@@ -656,7 +664,10 @@ mod tests {
             r#"profile.release.lto="fat""#,
             "profile.release.strip=true",
         ] {
-            let i = args.iter().position(|a| a == want).unwrap_or_else(|| panic!("{want} missing in {args:?}"));
+            let i = args
+                .iter()
+                .position(|a| a == want)
+                .unwrap_or_else(|| panic!("{want} missing in {args:?}"));
             assert_eq!(args[i - 1], "--config");
         }
         let opt = wasm_opt_cmd(Path::new("wasm-opt"), Path::new("a_bg.wasm")).display();

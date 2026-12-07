@@ -114,8 +114,13 @@ impl HttpServer {
     /// Precompressed `.br` / `.gz` copies are used as in [`Self::serve_dir`].
     pub fn serve_spa(mut self, dir: impl AsRef<Path>) -> Self {
         let dir = dir.as_ref();
-        let index = ServeFile::new(dir.join("index.html")).precompressed_br().precompressed_gzip();
-        let svc = ServeDir::new(dir).precompressed_br().precompressed_gzip().fallback(index);
+        let index = ServeFile::new(dir.join("index.html"))
+            .precompressed_br()
+            .precompressed_gzip();
+        let svc = ServeDir::new(dir)
+            .precompressed_br()
+            .precompressed_gzip()
+            .fallback(index);
         self.router = self.router.fallback_service(svc);
         self
     }

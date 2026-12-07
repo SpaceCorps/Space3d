@@ -61,7 +61,7 @@ Sizes in KiB of the `.wasm` plus the JS glue. gzip is `gzip -9`, brotli is `brot
 | **… + `opt-level = "s"` + wasm-opt -Oz (the new default)** | **9 524** | **3 926** | **2 996** |
 | … + `opt-level = "z"` | 9 925 | 3 643 | 2 809 |
 | … + `opt-level = "z"` + wasm-opt -Oz | 9 341 | 3 675 | 2 838 |
-| new default without physics, audio, net, db (see below) | MIN_RAW | MIN_GZ | MIN_BR |
+| new default without physics, audio, net, db (see below) | 8 542 | 3 508 | 2 697 |
 
 ### city_demo
 
@@ -119,7 +119,8 @@ every platform:
 space3d = { version = "...", default-features = false, features = ["render", "platform", "assets", "scene", "ui"] }
 ```
 
-The last row of the hello table is the template built this way: MIN_SAVING. The template
+The last row of the hello table is the template built this way: 982 KiB raw (−10 %) and
+299 KiB brotli (−10 %) less than the new default. The template
 keeps the default features, because its tests and stories use them. Whether `space3d new`
 should start from a smaller set is an open question for the owner.
 

@@ -67,8 +67,7 @@ pub fn wasm_bindgen_cli_version(exec: &Exec) -> Option<String> {
 /// `wasm-opt --version` (binaryen), if installed (on `PATH` or by `--install-tools`).
 pub fn wasm_opt_version(exec: &Exec) -> Option<String> {
     let program = wasm_opt()?;
-    exec.probe(&Cmd::new(program).arg("--version"))
-        .map(|s| first_line(&s))
+    exec.probe(&Cmd::new(program).arg("--version")).map(|s| first_line(&s))
 }
 
 /// binaryen release that `--install-tools` downloads (github.com/WebAssembly/binaryen).

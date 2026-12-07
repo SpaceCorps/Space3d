@@ -159,7 +159,13 @@ mod tests {
         assert_eq!(packed.header("content-encoding"), Some("br"));
         // Still `application/wasm`, so `WebAssembly.instantiateStreaming` accepts it.
         assert_eq!(packed.header("content-type"), Some("application/wasm"));
-        assert!(packed.header("vary").unwrap().to_ascii_lowercase().contains("accept-encoding"));
+        assert!(
+            packed
+                .header("vary")
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("accept-encoding")
+        );
         assert_eq!(packed.body, br);
         let gz = get("/game_bg.wasm", Some("gzip"));
         assert_eq!(gz.header("content-encoding"), Some("gzip"));
