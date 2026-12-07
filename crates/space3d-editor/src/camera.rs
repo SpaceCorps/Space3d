@@ -185,6 +185,10 @@ impl EditorCamera {
                 *height = radius.max(0.05) * 2.2;
                 self.distance = self.distance.max(radius * 2.0);
             }
+            // XR eye frusta: frame by the vertical field of view.
+            Projection::Asymmetric { up, down, .. } => {
+                self.distance = frame_distance(radius, (*up - *down).abs())
+            }
         }
     }
 
@@ -193,6 +197,7 @@ impl EditorCamera {
         let h = match self.projection {
             Projection::Perspective { fov_y, .. } => 2.0 * (fov_y * 0.5).tan() * self.distance,
             Projection::Orthographic { height, .. } => height,
+            Projection::Asymmetric { up, down, .. } => (up.tan() - down.tan()) * self.distance,
         };
         h / view_height.max(1.0)
     }
