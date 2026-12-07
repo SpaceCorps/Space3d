@@ -112,8 +112,9 @@ fn web(ctx: &Ctx, project: &Project, args: &BuildArgs, out: &Path) -> Result<()>
             None if args.install_tools => Some(install_binaryen(ctx)?),
             None => {
                 eprintln!(
-                    "warning: wasm-opt (binaryen) not found, so the .wasm is not size-optimized \
-                     (docs/web-size.md); `--install-tools` downloads binaryen {}",
+                    "note: wasm-opt (binaryen) not found: the .wasm stays about 6% larger \
+                     uncompressed (about the same as .br/.gz, docs/web-size.md); \
+                     `--install-tools` downloads binaryen {}",
                     tools::BINARYEN_VERSION
                 );
                 None
