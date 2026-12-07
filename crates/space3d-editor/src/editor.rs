@@ -1,5 +1,6 @@
 //! [`EditorPlugin`], [`EditorState`] and the main editor UI system.
 
+use crate::camera::{EditorCamera, add_editor_camera, editor_camera_input};
 use crate::components::{MeshSource, ensure_stable_id, register_editor_components};
 use crate::files::{IoJobs, read_file_with, write_file_with};
 use crate::hierarchy::{HierarchyAction, hierarchy_ui};
@@ -9,7 +10,7 @@ use crate::model_editor::ModelEditor;
 use crate::scene_ops::{self, AddKind};
 use crate::sim::{SimControl, SimControlPlugin};
 use crate::texture_editor::TextureEditor;
-use crate::viewport::Gizmo;
+use crate::viewport::{Gizmo, GizmoSettings, gizmo_toolbar};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{App, Name, Plugin, Stage, SystemCtx, TickRate, Time, Transform};
@@ -35,6 +36,8 @@ pub struct EditorState {
     pub step_count: u64,
     /// Hierarchy search text.
     pub hierarchy_filter: String,
+    /// Gizmo mode, space and snapping.
+    pub gizmo_settings: GizmoSettings,
     status: String,
     inspector: InspectorState,
     gizmo: Gizmo,
@@ -70,6 +73,7 @@ impl EditorState {
             scene_path,
             step_count: 10,
             hierarchy_filter: String::new(),
+            gizmo_settings: GizmoSettings::default(),
             status: String::new(),
             inspector: InspectorState::default(),
             gizmo: Gizmo::default(),
@@ -140,6 +144,7 @@ impl Plugin for EditorPlugin {
         app.init_resource::<RenderAssets>();
         app.insert_resource(EditorState::new(self.scene_path.clone()));
         app.init_resource::<EditorHistory>();
+        add_editor_camera(app);
         let mut tex = TextureEditor::default();
         tex.open = self.show_texture_editor;
         app.insert_resource(tex);
@@ -517,6 +522,10 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
             ui.separator();
             sim_controls(ui, sys, t.state);
             ui.separator();
+            if let Some(camera) = sys.resources.get_mut::<EditorCamera>() {
+                gizmo_toolbar(ui, &mut t.state.gizmo_settings, camera);
+                ui.separator();
+            }
             ui.label(egui::RichText::new(&t.state.status).weak());
         });
     });
@@ -699,11 +708,20 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
                 .get::<Renderer>()
                 .map(|r| r.size())
                 .map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32);
+            editor_camera_input(&ctx, viewport, sys, t.state.selected.as_slice());
             let assets = sys.resources.get::<RenderAssets>();
-            let outcome =
-                t.state
-                    .gizmo
-                    .interact(&ctx, viewport, sys.world, assets, t.history, t.state.selected, aspect);
+            let camera = sys.resources.get::<EditorCamera>();
+            let outcome = t.state.gizmo.interact(
+                &ctx,
+                viewport,
+                sys.world,
+                assets,
+                t.history,
+                t.state.selected.as_slice(),
+                &mut t.state.gizmo_settings,
+                camera,
+                aspect,
+            );
             if let Some(sel) = outcome.select {
                 t.state.selected = sel;
             }

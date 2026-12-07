@@ -4,8 +4,9 @@
 //! * [`EditorPlugin`] — add to any app for an in-game editor: scene hierarchy tree
 //!   (`Name` / `Parent`, drag-and-drop reparenting), inspector (typed editors for `Transform`,
 //!   `Name`, `Material`, lights, `Camera3d`, `Visibility`, [`MeshSource`], plus a JSON editor
-//!   for any component in the scene `ComponentRegistry`), translate gizmo and click-picking
-//!   in the viewport, play / pause / step-N-ticks ([`SimControl`]), scene save/load (RON or
+//!   for any component in the scene `ComponentRegistry`), translate / rotate / scale gizmo
+//!   (local / world, snapping, multi-entity) and click-picking in the viewport, an orbit / fly
+//!   editor camera ([`EditorCamera`]), play / pause / step-N-ticks ([`SimControl`]), scene save/load (RON or
 //!   JSON), and undo/redo ([`EditorHistory`]) for every editor operation.
 //! * [`TextureEditor`] — brush / eraser / fill / line / rect / picker tools, color picker,
 //!   brightness-contrast, hue-saturation, blur, resize, flip, rotate, noise and normal-map
@@ -33,6 +34,7 @@
 //! }));
 //! ```
 
+pub mod camera;
 pub mod components;
 mod editor;
 mod files;
@@ -48,6 +50,7 @@ mod texture_editor;
 pub mod viewport;
 mod widgets;
 
+pub use camera::{EDITOR_CAMERA_ORDER, EditorCamera};
 pub use components::{EditorInternal, MeshSource, register_editor_components};
 pub use editor::{EditorPlugin, EditorState, camera_transform};
 pub use files::{read_file, read_file_with, sanitize_file_name, write_file, write_file_with};
@@ -62,6 +65,7 @@ pub use sim::{SimControl, SimControlPlugin};
 pub use storybook::{StorybookConfig, StorybookPlugin, StorybookViewer, build_story_app};
 pub use sub_app::{LiveView, SubApp, panics_are_isolated};
 pub use texture_editor::{Adjustments, TextureEditor, TextureTool, display_image, erase_dab};
+pub use viewport::{Gizmo, GizmoMode, GizmoSettings, GizmoSpace, gizmo_toolbar};
 
 use space3d_core::{App, AppExit, Stage};
 use space3d_platform::{InputPlugin, PlatformPlugin, WindowPlugin};
