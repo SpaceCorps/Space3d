@@ -31,8 +31,8 @@ tower-http.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 tower.workspace = true
-# Same major as tokio-tungstenite/reqwest use; only needed to pin the process-wide crypto provider.
-rustls = { version = "0.23.45", default-features = false, features = ["std", "aws_lc_rs"] }
+# Same major as tokio-tungstenite/reqwest use: the process-wide crypto provider (`ring`, see `tls.rs`).
+rustls = { version = "0.23.45", default-features = false, features = ["std", "tls12", "logging", "ring"] }
 
 # Android: the roots HTTPS is checked against (`tls::http_client_builder`); already in the build
 # through tokio-tungstenite.

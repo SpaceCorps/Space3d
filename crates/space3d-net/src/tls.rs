@@ -1,15 +1,15 @@
 //! Process-wide rustls crypto provider (native only).
 
-/// tokio-tungstenite builds its rustls config from the process default provider,
-/// which rustls can only infer when exactly one backend is compiled in. Pin
-/// aws-lc-rs (the one reqwest uses) so `wss://` keeps working if another crate
-/// in the final binary also enables `ring`.
+/// reqwest (feature `rustls-no-provider`) and tokio-tungstenite build their rustls config from
+/// the process default provider, which rustls can only infer when exactly one backend is
+/// compiled in. Pin `ring` (aws-lc-rs builds aws-lc-sys from C source: docs/build-speed.md) so
+/// HTTPS and `wss://` keep working if another crate in the final binary also enables aws-lc-rs.
 pub(crate) fn ensure_crypto_provider() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         if rustls::crypto::CryptoProvider::get_default().is_none() {
             // Losing a race against another installer is fine: any provider works.
-            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+            let _ = rustls::crypto::ring::default_provider().install_default();
         }
     });
 }
@@ -22,10 +22,10 @@ pub(crate) fn ensure_crypto_provider() {
 /// request would panic. There the certificates are checked against the Mozilla roots compiled
 /// in (webpki-roots), as the WebSocket client does on every platform.
 pub fn http_client_builder() -> reqwest::ClientBuilder {
+    ensure_crypto_provider();
     let builder = reqwest::Client::builder();
     #[cfg(target_os = "android")]
     let builder = {
-        ensure_crypto_provider();
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let config = rustls::ClientConfig::builder()

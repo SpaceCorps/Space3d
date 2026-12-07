@@ -226,7 +226,7 @@ impl Http {
             .build()
             .unwrap_or_else(|e| {
                 tracing::error!("failed to build configured http client ({e}); using defaults");
-                reqwest::Client::new()
+                crate::tls::http_client_builder().build().expect("default http client")
             });
         #[cfg(target_arch = "wasm32")]
         let client = reqwest::Client::new();

@@ -77,7 +77,10 @@ notify = "8.2.0"
 image-compare = "0.5.0"
 
 # net
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+# TLS through rustls with the `ring` provider (installed by `space3d_net::http_client_builder`):
+# aws-lc-rs, reqwest's default, builds aws-lc-sys from C source, 15 min on the critical path of a
+# cold Windows build (docs/build-speed.md).
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
 axum = { version = "0.8.9", features = ["ws"] }
 tower-http = { version = "0.7.1", features = ["fs", "cors"] }
