@@ -89,11 +89,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Room panics are contained (profile server)
         run: |
-          cargo test --profile server -p space3d-server --test cluster -- \
+          cargo test --profile server -p space3d-server --test it -- \
             room_crash_is_contained a_crash_looping_room_is_closed a_room_crash_during_its_drain_handoff \
             a_stale_copy_rebuilt_after_a_crash
-          cargo test --profile server -p space3d-server --test handoff -- crash
-          cargo test --profile server -p space3d-server --test e2e
+          cargo test --profile server -p space3d-server --test it -- handoff::a_crash
+          cargo test --profile server -p space3d-server --test it -- e2e::
 
   mobile:
     runs-on: macos-latest

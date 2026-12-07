@@ -177,7 +177,7 @@ simulation + capture per story; the first story includes device creation):
 
 The engine goldens (`crates/space3d-stories/tests/__screenshots__/Engine/`) were already exact
 for the merged renderer at F0 (no re-bless needed): they are the baseline of every
-"bit-identical" claim. `cargo test -p space3d-stories --test storybook -- --ignored
+"bit-identical" claim. `cargo test -p space3d-stories --test it -- --ignored
 engine_goldens_are_exact` checks them with tolerance 0.
 
 ### F3 / F4 — output tail, `GpuView`, HDR frame modes
@@ -450,7 +450,7 @@ the prefilter target at twice level 0, the review's suggestion, changes nothing 
 halo, so the cost is recorded, not traded.
 
 **Bloom memory** (M1.1 review finding: `target_bytes` counted 2.8 MB). `tests/footprint.rs`
-(`cargo test -p space3d-render --release --test footprint -- --ignored --nocapture`; macOS; each
+(`cargo test -p space3d-render --release --test it -- --ignored --nocapture footprint::`; macOS; each
 scene in its own process, 1080p, footprint after 600 frames):
 
 | scene | one frame in flight | three frames in flight | `target_bytes` | render passes |
@@ -522,7 +522,7 @@ materials run the original instruction stream).
 
 Dev machine (M4 Max, Metal), release, 1080p headless, frames back to back; load averages 7–33 from
 other lanes' builds and GPU tests. Commands:
-`cargo test -p space3d-render --release --test environment -- --ignored --nocapture ibl_bake_gate`
+`cargo test -p space3d-render --release --test it -- --ignored --nocapture ibl_bake_gate`
 and `... forward_full_screen_gate`.
 
 | gate / measurement | measured | status |
@@ -542,8 +542,8 @@ the defaults 4.2 MB (256² × 6 faces × 6 mips + 32² irradiance, `Rgba16Float`
 ### P-MAT PM5 / PM6 — directional shadow, hardening
 
 Dev machine (M4 Max, Metal), release, frames back to back; load averages 4–9. Commands:
-`cargo test -p space3d-render --release --test shadows -- --ignored --nocapture shadow_map_gate`,
-`cargo test -p space3d-render --release --test environment -- --ignored --nocapture forward_full_screen_gate`,
+`cargo test -p space3d-render --release --test it -- --ignored --nocapture shadow_map_gate`,
+`cargo test -p space3d-render --release --test it -- --ignored --nocapture forward_full_screen_gate`,
 `cargo bench -p space3d-render --bench materials`.
 
 | gate / measurement | measured | status |
@@ -571,9 +571,9 @@ each gate run alone, but the GPU was shared: another app kept it at 72–78 % de
 
 | gate (spec §4.4) | command | measured | result |
 |---|---|---|---|
-| shadow 2048², 100k instanced casters ≤ 0.30 ms | `--test shadows -- --ignored shadow_map_gate` | ECS 0.277 / 0.277 / 0.278 ms (3 runs, `GpuMultiDraw`) | met |
-| forward full screen, all maps + IBL + PCF9 ≤ +0.20 ms | `--test environment -- --ignored forward_full_screen_gate` | legacy 0.181 → 0.298 ms, paired +0.121 ms | met |
-| IBL bake ≤ 3 ms (1024² faces) | `--test environment -- --ignored ibl_bake_gate` | compute 0.98 ms (upload 0.32 + bake 0.66); fragment path 5.5 ms (recorded); HDR skies gated since the M2 final review, on a loaded GPU with cold uploads and steps since its verification: 0.3–1.0 ms (below) | met |
+| shadow 2048², 100k instanced casters ≤ 0.30 ms | `--test it -- --ignored shadow_map_gate` | ECS 0.277 / 0.277 / 0.278 ms (3 runs, `GpuMultiDraw`) | met |
+| forward full screen, all maps + IBL + PCF9 ≤ +0.20 ms | `--test it -- --ignored forward_full_screen_gate` | legacy 0.181 → 0.298 ms, paired +0.121 ms | met |
+| IBL bake ≤ 3 ms (1024² faces) | `--test it -- --ignored ibl_bake_gate` | compute 0.98 ms (upload 0.32 + bake 0.66); fragment path 5.5 ms (recorded); HDR skies gated since the M2 final review, on a loaded GPU with cold uploads and steps since its verification: 0.3–1.0 ms (below) | met |
 | all post ≤ 0.60 ms | `cargo bench -p space3d-render --bench post -- post/gate` | 0.405 ms over Direct (throughput) | met |
 | particles 100k: sim + compaction ≤ 0.06 ms, draw ≤ 0.40 ms | `-p space3d-particles --lib -- --ignored gpu_100k_within_budget` | 0.048 ms; 0.382 ms into the HDR scene texture | met |
 | bloom 6 levels at 1080p ≤ 0.20 ms | `--lib -- --ignored bloom_gate_1080p` | best 0.193 ms in the first invocation; 0.211 and 0.232 ms (best of 3 runs each) in the next two | soft: the test's own note says 30–70 % device utilization from other apps reads 0.19–0.30 ms; the lane measured 0.15–0.17 ms on an idle GPU |
@@ -602,8 +602,8 @@ second with their light flashes — 41 point lights —, hits, shield ripples, w
 the example show the previews through a HUD camera; the perf harness leaves it out: it costs
 0.08 ms of CPU).
 
-Measured with `cargo test --release -p space3d-stories --test perf_graphics -- --ignored
---nocapture` (`battle_dev_gates`; `cargo bench -p space3d-stories --bench graphics --
+Measured with `cargo test --release -p space3d-stories --test it -- --ignored
+--nocapture perf_graphics::` (`battle_dev_gates`; `cargo bench -p space3d-stories --bench graphics --
 graphics/report` prints the same), 1920 × 1080 headless, Apple M4 Max, Metal, content of
 1024² hull maps and 1024² sky faces, 240 warm-up frames, medians of 60 frames. The machine was
 shared: another session ran the game (≈ 120 % CPU) and an iOS simulator app (≈ 100 % CPU and its
