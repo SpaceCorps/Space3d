@@ -1934,6 +1934,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "graph_demo"
+version = "0.1.0"
+dependencies = [
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor",
+ "space3d-graph",
+ "space3d-physics",
+ "space3d-render",
+ "space3d-tasks",
+ "space3d-ui",
+]
+
+[[package]]
 name = "graphics_showcase"
 version = "0.1.0"
 dependencies = [
@@ -5146,6 +5160,7 @@ dependencies = [
  "serde_json",
  "space3d-assets",
  "space3d-core",
+ "space3d-graph",
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
@@ -5178,6 +5193,20 @@ dependencies = [
  "web-sys",
  "web-time",
  "yaml-rust2",
+]
+
+[[package]]
+name = "space3d-graph"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "serde",
+ "space3d-audio",
+ "space3d-core",
+ "space3d-physics",
+ "space3d-platform",
+ "space3d-scene",
+ "tracing",
 ]
 
 [[package]]
