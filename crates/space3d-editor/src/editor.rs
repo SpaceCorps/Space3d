@@ -1039,7 +1039,7 @@ fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools,
                 0 | 1 => format!("{count} entities"),
                 n => format!("{n} of {count} selected"),
             };
-            crate::widgets::panel_title(ui, "Hierarchy", &info);
+            tab_info(ui, &info);
             crate::widgets::visible_scroll_bars(ui);
             let actions = hierarchy_ui(
                 ui,
@@ -1057,7 +1057,7 @@ fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools,
                 0 | 1 => String::new(),
                 n => format!("{n} selected"),
             };
-            crate::widgets::panel_title(ui, "Inspector", &info);
+            tab_info(ui, &info);
             crate::widgets::visible_scroll_bars(ui);
             // Full width whatever is selected: the panel keeps its width.
             egui::ScrollArea::vertical()
@@ -1090,7 +1090,7 @@ fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools,
         }
         builtin::HISTORY => history_ui(ui, sys, t),
         builtin::PROJECT => {
-            crate::widgets::panel_title(ui, "Project settings", "");
+            tab_info(ui, "");
             let action = egui::ScrollArea::vertical()
                 .id_salt("space3d_project_scroll")
                 .auto_shrink([false, true])
@@ -1126,11 +1126,20 @@ fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools,
     }
 }
 
+/// A tab's info line (counts), right-aligned; the tab header is its title.
+fn tab_info(ui: &mut egui::Ui, info: &str) {
+    if !info.is_empty() {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new(info).weak());
+        });
+    }
+}
+
 /// The undo history: click a step to undo or redo up to it.
 fn history_ui(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
     let done: Vec<String> = t.history.undo_labels().map(str::to_owned).collect();
     let undone: Vec<String> = t.history.redo_labels().map(str::to_owned).collect();
-    crate::widgets::panel_title(ui, "History", &format!("{} steps", done.len()));
+    tab_info(ui, &format!("{} steps", done.len()));
     let mut target: Option<usize> = None;
     egui::ScrollArea::vertical()
         .id_salt("space3d_history_scroll")

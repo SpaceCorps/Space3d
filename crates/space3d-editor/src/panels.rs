@@ -48,8 +48,8 @@ impl DockArea {
     /// Default size (width of a side panel, height of the bottom panel) in points.
     pub fn default_size(self) -> f32 {
         match self {
-            DockArea::Left => 230.0,
-            DockArea::Right => 300.0,
+            DockArea::Left => 210.0,
+            DockArea::Right => 280.0,
             DockArea::Bottom => 200.0,
             DockArea::Floating => 0.0,
         }
@@ -464,7 +464,7 @@ pub(crate) fn tab_bar(
         }
         // The rest of the row is a drop target too (append).
         let rest = ui.allocate_response(
-            egui::vec2(ui.available_width().max(8.0), ui.spacing().interact_size.y),
+            egui::vec2(ui.available_size_before_wrap().x.max(0.0), ui.spacing().interact_size.y),
             egui::Sense::hover(),
         );
         if let Some(p) = rest.dnd_release_payload::<TabDrag>() {

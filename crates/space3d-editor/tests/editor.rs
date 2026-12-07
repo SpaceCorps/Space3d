@@ -733,6 +733,10 @@ fn editor_windows_and_engine_tools_come_to_the_front_when_clicked() {
     app.resources.expect_mut::<space3d_ui::DebugOverlay>().visible = true;
     app.resources.expect_mut::<space3d_ui::Profiler>().visible = true;
     app.resources.expect_mut::<space3d_ui::Console>().visible = true;
+    // No bottom dock: the windows overlap the way this test expects in the taller viewport.
+    let layout = &mut app.resources.expect_mut::<EditorState>().layout;
+    layout.close(panels::builtin::CONSOLE);
+    layout.close(panels::builtin::HISTORY);
     app.step_ticks(6);
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
     let rect = |id: &str| {
