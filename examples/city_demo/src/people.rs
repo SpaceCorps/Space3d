@@ -109,8 +109,13 @@ const ZONES: u32 = 5;
 /// its U coordinate into the outfit's palette ([`outfit_palette`]). The baked frames are
 /// interpolated into `SUBFRAMES` times as many, then the standing pose comes last (see
 /// [`frame_index`]). Also the ground distance one full cycle covers, so the feet do not slide.
-pub fn walk_cycle() -> Option<(Vec<MeshData>, f32)> {
-    let data: &[u8] = asset!("models/quaternius_human_walk.bin")?;
+/// With `umbrella` the same walk with the right forearm raised, the hand at [`UMBRELLA_HAND`].
+pub fn walk_cycle(umbrella: bool) -> Option<(Vec<MeshData>, f32)> {
+    let data: &[u8] = if umbrella {
+        asset!("models/quaternius_human_umbrella.bin")?
+    } else {
+        asset!("models/quaternius_human_walk.bin")?
+    };
     let (nv, ni, nf) = (
         u32_at(data, 0) as usize,
         u32_at(data, 4) as usize,
@@ -194,17 +199,32 @@ pub fn umbrella_mesh(o: &Outfit) -> Option<MeshData> {
     Some(b.finish())
 }
 
-/// A canopy (two-sided cone) on a thin shaft, held over the right shoulder.
+/// The fist of the umbrella walk's raised right hand, where it holds the shaft (walker space, metres:
+/// printed by `tools/bake_human_blender.py ... hold`; it moves about 5 cm over the cycle).
+pub const UMBRELLA_HAND: Vec3 = Vec3::new(-0.09, 1.2, 0.32);
+
+/// A canopy (two-sided cone) on a thin shaft, the shaft in the raised right hand.
 fn umbrella(b: &mut MeshBuilder, c: Vec3) {
-    let (cx, cz) = (0.28f32, 0.05f32);
+    let (cx, cz) = (UMBRELLA_HAND.x, UMBRELLA_HAND.z);
+    let grip = UMBRELLA_HAND.y - 0.12;
     b.cylinder(
-        Vec3::new(cx, 1.0, cz),
+        Vec3::new(cx, grip, cz),
         Vec3::Y,
         0.012,
-        1.25,
+        2.33 - grip,
         4,
         cell::STEEL,
         Vec4::new(0.3, 0.3, 0.3, 1.0),
+    );
+    // the handle under the hand
+    b.cylinder(
+        Vec3::new(cx, grip - 0.1, cz),
+        Vec3::Y,
+        0.02,
+        0.12,
+        6,
+        cell::RUBBER,
+        Vec4::ONE * 0.2,
     );
     let n = 12u32;
     let (apex, rim_y, r) = (Vec3::new(cx, 2.33, cz), 2.08f32, 0.62f32);
@@ -290,7 +310,9 @@ mod tests {
 
     #[test]
     fn walk_cycle_has_the_loop_and_a_standing_frame() {
-        let (frames, cycle) = walk_cycle().expect("baked walk");
+        let (frames, cycle) = walk_cycle(false).expect("baked walk");
+        let (held, _) = walk_cycle(true).expect("baked umbrella walk");
+        assert_eq!(held.len(), frames.len());
         assert_eq!(frames.len(), 24 * SUBFRAMES + 1);
         assert!((1.2..2.2).contains(&cycle), "stride {cycle}");
         let n = frames.len();
