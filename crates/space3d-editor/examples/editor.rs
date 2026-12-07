@@ -8,17 +8,24 @@
 //! cargo run -p space3d-editor --example editor -- --scene level.ron  # scene file for File > Open / Save
 //! ```
 //!
+//! The Assets tab shows `--assets <dir>` (default: the city demo's CC0 models and textures):
+//! drag a `.glb` into the viewport, a texture onto an entity, right-click an entity > Create
+//! prefab, then drag the `.prefab.ron` back in.
+//!
 //! The dock layout is saved to `editor_layout.json` in the working directory (`--no-layout`
 //! skips it).
 //!
-//! Try: click a cube (or pick it in the hierarchy), drag the gizmo arrows or the inspector
-//! values, Ctrl/Cmd+Z to undo, Space to play the spin simulation, "." to step one tick,
-//! edit the custom `Spin` component as JSON, File > Save / Open, Window > Texture editor /
-//! Model editor, F3 debug overlay, F4 profiler, ` console.
+//! Try: click a cube (Ctrl-click / Shift-click in the hierarchy to select several), W / E / R
+//! for move / rotate / scale gizmos, X for local / world, "Snap" in the toolbar, Alt + drag or
+//! middle drag to orbit, right drag + WASD to fly, F to frame the selection, F2 to rename,
+//! Ctrl/Cmd+Z to undo, Space to play the spin simulation and Shift+Space (or Stop) to get the
+//! scene back, "." to step one tick, drag a tab header to another dock area, edit the custom
+//! `Spin` component as JSON, File > Save / Open, File > Project settings, Window > Texture
+//! editor / Model editor, F3 debug overlay, F4 profiler, ` console.
 
 use serde::{Deserialize, Serialize};
 use space3d_core::prelude::*;
-use space3d_editor::{EditorConfig, MeshSource, run_editor};
+use space3d_editor::{EditorConfig, EditorState, MeshSource, run_editor};
 use space3d_render::{Camera3d, DirectionalLight, Material, PointLight};
 use space3d_scene::ComponentRegistry;
 
@@ -162,8 +169,15 @@ fn main() {
         .cloned();
     let at = frames.unwrap_or(120).max(1);
     let exit_after = if screenshot.is_some() { None } else { frames };
+    let assets = args
+        .iter()
+        .position(|a| a == "--assets")
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+        .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/city_demo/assets").to_owned());
     let mut config = EditorConfig::new("Space3d Editor").with_setup(move |app: &mut App| {
         setup(app);
+        app.resources.expect_mut::<EditorState>().project.asset_dir = assets.clone();
         if let Some(path) = screenshot.clone() {
             screenshot_system(app, path, at);
         }
