@@ -8,9 +8,7 @@
 //! lists the script's variables.
 
 use egui::epaint::CubicBezierShape;
-use egui::{
-    Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
-};
+use egui::{Align2, Color32, CornerRadius, FontId, Key, Modifiers, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Name, Resources};
 use space3d_graph::{

@@ -1276,7 +1276,9 @@ fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools,
 /// A tab's info line (counts), right-aligned; the tab header is its title.
 fn tab_info(ui: &mut egui::Ui, info: &str) {
     if !info.is_empty() {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // One row: a bare right-to-left layout would take the whole height of the tab.
+        let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(egui::RichText::new(info).weak());
         });
     }
