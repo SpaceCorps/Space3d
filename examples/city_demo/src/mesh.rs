@@ -70,8 +70,18 @@ impl MeshBuilder {
         self.box_cells(min, max, [cell; 6], c);
     }
 
+    /// An axis-aligned box without its face toward `skip` (a unit axis): the side that stands
+    /// against a wall and is never seen.
+    pub fn box_against(&mut self, min: Vec3, max: Vec3, cell: u32, c: Vec4, skip: Vec3) {
+        self.box_faces(min, max, [cell; 6], c, skip);
+    }
+
     /// An axis-aligned box; `cells` = +X, −X, +Y, −Y, +Z, −Z.
     pub fn box_cells(&mut self, min: Vec3, max: Vec3, cells: [u32; 6], c: Vec4) {
+        self.box_faces(min, max, cells, c, Vec3::ZERO);
+    }
+
+    fn box_faces(&mut self, min: Vec3, max: Vec3, cells: [u32; 6], c: Vec4, skip: Vec3) {
         let (a, b) = (min, max);
         let faces: [([Vec3; 4], Vec3); 6] = [
             (
@@ -130,7 +140,11 @@ impl MeshBuilder {
             ),
         ];
         for (i, (p, n)) in faces.into_iter().enumerate() {
-            self.quad_cell(p, n, cells[i], c);
+            // nor the bottom of a box standing on the road or the pavement
+            let on_ground = n == Vec3::NEG_Y && on_ground(min.y);
+            if n != skip && !on_ground {
+                self.quad_cell(p, n, cells[i], c);
+            }
         }
     }
 
@@ -156,8 +170,12 @@ impl MeshBuilder {
                 .indices
                 .extend_from_slice(&[k, k + 2, k + 1, k + 1, k + 2, k + 3]);
         }
-        // caps
+        // caps (not the bottom of an upright one standing on the road or the pavement)
+        let grounded = axis.y > 0.99 && on_ground(base.y);
         for (center, n, flip) in [(top, axis, false), (base, -axis, true)] {
+            if flip && grounded {
+                continue;
+            }
             let c0 = self.m.positions.len() as u32;
             self.vertex(center, n, uv, c);
             for i in 0..=segments {
@@ -252,6 +270,11 @@ impl MeshBuilder {
     pub fn finish(self) -> MeshData {
         self.m
     }
+}
+
+/// Whether height `y` is the road's or the pavement's surface (faces down there are never seen).
+fn on_ground(y: f32) -> bool {
+    y.abs() < 0.005 || (y - crate::city::KERB_H).abs() < 0.005
 }
 
 /// A cross-section of a loft.

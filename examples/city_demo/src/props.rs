@@ -173,13 +173,6 @@ pub fn add_street_lamp(b: &mut MeshBuilder, p: Vec3, out: Vec3) -> Vec3 {
     Vec3::new(hc.x, h - 0.4, hc.z)
 }
 
-/// A traffic signal pole at `p` with a head facing `face` (axis direction); `state` 0 red,
-/// 1 amber, 2 green. Returns the head position.
-pub fn add_signal(b: &mut MeshBuilder, p: Vec3, face: Vec3, state: u32) -> Vec3 {
-    b.cylinder(p, Vec3::Y, 0.09, 5.2, 8, cell::STEEL, WHITE);
-    add_signal_head(b, p, face, state)
-}
-
 /// Just the head of a signal (on the pole at `p`).
 pub fn add_signal_head(b: &mut MeshBuilder, p: Vec3, face: Vec3, state: u32) -> Vec3 {
     let center = p + face * 0.38 + Vec3::Y * 4.4;
