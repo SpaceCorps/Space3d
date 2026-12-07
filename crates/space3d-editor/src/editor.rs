@@ -1,6 +1,7 @@
 //! [`EditorPlugin`], [`EditorState`] and the main editor UI system: the menu bar, the play
 //! toolbar, the dock areas with their tabs ([`crate::panels`]) and the viewport.
 
+use crate::camera::{EditorCamera, add_editor_camera, editor_camera_input};
 use crate::components::{MeshSource, ensure_stable_id, register_editor_components};
 use crate::files::{IoJobs, read_file_with, write_file, write_file_with};
 use crate::hierarchy::{HierarchyAction, RenameState, hierarchy_ui};
@@ -14,7 +15,7 @@ use crate::project::{ProjectAction, ProjectSettings, project_ui};
 use crate::scene_ops::{self, AddKind};
 use crate::sim::{SimControl, SimControlPlugin};
 use crate::texture_editor::TextureEditor;
-use crate::viewport::Gizmo;
+use crate::viewport::{Gizmo, GizmoSettings, gizmo_toolbar};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{App, Name, Parent, Plugin, Stage, SystemCtx, TickRate, Time, Transform};
@@ -53,6 +54,8 @@ pub struct EditorState {
     pub project: ProjectSettings,
     /// Project settings file.
     pub project_path: String,
+    /// Gizmo mode, space and snapping.
+    pub gizmo_settings: GizmoSettings,
     rename: RenameState,
     status: String,
     inspector: InspectorState,
@@ -122,6 +125,7 @@ impl EditorState {
             layout_path: plugin.layout_path.clone(),
             project: ProjectSettings::default(),
             project_path: plugin.project_path.clone(),
+            gizmo_settings: GizmoSettings::default(),
             rename: RenameState::default(),
             status: String::new(),
             inspector: InspectorState::default(),
@@ -242,6 +246,7 @@ impl Plugin for EditorPlugin {
         );
         app.insert_resource(state);
         app.init_resource::<EditorHistory>();
+        add_editor_camera(app);
         let mut tex = TextureEditor::default();
         tex.open = self.show_texture_editor;
         app.insert_resource(tex);
@@ -969,6 +974,10 @@ fn toolbar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
                 (true, false) => "playing",
             };
             ui.label(format!("tick {tick} @ {hz} Hz · {run}"));
+            ui.separator();
+            if let Some(camera) = sys.resources.get_mut::<EditorCamera>() {
+                gizmo_toolbar(ui, &mut t.state.gizmo_settings, camera);
+            }
         });
     });
 }
@@ -1375,11 +1384,20 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
                 .get::<Renderer>()
                 .map(|r| r.size())
                 .map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32);
+            editor_camera_input(&ctx, viewport, sys, t.state.selection.as_slice());
             let assets = sys.resources.get::<RenderAssets>();
-            let outcome =
-                t.state
-                    .gizmo
-                    .interact(&ctx, viewport, sys.world, assets, t.history, t.state.selected, aspect);
+            let camera = sys.resources.get::<EditorCamera>();
+            let outcome = t.state.gizmo.interact(
+                &ctx,
+                viewport,
+                sys.world,
+                assets,
+                t.history,
+                t.state.selection.as_slice(),
+                &mut t.state.gizmo_settings,
+                camera,
+                aspect,
+            );
             if let Some(sel) = outcome.select {
                 let toggle = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
                 match (sel, toggle) {

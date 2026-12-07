@@ -128,6 +128,25 @@ impl EditCommand {
         )
     }
 
+    /// Several commands as one undo step: redo runs them in order, undo in reverse.
+    pub fn group(label: impl Into<String>, commands: Vec<EditCommand>) -> Self {
+        let commands = std::sync::Arc::new(commands);
+        let c2 = commands.clone();
+        Self::new(
+            label,
+            move |w, r| {
+                for c in commands.iter().rev() {
+                    (c.undo)(w, r);
+                }
+            },
+            move |w, r| {
+                for c in c2.iter() {
+                    (c.redo)(w, r);
+                }
+            },
+        )
+    }
+
     /// Entities that were just spawned (redo re-spawns them, undo despawns them).
     pub fn spawned(label: impl Into<String>, snapshots: Vec<EntitySnapshot>) -> Self {
         let s2 = snapshots.clone();
@@ -433,6 +452,34 @@ mod tests {
         assert_eq!(w.get::<&Name>(p).unwrap().0, "parent");
         h.redo(&mut w, &r);
         assert_eq!(w.len(), 0);
+    }
+
+    #[test]
+    fn group_undoes_children_in_reverse() {
+        let r = registry();
+        let mut w = World::new();
+        let e = w.spawn((Transform::IDENTITY,));
+        let id = ensure_stable_id(&mut w, e).unwrap();
+        let (a, b) = (Transform::from_xyz(1.0, 0.0, 0.0), Transform::from_xyz(2.0, 0.0, 0.0));
+        let mut h = EditorHistory::default();
+        // Two steps on the same entity: only reverse-order undo lands back on the start.
+        h.execute(
+            EditCommand::group(
+                "Move",
+                vec![
+                    EditCommand::set("a", id, Some(Transform::IDENTITY), Some(a)),
+                    EditCommand::set("b", id, Some(a), Some(b)),
+                ],
+            ),
+            &mut w,
+            &r,
+        );
+        assert_eq!(h.undo_len(), 1);
+        assert_eq!(*w.get::<&Transform>(e).unwrap(), b);
+        assert_eq!(h.undo(&mut w, &r).as_deref(), Some("Move"));
+        assert_eq!(*w.get::<&Transform>(e).unwrap(), Transform::IDENTITY);
+        h.redo(&mut w, &r);
+        assert_eq!(*w.get::<&Transform>(e).unwrap(), b);
     }
 
     #[test]
