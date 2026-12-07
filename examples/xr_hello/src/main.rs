@@ -89,7 +89,23 @@ fn main() {
     if sim {
         run_simulated(app);
     } else {
-        space3d_xr::run_xr(app);
+        space3d_xr::run_xr(&mut app);
+        let xr = app.resources.expect::<XrState>();
+        println!(
+            "OpenXR: {} frames submitted to {}, last state {:?}, eye size {:?}",
+            xr.frames, xr.runtime, xr.state, xr.eye_size
+        );
+        // The last frame's eyes as the renderer drew them before the swapchain blit.
+        if let Some([l, r]) = capture_eyes(&app) {
+            let out = std::env::var("SPACE3D_XR_OUT").unwrap_or_else(|_| "target/xr_hello".into());
+            std::fs::create_dir_all(&out).expect("output directory");
+            for (img, eye) in [(l, "left"), (r, "right")] {
+                let file = format!("{out}/openxr_{eye}.png");
+                image::save_buffer(&file, &img.pixels, img.width, img.height, image::ColorType::Rgba8)
+                    .expect("write png");
+                println!("wrote {file}");
+            }
+        }
     }
 }
 

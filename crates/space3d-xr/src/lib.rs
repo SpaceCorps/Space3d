@@ -785,15 +785,21 @@ fn end_frame_system(ctx: &mut SystemCtx) {
 /// previous one, and the backend's frame wait (`xrWaitFrame`) sets the rate, so no other
 /// pacing is added. Returns when the app exits (`AppExit`, sent when the session ends unless
 /// [`XrPlugin::exit_on_session_end`] is off). Use it instead of `App::run` for headset apps
-/// without a desktop window.
+/// without a desktop window. `SPACE3D_EXIT_AFTER_FRAMES=n` stops after `n` frames (scripted
+/// runs against a simulated runtime).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run_xr(mut app: App) {
+pub fn run_xr(app: &mut App) {
+    let limit: Option<u64> = std::env::var("SPACE3D_EXIT_AFTER_FRAMES")
+        .ok()
+        .and_then(|v| v.trim().parse().ok());
     let mut last = std::time::Instant::now();
+    let mut frames = 0u64;
     loop {
         let now = std::time::Instant::now();
         app.update(now - last);
         last = now;
-        if app.should_exit() {
+        frames += 1;
+        if app.should_exit() || limit.is_some_and(|n| frames >= n) {
             break;
         }
     }

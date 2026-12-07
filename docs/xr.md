@@ -28,7 +28,7 @@ if let Some(why) = &app.resources.expect::<XrState>().unavailable {
 }
 // Something to hold: follows the right controller's grip pose.
 // app.world.spawn((Transform::default(), Mesh3d(m), Material::default(), XrController(Hand::Right)));
-space3d::xr::run_xr(app);                       // paced by the runtime's frame wait
+space3d::xr::run_xr(&mut app);                  // paced by the runtime's frame wait
 ```
 
 `examples/xr_hello` is a complete app: a room, both controllers drawn as boxes, and a red cube
