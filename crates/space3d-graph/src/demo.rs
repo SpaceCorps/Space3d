@@ -28,7 +28,11 @@ pub fn door_graph(door: &str, lift: f32, close_after: i64) -> Graph {
 
     // Open on enter.
     let enter = g.add_node("event.trigger_enter", [20.0, 260.0]);
-    let set_open = g.node("var.set", [260.0, 260.0], &[("name", s("open")), ("value", Value::Bool(true))]);
+    let set_open = g.node(
+        "var.set",
+        [260.0, 260.0],
+        &[("name", s("open")), ("value", Value::Bool(true))],
+    );
     let sound = g.node("audio.play", [500.0, 260.0], &[("sound", s("door"))]);
     let send = g.node("event.send", [740.0, 260.0], &[("name", s("door_opened"))]);
     g.link(enter, "then", set_open, "in");
@@ -53,7 +57,11 @@ pub fn door_graph(door: &str, lift: f32, close_after: i64) -> Graph {
     let home = g.node("var.get", [20.0, 770.0], &[("name", s("closed_at"))]);
     let up = g.node("vec3.add", [260.0, 770.0], &[("b", Value::Vec3([0.0, lift, 0.0]))]);
     let select = g.add_node("logic.select", [500.0, 680.0]);
-    let mv = g.node("transform.move_towards", [740.0, 580.0], &[("step", Value::Float(0.06))]);
+    let mv = g.node(
+        "transform.move_towards",
+        [740.0, 580.0],
+        &[("step", Value::Float(0.06))],
+    );
     g.link(tick, "then", mv, "in");
     g.link(open, "value", select, "condition");
     g.link(home, "value", up, "a");
@@ -81,7 +89,11 @@ pub fn door_graph(door: &str, lift: f32, close_after: i64) -> Graph {
 pub fn coin_graph(value: i64) -> Graph {
     let mut g = Graph::new("Coin");
     let enter = g.add_node("event.trigger_enter", [20.0, 20.0]);
-    let send = g.node("event.send", [260.0, 20.0], &[("name", s("coin")), ("payload", Value::Int(value))]);
+    let send = g.node(
+        "event.send",
+        [260.0, 20.0],
+        &[("name", s("coin")), ("payload", Value::Int(value))],
+    );
     let sound = g.node("audio.play", [500.0, 20.0], &[("sound", s("coin"))]);
     let gone = g.add_node("entity.despawn", [740.0, 20.0]);
     g.link(enter, "then", send, "in");
@@ -96,7 +108,11 @@ pub fn score_graph() -> Graph {
     let mut g = Graph::new("Score");
     g.set_variable("score", Value::Int(0));
     let start = g.add_node("event.start", [20.0, 20.0]);
-    let hello = g.node("util.log", [260.0, 20.0], &[("message", s("Collect the coins, open the door"))]);
+    let hello = g.node(
+        "util.log",
+        [260.0, 20.0],
+        &[("message", s("Collect the coins, open the door"))],
+    );
     g.link(start, "then", hello, "in");
 
     let coin = g.node("event.custom", [20.0, 130.0], &[("name", s("coin"))]);

@@ -57,12 +57,20 @@ fn branch_math_and_sequence_order() {
     let mut g = Graph::new("t");
     let start = g.add_node("event.start", [0.0, 0.0]);
     let seq = g.add_node("flow.sequence", [0.0, 0.0]);
-    let gt = g.node("logic.greater", [0.0, 0.0], &[("a", Value::Float(3.0)), ("b", Value::Int(2))]);
+    let gt = g.node(
+        "logic.greater",
+        [0.0, 0.0],
+        &[("a", Value::Float(3.0)), ("b", Value::Int(2))],
+    );
     let br = g.add_node("flow.branch", [0.0, 0.0]);
     let yes = g.node("util.log", [0.0, 0.0], &[("message", s("yes"))]);
     let no = g.node("util.log", [0.0, 0.0], &[("message", s("no"))]);
     let yes2 = g.node("util.log", [0.0, 0.0], &[("message", s("after yes"))]);
-    let add = g.node("math.add", [0.0, 0.0], &[("a", Value::Int(2)), ("b", Value::Float(0.5))]);
+    let add = g.node(
+        "math.add",
+        [0.0, 0.0],
+        &[("a", Value::Int(2)), ("b", Value::Float(0.5))],
+    );
     let sum = g.add_node("util.log", [0.0, 0.0]);
     g.link(start, "then", seq, "in");
     g.link(seq, "then 0", br, "in");
@@ -128,9 +136,15 @@ fn transform_nodes_move_entities() {
     let mut app = app();
     let e = app.world.spawn((Transform::IDENTITY, Script::new(g)));
     app.step_ticks(2);
-    assert_eq!(app.world.get::<&Transform>(e).unwrap().translation, Vec3::new(0.0, 2.0, 0.0));
+    assert_eq!(
+        app.world.get::<&Transform>(e).unwrap().translation,
+        Vec3::new(0.0, 2.0, 0.0)
+    );
     app.step_ticks(5);
-    assert_eq!(app.world.get::<&Transform>(e).unwrap().translation, Vec3::new(0.0, 3.0, 0.0));
+    assert_eq!(
+        app.world.get::<&Transform>(e).unwrap().translation,
+        Vec3::new(0.0, 3.0, 0.0)
+    );
 }
 
 #[test]
@@ -237,9 +251,7 @@ fn step_budget_stops_an_infinite_loop() {
     g.link(tick, "then", add, "in");
     g.link(add, "then", add, "in");
     let mut app = App::new();
-    app.add_plugin(GraphPlugin {
-        step_budget: Some(500),
-    });
+    app.add_plugin(GraphPlugin { step_budget: Some(500) });
     let e = app.world.spawn((Script::new(g),));
     app.step_ticks(2);
     let st = app.world.get::<&ScriptState>(e).unwrap();
@@ -264,7 +276,11 @@ fn data_cycles_are_reported_not_overflowed() {
     let e = app.world.spawn((Script::new(g),));
     app.step_ticks(1);
     let st = app.world.get::<&ScriptState>(e).unwrap();
-    assert!(st.debug.errors.values().any(|m| m.contains("data cycle")), "{:?}", st.debug.errors);
+    assert!(
+        st.debug.errors.values().any(|m| m.contains("data cycle")),
+        "{:?}",
+        st.debug.errors
+    );
     assert!(log(&app).is_empty());
 }
 
@@ -336,7 +352,10 @@ fn same_ticks_same_result() {
     app.world.spawn((Transform::IDENTITY, Script::new(demo_graph())));
     app.step_ticks(45);
     app.step_ticks(45);
-    assert_eq!((log(&app), app.world.get::<&Transform>(e).unwrap().translation), (a.0, a.1));
+    assert_eq!(
+        (log(&app), app.world.get::<&Transform>(e).unwrap().translation),
+        (a.0, a.1)
+    );
 }
 
 #[test]
@@ -399,7 +418,10 @@ fn despawn_self_and_spawn_prefab() {
         let root = w.spawn((Name("Coin".into()), Transform::IDENTITY));
         Prefab::from_world(&w, app.resources.expect::<ComponentRegistry>(), root).unwrap()
     };
-    app.resources.expect_mut::<GraphPrefabs>().0.insert("coin".into(), prefab);
+    app.resources
+        .expect_mut::<GraphPrefabs>()
+        .0
+        .insert("coin".into(), prefab);
     let me = app.world.spawn((Script::new(g),));
     app.step_ticks(2);
     assert!(!app.world.contains(me));

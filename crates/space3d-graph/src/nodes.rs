@@ -34,7 +34,9 @@ fn cmp(kind: &str, title: &str, f: fn(f64, f64) -> bool) -> NodeDef {
 /// Register every built-in node.
 pub fn register_builtins(r: &mut NodeRegistry) {
     // ---- Events
-    r.register(NodeDef::event("event.start", "On Start", EventSource::Start).doc("Runs once, on the script's first tick."));
+    r.register(
+        NodeDef::event("event.start", "On Start", EventSource::Start).doc("Runs once, on the script's first tick."),
+    );
     r.register(
         NodeDef::event("event.tick", "On Tick", EventSource::Tick)
             .output("tick", Int)
@@ -132,7 +134,9 @@ pub fn register_builtins(r: &mut NodeRegistry) {
     }
 
     // ---- Math
-    r.register(math2("math.add", "Add", Float, |a, b| Value::Float(a.as_f64() + b.as_f64())));
+    r.register(math2("math.add", "Add", Float, |a, b| {
+        Value::Float(a.as_f64() + b.as_f64())
+    }));
     r.register(math2("math.sub", "Subtract", Float, |a, b| {
         Value::Float(a.as_f64() - b.as_f64())
     }));
@@ -153,8 +157,12 @@ pub fn register_builtins(r: &mut NodeRegistry) {
         .input_default("b", Float, Value::Float(1.0))
         .output("result", Float),
     );
-    r.register(math2("math.min", "Min", Float, |a, b| Value::Float(a.as_f64().min(b.as_f64()))));
-    r.register(math2("math.max", "Max", Float, |a, b| Value::Float(a.as_f64().max(b.as_f64()))));
+    r.register(math2("math.min", "Min", Float, |a, b| {
+        Value::Float(a.as_f64().min(b.as_f64()))
+    }));
+    r.register(math2("math.max", "Max", Float, |a, b| {
+        Value::Float(a.as_f64().max(b.as_f64()))
+    }));
     r.register(math2("math.add_int", "Add Int", Int, |a, b| {
         Value::Int(a.as_i64().wrapping_add(b.as_i64()))
     }));
@@ -172,7 +180,9 @@ pub fn register_builtins(r: &mut NodeRegistry) {
         .input("t", Float)
         .output("result", Float),
     );
-    r.register(math2("vec3.add", "Vec3 Add", V3, |a, b| Value::vec3(a.as_vec3() + b.as_vec3())));
+    r.register(math2("vec3.add", "Vec3 Add", V3, |a, b| {
+        Value::vec3(a.as_vec3() + b.as_vec3())
+    }));
     r.register(math2("vec3.sub", "Vec3 Subtract", V3, |a, b| {
         Value::vec3(a.as_vec3() - b.as_vec3())
     }));
@@ -239,8 +249,12 @@ pub fn register_builtins(r: &mut NodeRegistry) {
         .input("b", Any)
         .output("result", Bool),
     );
-    r.register(math2("logic.and", "And", Bool, |a, b| Value::Bool(a.as_bool() && b.as_bool())));
-    r.register(math2("logic.or", "Or", Bool, |a, b| Value::Bool(a.as_bool() || b.as_bool())));
+    r.register(math2("logic.and", "And", Bool, |a, b| {
+        Value::Bool(a.as_bool() && b.as_bool())
+    }));
+    r.register(math2("logic.or", "Or", Bool, |a, b| {
+        Value::Bool(a.as_bool() || b.as_bool())
+    }));
     r.register(
         NodeDef::pure("logic.not", "Not", "Logic", |c| {
             let v = !c.input(0).as_bool();
@@ -356,7 +370,10 @@ pub fn register_builtins(r: &mut NodeRegistry) {
         NodeDef::exec("transform.set_position", "Set Position", "Transform", |c| {
             let e = c.entity(0).ok_or("no entity")?;
             let p = c.input(1).as_vec3();
-            let mut t = c.world.get::<&mut Transform>(e).map_err(|_| "entity has no Transform")?;
+            let mut t = c
+                .world
+                .get::<&mut Transform>(e)
+                .map_err(|_| "entity has no Transform")?;
             t.translation = p;
             Ok(Flow::Then(0))
         })
@@ -367,7 +384,10 @@ pub fn register_builtins(r: &mut NodeRegistry) {
         NodeDef::exec("transform.set_rotation", "Set Rotation", "Transform", |c| {
             let e = c.entity(0).ok_or("no entity")?;
             let d = c.input(1).as_vec3() * (std::f32::consts::PI / 180.0);
-            let mut t = c.world.get::<&mut Transform>(e).map_err(|_| "entity has no Transform")?;
+            let mut t = c
+                .world
+                .get::<&mut Transform>(e)
+                .map_err(|_| "entity has no Transform")?;
             t.rotation = Quat::from_euler(EulerRot::YXZ, d.y, d.x, d.z);
             Ok(Flow::Then(0))
         })
@@ -378,7 +398,10 @@ pub fn register_builtins(r: &mut NodeRegistry) {
         NodeDef::exec("transform.set_scale", "Set Scale", "Transform", |c| {
             let e = c.entity(0).ok_or("no entity")?;
             let s = c.input(1).as_vec3();
-            let mut t = c.world.get::<&mut Transform>(e).map_err(|_| "entity has no Transform")?;
+            let mut t = c
+                .world
+                .get::<&mut Transform>(e)
+                .map_err(|_| "entity has no Transform")?;
             t.scale = s;
             Ok(Flow::Then(0))
         })
@@ -389,7 +412,10 @@ pub fn register_builtins(r: &mut NodeRegistry) {
         NodeDef::exec("transform.translate", "Translate", "Transform", |c| {
             let e = c.entity(0).ok_or("no entity")?;
             let d = c.input(1).as_vec3();
-            let mut t = c.world.get::<&mut Transform>(e).map_err(|_| "entity has no Transform")?;
+            let mut t = c
+                .world
+                .get::<&mut Transform>(e)
+                .map_err(|_| "entity has no Transform")?;
             t.translation += d;
             Ok(Flow::Then(0))
         })
@@ -402,7 +428,10 @@ pub fn register_builtins(r: &mut NodeRegistry) {
             let target = c.input(1).as_vec3();
             let step = c.input(2).as_f64() as f32;
             let arrived = {
-                let mut t = c.world.get::<&mut Transform>(e).map_err(|_| "entity has no Transform")?;
+                let mut t = c
+                    .world
+                    .get::<&mut Transform>(e)
+                    .map_err(|_| "entity has no Transform")?;
                 let d = target - t.translation;
                 let len = d.length();
                 if len <= step {
@@ -473,9 +502,7 @@ pub fn register_builtins(r: &mut NodeRegistry) {
                 .and_then(|p| p.0.get(&name).cloned())
                 .ok_or_else(|| format!("no prefab `{name}` in GraphPrefabs"))?;
             let registry = c.resources.init::<ComponentRegistry>();
-            let spawned = prefab
-                .instantiate(c.world, registry, at)
-                .map_err(|e| e.to_string())?;
+            let spawned = prefab.instantiate(c.world, registry, at).map_err(|e| e.to_string())?;
             c.set(0, spawned.first().map_or(Value::None, |e| Value::entity(*e)));
             Ok(Flow::Then(0))
         })

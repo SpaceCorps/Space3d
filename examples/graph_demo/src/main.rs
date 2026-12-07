@@ -89,7 +89,10 @@ fn setup(app: &mut App) {
         Script::new(demo::door_graph("Door", 2.2, 90)),
     ));
     // On the player's path.
-    for (i, (x, z)) in [(-4.0, 4.0), (-2.0, 4.0), (0.5, 3.5), (2.0, 3.0)].into_iter().enumerate() {
+    for (i, (x, z)) in [(-4.0, 4.0), (-2.0, 4.0), (0.5, 3.5), (2.0, 3.0)]
+        .into_iter()
+        .enumerate()
+    {
         w.spawn((
             Name(format!("Coin {}", i + 1)),
             Transform::from_xyz(x, 0.5, z),
@@ -118,7 +121,10 @@ fn setup(app: &mut App) {
         Material::srgb(0.3, 0.6, 1.0),
         RigidBody::KinematicPosition,
         Collider::ball(0.4),
-        Walker { next: 1, wait: PATH[0].1 },
+        Walker {
+            next: 1,
+            wait: PATH[0].1,
+        },
     ));
     w.spawn((Name("Game manager".into()), Script::new(demo::score_graph())));
 
@@ -150,7 +156,9 @@ fn walk(sys: &mut SystemCtx) {
 /// Echo new script log lines to stdout (handy in headless runs).
 fn print_log(sys: &mut SystemCtx) {
     let seen = sys.resources.init::<LogSeen>().0;
-    let Some(log) = sys.resources.get::<GraphLog>() else { return };
+    let Some(log) = sys.resources.get::<GraphLog>() else {
+        return;
+    };
     let total = log.lines.len();
     for (tick, _, text) in log.lines.iter().skip(seen.min(total)) {
         println!("[tick {tick}] {text}");
@@ -229,7 +237,12 @@ fn screenshot_system(app: &mut App, path: String, at: u64) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let arg = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     let frames: Option<u64> = arg("--frames").and_then(|n| n.parse().ok());
     let screenshot = arg("--screenshot");
     let at = frames.unwrap_or(600).max(1);
@@ -271,7 +284,13 @@ mod tests {
                 app.step_ticks(1);
                 max_y = max_y.max(app.world.get::<&Transform>(door).unwrap().translation.y);
             }
-            let log: Vec<String> = app.resources.expect::<GraphLog>().texts().iter().map(|s| s.to_string()).collect();
+            let log: Vec<String> = app
+                .resources
+                .expect::<GraphLog>()
+                .texts()
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
             (max_y, log)
         };
         let (max_y, log) = run();

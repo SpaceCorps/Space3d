@@ -56,7 +56,10 @@ fn panel_draws_and_follows_the_script() {
     let mut app = App::new();
     app.add_plugin(UiPlugin::deterministic());
     app.add_plugin(GraphPlugin::default());
-    let e = app.world.spawn((Name("Door trigger".into()), Script::new(demo::door_graph("Door", 2.0, 30))));
+    let e = app.world.spawn((
+        Name("Door trigger".into()),
+        Script::new(demo::door_graph("Door", 2.0, 30)),
+    ));
     app.insert_resource(GraphEditor::default());
     app.add_root_ui_system(|ui, sys| {
         let mut ed = sys.resources.remove::<GraphEditor>().unwrap();

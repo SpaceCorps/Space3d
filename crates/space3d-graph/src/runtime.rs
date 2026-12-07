@@ -560,14 +560,12 @@ impl Run<'_> {
                         started: st,
                     },
                 ) if sensor == s && started == st => Some(vec![Value::entity(*other)]),
-                (EventSource::Custom, Trigger::Custom(ev)) if lit("name") == ev.name => Some(vec![
-                    ev.payload.clone(),
-                    ev.sender.map_or(Value::None, Value::entity),
-                ]),
-                (EventSource::Named(name), Trigger::Custom(ev)) if *name == ev.name => Some(vec![
-                    ev.payload.clone(),
-                    ev.sender.map_or(Value::None, Value::entity),
-                ]),
+                (EventSource::Custom, Trigger::Custom(ev)) if lit("name") == ev.name => {
+                    Some(vec![ev.payload.clone(), ev.sender.map_or(Value::None, Value::entity)])
+                }
+                (EventSource::Named(name), Trigger::Custom(ev)) if *name == ev.name => {
+                    Some(vec![ev.payload.clone(), ev.sender.map_or(Value::None, Value::entity)])
+                }
                 _ => None,
             };
             let Some(mut outs) = outs else { continue };
@@ -613,7 +611,9 @@ fn run_script(
         debug,
         ..
     } = st;
-    debug.errors.retain(|id, _| c.errors.contains_key(id) || c.by_id.contains_key(id));
+    debug
+        .errors
+        .retain(|id, _| c.errors.contains_key(id) || c.by_id.contains_key(id));
     for (id, e) in &c.errors {
         debug.errors.insert(*id, e.clone());
     }

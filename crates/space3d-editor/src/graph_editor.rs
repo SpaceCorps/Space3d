@@ -8,7 +8,9 @@
 //! lists the script's variables.
 
 use egui::epaint::CubicBezierShape;
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
+};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Name, Resources};
 use space3d_graph::{
@@ -385,7 +387,7 @@ impl GraphEditor {
             bounds = bounds.union(Rect::from_min_size(Pos2::from(n.pos), node_size(def)));
         }
         let rect = if bounds.is_positive() {
-            bounds.expand2(Vec2::new(16.0, 16.0)) .with_min_y(bounds.min.y - 40.0)
+            bounds.expand2(Vec2::new(16.0, 16.0)).with_min_y(bounds.min.y - 40.0)
         } else {
             Rect::from_min_size(at, Vec2::new(320.0, 180.0))
         };
@@ -430,7 +432,12 @@ impl GraphEditor {
             .and_then(|e| world.get::<&Script>(e).ok().map(|s| s.graph.clone()));
         let (debug, vars) = self
             .target
-            .and_then(|e| world.get::<&ScriptState>(e).ok().map(|s| (s.debug.clone(), s.vars.clone())))
+            .and_then(|e| {
+                world
+                    .get::<&ScriptState>(e)
+                    .ok()
+                    .map(|s| (s.debug.clone(), s.vars.clone()))
+            })
             .unwrap_or_default();
         let before = graph.clone();
 
@@ -444,7 +451,7 @@ impl GraphEditor {
                 egui::Panel::left("space3d_graph_details")
                     .default_size(230.0)
                     .size_range(180.0..=360.0)
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("space3d_graph_details_scroll")
                             .auto_shrink([false, false])
@@ -499,10 +506,16 @@ impl GraphEditor {
             ui.checkbox(&mut self.follow_selection, "follow selection");
             if let Some(g) = graph {
                 ui.separator();
-                if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).clicked() {
+                if ui
+                    .add_enabled(!self.undo.is_empty(), egui::Button::new("Undo"))
+                    .clicked()
+                {
                     self.undo(g);
                 }
-                if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo")).clicked() {
+                if ui
+                    .add_enabled(!self.redo.is_empty(), egui::Button::new("Redo"))
+                    .clicked()
+                {
                     self.redo(g);
                 }
                 if ui.button("Add node").clicked() {
@@ -522,7 +535,9 @@ impl GraphEditor {
                 if ui.button("Reset view").clicked() {
                     self.view = GraphView::default();
                 }
-                ui.label(egui::RichText::new(format!("{} nodes · {:.0}%", g.nodes.len(), self.view.zoom * 100.0)).weak());
+                ui.label(
+                    egui::RichText::new(format!("{} nodes · {:.0}%", g.nodes.len(), self.view.zoom * 100.0)).weak(),
+                );
                 if !self.status.is_empty() {
                     ui.label(egui::RichText::new(&self.status).weak());
                 }
@@ -631,7 +646,10 @@ impl GraphEditor {
         });
         if !debug.errors.is_empty() {
             ui.separator();
-            ui.colored_label(Color32::from_rgb(255, 110, 100), format!("{} error(s)", debug.errors.len()));
+            ui.colored_label(
+                Color32::from_rgb(255, 110, 100),
+                format!("{} error(s)", debug.errors.len()),
+            );
             for (id, e) in &debug.errors {
                 let title = g
                     .node_ref(*id)
@@ -692,12 +710,18 @@ impl GraphEditor {
             let start = rect.min + Vec2::new(self.view.offset.x.rem_euclid(step), self.view.offset.y.rem_euclid(step));
             let mut x = start.x;
             while x < rect.max.x {
-                painter.line_segment([Pos2::new(x, rect.min.y), Pos2::new(x, rect.max.y)], Stroke::new(1.0, grid));
+                painter.line_segment(
+                    [Pos2::new(x, rect.min.y), Pos2::new(x, rect.max.y)],
+                    Stroke::new(1.0, grid),
+                );
                 x += step;
             }
             let mut y = start.y;
             while y < rect.max.y {
-                painter.line_segment([Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y)], Stroke::new(1.0, grid));
+                painter.line_segment(
+                    [Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y)],
+                    Stroke::new(1.0, grid),
+                );
                 y += step;
             }
         }
@@ -715,9 +739,20 @@ impl GraphEditor {
             let head = Rect::from_min_size(r.min, Vec2::new(r.width(), 24.0 * z));
             painter.rect_filled(head, CornerRadius::same(4), col.gamma_multiply(0.7));
             if self.selected_comment == Some(ci) {
-                painter.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.5, Color32::from_rgb(255, 210, 80)), StrokeKind::Outside);
+                painter.rect_stroke(
+                    r,
+                    CornerRadius::same(4),
+                    Stroke::new(1.5, Color32::from_rgb(255, 210, 80)),
+                    StrokeKind::Outside,
+                );
             }
-            painter.text(head.left_center() + Vec2::new(6.0 * z, 0.0), Align2::LEFT_CENTER, &c.text, font(14.0), Color32::WHITE);
+            painter.text(
+                head.left_center() + Vec2::new(6.0 * z, 0.0),
+                Align2::LEFT_CENTER,
+                &c.text,
+                font(14.0),
+                Color32::WHITE,
+            );
             let resp = ui.interact(head, id_base.with(("comment", ci)), Sense::click_and_drag());
             if resp.clicked() || resp.drag_started() {
                 self.selected.clear();
@@ -785,7 +820,12 @@ impl GraphEditor {
         let connected: BTreeSet<(NodeId, &str, bool)> = g
             .links
             .iter()
-            .flat_map(|l| [(l.from.node, l.from.pin.as_str(), false), (l.to.node, l.to.pin.as_str(), true)])
+            .flat_map(|l| {
+                [
+                    (l.from.node, l.from.pin.as_str(), false),
+                    (l.to.node, l.to.pin.as_str(), true),
+                ]
+            })
             .collect();
         let mut node_drag: Option<(NodeId, Vec2, bool)> = None;
         let mut pin_hit: Vec<(PinRef, bool, PinType, Pos2)> = Vec::new();
@@ -808,20 +848,46 @@ impl GraphEditor {
                 .map(|t| 1.0 - (debug.tick.saturating_sub(*t)) as f32 / GLOW_TICKS as f32)
                 .filter(|a| *a > 0.0);
             if let Some(a) = glow {
-                painter.rect_filled(r.expand(4.0 * z), CornerRadius::same(8), Color32::from_rgb(90, 255, 140).gamma_multiply(0.35 * a));
+                painter.rect_filled(
+                    r.expand(4.0 * z),
+                    CornerRadius::same(8),
+                    Color32::from_rgb(90, 255, 140).gamma_multiply(0.35 * a),
+                );
             }
-            painter.rect_filled(r, CornerRadius::same(5), Color32::from_rgba_unmultiplied(38, 40, 46, 240));
+            painter.rect_filled(
+                r,
+                CornerRadius::same(5),
+                Color32::from_rgba_unmultiplied(38, 40, 46, 240),
+            );
             let head = Rect::from_min_size(r.min, Vec2::new(r.width(), HEADER_H * z));
             let hc = def.as_ref().map_or(Color32::DARK_GRAY, |d| header_color(&d.category));
-            painter.rect_filled(head, CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, hc);
+            painter.rect_filled(
+                head,
+                CornerRadius {
+                    nw: 5,
+                    ne: 5,
+                    sw: 0,
+                    se: 0,
+                },
+                hc,
+            );
             let title = def.as_ref().map_or(n.kind.clone(), |d| d.title.clone());
-            painter.text(head.left_center() + Vec2::new(8.0 * z, 0.0), Align2::LEFT_CENTER, title, font(13.0), Color32::WHITE);
+            painter.text(
+                head.left_center() + Vec2::new(8.0 * z, 0.0),
+                Align2::LEFT_CENTER,
+                title,
+                font(13.0),
+                Color32::WHITE,
+            );
             let border = if err.is_some() {
                 Stroke::new(2.0, Color32::from_rgb(255, 80, 70))
             } else if selected {
                 Stroke::new(2.0, Color32::from_rgb(255, 210, 80))
             } else if glow.is_some() {
-                Stroke::new(2.0, Color32::from_rgb(90, 255, 140).gamma_multiply(glow.unwrap_or(0.0).max(0.3)))
+                Stroke::new(
+                    2.0,
+                    Color32::from_rgb(90, 255, 140).gamma_multiply(glow.unwrap_or(0.0).max(0.3)),
+                )
             } else {
                 Stroke::new(1.0, Color32::from_rgb(70, 74, 84))
             };
@@ -844,7 +910,11 @@ impl GraphEditor {
                 node_drag = Some((n.id, resp.drag_delta() / z, false));
             }
             if let Some(d) = &def {
-                resp.on_hover_text(if d.doc.is_empty() { d.kind.clone() } else { format!("{}\n{}", d.doc, d.kind) });
+                resp.on_hover_text(if d.doc.is_empty() {
+                    d.kind.clone()
+                } else {
+                    format!("{}\n{}", d.doc, d.kind)
+                });
             }
 
             let Some(def) = def else {
@@ -865,17 +935,32 @@ impl GraphEditor {
                 });
                 pin_shape(&painter, at, s.ty, is_conn, PIN_R * z, dim);
                 if z >= 0.45 {
-                    let (anchor, dx) = if s.input { (Align2::LEFT_CENTER, 10.0) } else { (Align2::RIGHT_CENTER, -10.0) };
+                    let (anchor, dx) = if s.input {
+                        (Align2::LEFT_CENTER, 10.0)
+                    } else {
+                        (Align2::RIGHT_CENTER, -10.0)
+                    };
                     let label = if s.ty == PinType::Exec && (s.name == "in" || s.name == "then") {
                         String::new()
                     } else {
                         s.name.clone()
                     };
-                    let lr = painter.text(at + Vec2::new(dx * z, 0.0), anchor, &label, font(11.5), Color32::from_gray(210));
+                    let lr = painter.text(
+                        at + Vec2::new(dx * z, 0.0),
+                        anchor,
+                        &label,
+                        font(11.5),
+                        Color32::from_gray(210),
+                    );
                     // Value: literal of an unconnected input, or the live value seen on the pin.
                     let live = debug.pin_values.get(&(n.id, s.name.clone()));
                     let literal = (s.input && !is_conn && s.ty != PinType::Exec)
-                        .then(|| n.inputs.get(&s.name).cloned().or_else(|| def.inputs.iter().find(|p| p.name == s.name).map(|p| p.default.clone())))
+                        .then(|| {
+                            n.inputs
+                                .get(&s.name)
+                                .cloned()
+                                .or_else(|| def.inputs.iter().find(|p| p.name == s.name).map(|p| p.default.clone()))
+                        })
                         .flatten();
                     let (text, color) = match (live, literal) {
                         (Some(v), _) if debug.tick > 0 => (short(v), Color32::from_rgb(120, 230, 255)),
@@ -892,7 +977,11 @@ impl GraphEditor {
                     }
                 }
                 let hit = Rect::from_center_size(at, Vec2::splat((PIN_R * 2.0 + 6.0) * z));
-                let pr = ui.interact(hit, id_base.with(("pin", n.id, &s.name, s.input)), Sense::click_and_drag());
+                let pr = ui.interact(
+                    hit,
+                    id_base.with(("pin", n.id, &s.name, s.input)),
+                    Sense::click_and_drag(),
+                );
                 let pin = PinRef::new(n.id, &s.name);
                 if pr.drag_started() {
                     wire_start = Some(WireDrag {
@@ -914,8 +1003,18 @@ impl GraphEditor {
                     font(11.0),
                     Color32::from_rgb(255, 140, 130),
                 );
-                painter.rect_filled(er.expand(3.0), CornerRadius::same(3), Color32::from_rgba_unmultiplied(80, 10, 10, 200));
-                painter.text(r.left_bottom() + Vec2::new(0.0, 6.0 * z), Align2::LEFT_TOP, e, font(11.0), Color32::from_rgb(255, 160, 150));
+                painter.rect_filled(
+                    er.expand(3.0),
+                    CornerRadius::same(3),
+                    Color32::from_rgba_unmultiplied(80, 10, 10, 200),
+                );
+                painter.text(
+                    r.left_bottom() + Vec2::new(0.0, 6.0 * z),
+                    Align2::LEFT_TOP,
+                    e,
+                    font(11.0),
+                    Color32::from_rgb(255, 160, 150),
+                );
             }
         }
 
@@ -959,7 +1058,11 @@ impl GraphEditor {
                 });
                 match (target, pointer) {
                     (Some((pin, _, _, _)), _) => {
-                        let (from, to) = if w.output { (w.pin.clone(), pin) } else { (pin, w.pin.clone()) };
+                        let (from, to) = if w.output {
+                            (w.pin.clone(), pin)
+                        } else {
+                            (pin, w.pin.clone())
+                        };
                         self.connect(g, registry, from, to);
                     }
                     (None, Some(p)) if rect.contains(p) => self.open_menu(rect.min, registry, p, Some(w)),
@@ -974,7 +1077,8 @@ impl GraphEditor {
                 (
                     i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace),
                     i.consume_key(Modifiers::COMMAND, Key::Z),
-                    i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y),
+                    i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                        || i.consume_key(Modifiers::COMMAND, Key::Y),
                     i.consume_key(Modifiers::NONE, Key::Space),
                 )
             });
@@ -1072,14 +1176,21 @@ impl GraphEditor {
             });
         let clicked_outside = ui.input(|i| i.pointer.any_pressed())
             && !area.response.contains_pointer()
-            && !area.response.rect.contains(ui.input(|i| i.pointer.press_origin()).unwrap_or(Pos2::ZERO));
+            && !area
+                .response
+                .rect
+                .contains(ui.input(|i| i.pointer.press_origin()).unwrap_or(Pos2::ZERO));
         if let Some(def) = pick {
             let id = self.add_node(g, &def.kind, menu.canvas_pos);
             if let Some(w) = &menu.from
                 && let Some(pin) = first_compatible(&def, w)
             {
                 let other = PinRef::new(id, pin);
-                let (from, to) = if w.output { (w.pin.clone(), other) } else { (other, w.pin.clone()) };
+                let (from, to) = if w.output {
+                    (w.pin.clone(), other)
+                } else {
+                    (other, w.pin.clone())
+                };
                 // One undo step for "add + connect".
                 let saved = self.undo.pop();
                 self.connect(g, registry, from, to);
@@ -1173,7 +1284,9 @@ fn value_editor(ui: &mut egui::Ui, v: &mut Value, ty: PinType) -> bool {
         }
         PinType::String => {
             let mut s = v.as_string();
-            let c = ui.add(egui::TextEdit::singleline(&mut s).desired_width(110.0)).changed();
+            let c = ui
+                .add(egui::TextEdit::singleline(&mut s).desired_width(110.0))
+                .changed();
             if c {
                 *v = Value::String(s);
             }
@@ -1235,7 +1348,12 @@ impl space3d_core::Plugin for GraphEditorPlugin {
             ..Default::default()
         });
         // Before the editor's own UI (order 0), so the canvas gets Delete / Ctrl+Z first.
-        app.add_system_ordered(space3d_core::Stage::Update, -1, "editor::graph_editor", graph_editor_system);
+        app.add_system_ordered(
+            space3d_core::Stage::Update,
+            -1,
+            "editor::graph_editor",
+            graph_editor_system,
+        );
     }
 }
 

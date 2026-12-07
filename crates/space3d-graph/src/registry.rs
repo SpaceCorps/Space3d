@@ -341,10 +341,14 @@ impl NodeRegistry {
     /// [`crate::GraphEvents::send`] and reads graph-sent ones from
     /// `Events<`[`crate::GraphEvent`]`>`.
     pub fn register_event(&mut self, name: &str, payload: PinType) -> &mut Self {
-        let on = NodeDef::event(&format!("event.{name}"), &format!("On {name}"), EventSource::Named(name.into()))
-            .output("payload", payload)
-            .output("sender", PinType::Entity)
-            .doc("Runs when this custom event arrives (the tick after it was sent).");
+        let on = NodeDef::event(
+            &format!("event.{name}"),
+            &format!("On {name}"),
+            EventSource::Named(name.into()),
+        )
+        .output("payload", payload)
+        .output("sender", PinType::Entity)
+        .doc("Runs when this custom event arrives (the tick after it was sent).");
         let owned = name.to_owned();
         let send = NodeDef::exec(&format!("send.{name}"), &format!("Send {name}"), "Events", move |ctx| {
             let target = match ctx.input(1) {

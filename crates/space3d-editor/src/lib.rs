@@ -55,9 +55,9 @@ mod widgets;
 
 pub use components::{EditorInternal, MeshSource, register_editor_components};
 pub use editor::{EditorPlugin, EditorState, camera_transform};
+pub use files::{read_file, read_file_with, sanitize_file_name, write_file, write_file_with};
 pub use graph_editor::{GraphEditor, GraphEditorPlugin, GraphView};
 pub use graph_stories::graph_stories;
-pub use files::{read_file, read_file_with, sanitize_file_name, write_file, write_file_with};
 pub use hierarchy::{HierarchyAction, can_reparent, hierarchy_ui};
 pub use history::{EditCommand, EditorHistory, EntitySnapshot};
 pub use inspector::{InspectorState, inspector_ui};
