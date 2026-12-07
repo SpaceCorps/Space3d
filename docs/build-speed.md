@@ -73,8 +73,11 @@ Reading the table honestly:
 1. **One integration-test binary per crate** (PR #100). 70 files in 10 crates became modules of
    `tests/it/main.rs`, so the shared helpers compile once and there is one link per crate:
    144 → 82 test binaries. Files with their own `#[global_allocator]`, the custom-harness test,
-   `space3d-test` (it sets a process env var) and `space3d-ui`'s `tools.rs` (process-wide
-   profiler state) stay as separate binaries. Trade-off: an edit to one render test file now
+   `space3d-test` (it sets a process env var), `space3d-ui`'s `tools.rs` (process-wide
+   profiler state), `space3d-server`'s `logging.rs` (a scoped `tracing` subscriber races
+   tracing's process-wide callsite-interest cache) and `space3d-github`'s `crash.rs` (installs
+   the process-global panic hook) stay as separate binaries. Before moving a file into `it/`,
+   read its header: a file that says it needs its own binary stays apart. Trade-off: an edit to one render test file now
    recompiles the whole render test binary (17k lines), but with rust-lld that is still faster
    than before (5.0 s vs 9.5 s).
 2. **rust-lld on Windows** (`.cargo/config.toml`). Linker time in a cold build goes from 2030 s
