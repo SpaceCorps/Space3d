@@ -32,4 +32,4 @@ pyftsubset NotoSansJP-Regular.otf --text-file=/tmp/chars.txt --unicodes=U+0020 \
 then rename it as the current file is (name IDs 1, 3, 4, 5, 6, 10, 16 and the CFF names to
 "Space3d Test CJK" / `Space3dTestCJK-Regular`, drop name ID 7, the Noto trademark line; keep
 the copyright, designer and license records), e.g. with `fontTools.ttLib.TTFont`, and
-re-bless the story (`SPACE3D_UPDATE_SNAPSHOTS=1 cargo test -p space3d-ui --test kinsoku`).
+re-bless the story (`SPACE3D_UPDATE_SNAPSHOTS=1 cargo test -p space3d-ui --test it -- kinsoku::`).
