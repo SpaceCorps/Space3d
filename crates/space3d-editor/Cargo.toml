@@ -20,6 +20,7 @@ space3d-scene.workspace = true
 space3d-stories = { workspace = true, features = ["ui"] }
 serde.workspace = true
 serde_json.workspace = true
+ron.workspace = true
 tracing.workspace = true
 web-time.workspace = true
 

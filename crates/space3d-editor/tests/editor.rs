@@ -554,6 +554,20 @@ fn standalone_tools_are_compact_and_the_plugin_keeps_a_games_style() {
     );
 }
 
+/// The editor's viewport: under the menu bar and toolbar, between the side docks, above the
+/// bottom dock.
+fn editor_viewport(ctx: &egui::Context) -> egui::Rect {
+    let panel = |id: &str| egui::containers::panel::PanelState::load(ctx, egui::Id::new(id)).map(|p| p.outer_rect);
+    let screen = ctx.content_rect();
+    let top = panel("space3d_editor_toolbar")
+        .or(panel("space3d_editor_menu"))
+        .map_or(screen.top(), |r| r.bottom());
+    let left = panel("space3d_editor_hierarchy").map_or(screen.left(), |r| r.right());
+    let right = panel("space3d_editor_inspector").map_or(screen.right(), |r| r.left());
+    let bottom = panel("space3d_editor_bottom").map_or(screen.bottom(), |r| r.top());
+    egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom))
+}
+
 /// Width of an egui side panel after the last frame.
 fn panel_width(app: &App, id: &str) -> f32 {
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
@@ -687,10 +701,8 @@ fn tool_windows_stay_over_the_viewport() {
     // One control, 2 pt above and below, and the panel's 1 pt separator line.
     let control = UiDensity::compact().control_height;
     assert!((menu.height() - (control + 5.0)).abs() < 0.5, "menu bar {menu:?}");
-    let viewport = egui::Rect::from_min_max(
-        egui::pos2(hierarchy.right(), menu.bottom()),
-        egui::pos2(inspector.left(), ctx.content_rect().bottom()),
-    );
+    let _ = (hierarchy, inspector);
+    let viewport = editor_viewport(&ctx);
     for id in ["space3d_texture_editor", "space3d_model_editor"] {
         let window = ctx
             .memory(|m| m.area_rect(egui::Id::new(id)))
@@ -838,10 +850,8 @@ fn engine_tools_dock_inside_the_viewport() {
         );
         let screen = ctx.content_rect();
         assert_eq!(screen.size(), egui::vec2(size.0 as f32, size.1 as f32));
-        let viewport = egui::Rect::from_min_max(
-            egui::pos2(hierarchy.right(), menu.bottom()),
-            egui::pos2(inspector.left(), screen.bottom()),
-        );
+        let _ = (menu, hierarchy, inspector);
+        let viewport = editor_viewport(&ctx);
         let [overlay, profiler, console] = tools(&app);
         let label =
             format!("{size:?}: viewport {viewport:?}, overlay {overlay:?}, profiler {profiler:?}, console {console:?}");

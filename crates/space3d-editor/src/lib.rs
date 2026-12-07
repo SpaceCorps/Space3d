@@ -1,11 +1,15 @@
 #![warn(missing_docs)]
 //! Space3d editor tools, built on `space3d-ui` (egui).
 //!
-//! * [`EditorPlugin`] — add to any app for an in-game editor: scene hierarchy tree
-//!   (`Name` / `Parent`, drag-and-drop reparenting), inspector (typed editors for `Transform`,
+//! * [`EditorPlugin`] — add to any app for an in-game editor. Every panel is a tab in a dock
+//!   area (left / right / bottom / floating; the layout is saved with
+//!   [`EditorConfig::with_layout_file`]); other crates add tabs with [`EditorPanel`] and
+//!   [`EditorAppExt::add_editor_panel`] (see [`panels`]). Scene hierarchy tree
+//!   (`Name` / `Parent`, multi-select, in-place rename, drag-and-drop reparenting), inspector (typed editors for `Transform`,
 //!   `Name`, `Material`, lights, `Camera3d`, `Visibility`, [`MeshSource`], plus a JSON editor
 //!   for any component in the scene `ComponentRegistry`), translate gizmo and click-picking
-//!   in the viewport, play / pause / step-N-ticks ([`SimControl`]), scene save/load (RON or
+//!   in the viewport, play / pause / stop (restores the scene) / step-N-ticks ([`SimControl`]), project settings
+//!   ([`ProjectSettings`]), console and undo-history tabs, scene save/load (RON or
 //!   JSON), and undo/redo ([`EditorHistory`]) for every editor operation.
 //! * [`TextureEditor`] — brush / eraser / fill / line / rect / picker tools, color picker,
 //!   brightness-contrast, hue-saturation, blur, resize, flip, rotate, noise and normal-map
@@ -40,6 +44,8 @@ mod hierarchy;
 pub mod history;
 mod inspector;
 mod model_editor;
+pub mod panels;
+mod project;
 pub mod scene_ops;
 pub mod sim;
 mod storybook;
@@ -51,12 +57,14 @@ mod widgets;
 pub use components::{EditorInternal, MeshSource, register_editor_components};
 pub use editor::{EditorPlugin, EditorState, camera_transform};
 pub use files::{read_file, read_file_with, sanitize_file_name, write_file, write_file_with};
-pub use hierarchy::{HierarchyAction, can_reparent, hierarchy_ui};
+pub use hierarchy::{HierarchyAction, RenameState, can_reparent, hierarchy_ui};
 pub use history::{EditCommand, EditorHistory, EntitySnapshot};
 pub use inspector::{InspectorState, inspector_ui};
 pub use model_editor::{
     Axis, MeshOpParams, ModelEditor, PREVIEW_ORIGIN, faces_facing, raycast_mesh, raycast_mesh_face,
 };
+pub use panels::{DockArea, DockLayout, EditorAppExt, EditorPanel, EditorPanels, PanelCtx, Selection};
+pub use project::ProjectSettings;
 pub use scene_ops::AddKind;
 pub use sim::{SimControl, SimControlPlugin};
 pub use storybook::{StorybookConfig, StorybookPlugin, StorybookViewer, build_story_app};
@@ -126,6 +134,10 @@ pub struct EditorConfig {
     pub show_texture_editor: bool,
     /// Open the model editor at startup.
     pub show_model_editor: bool,
+    /// Load and save the dock layout here (`None`: not saved; see [`EditorConfig::with_layout_file`]).
+    pub layout_path: Option<String>,
+    /// Project settings file (`project.ron`; read at startup when it exists).
+    pub project_path: String,
     /// Game content: called with the app after the editor plugins were added.
     pub setup: Option<Setup>,
 }
@@ -152,6 +164,8 @@ impl Default for EditorConfig {
             exit_after_frames: None,
             show_texture_editor: false,
             show_model_editor: false,
+            layout_path: None,
+            project_path: "project.ron".into(),
             setup: None,
         }
     }
@@ -172,6 +186,12 @@ impl EditorConfig {
         self
     }
 
+    /// Save the dock layout to `path` (JSON) and restore it at startup.
+    pub fn with_layout_file(mut self, path: impl Into<String>) -> Self {
+        self.layout_path = Some(path.into());
+        self
+    }
+
     /// Apply `SPACE3D_HEADLESS` and `SPACE3D_EXIT_AFTER_FRAMES`.
     pub fn with_env(mut self) -> Self {
         let (headless, frames) = env_overrides((self.width, self.height));
@@ -187,6 +207,8 @@ impl EditorConfig {
             scene_path: self.scene_path.clone(),
             show_texture_editor: self.show_texture_editor,
             show_model_editor: self.show_model_editor,
+            layout_path: self.layout_path.clone(),
+            project_path: self.project_path.clone(),
         }
     }
 }

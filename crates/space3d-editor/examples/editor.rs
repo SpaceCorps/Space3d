@@ -5,7 +5,11 @@
 //! cargo run -p space3d-editor --example editor -- --frames 120 # quit after 120 frames
 //! cargo run -p space3d-editor --example editor -- --headless --frames 30
 //! cargo run -p space3d-editor --example editor -- --frames 60 --screenshot shot.png
+//! cargo run -p space3d-editor --example editor -- --scene level.ron  # scene file for File > Open / Save
 //! ```
+//!
+//! The dock layout is saved to `editor_layout.json` in the working directory (`--no-layout`
+//! skips it).
 //!
 //! Try: click a cube (or pick it in the hierarchy), drag the gizmo arrows or the inspector
 //! values, Ctrl/Cmd+Z to undo, Space to play the spin simulation, "." to step one tick,
@@ -165,6 +169,16 @@ fn main() {
         }
     });
     config.exit_after_frames = exit_after;
+    if let Some(scene) = args
+        .iter()
+        .position(|a| a == "--scene")
+        .and_then(|i| args.get(i + 1))
+    {
+        config.scene_path = scene.clone();
+    }
+    if !args.iter().any(|a| a == "--no-layout") {
+        config = config.with_layout_file("editor_layout.json");
+    }
     if args.iter().any(|a| a == "--headless") {
         config.headless = Some((1280, 720));
     }

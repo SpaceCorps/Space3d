@@ -1,27 +1,36 @@
-//! Scene hierarchy panel: `Name` / `Parent` tree with selection, drag-and-drop reparenting and
-//! context menus.
+//! Scene hierarchy panel: `Name` / `Parent` tree with multi-selection (Ctrl-click toggles,
+//! Shift-click selects a range), in-place rename (F2 / double-click), drag-and-drop reparenting
+//! and context menus.
 
 use crate::components::{EditorInternal, display_name};
+use crate::panels::Selection;
 use crate::scene_ops::{AddKind, subtree};
 use space3d_core::Parent;
 use space3d_core::hecs::{Entity, World};
 use std::collections::HashMap;
 
 /// What the user did in the hierarchy.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HierarchyAction {
-    /// Select an entity.
+    /// Select only this entity.
     Select(Entity),
-    /// Change the parent (`None` = make root).
+    /// Add or remove an entity from the selection (Ctrl-click).
+    ToggleSelect(Entity),
+    /// Select these entities (Shift-click range; the last is the primary).
+    SelectMany(Vec<Entity>),
+    /// Rename (empty: remove the name).
+    Rename(Entity, String),
+    /// Change the parent (`None` = make root). Applies to the whole selection when `child` is
+    /// selected.
     Reparent {
         /// Entity to move.
         child: Entity,
         /// New parent.
         parent: Option<Entity>,
     },
-    /// Delete (with descendants).
+    /// Delete (with descendants; the whole selection when `Entity` is selected).
     Delete(Entity),
-    /// Duplicate (with descendants).
+    /// Duplicate (with descendants; the whole selection when `Entity` is selected).
     Duplicate(Entity),
     /// Add a new entity, optionally as a child.
     Add(AddKind, Option<Entity>),
@@ -55,6 +64,39 @@ fn build_tree(world: &World) -> Tree {
     Tree { names, children, roots }
 }
 
+impl Tree {
+    /// Entities in drawing order (depth first), for Shift-click ranges.
+    fn order(&self) -> Vec<Entity> {
+        fn walk(t: &Tree, e: Entity, out: &mut Vec<Entity>) {
+            out.push(e);
+            for &k in t.children.get(&e).map(Vec::as_slice).unwrap_or(&[]) {
+                walk(t, k, out);
+            }
+        }
+        let mut out = Vec::new();
+        for &r in &self.roots {
+            walk(self, r, &mut out);
+        }
+        out
+    }
+}
+
+/// The entities from `anchor` to `to` (inclusive) in drawing order, ending with `to`.
+pub(crate) fn range_selection(world: &World, anchor: Option<Entity>, to: Entity) -> Vec<Entity> {
+    let order = build_tree(world).order();
+    let (Some(a), Some(b)) = (
+        anchor.and_then(|a| order.iter().position(|&e| e == a)),
+        order.iter().position(|&e| e == to),
+    ) else {
+        return vec![to];
+    };
+    if a <= b {
+        order[a..=b].to_vec()
+    } else {
+        order[b..=a].iter().rev().copied().collect()
+    }
+}
+
 /// Entities the hierarchy lists (editor-internal ones are hidden).
 pub(crate) fn entity_count(world: &World) -> usize {
     world
@@ -71,21 +113,54 @@ pub fn can_reparent(world: &World, child: Entity, parent: Option<Entity>) -> boo
     }
 }
 
+/// In-place rename state of the hierarchy.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RenameState {
+    /// Entity being renamed and the edited text.
+    pub editing: Option<(Entity, String)>,
+    focus: bool,
+}
+
+impl RenameState {
+    /// Start renaming `e` (F2, double-click).
+    pub fn start(&mut self, world: &World, e: Entity) {
+        let name = world
+            .get::<&space3d_core::Name>(e)
+            .map(|n| n.0.clone())
+            .unwrap_or_default();
+        self.editing = Some((e, name));
+        self.focus = true;
+    }
+}
+
+struct Draw<'a> {
+    world: &'a World,
+    selection: &'a Selection,
+    rename: &'a mut RenameState,
+    actions: Vec<HierarchyAction>,
+}
+
 /// Draw the hierarchy; returns the requested actions.
 pub fn hierarchy_ui(
     ui: &mut egui::Ui,
     world: &World,
-    selected: Option<Entity>,
+    selection: &Selection,
     filter: &mut String,
+    rename: &mut RenameState,
 ) -> Vec<HierarchyAction> {
-    let mut actions = Vec::new();
+    let mut d = Draw {
+        world,
+        selection,
+        rename,
+        actions: Vec::new(),
+    };
     ui.horizontal(|ui| {
         // "+" at the right end, the search field fills the rest of the row.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.menu_button("+", |ui| {
                 for kind in AddKind::ALL {
                     if ui.button(kind.label()).clicked() {
-                        actions.push(HierarchyAction::Add(kind, None));
+                        d.actions.push(HierarchyAction::Add(kind, None));
                         ui.close();
                     }
                 }
@@ -107,7 +182,7 @@ pub fn hierarchy_ui(
             let filter = filter.to_lowercase();
             if filter.is_empty() {
                 for &r in &tree.roots {
-                    node(ui, &tree, r, selected, &mut actions);
+                    node(ui, &tree, r, &mut d);
                 }
             } else {
                 let mut matches: Vec<(&Entity, &String)> = tree
@@ -117,7 +192,7 @@ pub fn hierarchy_ui(
                     .collect();
                 matches.sort_by_key(|(e, _)| (e.id(), e.to_bits()));
                 for (&e, name) in matches {
-                    entity_label(ui, e, name, selected, &mut actions);
+                    entity_label(ui, e, name, &mut d);
                 }
             }
         });
@@ -145,12 +220,12 @@ pub fn hierarchy_ui(
         ui.visuals().text_color(),
     );
     if let Some(child) = response.dnd_release_payload::<Entity>() {
-        actions.push(HierarchyAction::Reparent {
+        d.actions.push(HierarchyAction::Reparent {
             child: *child,
             parent: None,
         });
     }
-    actions
+    d.actions
         .into_iter()
         .filter(|a| match *a {
             HierarchyAction::Reparent { child, parent } => can_reparent(world, child, parent),
@@ -159,42 +234,70 @@ pub fn hierarchy_ui(
         .collect()
 }
 
-fn node(ui: &mut egui::Ui, tree: &Tree, e: Entity, selected: Option<Entity>, actions: &mut Vec<HierarchyAction>) {
+fn node(ui: &mut egui::Ui, tree: &Tree, e: Entity, d: &mut Draw) {
     let name = &tree.names[&e];
     match tree.children.get(&e) {
         Some(kids) => {
             let id = ui.make_persistent_id(("space3d_hierarchy_node", e.to_bits()));
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-                .show_header(ui, |ui| entity_label(ui, e, name, selected, actions))
+                .show_header(ui, |ui| entity_label(ui, e, name, d))
                 .body(|ui| {
                     for &k in kids {
-                        node(ui, tree, k, selected, actions);
+                        node(ui, tree, k, d);
                     }
                 });
         }
         None => {
             ui.horizontal(|ui| {
                 ui.add_space(ui.spacing().indent);
-                entity_label(ui, e, name, selected, actions);
+                entity_label(ui, e, name, d);
             });
         }
     }
 }
 
-fn entity_label(
-    ui: &mut egui::Ui,
-    e: Entity,
-    name: &str,
-    selected: Option<Entity>,
-    actions: &mut Vec<HierarchyAction>,
-) {
+fn entity_label(ui: &mut egui::Ui, e: Entity, name: &str, d: &mut Draw) {
+    // In-place rename.
+    if let Some((target, text)) = &mut d.rename.editing
+        && *target == e
+    {
+        let r = ui.add(egui::TextEdit::singleline(text).desired_width(ui.available_width()));
+        if d.rename.focus {
+            r.request_focus();
+            d.rename.focus = false;
+        }
+        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+        if escape {
+            d.rename.editing = None;
+        } else if enter || r.lost_focus() {
+            let text = text.trim().to_owned();
+            d.rename.editing = None;
+            d.actions.push(HierarchyAction::Rename(e, text));
+        }
+        return;
+    }
     let response = ui.add(
-        egui::Button::selectable(selected == Some(e), name)
+        egui::Button::selectable(d.selection.contains(e), name)
             .wrap_mode(egui::TextWrapMode::Truncate)
             .sense(egui::Sense::click_and_drag()),
     );
-    if response.clicked() || response.drag_started() {
-        actions.push(HierarchyAction::Select(e));
+    if response.double_clicked() {
+        d.rename.start(d.world, e);
+    } else if response.clicked() {
+        let m = ui.input(|i| i.modifiers);
+        if m.shift {
+            d.actions.push(HierarchyAction::SelectMany(range_selection(
+                d.world,
+                d.selection.primary(),
+                e,
+            )));
+        } else if m.command {
+            d.actions.push(HierarchyAction::ToggleSelect(e));
+        } else {
+            d.actions.push(HierarchyAction::Select(e));
+        }
+    } else if response.drag_started() && !d.selection.contains(e) {
+        d.actions.push(HierarchyAction::Select(e));
     }
     if response.dragged() {
         response.dnd_set_drag_payload(e);
@@ -202,30 +305,34 @@ fn entity_label(
     if let Some(child) = response.dnd_release_payload::<Entity>()
         && *child != e
     {
-        actions.push(HierarchyAction::Reparent {
+        d.actions.push(HierarchyAction::Reparent {
             child: *child,
             parent: Some(e),
         });
     }
     response.context_menu(|ui| {
+        if ui.button("Rename (F2)").clicked() {
+            d.rename.start(d.world, e);
+            ui.close();
+        }
         ui.menu_button("Add child", |ui| {
             for kind in AddKind::ALL {
                 if ui.button(kind.label()).clicked() {
-                    actions.push(HierarchyAction::Add(kind, Some(e)));
+                    d.actions.push(HierarchyAction::Add(kind, Some(e)));
                     ui.close();
                 }
             }
         });
         if ui.button("Duplicate").clicked() {
-            actions.push(HierarchyAction::Duplicate(e));
+            d.actions.push(HierarchyAction::Duplicate(e));
             ui.close();
         }
         if ui.button("Unparent").clicked() {
-            actions.push(HierarchyAction::Reparent { child: e, parent: None });
+            d.actions.push(HierarchyAction::Reparent { child: e, parent: None });
             ui.close();
         }
         if ui.button("Delete").clicked() {
-            actions.push(HierarchyAction::Delete(e));
+            d.actions.push(HierarchyAction::Delete(e));
             ui.close();
         }
     });
@@ -250,5 +357,9 @@ mod tests {
         assert!(!can_reparent(&w, a, Some(c)), "no cycles");
         assert!(can_reparent(&w, c, Some(a)));
         assert!(!can_reparent(&w, a, Some(a)));
+        // Ranges follow the drawing order (a, b, c) and end with the clicked entity.
+        assert_eq!(range_selection(&w, Some(a), c), vec![a, b, c]);
+        assert_eq!(range_selection(&w, Some(c), a), vec![c, b, a]);
+        assert_eq!(range_selection(&w, None, b), vec![b]);
     }
 }

@@ -1,32 +1,42 @@
-//! [`EditorPlugin`], [`EditorState`] and the main editor UI system.
+//! [`EditorPlugin`], [`EditorState`] and the main editor UI system: the menu bar, the play
+//! toolbar, the dock areas with their tabs ([`crate::panels`]) and the viewport.
 
 use crate::components::{MeshSource, ensure_stable_id, register_editor_components};
-use crate::files::{IoJobs, read_file_with, write_file_with};
-use crate::hierarchy::{HierarchyAction, hierarchy_ui};
+use crate::files::{IoJobs, read_file_with, write_file, write_file_with};
+use crate::hierarchy::{HierarchyAction, RenameState, hierarchy_ui};
 use crate::history::{EditCommand, EditorHistory};
 use crate::inspector::{InspectorState, inspector_ui};
 use crate::model_editor::ModelEditor;
+use crate::panels::{
+    DockArea, DockLayout, EditorPanels, PanelCtx, Selection, TabAction, builtin, tab_bar, viewport_drop_zones,
+};
+use crate::project::{ProjectAction, ProjectSettings, project_ui};
 use crate::scene_ops::{self, AddKind};
 use crate::sim::{SimControl, SimControlPlugin};
 use crate::texture_editor::TextureEditor;
 use crate::viewport::Gizmo;
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
-use space3d_core::{App, Name, Plugin, Stage, SystemCtx, TickRate, Time, Transform};
+use space3d_core::{App, Name, Parent, Plugin, Stage, SystemCtx, TickRate, Time, Transform};
 use space3d_render::{Material, Mesh3d, RenderAssets, Renderer, TextureHandle};
-use space3d_scene::{ComponentRegistry, Scene, SceneFormat, ScenePlugin};
+use space3d_scene::{ComponentRegistry, Scene, SceneFormat, ScenePlugin, WorldSnapshot};
 use space3d_ui::{Console, DebugOverlay, EguiContext, Profiler, UiPlugin, set_tool_dock_area};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
+/// The world as it was when Play was pressed (Stop brings it back).
+struct PlaySession {
+    snapshot: WorldSnapshot,
+    history_len: usize,
+}
+
 /// Editor state (resource inserted by [`EditorPlugin`]).
 pub struct EditorState {
-    /// Selected entity.
+    /// Primary selected entity (the inspector and the gizmo show it). Setting it selects only
+    /// that entity; [`EditorState::selection`] holds the whole multi-selection.
     pub selected: Option<Entity>,
-    /// Show the hierarchy panel.
-    pub show_hierarchy: bool,
-    /// Show the inspector panel.
-    pub show_inspector: bool,
+    /// All selected entities (primary last).
+    pub selection: Selection,
     /// Draw the editor UI at all (F1 toggles).
     pub visible: bool,
     /// Scene file for save/load (`.ron` or `.json`).
@@ -35,12 +45,30 @@ pub struct EditorState {
     pub step_count: u64,
     /// Hierarchy search text.
     pub hierarchy_filter: String,
+    /// Which tab is where.
+    pub layout: DockLayout,
+    /// File the layout is saved to (`None`: not saved).
+    pub layout_path: Option<String>,
+    /// Project settings (loaded from / saved to `project_path`).
+    pub project: ProjectSettings,
+    /// Project settings file.
+    pub project_path: String,
+    rename: RenameState,
     status: String,
     inspector: InspectorState,
     gizmo: Gizmo,
+    play: Option<PlaySession>,
     scene_reads: IoJobs<Scene>,
     /// Pending scene writes, labelled with a note appended to the status when done.
     scene_writes: IoJobs<String>,
+    layout_reads: IoJobs<DockLayout>,
+    project_reads: IoJobs<ProjectSettings>,
+    other_writes: IoJobs<String>,
+    /// Layout JSON last written (or read), and when the current one should be written.
+    layout_saved: String,
+    layout_save_at: Option<f64>,
+    /// Apply the layout's panel sizes this frame (after loading one).
+    apply_sizes: bool,
     mesh_fingerprints: HashMap<Entity, u64>,
     /// Textures the editor uploaded ("Use on selection"); freed when unused after the undo
     /// history is cleared (new/open scene).
@@ -54,27 +82,58 @@ impl std::fmt::Debug for EditorState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EditorState")
             .field("selected", &self.selected)
+            .field("selection", &self.selection)
             .field("scene_path", &self.scene_path)
+            .field("playing", &self.play.is_some())
             .field("status", &self.status)
             .finish()
     }
 }
 
+/// The default tabs and where they open.
+const BUILTIN_TABS: [(&str, &str, DockArea); 5] = [
+    (builtin::HIERARCHY, "Hierarchy", DockArea::Left),
+    (builtin::INSPECTOR, "Inspector", DockArea::Right),
+    (builtin::PROJECT, "Project", DockArea::Right),
+    (builtin::CONSOLE, "Console", DockArea::Bottom),
+    (builtin::HISTORY, "History", DockArea::Bottom),
+];
+
+fn default_layout() -> DockLayout {
+    let mut l = DockLayout::default();
+    for (id, _, area) in BUILTIN_TABS {
+        l.ensure(id, area);
+    }
+    l
+}
+
 impl EditorState {
-    fn new(scene_path: String) -> Self {
+    fn new(plugin: &EditorPlugin) -> Self {
+        let layout = default_layout();
         Self {
             selected: None,
-            show_hierarchy: true,
-            show_inspector: true,
+            selection: Selection::default(),
             visible: true,
-            scene_path,
+            scene_path: plugin.scene_path.clone(),
             step_count: 10,
             hierarchy_filter: String::new(),
+            layout_saved: serde_json::to_string(&layout).unwrap_or_default(),
+            layout,
+            layout_path: plugin.layout_path.clone(),
+            project: ProjectSettings::default(),
+            project_path: plugin.project_path.clone(),
+            rename: RenameState::default(),
             status: String::new(),
             inspector: InspectorState::default(),
             gizmo: Gizmo::default(),
+            play: None,
             scene_reads: IoJobs::default(),
             scene_writes: IoJobs::default(),
+            layout_reads: IoJobs::default(),
+            project_reads: IoJobs::default(),
+            other_writes: IoJobs::default(),
+            layout_save_at: None,
+            apply_sizes: false,
             mesh_fingerprints: HashMap::new(),
             owned_textures: Vec::new(),
             applied_texture: None,
@@ -96,10 +155,30 @@ impl EditorState {
     pub fn io_pending(&self) -> bool {
         !self.scene_reads.is_empty() || !self.scene_writes.is_empty()
     }
+
+    /// Whether a play session is running or paused (Stop restores the scene).
+    pub fn is_playing(&self) -> bool {
+        self.play.is_some()
+    }
+
+    /// Whether the layout file is being read or written.
+    pub fn layout_io_pending(&self) -> bool {
+        !self.layout_reads.is_empty() || self.layout_save_at.is_some() || !self.other_writes.is_empty()
+    }
+
+    /// Select only `e` (`None`: nothing).
+    pub fn select(&mut self, e: Option<Entity>) {
+        match e {
+            Some(e) => self.selection.set_single(e),
+            None => self.selection.clear(),
+        }
+        self.selected = e;
+    }
 }
 
-/// The in-app editor: hierarchy, inspector, gizmo + picking, play/pause/step, scene
-/// save/load, undo/redo, texture editor and model editor. See the [crate docs](crate).
+/// The in-app editor: dockable hierarchy, inspector, console, history and project tabs,
+/// gizmo + picking, play / pause / stop / step, scene save/load, undo/redo, texture editor and
+/// model editor. See the [crate docs](crate).
 ///
 /// Adds [`UiPlugin`] (default settings) if no UI plugin exists yet, [`ScenePlugin`] and
 /// [`SimControlPlugin`], and registers render components in the scene
@@ -114,6 +193,10 @@ pub struct EditorPlugin {
     pub show_texture_editor: bool,
     /// Open the model editor at startup.
     pub show_model_editor: bool,
+    /// Load and save the dock layout here (`None`: the default layout, not saved).
+    pub layout_path: Option<String>,
+    /// Project settings file (read at startup when it exists).
+    pub project_path: String,
 }
 
 impl Default for EditorPlugin {
@@ -123,6 +206,8 @@ impl Default for EditorPlugin {
             scene_path: "scene.ron".into(),
             show_texture_editor: false,
             show_model_editor: false,
+            layout_path: None,
+            project_path: "project.ron".into(),
         }
     }
 }
@@ -138,7 +223,24 @@ impl Plugin for EditorPlugin {
             paused: self.start_paused,
         });
         app.init_resource::<RenderAssets>();
-        app.insert_resource(EditorState::new(self.scene_path.clone()));
+        app.init_resource::<EditorPanels>();
+        let mut state = EditorState::new(self);
+        if let Some(path) = &self.layout_path {
+            state.layout_reads.push(
+                path.clone(),
+                read_file_with(path.clone(), |path, bytes| {
+                    serde_json::from_slice::<DockLayout>(&bytes).map_err(|e| format!("{path}: {e}"))
+                }),
+            );
+        }
+        state.project_reads.push(
+            "startup",
+            read_file_with(self.project_path.clone(), |path, bytes| {
+                let text = String::from_utf8(bytes).map_err(|e| format!("{path}: {e}"))?;
+                ProjectSettings::from_ron(&text).map_err(|e| format!("{path}: {e}"))
+            }),
+        );
+        app.insert_resource(state);
         app.init_resource::<EditorHistory>();
         let mut tex = TextureEditor::default();
         tex.open = self.show_texture_editor;
@@ -189,6 +291,30 @@ fn with_registry<R>(
     let out = f(sys.world, &registry, sys.resources);
     sys.resources.insert(registry);
     Some(out)
+}
+
+/// The selected entities whose ancestors are not selected (operating on them covers the rest).
+pub(crate) fn selection_roots(world: &World, selection: &[Entity]) -> Vec<Entity> {
+    let set: HashSet<Entity> = selection.iter().copied().collect();
+    selection
+        .iter()
+        .copied()
+        .filter(|&e| {
+            let mut cur = world.get::<&Parent>(e).ok().map(|p| p.0);
+            let mut guard = 0;
+            while let Some(p) = cur {
+                if set.contains(&p) {
+                    return false;
+                }
+                guard += 1;
+                if guard > 10_000 {
+                    break;
+                }
+                cur = world.get::<&Parent>(p).ok().map(|p| p.0);
+            }
+            true
+        })
+        .collect()
 }
 
 struct Tools<'a> {
@@ -244,7 +370,8 @@ impl Tools<'_> {
     }
 
     /// Read + parse the scene file in the background; [`Self::poll_io`] swaps it in.
-    fn open_scene(&mut self) {
+    fn open_scene(&mut self, sys: &mut SystemCtx) {
+        self.stop(sys);
         let path = self.state.scene_path.clone();
         self.state.set_status(format!("loading {path}..."));
         let task = read_file_with(path.clone(), |path, bytes| {
@@ -254,11 +381,12 @@ impl Tools<'_> {
     }
 
     fn new_scene(&mut self, sys: &mut SystemCtx) {
+        self.stop(sys);
         with_registry(sys, |w, r, res| {
             scene_ops::clear_scene(w, r, res.get_mut::<RenderAssets>())
         });
         self.history.clear();
-        self.state.selected = None;
+        self.state.select(None);
         self.free_unused_textures(sys);
         self.state.set_status("new scene");
     }
@@ -301,7 +429,7 @@ impl Tools<'_> {
                     match result {
                         Some(Ok(spawned)) => {
                             self.history.clear();
-                            self.state.selected = None;
+                            self.state.select(None);
                             self.free_unused_textures(sys);
                             self.state
                                 .set_status(format!("loaded {path} ({} entities)", spawned.len()));
@@ -320,60 +448,299 @@ impl Tools<'_> {
             };
             self.state.set_status(msg);
         }
+        for (path, loaded) in self.state.layout_reads.poll() {
+            match loaded {
+                Ok(layout) => {
+                    let layout = layout.sanitize();
+                    self.state.layout_saved = serde_json::to_string(&layout).unwrap_or_default();
+                    self.state.layout = layout;
+                    for (id, _, area) in BUILTIN_TABS {
+                        self.state.layout.ensure(id, area);
+                    }
+                    self.state.apply_sizes = true;
+                    tracing::info!("editor: layout loaded from {path}");
+                }
+                // No layout file yet (first run): keep the default.
+                Err(e) => tracing::debug!("editor: no layout: {e}"),
+            }
+        }
+        for (label, loaded) in self.state.project_reads.poll() {
+            match loaded {
+                Ok(p) => {
+                    self.state.project = p.sanitized();
+                    self.apply_project(sys);
+                    self.state
+                        .set_status(format!("project settings loaded from {}", self.state.project_path));
+                }
+                Err(e) if label == "startup" => tracing::debug!("editor: no project settings: {e}"),
+                Err(e) => self.state.set_status(format!("project settings: {e}")),
+            }
+        }
+        for (_, result) in self.state.other_writes.poll() {
+            match result {
+                Ok(msg) => tracing::debug!("editor: {msg}"),
+                Err(e) => self.state.set_status(format!("save failed: {e}")),
+            }
+        }
     }
+
+    /// Write the layout a second after it last changed (native, when a layout file is set).
+    fn persist_layout(&mut self, sys: &mut SystemCtx) {
+        let Some(path) = self.state.layout_path.clone() else {
+            return;
+        };
+        if cfg!(target_arch = "wasm32") {
+            return;
+        }
+        let now = sys.resources.get::<Time>().map_or(0.0, |t| t.elapsed.as_secs_f64());
+        let json = serde_json::to_string_pretty(&self.state.layout).unwrap_or_default();
+        let compact = serde_json::to_string(&self.state.layout).unwrap_or_default();
+        if compact == self.state.layout_saved {
+            self.state.layout_save_at = None;
+            return;
+        }
+        match self.state.layout_save_at {
+            None => self.state.layout_save_at = Some(now + 1.0),
+            Some(at) if now >= at => {
+                self.state.layout_saved = compact;
+                self.state.layout_save_at = None;
+                self.state
+                    .other_writes
+                    .push(path.clone(), write_file(path, json.into_bytes()));
+            }
+            Some(_) => {}
+        }
+    }
+
+    fn apply_project(&mut self, sys: &mut SystemCtx) {
+        let hz = self.state.project.tick_hz;
+        let rate = sys.resources.get::<TickRate>().copied().unwrap_or_default();
+        if (rate.hz - hz).abs() > 1e-9 {
+            let rate = TickRate { hz, ..rate };
+            sys.resources.insert(rate);
+            if let Some(t) = sys.resources.get_mut::<Time>() {
+                t.fixed_delta = rate.step();
+            }
+        }
+    }
+
+    fn save_project(&mut self) {
+        let path = self.state.project_path.clone();
+        match self.state.project.to_ron() {
+            Ok(text) => {
+                self.state.set_status(format!("saving {path}..."));
+                self.state.scene_writes.push("", write_file(path, text.into_bytes()));
+            }
+            Err(e) => self.state.set_status(format!("project settings: {e}")),
+        }
+    }
+
+    fn reload_project(&mut self) {
+        let path = self.state.project_path.clone();
+        self.state.project_reads.push(
+            "reload",
+            read_file_with(path, |path, bytes| {
+                let text = String::from_utf8(bytes).map_err(|e| format!("{path}: {e}"))?;
+                ProjectSettings::from_ron(&text).map_err(|e| format!("{path}: {e}"))
+            }),
+        );
+    }
+
+    // ----- play mode -----
+
+    /// Play: from edit mode, remember the world first (Stop restores it).
+    fn play(&mut self, sys: &mut SystemCtx) {
+        self.begin_session(sys);
+        if let Some(sim) = sys.resources.get_mut::<SimControl>() {
+            sim.play();
+        }
+        self.state.set_status("playing (Stop restores the scene)");
+    }
+
+    fn begin_session(&mut self, sys: &mut SystemCtx) {
+        if self.state.play.is_some() {
+            return;
+        }
+        self.history.end_merge();
+        let history_len = self.history.undo_len();
+        if let Some(snapshot) = with_registry(sys, |w, r, _| WorldSnapshot::capture(w, r)) {
+            self.state.play = Some(PlaySession { snapshot, history_len });
+        }
+    }
+
+    fn pause(&mut self, sys: &mut SystemCtx) {
+        if let Some(sim) = sys.resources.get_mut::<SimControl>() {
+            sim.pause();
+        }
+    }
+
+    fn toggle_play(&mut self, sys: &mut SystemCtx) {
+        let paused = sys.resources.get::<SimControl>().is_none_or(|s| s.is_paused());
+        if paused { self.play(sys) } else { self.pause(sys) }
+    }
+
+    fn step(&mut self, sys: &mut SystemCtx, n: u64) {
+        self.begin_session(sys);
+        if let Some(sim) = sys.resources.get_mut::<SimControl>() {
+            sim.step(n);
+        }
+    }
+
+    /// Stop: pause and bring the world back to how it was when Play was pressed. Edits made
+    /// while playing are dropped from the undo history.
+    fn stop(&mut self, sys: &mut SystemCtx) {
+        if let Some(sim) = sys.resources.get_mut::<SimControl>() {
+            sim.pause();
+        }
+        let Some(session) = self.state.play.take() else {
+            return;
+        };
+        with_registry(sys, |w, r, _| session.snapshot.restore(w, r));
+        self.history.truncate(session.history_len);
+        self.state.selection.retain_alive(sys.world);
+        self.state.selected = self.state.selection.primary();
+        self.state.set_status("stopped: scene restored");
+    }
+
+    // ----- scene edits -----
 
     fn add(&mut self, sys: &mut SystemCtx, kind: AddKind, parent: Option<Entity>) {
         let e = scene_ops::add_entity(sys, self.history, kind, parent);
-        self.state.selected = Some(e);
+        self.state.select(Some(e));
         self.state.set_status(format!("added {}", kind.label()));
     }
 
-    fn delete_selected(&mut self, sys: &mut SystemCtx) {
-        if let Some(e) = self.state.selected.take() {
-            scene_ops::delete_entity(sys, self.history, e);
-            self.state.set_status("deleted");
+    /// The selection when `e` is part of it, else just `e`.
+    fn targets(&self, sys: &SystemCtx, e: Entity) -> Vec<Entity> {
+        if self.state.selection.contains(e) {
+            selection_roots(sys.world, self.state.selection.as_slice())
+        } else {
+            vec![e]
         }
     }
 
-    fn duplicate_selected(&mut self, sys: &mut SystemCtx) {
-        if let Some(e) = self.state.selected
-            && let Some(copy) = scene_ops::duplicate_entity(sys, self.history, e)
-        {
-            self.state.selected = Some(copy);
-            self.state.set_status("duplicated");
+    fn delete(&mut self, sys: &mut SystemCtx, targets: Vec<Entity>) {
+        if targets.is_empty() {
+            return;
         }
+        let start = self.history.undo_len();
+        for &e in &targets {
+            scene_ops::delete_entity(sys, self.history, e);
+        }
+        let n = targets.len();
+        if n > 1 {
+            self.history.squash_since(start, format!("Delete {n} entities"));
+        }
+        self.state.selection.retain_alive(sys.world);
+        self.state.selected = self.state.selection.primary();
+        self.state.set_status(if n > 1 {
+            format!("deleted {n}")
+        } else {
+            "deleted".into()
+        });
+    }
+
+    fn duplicate(&mut self, sys: &mut SystemCtx, targets: Vec<Entity>) {
+        let start = self.history.undo_len();
+        let copies: Vec<Entity> = targets
+            .iter()
+            .filter_map(|&e| scene_ops::duplicate_entity(sys, self.history, e))
+            .collect();
+        if copies.is_empty() {
+            return;
+        }
+        if copies.len() > 1 {
+            self.history
+                .squash_since(start, format!("Duplicate {} entities", copies.len()));
+        }
+        self.state.selection.set(copies.iter().copied());
+        self.state.selected = self.state.selection.primary();
+        self.state.set_status("duplicated");
+    }
+
+    fn delete_selected(&mut self, sys: &mut SystemCtx) {
+        let targets = selection_roots(sys.world, self.state.selection.as_slice());
+        self.delete(sys, targets);
+    }
+
+    fn duplicate_selected(&mut self, sys: &mut SystemCtx) {
+        let targets = selection_roots(sys.world, self.state.selection.as_slice());
+        self.duplicate(sys, targets);
+    }
+
+    fn reparent(&mut self, sys: &mut SystemCtx, child: Entity, parent: Option<Entity>) -> bool {
+        if !crate::hierarchy::can_reparent(sys.world, child, parent) {
+            return false;
+        }
+        let Some(id) = ensure_stable_id(sys.world, child) else {
+            return false;
+        };
+        let before = sys
+            .world
+            .get::<&Parent>(child)
+            .ok()
+            .map(|p| p.0)
+            .and_then(|p| ensure_stable_id(sys.world, p));
+        let after = parent.and_then(|p| ensure_stable_id(sys.world, p));
+        if before == after {
+            return false;
+        }
+        let history = &mut *self.history;
+        with_registry(sys, |w, r, _| {
+            history.execute(EditCommand::reparent(id, before, after), w, r)
+        });
+        true
+    }
+
+    fn rename(&mut self, sys: &mut SystemCtx, e: Entity, text: String) {
+        let Some(id) = ensure_stable_id(sys.world, e) else {
+            return;
+        };
+        let before = sys.world.get::<&Name>(e).ok().map(|n| Name(n.0.clone()));
+        let after = (!text.is_empty()).then(|| Name(text));
+        if before.as_ref().map(|n| &n.0) == after.as_ref().map(|n| &n.0) {
+            return;
+        }
+        let history = &mut *self.history;
+        with_registry(sys, |w, r, _| {
+            history.execute(EditCommand::set("Rename", id, before, after), w, r)
+        });
+        self.state.set_status("renamed");
     }
 
     fn apply_hierarchy(&mut self, sys: &mut SystemCtx, action: HierarchyAction) {
         match action {
-            HierarchyAction::Select(e) => self.state.selected = Some(e),
+            HierarchyAction::Select(e) => self.state.select(Some(e)),
+            HierarchyAction::ToggleSelect(e) => {
+                self.state.selection.toggle(e);
+                self.state.selected = self.state.selection.primary();
+            }
+            HierarchyAction::SelectMany(list) => {
+                self.state.selection.set(list);
+                self.state.selected = self.state.selection.primary();
+            }
+            HierarchyAction::Rename(e, text) => self.rename(sys, e, text),
             HierarchyAction::Delete(e) => {
-                scene_ops::delete_entity(sys, self.history, e);
-                if self.state.selected == Some(e) {
-                    self.state.selected = None;
-                }
+                let targets = self.targets(sys, e);
+                self.delete(sys, targets);
             }
             HierarchyAction::Duplicate(e) => {
-                self.state.selected = Some(e);
-                self.duplicate_selected(sys);
+                let targets = self.targets(sys, e);
+                self.duplicate(sys, targets);
             }
             HierarchyAction::Add(kind, parent) => self.add(sys, kind, parent),
             HierarchyAction::Reparent { child, parent } => {
-                let Some(id) = ensure_stable_id(sys.world, child) else {
-                    return;
-                };
-                let before = sys
-                    .world
-                    .get::<&space3d_core::Parent>(child)
-                    .ok()
-                    .map(|p| p.0)
-                    .and_then(|p| ensure_stable_id(sys.world, p));
-                let after = parent.and_then(|p| ensure_stable_id(sys.world, p));
-                if before != after {
-                    let history = &mut *self.history;
-                    with_registry(sys, |w, r, _| {
-                        history.execute(EditCommand::reparent(id, before, after), w, r)
-                    });
+                let targets = self.targets(sys, child);
+                let start = self.history.undo_len();
+                let moved = targets
+                    .into_iter()
+                    .filter(|&c| Some(c) != parent)
+                    .filter(|&c| self.reparent(sys, c, parent))
+                    .count();
+                if moved > 1 {
+                    self.history.squash_since(start, format!("Reparent {moved} entities"));
+                }
+                if moved > 0 {
                     self.state.set_status("reparented");
                 }
             }
@@ -431,12 +798,12 @@ impl Tools<'_> {
             Material::color(color.into()),
         ));
         scene_ops::record_spawn(sys, self.history, "Add model", &[e]);
-        self.state.selected = Some(e);
+        self.state.select(Some(e));
         self.state.set_status("model added to scene");
     }
 }
 
-fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
+fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, panels: &EditorPanels) {
     let frame = crate::widgets::menu_bar_frame(ui.style());
     egui::Panel::top("space3d_editor_menu").frame(frame).show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
@@ -450,11 +817,16 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
                     ui.text_edit_singleline(&mut t.state.scene_path);
                 });
                 if ui.button("Open").clicked() {
-                    t.open_scene();
+                    t.open_scene(sys);
                     ui.close();
                 }
                 if ui.button("Save").clicked() {
                     t.save_scene(sys);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Project settings...").clicked() {
+                    t.state.layout.open(builtin::PROJECT, DockArea::Right);
                     ui.close();
                 }
                 if ui.button("Quit").clicked() {
@@ -481,13 +853,24 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
                     ui.close();
                 }
                 ui.separator();
-                let has_sel = t.state.selected.is_some();
+                let has_sel = !t.state.selection.is_empty();
+                if ui.add_enabled(has_sel, egui::Button::new("Rename (F2)")).clicked() {
+                    if let Some(e) = t.state.selected {
+                        t.state.rename.start(sys.world, e);
+                        t.state.layout.open(builtin::HIERARCHY, DockArea::Left);
+                    }
+                    ui.close();
+                }
                 if ui.add_enabled(has_sel, egui::Button::new("Duplicate")).clicked() {
                     t.duplicate_selected(sys);
                     ui.close();
                 }
                 if ui.add_enabled(has_sel, egui::Button::new("Delete")).clicked() {
                     t.delete_selected(sys);
+                    ui.close();
+                }
+                if ui.add_enabled(has_sel, egui::Button::new("Deselect all")).clicked() {
+                    t.state.select(None);
                     ui.close();
                 }
             });
@@ -500,8 +883,31 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
                 }
             });
             ui.menu_button("Window", |ui| {
-                ui.checkbox(&mut t.state.show_hierarchy, "Hierarchy");
-                ui.checkbox(&mut t.state.show_inspector, "Inspector");
+                let console = sys.resources.contains::<Console>();
+                for (id, title, area) in BUILTIN_TABS {
+                    if id == builtin::CONSOLE && !console {
+                        continue;
+                    }
+                    let mut open = t.state.layout.is_open(id);
+                    if ui.checkbox(&mut open, title).changed() {
+                        t.state.layout.set_open(id, open, area);
+                    }
+                }
+                for p in &panels.panels {
+                    let mut open = t.state.layout.is_open(p.id());
+                    if ui.checkbox(&mut open, p.title()).changed() {
+                        t.state.layout.set_open(p.id(), open, p.default_area());
+                    }
+                }
+                if ui.button("Reset layout").clicked() {
+                    t.state.layout = default_layout();
+                    for p in &panels.panels {
+                        t.state.layout.ensure(p.id(), p.default_area());
+                    }
+                    t.state.apply_sizes = true;
+                    ui.close();
+                }
+                ui.separator();
                 ui.checkbox(&mut t.tex.open, "Texture editor");
                 ui.checkbox(&mut t.model.open, "Model editor");
                 if let Some(d) = sys.resources.get_mut::<DebugOverlay>() {
@@ -511,42 +917,60 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
                     ui.checkbox(&mut p.visible, "Profiler (F4)");
                 }
                 if let Some(c) = sys.resources.get_mut::<Console>() {
-                    ui.checkbox(&mut c.visible, "Console (`)");
+                    ui.checkbox(&mut c.visible, "Console overlay (`)");
                 }
             });
-            ui.separator();
-            sim_controls(ui, sys, t.state);
             ui.separator();
             ui.label(egui::RichText::new(&t.state.status).weak());
         });
     });
 }
 
-fn sim_controls(ui: &mut egui::Ui, sys: &mut SystemCtx, state: &mut EditorState) {
-    let (tick, hz) = (
-        sys.resources.get::<Time>().map_or(0, |t| t.tick),
-        sys.resources.get::<TickRate>().map_or(0.0, |r| r.hz),
-    );
-    let Some(sim) = sys.resources.get_mut::<SimControl>() else {
-        return;
-    };
-    let label = if sim.is_paused() { "Play" } else { "Pause" };
-    if ui.button(label).on_hover_text("Space").clicked() {
-        sim.toggle();
+/// Toolbar under the menu bar: play / pause / stop / step and the tick counter.
+fn toolbar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
+    let mut frame = crate::widgets::menu_bar_frame(ui.style());
+    if t.state.is_playing() {
+        // Tint the bar while a play session runs (edits are not kept after Stop).
+        frame = frame.fill(egui::Color32::from_rgb(70, 52, 24));
     }
-    if ui.button("Step").on_hover_text("Run one fixed tick (.)").clicked() {
-        sim.step(1);
-    }
-    ui.add(
-        egui::DragValue::new(&mut state.step_count)
-            .range(1..=100_000)
-            .suffix(" ticks"),
-    );
-    if ui.button("Step N").clicked() {
-        sim.step(state.step_count);
-    }
-    let run = if sim.is_paused() { "paused" } else { "running" };
-    ui.label(format!("tick {tick} @ {hz} Hz · {run}"));
+    egui::Panel::top("space3d_editor_toolbar").frame(frame).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let (tick, hz) = (
+                sys.resources.get::<Time>().map_or(0, |t| t.tick),
+                sys.resources.get::<TickRate>().map_or(0.0, |r| r.hz),
+            );
+            let paused = sys.resources.get::<SimControl>().is_none_or(|s| s.is_paused());
+            let label = if paused { "Play" } else { "Pause" };
+            if ui.button(label).on_hover_text("Space").clicked() {
+                t.toggle_play(sys);
+            }
+            if ui
+                .add_enabled(t.state.is_playing(), egui::Button::new("Stop"))
+                .on_hover_text("Restore the scene from before Play (Shift+Space)")
+                .clicked()
+            {
+                t.stop(sys);
+            }
+            if ui.button("Step").on_hover_text("Run one fixed tick (.)").clicked() {
+                t.step(sys, 1);
+            }
+            ui.add(
+                egui::DragValue::new(&mut t.state.step_count)
+                    .range(1..=100_000)
+                    .suffix(" ticks"),
+            );
+            if ui.button("Step N").clicked() {
+                let n = t.state.step_count;
+                t.step(sys, n);
+            }
+            let run = match (t.state.is_playing(), paused) {
+                (false, _) => "editing",
+                (true, true) => "paused",
+                (true, false) => "playing",
+            };
+            ui.label(format!("tick {tick} @ {hz} Hz · {run}"));
+        });
+    });
 }
 
 fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools) {
@@ -564,7 +988,7 @@ fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools) {
         t.save_scene(sys);
     }
     if pressed(Modifiers::COMMAND, Key::O) {
-        t.open_scene();
+        t.open_scene(sys);
     }
     if pressed(Modifiers::COMMAND, Key::D) {
         t.duplicate_selected(sys);
@@ -572,15 +996,273 @@ fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools) {
     if pressed(Modifiers::NONE, Key::Delete) {
         t.delete_selected(sys);
     }
+    if pressed(Modifiers::NONE, Key::F2)
+        && let Some(e) = t.state.selected
+    {
+        t.state.rename.start(sys.world, e);
+        t.state.layout.open(builtin::HIERARCHY, DockArea::Left);
+    }
+    if pressed(Modifiers::NONE, Key::Escape) {
+        t.state.select(None);
+    }
     if pressed(Modifiers::NONE, Key::F1) {
         t.state.visible = !t.state.visible;
     }
-    if let Some(sim) = sys.resources.get_mut::<SimControl>() {
-        if pressed(Modifiers::NONE, Key::Space) {
-            sim.toggle();
+    if pressed(Modifiers::SHIFT, Key::Space) {
+        t.stop(sys);
+    }
+    if pressed(Modifiers::NONE, Key::Space) {
+        t.toggle_play(sys);
+    }
+    if pressed(Modifiers::NONE, Key::Period) {
+        t.step(sys, 1);
+    }
+}
+
+/// Title of tab `id` when it can be drawn this run.
+fn tab_title(id: &str, sys: &SystemCtx, panels: &EditorPanels) -> Option<String> {
+    if let Some((_, title, _)) = BUILTIN_TABS.iter().find(|(b, _, _)| *b == id) {
+        if id == builtin::CONSOLE && !sys.resources.contains::<Console>() {
+            return None;
         }
-        if pressed(Modifiers::NONE, Key::Period) {
-            sim.step(1);
+        return Some((*title).to_owned());
+    }
+    panels.panels.iter().find(|p| p.id() == id).map(|p| p.title())
+}
+
+/// Draw the contents of tab `id`.
+fn tab_contents(ui: &mut egui::Ui, id: &str, sys: &mut SystemCtx, t: &mut Tools, panels: &mut EditorPanels) {
+    match id {
+        builtin::HIERARCHY => {
+            let count = crate::hierarchy::entity_count(sys.world);
+            let info = match t.state.selection.len() {
+                0 | 1 => format!("{count} entities"),
+                n => format!("{n} of {count} selected"),
+            };
+            crate::widgets::panel_title(ui, "Hierarchy", &info);
+            crate::widgets::visible_scroll_bars(ui);
+            let actions = hierarchy_ui(
+                ui,
+                sys.world,
+                &t.state.selection,
+                &mut t.state.hierarchy_filter,
+                &mut t.state.rename,
+            );
+            for a in actions {
+                t.apply_hierarchy(sys, a);
+            }
+        }
+        builtin::INSPECTOR => {
+            let info = match t.state.selection.len() {
+                0 | 1 => String::new(),
+                n => format!("{n} selected"),
+            };
+            crate::widgets::panel_title(ui, "Inspector", &info);
+            crate::widgets::visible_scroll_bars(ui);
+            // Full width whatever is selected: the panel keeps its width.
+            egui::ScrollArea::vertical()
+                .id_salt("space3d_inspector_scroll")
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    match (t.state.selected, sys.resources.get::<ComponentRegistry>()) {
+                        (Some(e), Some(registry)) => {
+                            // MeshSource edits are picked up by `sync_mesh_sources`.
+                            let _mesh_changed = inspector_ui(
+                                ui,
+                                sys.world,
+                                registry,
+                                sys.resources.get::<RenderAssets>(),
+                                t.history,
+                                &mut t.state.inspector,
+                                e,
+                            );
+                        }
+                        _ => {
+                            ui.label("Select an entity (hierarchy or click in the viewport).");
+                        }
+                    }
+                });
+        }
+        builtin::CONSOLE => {
+            if let Some(c) = sys.resources.get_mut::<Console>() {
+                c.ui(ui);
+            }
+        }
+        builtin::HISTORY => history_ui(ui, sys, t),
+        builtin::PROJECT => {
+            crate::widgets::panel_title(ui, "Project settings", "");
+            let action = egui::ScrollArea::vertical()
+                .id_salt("space3d_project_scroll")
+                .auto_shrink([false, true])
+                .show(ui, |ui| project_ui(ui, &mut t.state.project, &mut t.state.project_path))
+                .inner;
+            match action {
+                Some(ProjectAction::Save) => t.save_project(),
+                Some(ProjectAction::Reload) => t.reload_project(),
+                Some(ProjectAction::Changed) => {
+                    t.state.project = t.state.project.clone().sanitized();
+                    t.apply_project(sys);
+                }
+                None => {}
+            }
+        }
+        other => {
+            if let Some(panel) = panels.get_mut(other) {
+                let mut status = None;
+                let mut cx = PanelCtx {
+                    world: sys.world,
+                    resources: sys.resources,
+                    selection: &mut t.state.selection,
+                    history: t.history,
+                    status: &mut status,
+                };
+                panel.ui(ui, &mut cx);
+                t.state.selected = t.state.selection.primary();
+                if let Some(s) = status {
+                    t.state.set_status(s);
+                }
+            }
+        }
+    }
+}
+
+/// The undo history: click a step to undo or redo up to it.
+fn history_ui(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
+    let done: Vec<String> = t.history.undo_labels().map(str::to_owned).collect();
+    let undone: Vec<String> = t.history.redo_labels().map(str::to_owned).collect();
+    crate::widgets::panel_title(ui, "History", &format!("{} steps", done.len()));
+    let mut target: Option<usize> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("space3d_history_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if ui.selectable_label(done.is_empty(), "(scene opened)").clicked() {
+                target = Some(0);
+            }
+            for (i, label) in done.iter().enumerate() {
+                if ui.selectable_label(i + 1 == done.len(), label).clicked() {
+                    target = Some(i + 1);
+                }
+            }
+            for (i, label) in undone.iter().enumerate() {
+                let text = egui::RichText::new(label).weak();
+                if ui.selectable_label(false, text).clicked() {
+                    target = Some(done.len() + i + 1);
+                }
+            }
+        });
+    if let Some(n) = target {
+        while t.history.undo_len() > n && t.history.can_undo() {
+            t.undo(sys);
+        }
+        while t.history.undo_len() < n && t.history.can_redo() {
+            t.redo(sys);
+        }
+    }
+}
+
+/// One docked area as an egui side/bottom panel. Returns tab actions.
+fn dock_area(
+    ui: &mut egui::Ui,
+    area: DockArea,
+    sys: &mut SystemCtx,
+    t: &mut Tools,
+    panels: &mut EditorPanels,
+) -> Vec<TabAction> {
+    let tabs: Vec<(String, String)> = t
+        .state
+        .layout
+        .area(area)
+        .tabs
+        .iter()
+        .filter_map(|id| tab_title(id, sys, panels).map(|title| (id.clone(), title)))
+        .collect();
+    if tabs.is_empty() {
+        return Vec::new();
+    }
+    let active = t
+        .state
+        .layout
+        .active_tab(area, |id| tabs.iter().any(|(t, _)| t == id))
+        .map(str::to_owned);
+    let size = t.state.layout.area(area).size;
+    let frame = crate::widgets::panel_frame(ui.style());
+    let panel = match area {
+        DockArea::Left => egui::Panel::left("space3d_editor_hierarchy").size_range(160.0..=480.0),
+        DockArea::Right => egui::Panel::right("space3d_editor_inspector").size_range(220.0..=560.0),
+        _ => egui::Panel::bottom("space3d_editor_bottom").size_range(80.0..=600.0),
+    };
+    let panel = if t.state.apply_sizes {
+        panel.exact_size(size)
+    } else {
+        panel.default_size(size)
+    };
+    let mut actions = Vec::new();
+    let response = panel.frame(frame).show(ui, |ui| {
+        actions = tab_bar(ui, area, &tabs, active.as_deref());
+        if let Some(id) = &active {
+            tab_contents(ui, id, sys, t, panels);
+        }
+    });
+    let rect = response.response.rect;
+    let measured = if area == DockArea::Bottom {
+        rect.height()
+    } else {
+        rect.width()
+    };
+    if (measured - size).abs() > 0.5 && !t.state.apply_sizes {
+        t.state.layout.set_size(area, measured.round());
+    }
+    actions
+}
+
+/// Floating tabs, each in its own window.
+fn floating_tabs(
+    ctx: &egui::Context,
+    sys: &mut SystemCtx,
+    t: &mut Tools,
+    panels: &mut EditorPanels,
+    viewport: egui::Rect,
+) {
+    let ids = t.state.layout.area(DockArea::Floating).tabs.clone();
+    for id in ids {
+        let Some(title) = tab_title(&id, sys, panels) else {
+            continue;
+        };
+        let mut open = true;
+        let mut dock: Option<DockArea> = None;
+        egui::Window::new(title)
+            .id(egui::Id::new(("space3d_dock_float", id.as_str())))
+            .open(&mut open)
+            .default_size(egui::vec2(420.0, 300.0))
+            .default_pos(viewport.center() - egui::vec2(210.0, 150.0))
+            .constrain_to(viewport)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("dock:").weak());
+                    for area in DockArea::DOCKED {
+                        if ui.small_button(area.label()).clicked() {
+                            dock = Some(area);
+                        }
+                    }
+                });
+                ui.separator();
+                tab_contents(ui, &id, sys, t, panels);
+            });
+        if !open {
+            t.state.layout.close(&id);
+        } else if let Some(area) = dock {
+            t.state.layout.move_tab(&id, area, None);
+        }
+    }
+}
+
+fn apply_tab_actions(layout: &mut DockLayout, actions: Vec<TabAction>) {
+    for a in actions {
+        match a {
+            TabAction::Activate(id) => layout.activate(&id),
+            TabAction::Move(id, area, index) => layout.move_tab(&id, area, index),
+            TabAction::Close(id) => layout.close(&id),
         }
     }
 }
@@ -598,6 +1280,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
     ) else {
         return;
     };
+    let mut panels = sys.resources.remove::<EditorPanels>().unwrap_or_default();
     {
         let mut t = Tools {
             state: &mut state,
@@ -606,68 +1289,51 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             model: &mut model,
         };
         t.poll_io(sys);
-        if t.state.selected.is_some_and(|e| !sys.world.contains(e)) {
-            t.state.selected = None;
+        // `selected` set from outside (games, tests) selects just that entity.
+        if t.state.selected != t.state.selection.primary() {
+            let e = t.state.selected;
+            t.state.select(e);
         }
+        t.state.selection.retain_alive(sys.world);
+        t.state.selected = t.state.selection.primary();
+        for p in &panels.panels {
+            t.state.layout.ensure(p.id(), p.default_area());
+        }
+        // Background work of the added panels.
+        for p in panels.panels.iter_mut() {
+            let mut status = None;
+            let mut cx = PanelCtx {
+                world: sys.world,
+                resources: sys.resources,
+                selection: &mut t.state.selection,
+                history: t.history,
+                status: &mut status,
+            };
+            p.update(&mut cx);
+            if let Some(s) = status {
+                t.state.set_status(s);
+            }
+        }
+        t.state.selected = t.state.selection.primary();
         shortcuts(&ctx, sys, &mut t);
 
         let mut viewport = ctx.content_rect();
         if t.state.visible {
+            let mut actions = Vec::new();
             EguiContext::with_root_ui(sys, |ui, sys| {
-                menu_bar(ui, sys, &mut t);
-                if t.state.show_hierarchy {
-                    let mut actions = Vec::new();
-                    let frame = crate::widgets::panel_frame(ui.style());
-                    egui::Panel::left("space3d_editor_hierarchy")
-                        .default_size(210.0)
-                        .size_range(160.0..=400.0)
-                        .frame(frame)
-                        .show(ui, |ui| {
-                            let count = crate::hierarchy::entity_count(sys.world);
-                            crate::widgets::panel_title(ui, "Hierarchy", &format!("{count} entities"));
-                            crate::widgets::visible_scroll_bars(ui);
-                            actions = hierarchy_ui(ui, sys.world, t.state.selected, &mut t.state.hierarchy_filter);
-                        });
-                    for a in actions {
-                        t.apply_hierarchy(sys, a);
-                    }
-                }
-                if t.state.show_inspector {
-                    let frame = crate::widgets::panel_frame(ui.style());
-                    egui::Panel::right("space3d_editor_inspector")
-                        .default_size(280.0)
-                        .size_range(220.0..=480.0)
-                        .frame(frame)
-                        .show(ui, |ui| {
-                            crate::widgets::panel_title(ui, "Inspector", "");
-                            crate::widgets::visible_scroll_bars(ui);
-                            // Full width whatever is selected: the panel keeps its width.
-                            egui::ScrollArea::vertical()
-                                .id_salt("space3d_inspector_scroll")
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| {
-                                    match (t.state.selected, sys.resources.get::<ComponentRegistry>()) {
-                                        (Some(e), Some(registry)) => {
-                                            // MeshSource edits are picked up by `sync_mesh_sources`.
-                                            let _mesh_changed = inspector_ui(
-                                                ui,
-                                                sys.world,
-                                                registry,
-                                                sys.resources.get::<RenderAssets>(),
-                                                t.history,
-                                                &mut t.state.inspector,
-                                                e,
-                                            );
-                                        }
-                                        _ => {
-                                            ui.label("Select an entity (hierarchy or click in the viewport).");
-                                        }
-                                    }
-                                });
-                        });
+                menu_bar(ui, sys, &mut t, &panels);
+                toolbar(ui, sys, &mut t);
+                for area in DockArea::DOCKED {
+                    actions.extend(dock_area(ui, area, sys, &mut t, &mut panels));
                 }
                 viewport = ui.available_rect_before_wrap();
             });
+            t.state.apply_sizes = false;
+            apply_tab_actions(&mut t.state.layout, actions);
+            floating_tabs(&ctx, sys, &mut t, &mut panels, viewport);
+            if let Some(action) = viewport_drop_zones(&ctx, viewport, &t.state.layout) {
+                apply_tab_actions(&mut t.state.layout, vec![action]);
+            }
             // Over the viewport: never over the menu bar or the side panels.
             t.tex.show_in(&ctx, viewport);
             t.model.show_in(&ctx, viewport);
@@ -675,6 +1341,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             t.tex.poll_io();
             t.model.poll_io();
         }
+        t.state.selected = t.state.selection.primary();
         if t.tex.apply_to_selection {
             t.texture_to_selection(sys);
         }
@@ -705,7 +1372,13 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
                     .gizmo
                     .interact(&ctx, viewport, sys.world, assets, t.history, t.state.selected, aspect);
             if let Some(sel) = outcome.select {
-                t.state.selected = sel;
+                let toggle = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
+                match (sel, toggle) {
+                    (Some(e), true) => t.state.selection.toggle(e),
+                    (None, true) => {}
+                    (e, false) => t.state.select(e),
+                }
+                t.state.selected = t.state.selection.primary();
             }
         }
         sync_mesh_sources(
@@ -713,14 +1386,39 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             sys.resources.get_mut::<RenderAssets>(),
             &mut t.state.mesh_fingerprints,
         );
+        t.persist_layout(sys);
     }
     sys.resources.insert(state);
     sys.resources.insert(history);
     sys.resources.insert(tex);
     sys.resources.insert(model);
+    // Panels added while the UI ran (by a panel) land in a fresh resource: keep both.
+    if let Some(added) = sys.resources.remove::<EditorPanels>() {
+        for p in added.panels {
+            panels.panels.retain(|q| q.id() != p.id());
+            panels.panels.push(p);
+        }
+    }
+    sys.resources.insert(panels);
 }
 
 /// Look at `target` from `eye` (convenience for editor setups).
 pub fn camera_transform(eye: Vec3, target: Vec3) -> Transform {
     Transform::from_xyz(eye.x, eye.y, eye.z).looking_at(target, Vec3::Y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_roots_skip_selected_descendants() {
+        let mut w = World::new();
+        let a = w.spawn(());
+        let b = w.spawn((Parent(a),));
+        let c = w.spawn((Parent(b),));
+        let d = w.spawn(());
+        assert_eq!(selection_roots(&w, &[c, a, d]), vec![a, d]);
+        assert_eq!(selection_roots(&w, &[c, b]), vec![b]);
+    }
 }
