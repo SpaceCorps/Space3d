@@ -285,6 +285,14 @@ impl GraphEditor {
         }
     }
 
+    /// Stable panel id (the editor panel API's `EditorPanel::id`, saved in layouts).
+    pub const PANEL_ID: &'static str = "visual_script.graph";
+
+    /// Panel title (`EditorPanel::title`).
+    pub fn title(&self) -> String {
+        "Script graph".into()
+    }
+
     /// Last status message.
     pub fn status(&self) -> &str {
         &self.status
@@ -1205,8 +1213,12 @@ fn value_editor(ui: &mut egui::Ui, v: &mut Value, ty: PinType) -> bool {
 }
 
 /// Adds the [`GraphEditor`] window to the editor (Window → Graph editor, F6). It edits the
-/// script of the selected entity (or the first entity with one) and docks inside the editor's
-/// viewport.
+/// script of the selected entity (or the first entity with one) inside the editor's viewport.
+///
+/// Temporary host: once the editor's panel API (`EditorPanel` / `add_editor_panel`, editor lane)
+/// is on main, this becomes an `EditorPanel` (id [`GraphEditor::PANEL_ID`], default area
+/// Bottom) whose `ui` calls [`GraphEditor::ui`] with `PanelCtx`'s world, resources and primary
+/// selection, and this window goes away. No docking of its own.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GraphEditorPlugin {
     /// Open at startup.
