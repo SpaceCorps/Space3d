@@ -918,6 +918,9 @@ impl GraphEditor {
             }
 
             let Some(def) = def else {
+                if let Some(e) = err {
+                    paint_error(&painter, r, e, z);
+                }
                 continue;
             };
             for s in slots(&def) {
@@ -967,6 +970,23 @@ impl GraphEditor {
                         (_, Some(v)) => (short(&v), Color32::from_gray(140)),
                         _ => (String::new(), Color32::GRAY),
                     };
+                    // Each side keeps to its half of the node, so input and output values of
+                    // one row never overlap.
+                    let room = if s.input {
+                        r.center().x - (lr.max.x + 6.0 * z)
+                    } else {
+                        (lr.min.x - 6.0 * z) - r.center().x
+                    };
+                    let fit = (room / (6.4 * z)).floor().max(0.0) as usize;
+                    let text = if text.chars().count() > fit {
+                        if fit < 2 {
+                            String::new()
+                        } else {
+                            format!("{}…", text.chars().take(fit - 1).collect::<String>())
+                        }
+                    } else {
+                        text
+                    };
                     if !text.is_empty() {
                         let (pos, align) = if s.input {
                             (Pos2::new(lr.max.x + 6.0 * z, at.y), Align2::LEFT_CENTER)
@@ -996,25 +1016,7 @@ impl GraphEditor {
                 pin_hit.push((pin, s.input, s.ty, at));
             }
             if let Some(e) = err {
-                let er = painter.text(
-                    r.left_bottom() + Vec2::new(0.0, 6.0 * z),
-                    Align2::LEFT_TOP,
-                    e,
-                    font(11.0),
-                    Color32::from_rgb(255, 140, 130),
-                );
-                painter.rect_filled(
-                    er.expand(3.0),
-                    CornerRadius::same(3),
-                    Color32::from_rgba_unmultiplied(80, 10, 10, 200),
-                );
-                painter.text(
-                    r.left_bottom() + Vec2::new(0.0, 6.0 * z),
-                    Align2::LEFT_TOP,
-                    e,
-                    font(11.0),
-                    Color32::from_rgb(255, 160, 150),
-                );
+                paint_error(&painter, r, e, z);
             }
         }
 
@@ -1204,6 +1206,23 @@ impl GraphEditor {
             self.menu = Some(menu);
         }
     }
+}
+
+/// The error box under a node.
+fn paint_error(painter: &egui::Painter, node: Rect, e: &str, z: f32) {
+    let at = node.left_bottom() + Vec2::new(0.0, 6.0 * z);
+    let galley = painter.layout_no_wrap(
+        e.to_owned(),
+        FontId::proportional(11.0 * z),
+        Color32::from_rgb(255, 160, 150),
+    );
+    let bg = Rect::from_min_size(at, galley.size()).expand(3.0);
+    painter.rect_filled(
+        bg,
+        CornerRadius::same(3),
+        Color32::from_rgba_unmultiplied(80, 10, 10, 220),
+    );
+    painter.galley(at, galley, Color32::from_rgb(255, 160, 150));
 }
 
 /// Pin of `def` a wire `w` can attach to.
