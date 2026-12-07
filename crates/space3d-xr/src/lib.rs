@@ -34,7 +34,7 @@
 mod blit;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
-#[cfg(all(feature = "openxr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "openxr", not(any(target_arch = "wasm32", target_vendor = "apple"))))]
 mod openxr_backend;
 mod sim;
 #[cfg(all(feature = "webxr", target_arch = "wasm32"))]
@@ -510,7 +510,7 @@ impl XrPlugin {
     }
 }
 
-#[cfg(all(feature = "openxr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "openxr", not(any(target_arch = "wasm32", target_vendor = "apple"))))]
 fn start_openxr(app: &mut App, plugin: &XrPlugin) -> Result<Box<dyn XrBackend>, XrError> {
     let (backend, renderer) = openxr_backend::OpenXrBackend::start(plugin)?;
     if let Some(renderer) = renderer {
@@ -519,10 +519,12 @@ fn start_openxr(app: &mut App, plugin: &XrPlugin) -> Result<Box<dyn XrBackend>, 
     Ok(Box::new(backend))
 }
 
-#[cfg(not(all(feature = "openxr", not(target_arch = "wasm32"))))]
+#[cfg(not(all(feature = "openxr", not(any(target_arch = "wasm32", target_vendor = "apple")))))]
 fn start_openxr(_app: &mut App, _plugin: &XrPlugin) -> Result<Box<dyn XrBackend>, XrError> {
     Err(XrError::Unsupported(if cfg!(target_arch = "wasm32") {
         "OpenXR is desktop-only; use WebXR in the browser".into()
+    } else if cfg!(target_vendor = "apple") {
+        "OpenXR needs Vulkan, which wgpu does not offer on Apple platforms".into()
     } else {
         "space3d-xr was built without its `openxr` feature".into()
     }))
@@ -546,14 +548,14 @@ fn start_webxr(_app: &mut App, _plugin: &XrPlugin) -> Result<Box<dyn XrBackend>,
 /// loader, an active runtime and a head-mounted display are there, else
 /// [`XrError::Unsupported`] with the reason (no loader, no runtime, no headset, feature off).
 pub fn probe_openxr() -> Result<String, XrError> {
-    #[cfg(all(feature = "openxr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "openxr", not(any(target_arch = "wasm32", target_vendor = "apple"))))]
     {
         openxr_backend::probe()
     }
-    #[cfg(not(all(feature = "openxr", not(target_arch = "wasm32"))))]
+    #[cfg(not(all(feature = "openxr", not(any(target_arch = "wasm32", target_vendor = "apple")))))]
     {
         Err(XrError::Unsupported(
-            "space3d-xr was built without its `openxr` feature (or for the web)".into(),
+            "space3d-xr was built without its `openxr` feature (or for the web or an Apple platform)".into(),
         ))
     }
 }

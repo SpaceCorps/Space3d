@@ -108,7 +108,7 @@ fn status(ctx: &mut SystemCtx) {
         xr.controllers[1].grip.position,
         xr.controllers[1].trigger,
     );
-    if frame % 60 == 0 {
+    if frame.is_multiple_of(60) {
         space3d::tracing::info!("xr: {line}");
     }
 }
