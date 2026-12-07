@@ -44,7 +44,7 @@ pub fn capture_texture(renderer: &Renderer, texture: &wgpu::Texture) -> Option<I
     });
     device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
     rx.recv().ok()?.ok()?;
-    let data = slice.get_mapped_range();
+    let data = slice.get_mapped_range().ok()?;
     let mut pixels = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h as usize {
         let start = y * row as usize;

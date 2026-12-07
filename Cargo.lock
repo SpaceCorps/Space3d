@@ -5037,6 +5037,7 @@ dependencies = [
  "space3d-tasks",
  "space3d-test",
  "space3d-ui",
+ "space3d-xr",
  "tracing",
  "tracing-subscriber",
  "tracing-wasm",
@@ -7254,6 +7255,19 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xr_hello"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "space3d-core",
+ "space3d-platform",
+ "space3d-render",
+ "space3d-xr",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "y4m"

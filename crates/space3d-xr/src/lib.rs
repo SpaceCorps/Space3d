@@ -396,7 +396,10 @@ pub struct XrSession {
 impl XrSession {
     /// Wrap a backend.
     pub fn new(backend: Box<dyn XrBackend>) -> Self {
-        Self { backend, pending: false }
+        Self {
+            backend,
+            pending: false,
+        }
     }
     /// The backend.
     pub fn backend(&self) -> &dyn XrBackend {
@@ -491,7 +494,9 @@ impl XrPlugin {
     /// The backend for `self.mode`, or why there is none.
     fn start_backend(&self, app: &mut App) -> Result<Box<dyn XrBackend>, XrError> {
         match self.mode {
-            XrMode::Simulated => Ok(Box::new(sim::SimulatedBackend::new(self.eye_size.unwrap_or((640, 640))))),
+            XrMode::Simulated => Ok(Box::new(sim::SimulatedBackend::new(
+                self.eye_size.unwrap_or((640, 640)),
+            ))),
             XrMode::OpenXr => start_openxr(app, self),
             XrMode::WebXr => start_webxr(app, self),
             XrMode::Auto => {
@@ -676,7 +681,11 @@ fn begin_frame_system(ctx: &mut SystemCtx) {
 /// Feed both controllers into the virtual XR gamepad. Without focus everything reads released.
 fn map_controllers(input: &mut Input, controllers: &[ControllerState; 2], focused: bool) {
     let none = ControllerState::default();
-    let [l, r] = if focused { [&controllers[0], &controllers[1]] } else { [&none, &none] };
+    let [l, r] = if focused {
+        [&controllers[0], &controllers[1]]
+    } else {
+        [&none, &none]
+    };
     let id = XR_GAMEPAD_ID;
     if input.gamepad(id).is_none() {
         input.inject_gamepad_connected_named(id, "XR controllers");
@@ -769,7 +778,10 @@ fn end_frame_system(ctx: &mut SystemCtx) {
             _ => [None, None],
         };
         let renderer = ctx.resources.get::<Renderer>();
-        match session.backend.end_frame(renderer, [eyes[0].as_ref(), eyes[1].as_ref()]) {
+        match session
+            .backend
+            .end_frame(renderer, [eyes[0].as_ref(), eyes[1].as_ref()])
+        {
             Ok(()) => {
                 if eyes[0].is_some() {
                     ctx.resources.expect_mut::<XrState>().frames += 1;
@@ -807,10 +819,10 @@ pub fn run_xr(app: &mut App) {
 
 /// Common imports.
 pub mod prelude {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::run_xr;
     pub use crate::{
         ControllerState, Hand, Pose, SessionState, SimFrame, XR_GAMEPAD_ID, XrController, XrEvent, XrHead, XrMode,
         XrOrigin, XrPlugin, XrSimScript, XrState,
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    pub use crate::run_xr;
 }

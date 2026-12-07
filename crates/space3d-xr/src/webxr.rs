@@ -20,9 +20,7 @@
 //!   web loop runs on winit's `window.requestAnimationFrame`, which headset browsers throttle
 //!   or pause during immersive sessions.
 
-use crate::{
-    ControllerState, Fov, Pose, SessionState, XrBackend, XrBackendKind, XrError, XrFrame, XrPlugin, XrView,
-};
+use crate::{ControllerState, Fov, Pose, SessionState, XrBackend, XrBackendKind, XrError, XrFrame, XrPlugin, XrView};
 use glam::{Quat, Vec2, Vec3};
 use space3d_core::Resources;
 use space3d_render::Renderer;

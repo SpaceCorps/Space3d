@@ -77,7 +77,10 @@ fn main() {
     let map = app.resources.expect_mut::<ActionMap>();
     for (action, buttons) in [
         ("grab_left", [GamepadButton::LeftShoulder, GamepadButton::LeftTrigger]),
-        ("grab_right", [GamepadButton::RightShoulder, GamepadButton::RightTrigger]),
+        (
+            "grab_right",
+            [GamepadButton::RightShoulder, GamepadButton::RightTrigger],
+        ),
     ] {
         for b in buttons {
             map.bind(action, Binding::GamepadButton(b));
@@ -92,8 +95,13 @@ fn main() {
         space3d_xr::run_xr(&mut app);
         let xr = app.resources.expect::<XrState>();
         println!(
-            "OpenXR: {} frames submitted to {}, last state {:?}, eye size {:?}",
-            xr.frames, xr.runtime, xr.state, xr.eye_size
+            "OpenXR: {} frames submitted to {}, last state {:?}, eye size {:?}, controllers tracked {:?}, head {:.2?}",
+            xr.frames,
+            xr.runtime,
+            xr.state,
+            xr.eye_size,
+            xr.controllers.map(|c| c.tracked),
+            xr.head.position
         );
         // The last frame's eyes as the renderer drew them before the swapchain blit.
         if let Some([l, r]) = capture_eyes(&app) {
@@ -279,8 +287,16 @@ fn grab_system(ctx: &mut SystemCtx) {
     let xr = ctx.resources.expect::<XrState>().clone();
     let actions = ctx.resources.expect::<ActionState>();
     let grab = [
-        (Hand::Left, actions.just_pressed("grab_left"), actions.pressed("grab_left")),
-        (Hand::Right, actions.just_pressed("grab_right"), actions.pressed("grab_right")),
+        (
+            Hand::Left,
+            actions.just_pressed("grab_left"),
+            actions.pressed("grab_left"),
+        ),
+        (
+            Hand::Right,
+            actions.just_pressed("grab_right"),
+            actions.pressed("grab_right"),
+        ),
     ];
     for (t, g) in ctx.world.query_mut::<(&mut Transform, &mut Grabbable)>() {
         for (hand, pressed_now, down) in grab {
@@ -331,7 +347,11 @@ fn fall_system(ctx: &mut SystemCtx) {
             continue;
         }
         let over_table = (t.translation.x - c.x).abs() < h.x && (t.translation.z - c.y).abs() < h.y;
-        let rest = if over_table && t.translation.y >= top { top + HALF } else { HALF };
+        let rest = if over_table && t.translation.y >= top {
+            top + HALF
+        } else {
+            HALF
+        };
         if t.translation.y > rest {
             g.velocity -= 9.81 * dt;
             t.translation.y = (t.translation.y + g.velocity * dt).max(rest);

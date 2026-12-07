@@ -12,8 +12,7 @@
 //! process exits.
 
 use crate::{
-    ControllerState, EyeBlitter, Fov, Pose, SessionState, XrBackend, XrBackendKind, XrError, XrFrame, XrPlugin,
-    XrView,
+    ControllerState, EyeBlitter, Fov, Pose, SessionState, XrBackend, XrBackendKind, XrError, XrFrame, XrPlugin, XrView,
 };
 use ash::vk::{self, Handle};
 use glam::{Quat, Vec2, Vec3};
@@ -58,9 +57,10 @@ fn create_instance(entry: &xr::Entry, extensions: &xr::ExtensionSet) -> Result<x
         api_version: xr::Version::new(1, 0, 0),
     };
     entry.create_instance(&info, extensions, &[], &()).map_err(|e| match e {
-        xr::sys::Result::ERROR_RUNTIME_UNAVAILABLE | xr::sys::Result::ERROR_RUNTIME_FAILURE => {
-            unsupported("no active OpenXR runtime (install SteamVR, Meta Quest Link, WMR or Monado)", e)
-        }
+        xr::sys::Result::ERROR_RUNTIME_UNAVAILABLE | xr::sys::Result::ERROR_RUNTIME_FAILURE => unsupported(
+            "no active OpenXR runtime (install SteamVR, Meta Quest Link, WMR or Monado)",
+            e,
+        ),
         e => runtime("xrCreateInstance", e),
     })
 }
@@ -89,7 +89,8 @@ struct Actions {
     set: xr::ActionSet,
     hands: [xr::Path; 2],
     grip: xr::Action<xr::Posef>,
-    aim: xr::Action<xr::Posef>,
+    /// Kept alive for its spaces (`aim_spaces`).
+    _aim: xr::Action<xr::Posef>,
     trigger: xr::Action<f32>,
     squeeze: xr::Action<f32>,
     thumbstick: xr::Action<xr::Vector2f>,
@@ -111,17 +112,27 @@ impl Actions {
             instance.string_to_path("/user/hand/left").map_err(e("path"))?,
             instance.string_to_path("/user/hand/right").map_err(e("path"))?,
         ];
-        let grip = set.create_action::<xr::Posef>("grip", "Grip pose", &hands).map_err(e("action"))?;
-        let aim = set.create_action::<xr::Posef>("aim", "Aim pose", &hands).map_err(e("action"))?;
-        let trigger = set.create_action::<f32>("trigger", "Trigger", &hands).map_err(e("action"))?;
-        let squeeze = set.create_action::<f32>("squeeze", "Squeeze", &hands).map_err(e("action"))?;
+        let grip = set
+            .create_action::<xr::Posef>("grip", "Grip pose", &hands)
+            .map_err(e("action"))?;
+        let aim = set
+            .create_action::<xr::Posef>("aim", "Aim pose", &hands)
+            .map_err(e("action"))?;
+        let trigger = set
+            .create_action::<f32>("trigger", "Trigger", &hands)
+            .map_err(e("action"))?;
+        let squeeze = set
+            .create_action::<f32>("squeeze", "Squeeze", &hands)
+            .map_err(e("action"))?;
         let thumbstick = set
             .create_action::<xr::Vector2f>("thumbstick", "Thumbstick", &hands)
             .map_err(e("action"))?;
         let thumbstick_click = set
             .create_action::<bool>("thumbstick_click", "Thumbstick click", &hands)
             .map_err(e("action"))?;
-        let primary = set.create_action::<bool>("primary", "Primary button", &hands).map_err(e("action"))?;
+        let primary = set
+            .create_action::<bool>("primary", "Primary button", &hands)
+            .map_err(e("action"))?;
         let secondary = set
             .create_action::<bool>("secondary", "Secondary button", &hands)
             .map_err(e("action"))?;
@@ -215,7 +226,7 @@ impl Actions {
             set,
             hands,
             grip,
-            aim,
+            _aim: aim,
             trigger,
             squeeze,
             thumbstick,
@@ -301,7 +312,10 @@ impl OpenXrBackend {
             .enumerate_view_configuration_views(system, VIEW_TYPE)
             .map_err(|e| runtime("view configuration", e))?;
         if views.len() != 2 {
-            return Err(XrError::Unsupported(format!("{} views; only stereo is supported", views.len())));
+            return Err(XrError::Unsupported(format!(
+                "{} views; only stereo is supported",
+                views.len()
+            )));
         }
         let size = plugin.eye_size.unwrap_or((
             views[0].recommended_image_rect_width,
@@ -367,7 +381,9 @@ impl OpenXrBackend {
                     mip_count: 1,
                 })
                 .map_err(|e| runtime("xrCreateSwapchain", e))?;
-            let raw = swapchain.enumerate_images().map_err(|e| runtime("swapchain images", e))?;
+            let raw = swapchain
+                .enumerate_images()
+                .map_err(|e| runtime("swapchain images", e))?;
             let images = raw
                 .into_iter()
                 .map(|image| wrap_image(&device, image, size, format))
@@ -429,7 +445,7 @@ fn create_vulkan(
     };
     // SAFETY: loads the system's Vulkan loader.
     let entry = unsafe { ash::Entry::load() }.map_err(|e| unsupported("no Vulkan loader", e))?;
-    let flags = wgpu::InstanceFlags::empty().with_env();
+    let flags = wgpu::InstanceFlags::from_build_config().with_env();
     let extensions = hal::vulkan::Instance::desired_extensions(&entry, version, flags)
         .map_err(|e| runtime("Vulkan instance extensions", e))?;
     let ext_ptrs: Vec<_> = extensions.iter().map(|e| e.as_ptr()).collect();
@@ -479,7 +495,14 @@ fn create_vulkan(
         .expose_adapter(physical)
         .ok_or_else(|| XrError::Unsupported("the headset's GPU does not meet wgpu's Vulkan requirements".into()))?;
     let features = exposed.features & Renderer::wanted_features();
-    let limits = exposed.capabilities.limits.clone();
+    let mut limits = exposed.capabilities.limits.clone();
+    // What wgpu-core applies on its own adapter path (`adjust_limits_for_indirect_validation`):
+    // indirect-draw validation needs u32 offsets. The hal path does not do it for us.
+    limits.max_buffer_size = limits.max_buffer_size.min(u32::MAX as u64);
+    limits.max_uniform_buffer_binding_size = limits.max_uniform_buffer_binding_size.min(u32::MAX as u64);
+    limits.max_storage_buffer_binding_size = limits
+        .max_storage_buffer_binding_size
+        .min(u32::MAX as u64 & !(wgpu::wgt::STORAGE_BINDING_SIZE_ALIGNMENT as u64 - 1));
     let device_extensions = exposed.adapter.required_device_extensions(features);
     let mut physical_features = exposed.adapter.physical_device_features(&device_extensions, features);
     // SAFETY: a physical device of this instance.
@@ -619,7 +642,9 @@ impl Inner {
                     tracing::debug!(?state, "OpenXR session state");
                     match state {
                         SessionState::Ready if !self.running => {
-                            self.session.begin(VIEW_TYPE).map_err(|e| runtime("xrBeginSession", e))?;
+                            self.session
+                                .begin(VIEW_TYPE)
+                                .map_err(|e| runtime("xrBeginSession", e))?;
                             self.running = true;
                         }
                         SessionState::Stopping if self.running => {
@@ -740,7 +765,16 @@ impl Inner {
                 .map_err(|e| runtime("wait image", e))?;
             let view = eye.images[index].create_view(&Default::default());
             let mut encoder = self.device.create_command_encoder(&Default::default());
-            blitter.blit(&self.device, &mut encoder, source, &view, self.format, None, true, false);
+            blitter.blit(
+                &self.device,
+                &mut encoder,
+                source,
+                &view,
+                self.format,
+                None,
+                true,
+                false,
+            );
             // Submitted on the session's queue before the release, as the spec requires.
             self.queue.submit([encoder.finish()]);
             eye.swapchain.release_image().map_err(|e| runtime("release image", e))?;

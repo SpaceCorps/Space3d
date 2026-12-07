@@ -549,7 +549,7 @@ impl Renderer {
     async fn from_instance(
         instance: wgpu::Instance,
         surface: Option<wgpu::Surface<'static>>,
-        mut config: RendererConfig,
+        config: RendererConfig,
     ) -> Result<Self, RenderError> {
         if crate::gpu_disabled_by_env() {
             return Err(RenderError::NoAdapter("SPACE3D_NO_GPU is set".into()));

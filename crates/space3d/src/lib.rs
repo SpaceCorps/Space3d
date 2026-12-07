@@ -103,8 +103,6 @@ pub use space3d_net as net;
 pub use space3d_particles as particles;
 #[cfg(feature = "physics")]
 pub use space3d_physics as physics;
-#[cfg(feature = "xr")]
-pub use space3d_xr as xr;
 #[cfg(feature = "platform")]
 pub use space3d_platform as platform;
 #[cfg(feature = "platform")]
@@ -121,6 +119,8 @@ pub use space3d_stories as stories;
 pub use space3d_test as test;
 #[cfg(feature = "ui")]
 pub use space3d_ui as ui;
+#[cfg(feature = "xr")]
+pub use space3d_xr as xr;
 
 /// Implementation details of [`main!`]. Not public API.
 #[doc(hidden)]

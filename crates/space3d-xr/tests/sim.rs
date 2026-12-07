@@ -49,8 +49,12 @@ fn simulated_head_pose_drives_both_eye_cameras() {
     // Each eye gets its own asymmetric frustum, mirrored between the eyes.
     match (lc.projection, rc.projection) {
         (
-            Projection::Asymmetric { left: ll, right: lr, .. },
-            Projection::Asymmetric { left: rl, right: rr, .. },
+            Projection::Asymmetric {
+                left: ll, right: lr, ..
+            },
+            Projection::Asymmetric {
+                left: rl, right: rr, ..
+            },
         ) => {
             assert!((ll + rr).abs() < 1e-6 && (lr + rl).abs() < 1e-6);
             assert!(ll.abs() > lr.abs(), "the left eye sees further to the left");
@@ -63,9 +67,11 @@ fn simulated_head_pose_drives_both_eye_cameras() {
 #[test]
 fn moving_the_origin_moves_eyes_and_controllers() {
     let mut app = app(None);
-    app.world
-        .spawn((Transform::from_xyz(10.0, 0.0, -5.0), XrOrigin));
-    let hand = app.world.spawn((Transform::default().with_scale(Vec3::splat(2.0)), XrController(Hand::Right)));
+    app.world.spawn((Transform::from_xyz(10.0, 0.0, -5.0), XrOrigin));
+    let hand = app.world.spawn((
+        Transform::default().with_scale(Vec3::splat(2.0)),
+        XrController(Hand::Right),
+    ));
     let head = app.world.spawn((Transform::default(), XrHead));
     app.step_ticks(1);
     let (left, _) = eye_camera(&mut app, 0);
@@ -97,7 +103,12 @@ fn controller_buttons_reach_actions_and_focus_loss_releases_them() {
     assert!(!pressed(&app));
     app.step_ticks(1);
     assert!(pressed(&app), "trigger pulled on frame 2");
-    let pad = app.resources.expect::<space3d_platform::Input>().gamepad(XR_GAMEPAD_ID).cloned().unwrap();
+    let pad = app
+        .resources
+        .expect::<space3d_platform::Input>()
+        .gamepad(XR_GAMEPAD_ID)
+        .cloned()
+        .unwrap();
     assert_eq!(pad.axis(space3d_platform::GamepadAxis::LeftStickY), 0.75);
     assert_eq!(pad.name(), "XR controllers");
     app.step_ticks(3);
@@ -126,7 +137,10 @@ fn session_end_sends_events_and_exits_the_app() {
         .read(app.resources.expect::<Events<XrEvent>>())
         .copied()
         .collect();
-    assert!(events.contains(&XrEvent::StateChanged(SessionState::Exiting)), "{events:?}");
+    assert!(
+        events.contains(&XrEvent::StateChanged(SessionState::Exiting)),
+        "{events:?}"
+    );
     assert!(events.contains(&XrEvent::SessionEnded));
     assert!(app.should_exit());
     let (_, cam) = eye_camera(&mut app, 0);
@@ -225,13 +239,22 @@ fn both_eyes_render_headless_and_match_their_goldens() {
         head: Pose::new(Vec3::new(0.0, 1.6, 0.0), Quat::from_rotation_x(-0.3)),
         ..Default::default()
     }));
-    app.add_plugin(XrPlugin::simulated().with_eye_size(256, 256).with_clear_color(Vec4::new(0.3, 0.45, 0.7, 1.0)));
+    app.add_plugin(
+        XrPlugin::simulated()
+            .with_eye_size(256, 256)
+            .with_clear_color(Vec4::new(0.3, 0.45, 0.7, 1.0)),
+    );
     scene(&mut app);
     app.step_ticks(3);
     assert!(app.resources.expect::<XrState>().frames >= 2);
     let [left, right] = capture_eyes(&app).expect("eye images");
     assert_eq!((left.width, left.height), (256, 256));
-    let differing = left.pixels.chunks(4).zip(right.pixels.chunks(4)).filter(|(a, b)| a != b).count();
+    let differing = left
+        .pixels
+        .chunks(4)
+        .zip(right.pixels.chunks(4))
+        .filter(|(a, b)| a != b)
+        .count();
     assert!(
         differing > 256 * 256 / 50,
         "the eyes must differ (parallax): {differing} pixels"

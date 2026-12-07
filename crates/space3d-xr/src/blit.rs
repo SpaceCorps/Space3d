@@ -98,7 +98,12 @@ impl EyeBlitter {
         }
     }
 
-    fn pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, encode_srgb: bool) -> wgpu::RenderPipeline {
+    fn pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        encode_srgb: bool,
+    ) -> wgpu::RenderPipeline {
         let (shader, layout) = (&self.shader, &self.pipeline_layout);
         self.pipelines
             .entry((format, encode_srgb))
