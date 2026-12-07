@@ -897,7 +897,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             }
             let (cloth, umbrella) = &outfits[w.outfit as usize];
             let (p, yaw, phase) = people::pose(&w, 0.0, cycle);
-            let frame = (phase * meshes.len() as f32) as usize % meshes.len();
+            let frame = people::frame_index(phase, meshes.len());
             let entity = ctx.world.spawn((
                 Transform::from_xyz(p.x, p.y, p.z).with_rotation(Quat::from_rotation_y(yaw)),
                 Mesh3d(meshes[frame]),
@@ -1001,7 +1001,7 @@ fn pedestrians(ctx: &mut SystemCtx) {
     let time = d.time;
     for p in &mut d.walkers {
         let (pos, yaw, phase) = people::pose(&p.walker, time, p.cycle);
-        let frame = (phase * p.meshes.len() as f32) as usize % p.meshes.len();
+        let frame = people::frame_index(phase, p.meshes.len());
         if let Ok(mut t) = ctx.world.get::<&mut Transform>(p.entity) {
             t.translation = pos;
             t.rotation = Quat::from_rotation_y(yaw);

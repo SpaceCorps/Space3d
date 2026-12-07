@@ -1,6 +1,6 @@
-//! Pedestrians: the CC0 "Animated Human" by Quaternius (rigged mesh), its skeleton posed with a
-//! walk cycle and skinned into 12 baked frames (`assets/models/quaternius_human_walk.bin`, made
-//! by `tools/bake_human.py`; a colour zone per vertex), recoloured per outfit. Each walker swaps
+//! Pedestrians: the CC0 "Animated Human" by Quaternius (rigged mesh), its own Walk animation
+//! skinned into 24 baked frames (`assets/models/quaternius_human_walk.bin`, made by
+//! `tools/bake_human_blender.py`; a colour zone per vertex), recoloured per outfit. Each walker swaps
 //! between the frames by the distance it has walked, so legs and arms swing in step with the
 //! ground. Umbrellas are procedural.
 
@@ -97,18 +97,18 @@ fn i16_at(b: &[u8], o: usize) -> f32 {
     f32::from(i16::from_le_bytes([b[o], b[o + 1]])) / 4096.0
 }
 
-/// Frames between two baked ones (the baked cycle has 12): 24 frames play smoothly at a stroll.
+/// Frames between two baked ones (the baked cycle has 24): 48 frames play smoothly at a stroll.
 const SUBFRAMES: usize = 2;
 
 /// Width of an outfit's palette texture: one block of texels per colour zone.
 const ZONE_TEXELS: u32 = 16;
 const ZONES: u32 = 5;
 
-/// One walk cycle of the human (see `tools/bake_human.py`: the CC0 skeleton posed with a
-/// procedural walk, skinned on the CPU), shared by every outfit: each vertex's colour zone is
+/// One walk cycle of the human (see `tools/bake_human_blender.py`: the model's Walk action,
+/// skinned by Blender), shared by every outfit: each vertex's colour zone is
 /// its U coordinate into the outfit's palette ([`outfit_palette`]). The baked frames are
-/// interpolated into `SUBFRAMES` times as many. Also the ground distance one full cycle covers,
-/// so the feet do not slide.
+/// interpolated into `SUBFRAMES` times as many, then the standing pose comes last (see
+/// [`frame_index`]). Also the ground distance one full cycle covers, so the feet do not slide.
 pub fn walk_cycle() -> Option<(Vec<MeshData>, f32)> {
     let data: &[u8] = asset!("models/quaternius_human_walk.bin")?;
     let (nv, ni, nf) = (
@@ -120,7 +120,10 @@ pub fn walk_cycle() -> Option<(Vec<MeshData>, f32)> {
     let zones = 16;
     let idx = zones + nv * 4;
     let pos = idx + ni * 4;
-    let nrm = pos + nf * nv * 6;
+    let nrm = pos + (nf + 1) * nv * 6;
+    if nf == 0 || data.len() < nrm + (nf + 1) * nv * 4 {
+        return None;
+    }
     let vertex = |f: usize, i: usize| {
         let at = pos + (f * nv + i) * 6;
         let na = nrm + (f * nv + i) * 4;
@@ -134,10 +137,15 @@ pub fn walk_cycle() -> Option<(Vec<MeshData>, f32)> {
             .normalize_or_zero(),
         )
     };
-    let mut frames = Vec::with_capacity(nf * SUBFRAMES);
-    for f in 0..nf * SUBFRAMES {
-        let (f0, f1) = (f / SUBFRAMES, (f / SUBFRAMES + 1) % nf);
-        let k = (f % SUBFRAMES) as f32 / SUBFRAMES as f32;
+    let mut frames = Vec::with_capacity(nf * SUBFRAMES + 1);
+    for f in 0..=nf * SUBFRAMES {
+        // the walk loop, then the standing frame (stored after the walk frames)
+        let (f0, f1, k) = if f == nf * SUBFRAMES {
+            (nf, nf, 0.0)
+        } else {
+            let k = (f % SUBFRAMES) as f32 / SUBFRAMES as f32;
+            (f / SUBFRAMES, (f / SUBFRAMES + 1) % nf, k)
+        };
         let mut b = MeshBuilder::new();
         for i in 0..nv {
             let ((p0, n0), (p1, n1)) = (vertex(f0, i), vertex(f1, i));
@@ -222,9 +230,18 @@ fn umbrella(b: &mut MeshBuilder, c: Vec3) {
     }
 }
 
-/// Position, yaw and the walk-cycle phase (0..1) of a walker at `time`; `cycle` is the ground
-/// distance of one full cycle.
-pub fn pose(w: &Walker, time: f32, cycle: f32) -> (Vec3, f32, f32) {
+/// The mesh of [`walk_cycle`]'s `frames` for a walk-cycle phase, or the standing one for `None`.
+pub fn frame_index(phase: Option<f32>, frames: usize) -> usize {
+    let walk = frames.saturating_sub(1).max(1);
+    match phase {
+        Some(p) => (p * walk as f32) as usize % walk,
+        None => frames - 1,
+    }
+}
+
+/// Position, yaw and the walk-cycle phase (0..1) of a walker at `time` (`None` while it stands
+/// waiting); `cycle` is the ground distance of one full cycle.
+pub fn pose(w: &Walker, time: f32, cycle: f32) -> (Vec3, f32, Option<f32>) {
     // `u` is the place on the path, `walked` the distance walked so far (the stride follows it,
     // so the legs move forward whichever way the walker heads)
     let (u, sign, walked) = match w.gate {
@@ -252,9 +269,9 @@ pub fn pose(w: &Walker, time: f32, cycle: f32) -> (Vec3, f32, f32) {
                 (w.len - d, -1.0)
             };
             if d <= 0.0 || d >= w.len {
-                // waiting at the kerb: standing, feet together (the first frame)
+                // waiting at the kerb: standing
                 let f = w.axis * sign;
-                return (w.origin + w.axis * u, f.x.atan2(f.z), 0.0);
+                return (w.origin + w.axis * u, f.x.atan2(f.z), None);
             }
             (u, sign, walked)
         }
@@ -263,6 +280,30 @@ pub fn pose(w: &Walker, time: f32, cycle: f32) -> (Vec3, f32, f32) {
     (
         w.origin + w.axis * u,
         f.x.atan2(f.z),
-        (walked / cycle.max(0.1) + w.phase * 0.37).rem_euclid(1.0),
+        Some((walked / cycle.max(0.1) + w.phase * 0.37).rem_euclid(1.0)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walk_cycle_has_the_loop_and_a_standing_frame() {
+        let (frames, cycle) = walk_cycle().expect("baked walk");
+        assert_eq!(frames.len(), 24 * SUBFRAMES + 1);
+        assert!((1.2..2.2).contains(&cycle), "stride {cycle}");
+        let n = frames.len();
+        assert_eq!(frame_index(None, n), n - 1);
+        assert_eq!(frame_index(Some(0.0), n), 0);
+        assert!(frame_index(Some(0.999), n) < n - 1);
+        // every frame stands on the ground and is about 1.7 m tall
+        for f in &frames {
+            let (lo, hi) = f
+                .positions
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+            assert!(lo.abs() < 0.01 && (1.6..1.8).contains(&hi), "{lo} {hi}");
+        }
+    }
 }

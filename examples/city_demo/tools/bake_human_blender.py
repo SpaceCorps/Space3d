@@ -1,0 +1,134 @@
+"""Bake the "Walk" action of the Quaternius "Animated Human" (CC0) into per-frame vertex data.
+
+Runs inside Blender (tested with 5.2), on the .blend from the CC0 zip
+(https://opengameart.org/content/animated-human-low-poly):
+
+  blender -b --disable-autoexec --factory-startup "Animated Human.blend" \
+      --python bake_human_blender.py -- <out.bin> [frames]
+
+Blender skins the mesh (its own armature modifier) at `frames` evenly spaced times of one loop
+of the Walk action, plus one standing frame after them (Idle pose, legs as in the rest pose),
+and writes (little endian):
+
+  u32 nv, u32 ni, u32 nframes, f32 cycle   nframes walk frames; cycle: ground distance (m) of one loop
+  nv * (u8 zone, u8 pad[3])                zone: 0 skin, 1 pants, 2 shirt, 3 hair, 4 shoes
+  ni * u32 indices
+  (nframes + 1) * nv * (i16 x, i16 y, i16 z)  positions, metres * 4096 (y up, feet at 0, facing +Z)
+  (nframes + 1) * nv * (i8 nx, i8 ny, i8 nz, i8) normals * 127   (the last frame: standing)
+
+`--disable-autoexec` keeps any script stored in the downloaded .blend from running.
+"""
+import math
+import struct
+import sys
+
+import bpy
+
+HEIGHT = 1.72
+TEX_H = 32  # the zone rows below are texel rows of the 32 x 32 Clothed*.png
+
+
+def zone_of_v(v):
+    y = min(TEX_H - 1, max(0, int((1 - v) * TEX_H)))
+    return 0 if y < 6 else 4 if y < 11 else 3 if y < 17 else 2 if y < 23 else 1
+
+
+def main(out, count):
+    sc = bpy.context.scene
+    arm = bpy.data.objects['Human Armature']
+    body = bpy.data.objects['Human_Mesh']
+    def use(name):
+        act = bpy.data.actions[name]
+        arm.animation_data.action = act
+        if hasattr(arm.animation_data, 'action_slot') and act.slots:
+            arm.animation_data.action_slot = act.slots[0]
+        return act
+
+    act = use('Walk')
+    start, end = act.frame_range  # the last frame repeats the first: one loop is [start, end)
+    times = [start + (end - start) * i / count for i in range(count)]
+
+    def frame(t):
+        sc.frame_set(int(math.floor(t)), subframe=t - math.floor(t))
+        ev = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        me = ev.to_mesh()
+        me.calc_loop_triangles()
+        w = body.matrix_world
+        rot = w.to_3x3()
+        pos = [w @ v.co for v in me.vertices]
+        nrm = [(rot @ n.vector).normalized() for n in me.corner_normals]
+        uv = me.uv_layers.active.data
+        tris = [(t.loops[:], t.vertices[:]) for t in me.loop_triangles]
+        loop_uv = [uv[i].uv[1] for i in range(len(me.loops))]
+        ev.to_mesh_clear()
+        return pos, nrm, tris, loop_uv
+
+    pos0, nrm0, tris, loop_uv = frame(times[0])
+    # one output vertex per (mesh vertex, colour zone, corner normal): flat facets stay flat
+    key, verts, idx = {}, [], []
+    for loops, vs in tris:
+        for l, v in zip(loops, vs):
+            n = nrm0[l]
+            k = (v, zone_of_v(loop_uv[l]), round(n.x, 2), round(n.y, 2), round(n.z, 2))
+            if k not in key:
+                key[k] = len(verts)
+                verts.append((v, l, k[1]))
+            idx.append(key[k])
+        # Blender winds counter-clockwise like the engine; the axis change below keeps handedness
+
+    # Blender world: z up, the walk faces -y.  Ours: y up, facing +z, x = y cross z.
+    conv = lambda p: (p.x, p.z, -p.y)  # a rotation (det +1), so the winding is kept
+    frames = [frame(t) for t in times]
+    # standing: the Idle pose (its first frame) above the hips, the legs straight as in the rest
+    # pose (the Idle stands in a wide stagger that reads as a frozen stride)
+    use('Idle')
+    sc.frame_set(int(bpy.data.actions['Idle'].frame_range[0]))
+    basis = {b.name: b.matrix_basis.copy() for b in arm.pose.bones}
+    arm.animation_data.action = None
+    leg = ('UpLeg', 'Leg', 'Foot', 'Toe')
+    for b in arm.pose.bones:
+        if any(k in b.name for k in leg):
+            b.matrix_basis.identity()
+        else:
+            b.matrix_basis = basis[b.name]
+    stand = frame(sc.frame_current)
+    lo = min(conv(frames[0][0][v])[1] for v, _, _ in verts)
+    hi = max(conv(frames[0][0][v])[1] for v, _, _ in verts)
+    s = HEIGHT / (hi - lo)
+    q0 = [conv(frames[0][0][v]) for v, _, _ in verts]
+    cx = sum(q[0] for q in q0) / len(q0)
+    cz = sum(q[2] for q in q0) / len(q0)
+
+    # stride: while a foot is planted it slides back at walking speed; measure that slide on the
+    # lowest vertex of each frame (the planted sole) between neighbouring frames.  Around the
+    # hand-over the lowest vertex is the toe of the foot that lifts, so take the median frame.
+    slides = []
+    for i in range(count):
+        a, b = frames[i][0], frames[(i + 1) % count][0]
+        v = min(range(len(a)), key=lambda j: a[j].z)
+        slides.append((conv(a[v])[2] - conv(b[v])[2]) * s)
+    cycle = sorted(slides)[count // 2] * count
+
+    with open(out, 'wb') as f:
+        f.write(struct.pack('<IIIf', len(verts), len(idx), count, cycle))
+        for _, _, z in verts:
+            f.write(struct.pack('<B3x', z))
+        for i in idx:
+            f.write(struct.pack('<I', i))
+        for pos, _, _, _ in frames + [stand]:
+            q = [conv(pos[v]) for v, _, _ in verts]
+            ground = min(p[1] for p in q)
+            for p in q:
+                c = ((p[0] - cx) * s, (p[1] - ground) * s, (p[2] - cz) * s)
+                f.write(struct.pack('<hhh', *[max(-32767, min(32767, round(x * 4096))) for x in c]))
+        for _, nrm, _, _ in frames + [stand]:
+            for _, l, _ in verts:
+                n = conv(nrm[l])
+                f.write(struct.pack('<bbbx', *[max(-127, min(127, round(x * 127))) for x in n]))
+    print('BAKE verts', len(verts), 'tris', len(idx) // 3, 'frames', count, 'scale', round(s, 4),
+          'cycle m', round(cycle, 3), 'loop s', round((end - start) / sc.render.fps, 3))
+
+
+if __name__ == '__main__':
+    a = sys.argv[sys.argv.index('--') + 1:]
+    main(a[0], int(a[1]) if len(a) > 1 else 24)
