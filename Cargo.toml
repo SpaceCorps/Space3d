@@ -123,6 +123,9 @@ argon2 = "0.6.0"
 clap = { version = "4.6.7", features = ["derive"] }
 include_dir = "0.7.4"
 tempfile = "3.27.0"
+# `space3d build --target web --release` writes .br / .gz copies (docs/web-size.md).
+brotli = "9.1.5"
+flate2 = "1.1.11"
 
 # web / wasm
 wasm-bindgen = "0.2.128"

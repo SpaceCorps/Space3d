@@ -64,10 +64,58 @@ pub fn wasm_bindgen_cli_version(exec: &Exec) -> Option<String> {
     parse_wasm_bindgen_version(&exec.probe(&Cmd::new("wasm-bindgen").arg("--version"))?)
 }
 
-/// `wasm-opt --version` (binaryen), if installed.
+/// `wasm-opt --version` (binaryen), if installed (on `PATH` or by `--install-tools`).
 pub fn wasm_opt_version(exec: &Exec) -> Option<String> {
-    exec.probe(&Cmd::new("wasm-opt").arg("--version"))
-        .map(|s| first_line(&s))
+    let program = wasm_opt()?;
+    exec.probe(&Cmd::new(program).arg("--version")).map(|s| first_line(&s))
+}
+
+/// binaryen release that `--install-tools` downloads (github.com/WebAssembly/binaryen).
+pub const BINARYEN_VERSION: &str = "version_134.a";
+
+/// Where `--install-tools` puts downloaded tools: `$SPACE3D_TOOLS_DIR`, else `~/.space3d/tools`.
+pub fn tools_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("SPACE3D_TOOLS_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(PathBuf::from(home).join(".space3d").join("tools"))
+}
+
+/// binaryen's release archive for an OS / CPU (`std::env::consts` names), if it ships one.
+pub fn binaryen_archive(version: &str, os: &str, arch: &str) -> Option<String> {
+    let platform = match (os, arch) {
+        ("windows", "x86_64") => "x86_64-windows",
+        ("windows", "aarch64") => "arm64-windows",
+        ("linux", "x86_64") => "x86_64-linux",
+        ("linux", "aarch64") => "aarch64-linux",
+        ("macos", "x86_64") => "x86_64-macos",
+        ("macos", "aarch64") => "arm64-macos",
+        _ => return None,
+    };
+    Some(format!("binaryen-{version}-{platform}.tar.gz"))
+}
+
+/// `wasm-opt` inside a binaryen install made by `--install-tools`.
+pub fn installed_wasm_opt(tools: &Path, version: &str) -> PathBuf {
+    tools
+        .join(format!("binaryen-{version}"))
+        .join("bin")
+        .join(format!("wasm-opt{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// The `wasm-opt` to run: the one on `PATH`, else the one `--install-tools` downloaded.
+pub fn wasm_opt() -> Option<PathBuf> {
+    which("wasm-opt").or_else(|| {
+        let p = installed_wasm_opt(&tools_dir()?, BINARYEN_VERSION);
+        p.is_file().then_some(p)
+    })
+}
+
+/// The SHA-256 in a `sha256sum` line (`<hex>  <file>` / `<hex> *<file>`), lowercase.
+pub fn parse_sha256_line(s: &str) -> Option<String> {
+    let hex = s.split_whitespace().next()?;
+    (hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
 }
 
 /// Path of the `cargo-apk` subcommand binary, if installed.
@@ -154,6 +202,37 @@ mod tests {
         );
         assert_eq!(parse_wasm_bindgen_version("error: unknown"), None);
         assert_eq!(parse_wasm_bindgen_version(""), None);
+    }
+
+    #[test]
+    fn binaryen_archives() {
+        assert_eq!(
+            binaryen_archive("version_134.a", "windows", "x86_64").as_deref(),
+            Some("binaryen-version_134.a-x86_64-windows.tar.gz")
+        );
+        assert_eq!(
+            binaryen_archive("v", "macos", "aarch64").as_deref(),
+            Some("binaryen-v-arm64-macos.tar.gz")
+        );
+        assert_eq!(
+            binaryen_archive("v", "linux", "aarch64").as_deref(),
+            Some("binaryen-v-aarch64-linux.tar.gz")
+        );
+        assert_eq!(binaryen_archive("v", "freebsd", "x86_64"), None);
+        let exe = installed_wasm_opt(Path::new("tools"), "version_1");
+        assert!(exe.starts_with(Path::new("tools/binaryen-version_1/bin")));
+    }
+
+    #[test]
+    fn sha256_lines() {
+        let hex = "47D8DA87CD6EF4C05F4DF14E103D2305B88007A2704C53DF9EF7F62BA8790BA6";
+        assert_eq!(
+            parse_sha256_line(&format!("{hex} *a.tar.gz\n")).as_deref(),
+            Some(hex.to_ascii_lowercase().as_str())
+        );
+        assert!(parse_sha256_line(&format!("{hex}  a.tar.gz")).is_some());
+        assert_eq!(parse_sha256_line("abc  a.tar.gz"), None);
+        assert_eq!(parse_sha256_line(""), None);
     }
 
     #[test]

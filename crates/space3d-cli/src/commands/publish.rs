@@ -34,6 +34,8 @@ pub fn run(ctx: &Ctx, args: &PublishArgs) -> Result<()> {
             install_tools: false,
             sim: false,
             no_wasm_opt: false,
+            keep_profile: false,
+            no_precompress: false,
         };
         let out = if args.no_build {
             project.dist_dir(platform.name())
