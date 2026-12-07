@@ -373,21 +373,22 @@ impl Run<'_> {
     }
 
     fn eval_inputs(&mut self, n: usize, depth: u32) -> Result<Vec<Value>, EvalError> {
-        let node = &self.c.nodes[n];
+        let c = self.c;
+        let node = &c.nodes[n];
         let mut vals = Vec::with_capacity(node.literals.len());
         for (i, src) in node.data_src.iter().enumerate() {
             let ty = node.def.inputs[i].ty;
             let v = match *src {
                 None => node.literals[i].clone(),
-                Some((s, o)) if self.c.nodes[s].def.is_pure() => {
+                Some((s, o)) if c.nodes[s].def.is_pure() => {
                     let outs = self.eval_pure(s, depth + 1)?;
                     outs.into_iter().nth(o).unwrap_or_default()
                 }
                 Some((s, o)) => self
                     .outputs
-                    .get(&self.c.nodes[s].id)
+                    .get(&c.nodes[s].id)
                     .and_then(|v| v.get(o).cloned())
-                    .unwrap_or_else(|| self.c.nodes[s].def.outputs[o].default.clone()),
+                    .unwrap_or_else(|| c.nodes[s].def.outputs[o].default.clone()),
             }
             .coerce(ty);
             self.debug
@@ -399,23 +400,24 @@ impl Run<'_> {
     }
 
     fn eval_pure(&mut self, n: usize, depth: u32) -> Result<Vec<Value>, EvalError> {
-        let id = self.c.nodes[n].id;
+        let c = self.c;
+        let id = c.nodes[n].id;
         if depth > self.settings.max_pure_depth {
             return Err(EvalError::Node(id, "data cycle (pure nodes nested too deep)".into()));
         }
         self.step(n)?;
         let inputs = self.eval_inputs(n, depth)?;
-        let node = &self.c.nodes[n];
+        let node = &c.nodes[n];
         let NodeImpl::Pure(f) = &node.def.imp else {
             unreachable!("eval_pure on a non-pure node")
         };
         let mut outs: Vec<Value> = node.def.outputs.iter().map(|p| p.default.clone()).collect();
         let mut ctx = PureCtx {
-            world: self.world,
-            resources: self.resources,
+            world: &*self.world,
+            resources: &*self.resources,
             me: self.me,
             tick: self.tick,
-            vars: self.vars,
+            vars: &*self.vars,
             inputs: &inputs,
             outputs: &mut outs,
         };
@@ -452,6 +454,7 @@ impl Run<'_> {
 
     /// Run control flow starting at exec output `out` of node `n`.
     fn fire(&mut self, n: usize, out: usize) {
+        let c = self.c;
         let mut stack = Vec::new();
         self.push_targets(&mut stack, n, out);
         while let Some((n, exec_in)) = stack.pop() {
@@ -462,7 +465,7 @@ impl Run<'_> {
                 self.record(e);
                 return;
             }
-            let id = self.c.nodes[n].id;
+            let id = c.nodes[n].id;
             let inputs = match self.eval_inputs(n, 0) {
                 Ok(v) => v,
                 Err(e) => {
@@ -470,7 +473,7 @@ impl Run<'_> {
                     continue;
                 }
             };
-            let node = &self.c.nodes[n];
+            let node = &c.nodes[n];
             let NodeImpl::Exec(f) = &node.def.imp else {
                 continue; // an exec link into an event node: ignored
             };
@@ -481,11 +484,11 @@ impl Run<'_> {
             let mut state = self.node_state.remove(&id).unwrap_or_default();
             let flow = {
                 let mut ctx = ExecCtx {
-                    world: self.world,
-                    resources: self.resources,
+                    world: &mut *self.world,
+                    resources: &mut *self.resources,
                     me: self.me,
                     tick: self.tick,
-                    vars: self.vars,
+                    vars: &mut *self.vars,
                     state: &mut state,
                     exec_in,
                     inputs: &inputs,
@@ -528,11 +531,12 @@ impl Run<'_> {
 
     /// Start every event node matching `trigger`.
     fn trigger(&mut self, trigger: &Trigger) {
-        for n in 0..self.c.nodes.len() {
+        let c = self.c;
+        for n in 0..c.nodes.len() {
             if self.aborted {
                 return;
             }
-            let node = &self.c.nodes[n];
+            let node = &c.nodes[n];
             let NodeImpl::Event(src) = &node.def.imp else {
                 continue;
             };
@@ -703,7 +707,7 @@ pub fn run_scripts(sys: &mut SystemCtx) {
 
     let mut scripts: Vec<Entity> = sys
         .world
-        .query::<&Script>()
+        .query::<(Entity, &Script)>()
         .iter()
         .filter(|(_, s)| s.enabled)
         .map(|(e, _)| e)

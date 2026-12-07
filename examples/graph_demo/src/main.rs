@@ -167,8 +167,8 @@ fn hud(ctx: &space3d_ui::egui::Context, sys: &mut SystemCtx) {
         .world
         .query::<(&Name, &ScriptState)>()
         .iter()
-        .find(|(_, (n, _))| n.0 == "Game manager")
-        .and_then(|(_, (_, s))| s.vars.get("score").cloned())
+        .find(|(n, _)| n.0 == "Game manager")
+        .and_then(|(_, s)| s.vars.get("score").cloned())
         .unwrap_or(Value::Int(0));
     let area = sys
         .resources
@@ -261,9 +261,9 @@ mod tests {
             setup(&mut app);
             let door = app
                 .world
-                .query::<(&Name, &Transform)>()
+                .query::<(Entity, &Name)>()
                 .iter()
-                .find(|(_, (n, _))| n.0 == "Door")
+                .find(|(_, n)| n.0 == "Door")
                 .map(|(e, _)| e)
                 .unwrap();
             let mut max_y: f32 = 0.0;

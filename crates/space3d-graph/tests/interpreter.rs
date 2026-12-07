@@ -407,8 +407,8 @@ fn despawn_self_and_spawn_prefab() {
         .world
         .query::<(&Name, &Transform)>()
         .iter()
-        .filter(|(_, (n, _))| n.0 == "Coin")
-        .map(|(_, (_, t))| t.translation)
+        .filter(|(n, _)| n.0 == "Coin")
+        .map(|(_, t)| t.translation)
         .collect();
     assert_eq!(coins, [Vec3::new(1.0, 2.0, 3.0)]);
 }

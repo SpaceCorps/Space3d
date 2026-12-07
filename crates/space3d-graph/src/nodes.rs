@@ -434,7 +434,7 @@ pub fn register_builtins(r: &mut NodeRegistry) {
             let name = c.input(0).as_string();
             let found = c
                 .world
-                .query::<&Name>()
+                .query::<(space3d_core::Entity, &Name)>()
                 .iter()
                 .filter(|(_, n)| n.0 == name)
                 .map(|(e, _)| e)

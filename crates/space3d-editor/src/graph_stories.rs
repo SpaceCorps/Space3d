@@ -44,10 +44,8 @@ pub fn graph_stories() -> Storybook {
     book.add(
         Story::new("Editor/Graph/Door", |app, k| {
             app.add_plugin(GraphPlugin::default());
-            let door = app
-                .world
+            app.world
                 .spawn((Name("Door".into()), Transform::from_xyz(0.0, 0.0, -3.0)));
-            let _ = door;
             let trigger = app.world.spawn((
                 Name("Door trigger".into()),
                 Transform::IDENTITY,
@@ -86,8 +84,7 @@ pub fn graph_stories() -> Storybook {
             app.add_plugin(GraphPlugin::default());
             let mut g = demo::score_graph();
             // A wire of the wrong type and an unknown node: both shown on their nodes.
-            let bad = g.add_node("game.missing_node", [500.0, 20.0]);
-            let _ = bad;
+            g.add_node("game.missing_node", [500.0, 20.0]);
             let gt = g.add_node("logic.greater", [500.0, 560.0]);
             let find = g.add_node("entity.find", [260.0, 560.0]);
             g.link(find, "entity", gt, "a");

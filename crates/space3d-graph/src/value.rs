@@ -209,7 +209,7 @@ impl fmt::Display for Value {
             Value::String(s) => write!(f, "\"{s}\""),
             Value::SelfEntity => f.write_str("self"),
             Value::Entity(bits) => match Entity::from_bits(*bits) {
-                Some(e) => write!(f, "entity {}v{}", e.id(), e.generation()),
+                Some(e) => write!(f, "entity {}", e.id()),
                 None => f.write_str("entity ?"),
             },
         }

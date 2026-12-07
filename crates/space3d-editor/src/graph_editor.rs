@@ -530,7 +530,7 @@ impl GraphEditor {
         debug: &GraphDebug,
         vars: &BTreeMap<String, Value>,
     ) {
-        ui.strong(if g.name.is_empty() { "Graph" } else { &g.name });
+        ui.strong(if g.name.is_empty() { "Graph" } else { g.name.as_str() });
         if debug.tick > 0 || debug.steps_last_tick > 0 {
             ui.label(egui::RichText::new(format!("tick {} · {} steps", debug.tick, debug.steps_last_tick)).weak());
         }
@@ -1105,9 +1105,9 @@ fn first_compatible(def: &NodeDef, w: &WireDrag) -> Option<String> {
 /// Entities with a [`Script`], with display names, in entity order.
 fn scripted_entities(world: &World) -> Vec<(Entity, String)> {
     let mut v: Vec<(Entity, String)> = world
-        .query::<(&Script, Option<&Name>)>()
+        .query::<(Entity, &Script, Option<&Name>)>()
         .iter()
-        .map(|(e, (s, n))| {
+        .map(|(e, s, n)| {
             let name = n.map(|n| n.0.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| {
                 if s.graph.name.is_empty() {
                     format!("entity {}", e.id())
