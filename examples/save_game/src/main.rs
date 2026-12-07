@@ -463,16 +463,17 @@ mod tests {
         app
     }
 
-    /// Step until `done` holds (database answers arrive on the worker thread).
-    fn step_until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
-        for _ in 0..5_000 {
-            if done(app) {
-                return;
-            }
-            app.step_ticks(1);
+    /// Run frames until `done` holds (database answers arrive on the worker thread). The frames
+    /// are zero-length, so game time stands still while the test waits: a slow database (a
+    /// loaded CI runner) cannot let the 1 s autosave fire in the middle of a step, however long
+    /// the answer takes. The wall-clock limit only catches a hang.
+    fn wait_until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !done(app) {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+            app.update(std::time::Duration::ZERO);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        panic!("timed out waiting for {what}");
     }
 
     #[test]
@@ -486,7 +487,8 @@ mod tests {
         app.resources.expect_mut::<Input>().inject_key_down(KeyCode::ArrowRight);
         app.step_ticks(30);
         app.resources.expect_mut::<Input>().inject_key_up(KeyCode::ArrowRight);
-        step_until(&mut app, "the first autosave", |app| {
+        app.step_ticks(30); // past 1 s of game time: the first autosave is queued
+        wait_until(&mut app, "the first autosave", |app| {
             app.resources.expect::<Game>().saves_written > 0
         });
         let saved_x = app.resources.expect::<Game>().state.player[0];
@@ -495,7 +497,7 @@ mod tests {
 
         // Run 2: the autosave is restored.
         let mut app = headless(&path, false);
-        step_until(&mut app, "the autosave to load", |app| {
+        wait_until(&mut app, "the autosave to load", |app| {
             app.resources.expect::<Game>().status.starts_with("loaded 'autosave'")
         });
         assert_eq!(app.resources.expect::<Game>().state.player[0], saved_x);
@@ -503,7 +505,7 @@ mod tests {
 
         // Run 3 with --reset: nothing is restored, and the saves are gone.
         let mut app = headless(&path, true);
-        step_until(&mut app, "the reset", |app| {
+        wait_until(&mut app, "the reset", |app| {
             app.resources.expect::<Game>().status == "all saves deleted"
         });
         app.step_ticks(30);
