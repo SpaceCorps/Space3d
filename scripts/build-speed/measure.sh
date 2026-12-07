@@ -104,6 +104,7 @@ for p in $PHASES; do
     check)
       timed check_first cargo check --workspace $EXCLUDE --all-targets
       edit_phase check_core crates/space3d-core/src/lib.rs check --workspace $EXCLUDE --all-targets
+      cargo test --workspace $EXCLUDE --no-run > /dev/null 2>&1   # test binaries current again, untimed
       ;;
     run)
       timed run env $RUN_ENV cargo test --workspace $EXCLUDE --no-fail-fast
