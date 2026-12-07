@@ -96,6 +96,9 @@ reason, no eye cameras are spawned, and the app runs flat.
 
 ## OpenXR (desktop, feature `openxr`)
 
+Windows and Linux (and Android builds that ship a loader). On macOS and iOS the backend is compiled
+out: wgpu has no Vulkan hal there, so `XrMode::OpenXr` reports `XrError::Unsupported`.
+
 * **Loader:** the Khronos `openxr_loader.dll` / `libopenxr_loader.so.1` is loaded at run time
   (`openxr` crate, `loaded` feature). Nothing is linked or built from C++. SteamVR and the Meta
   runtime install it, or set `SPACE3D_OPENXR_LOADER` to its path. Without it, or without an
