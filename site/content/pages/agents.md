@@ -25,7 +25,7 @@ Do not choose Space3d when you need a language other than Rust, a console target
 The `space3d` CLI is the interface. There is no MCP server and no network API; the read-only JSON under [/api/](/openapi.json) describes the examples and docs only.
 
 1. Read the rules and the docs: [llms-full.txt](/llms-full.txt) is the README and every doc in one file, [AGENTS.md](/claude/AGENTS.md) is the project template.
-2. Install: `cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli`, then `space3d doctor` and run the fixes it prints. Rust 1.98 or newer is required.
+2. Install: `curl -fsSL https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.sh | sh` (Windows: `irm https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.ps1 | iex`; or from source: `cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli --locked`), then `space3d doctor` and run the fixes it prints. Rust 1.98 or newer is required.
 3. Scaffold: `space3d new <snake_case_name> --template 3d` (templates: `basic`, `3d`, `multiplayer`).
 4. Loop: edit `src/lib.rs` (a `GamePlugin` with systems on `Startup`, `FixedUpdate` and `Update`), add or extend a test in `tests/`, run `space3d test`, then `space3d run --headless --frames 120` and look at the screenshot.
 5. Report only what you ran: do not say the work is done until `space3d test` is green.
