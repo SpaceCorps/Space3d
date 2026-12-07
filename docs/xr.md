@@ -192,7 +192,7 @@ render headless and match golden screenshots (`tests/__screenshots__/xr_left_eye
 | simulator, both eyes headless | `cargo test -p space3d-xr --features openxr` (6 tests, goldens `tests/__screenshots__/xr_{left,right}_eye.png`) | passes |
 | grab interaction | `cargo run -p xr_hello -- --sim` writes reach/lift/held/dropped stereo PNGs to `target/xr_hello` | cube is grabbed, lifted and dropped on the table |
 | OpenXR on a real runtime | Monado (simulated HMD, `XRT_COMPOSITOR_NULL=1`) through `scripts/xr-monado-run.ps1` | Vulkan instance + device created by the runtime, session Idle → Ready → Focused, ~300 frames submitted, STAGE space, `openxr_left.png` shows the room; no errors with `XR_APILAYER_LUNARG_core_validation` |
-| WebXR | see the PR description | poses + mono mirror; not tested on a headset |
+| WebXR | `xr_web` (wasm, WebGPU) in Chromium with Meta's IWER Quest 3 emulator (`installRuntime({ forceInstall: true })`) | session Idle → Focused on click; head and both controllers tracked and follow the emulator live (head moved to (0.5, 1.4, -0.2), right grip followed). What the emulator displays from the mirrored layer was not inspected |
 
 Not verified: a physical headset, what a real compositor displays (the null compositor discards
 frames), controller tracking on hardware, DX12 (not implemented), WebXR on a real device.
