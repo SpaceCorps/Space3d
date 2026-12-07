@@ -123,7 +123,7 @@ pub fn collect(ctx: &Ctx, platforms: &[Platform]) -> Vec<Check> {
                 Level::Warn,
                 "not found — release builds are larger",
             )
-            .fix("brew install binaryen   (or apt install binaryen)"),
+            .fix("space3d build --target web --release --install-tools   (downloads binaryen; or brew/apt install binaryen)"),
         });
     }
 
