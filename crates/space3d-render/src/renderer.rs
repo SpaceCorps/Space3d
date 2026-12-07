@@ -563,13 +563,7 @@ impl Renderer {
             })
             .await
             .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
-        let wanted = wgpu::Features::INDIRECT_FIRST_INSTANCE
-            | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
-            | wgpu::Features::FLOAT32_FILTERABLE
-            | wgpu::Features::TEXTURE_COMPRESSION_BC
-            | wgpu::Features::TEXTURE_COMPRESSION_ASTC
-            | wgpu::Features::TEXTURE_COMPRESSION_ETC2
-            | crate::caps::WANTED_FEATURES;
+        let wanted = Self::wanted_features();
         #[cfg_attr(not(test), expect(unused_mut))]
         let mut required_limits = adapter.limits();
         #[cfg(test)]
@@ -594,6 +588,49 @@ impl Renderer {
             .request_device(&descriptor)
             .await
             .map_err(|e| RenderError::Device(e.to_string()))?;
+        Self::from_parts(instance, adapter, device, queue, surface, config)
+    }
+
+    /// Optional device features the renderer uses when the adapter has them (besides ray
+    /// tracing, which [`Self::new_headless`] and the windowed constructors also request). A
+    /// device made elsewhere for [`Self::from_device`] should enable `adapter.features() &
+    /// Renderer::wanted_features()`.
+    pub fn wanted_features() -> wgpu::Features {
+        wgpu::Features::INDIRECT_FIRST_INSTANCE
+            | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
+            | wgpu::Features::FLOAT32_FILTERABLE
+            | wgpu::Features::TEXTURE_COMPRESSION_BC
+            | wgpu::Features::TEXTURE_COMPRESSION_ASTC
+            | wgpu::Features::TEXTURE_COMPRESSION_ETC2
+            | crate::caps::WANTED_FEATURES
+    }
+
+    /// Headless renderer on a device created by the caller: an XR runtime that must create
+    /// the Vulkan instance and device itself (OpenXR `XR_KHR_vulkan_enable2`, wrapped with
+    /// wgpu's hal interop), or an app sharing its device with other wgpu code. The device
+    /// should have `adapter.features() & Renderer::wanted_features()` and the adapter's limits;
+    /// whatever it lacks the renderer detects and works without, like on any device.
+    pub fn from_device(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        config: RendererConfig,
+    ) -> Result<Self, RenderError> {
+        if crate::gpu_disabled_by_env() {
+            return Err(RenderError::NoAdapter("SPACE3D_NO_GPU is set".into()));
+        }
+        Self::from_parts(instance, adapter, device, queue, None, config)
+    }
+
+    fn from_parts(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        surface: Option<wgpu::Surface<'static>>,
+        mut config: RendererConfig,
+    ) -> Result<Self, RenderError> {
         let (gpu_errors, device_lost) = install_error_handler(&device, cfg!(debug_assertions));
         let caps = RenderCapabilities::detect(&adapter, &device);
         tracing::info!(

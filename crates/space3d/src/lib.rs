@@ -103,6 +103,8 @@ pub use space3d_net as net;
 pub use space3d_particles as particles;
 #[cfg(feature = "physics")]
 pub use space3d_physics as physics;
+#[cfg(feature = "xr")]
+pub use space3d_xr as xr;
 #[cfg(feature = "platform")]
 pub use space3d_platform as platform;
 #[cfg(feature = "platform")]
