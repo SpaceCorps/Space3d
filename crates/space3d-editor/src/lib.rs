@@ -14,6 +14,9 @@
 //!   shown as an egui texture, vertex/triangle stats and wireframe overlay, `edit::mesh`
 //!   operations (transform, normals, weld, subdivide, extrude, UV projection, decimate,
 //!   vertex-color paint), undo/redo and OBJ/glTF export.
+//! * [`GraphEditor`] — visual-script editor for `space3d_graph::Script` (Window → Graph editor,
+//!   F6): pan/zoom canvas, add-node search, typed wires, comments, undo, live pin values and
+//!   the executing nodes highlighted while the game runs ([`GraphEditorPlugin`]).
 //! * [`run_editor`] — standalone editor app; [`run_storybook`] — storybook viewer (sidebar
 //!   tree + search, live story viewport, knobs, tick controls, screenshots), native and web.
 //!   Both insert `space3d_ui::UiTheme::compact()` (dense panels: property rows with a label
@@ -36,6 +39,8 @@
 pub mod components;
 mod editor;
 mod files;
+pub mod graph_editor;
+mod graph_stories;
 mod hierarchy;
 pub mod history;
 mod inspector;
@@ -50,6 +55,8 @@ mod widgets;
 
 pub use components::{EditorInternal, MeshSource, register_editor_components};
 pub use editor::{EditorPlugin, EditorState, camera_transform};
+pub use graph_editor::{GraphEditor, GraphEditorPlugin, GraphView};
+pub use graph_stories::graph_stories;
 pub use files::{read_file, read_file_with, sanitize_file_name, write_file, write_file_with};
 pub use hierarchy::{HierarchyAction, can_reparent, hierarchy_ui};
 pub use history::{EditCommand, EditorHistory, EntitySnapshot};
