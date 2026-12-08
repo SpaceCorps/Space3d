@@ -16,3 +16,10 @@ kira.workspace = true
 glam = { workspace = true, features = ["mint"] }
 tracing.workspace = true
 thiserror.workspace = true
+
+# The web output (src/web.rs): kira's own never asks a suspended browser to resume.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cpal = { workspace = true, features = ["wasm-bindgen"] }
+send_wrapper.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["EventTarget", "Window"] }
