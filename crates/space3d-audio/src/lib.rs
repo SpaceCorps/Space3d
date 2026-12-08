@@ -11,6 +11,8 @@
 //!   the backend-independent state (bus levels, listener/emitter sync) keeps working.
 //!   Set `SPACE3D_AUDIO=off` to force this, or `SPACE3D_AUDIO=mock` for a deviceless kira
 //!   backend.
+//! * In a browser, sound starts with the first click, key or touch on the page: browsers allow
+//!   none before that. The game does not need to do anything for it.
 //!
 //! ```
 //! use space3d_core::prelude::*;
@@ -32,6 +34,8 @@
 mod backend;
 mod spatial;
 mod volume;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 pub use kira;
 pub use kira::sound::PlaybackState;

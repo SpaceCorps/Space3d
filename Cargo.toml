@@ -100,6 +100,9 @@ rusqlite = { version = "0.40.2", features = ["bundled"] }
 
 # audio
 kira = "0.12.4"
+# space3d-audio's web output (wasm32 only): the versions kira already brings in.
+cpal = "0.18.2"
+send_wrapper = "0.6.0"
 
 # serialization / errors / logging
 serde = { version = "1.0.229", features = ["derive"] }

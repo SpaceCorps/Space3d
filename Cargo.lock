@@ -5139,11 +5139,15 @@ dependencies = [
 name = "space3d-audio"
 version = "0.1.0"
 dependencies = [
+ "cpal",
  "glam 0.33.9",
  "kira",
+ "send_wrapper",
  "space3d-core",
  "thiserror 2.0.21",
  "tracing",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
