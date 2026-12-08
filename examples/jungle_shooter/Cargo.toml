@@ -11,3 +11,7 @@ publish = false
 space3d = { workspace = true, features = ["particles", "test"] }
 wgpu.workspace = true
 bytemuck.workspace = true
+
+# To tell whether the browser still gives us the pointer.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { workspace = true, features = ["Window", "Document", "Element"] }

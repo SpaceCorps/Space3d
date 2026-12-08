@@ -3,6 +3,7 @@
 
 use crate::collide::{Solids, Surface};
 use crate::materials::{Mat, Materials};
+use crate::math::{moved_to, noise3};
 use crate::mesh::{Mesh, WHITE};
 use crate::session::Session;
 use crate::sound::Cue;
@@ -19,7 +20,10 @@ const TRACERS: usize = 10;
 const BLAST: f32 = 7.5;
 
 const HIP: Vec3 = Vec3::new(0.19, -0.19, -0.40);
-const AIMED: Vec3 = Vec3::new(0.0, -0.1085, -0.30);
+/// The sight's dot in the rifle's own space.
+const SIGHT: Vec3 = Vec3::new(0.0, 0.083, -0.07);
+/// Aiming brings the dot onto the view's axis, where the shots go.
+const AIMED: Vec3 = Vec3::new(-SIGHT.x, -SIGHT.y, -0.30);
 /// The muzzle in the rifle's own space.
 const MUZZLE: Vec3 = Vec3::new(0.0, 0.012, -0.66);
 
@@ -60,6 +64,20 @@ pub struct Weapon {
     recharge: f32,
 }
 
+/// A rectangle with its corners cut, from `bottom` to `top`, `half` wide either way.
+fn chamfered(half: f32, bottom: f32, top: f32, cut: f32) -> [Vec2; 8] {
+    [
+        Vec2::new(half, bottom + cut),
+        Vec2::new(half, top - cut),
+        Vec2::new(half - cut, top),
+        Vec2::new(cut - half, top),
+        Vec2::new(-half, top - cut),
+        Vec2::new(-half, bottom + cut),
+        Vec2::new(cut - half, bottom),
+        Vec2::new(half - cut, bottom),
+    ]
+}
+
 /// Builds the rifle and the hands as children of `camera`.
 pub fn spawn(ctx: &mut SystemCtx, camera: Entity, materials: &Materials) -> Weapon {
     let mut steel = materials.get(Mat::Metal);
@@ -71,7 +89,7 @@ pub fn spawn(ctx: &mut SystemCtx, camera: Entity, materials: &Materials) -> Weap
     let glove = Material::color(Vec4::new(0.022, 0.026, 0.018, 1.0))
         .with_metallic_roughness(0.0, 0.8)
         .with_shadows(ShadowMode::ReceiveOnly);
-    let sleeve = Material::color(Vec4::new(0.045, 0.062, 0.028, 1.0))
+    let sleeve = Material::color(Vec4::new(0.075, 0.095, 0.045, 1.0))
         .with_metallic_roughness(0.0, 0.92)
         .with_shadows(ShadowMode::ReceiveOnly);
     let dot = Material::unlit(Vec4::new(9.0, 0.5, 0.25, 1.0));
@@ -86,24 +104,61 @@ pub fn spawn(ctx: &mut SystemCtx, camera: Entity, materials: &Materials) -> Weap
     let block = |m: &mut Mesh, c: [f32; 3], h: [f32; 3], tilt: f32| {
         m.oriented_box(Vec3::from(c), Vec3::from(h), Quat::from_rotation_x(tilt), 0.4, WHITE);
     };
-    // Receiver, handguard and stock.
-    block(&mut green, [0.0, 0.0, -0.12], [0.028, 0.040, 0.15], 0.0);
-    block(&mut dark, [0.0, 0.044, -0.14], [0.017, 0.007, 0.17], 0.0);
-    block(&mut green, [0.0, -0.004, -0.38], [0.025, 0.029, 0.11], 0.0);
-    for k in 0..5 {
+    let at = |y: f32, z: f32| Vec3::new(0.0, y, z);
+    // The upper receiver runs level to behind the sight, then drops away under the eye, so
+    // that aiming shows no end of it.
+    let upper = chamfered(0.022, -0.012, 0.029, 0.009);
+    green.prism(&upper, [(at(0.0, 0.02), 1.0), (at(0.0, -0.27), 1.0)], 0.3, WHITE);
+    green.prism(&upper, [(at(-0.018, 0.17), 0.78), (at(0.0, 0.02), 1.0)], 0.3, WHITE);
+    let lower = chamfered(0.019, -0.046, -0.012, 0.006);
+    dark.prism(&lower, [(at(0.0, 0.03), 1.0), (at(0.0, -0.19), 1.0)], 0.3, WHITE);
+    // A toothed rail along the top.
+    block(&mut dark, [0.0, 0.0315, -0.12], [0.008, 0.003, 0.150], 0.0);
+    for k in 0..13 {
         block(
             &mut dark,
-            [0.0, -0.004, -0.30 - 0.04 * k as f32],
-            [0.027, 0.012, 0.006],
+            [0.0, 0.0360, 0.018 - 0.023 * k as f32],
+            [0.011, 0.0020, 0.0062],
             0.0,
         );
     }
-    block(&mut green, [0.0, -0.016, 0.10], [0.022, 0.035, 0.075], 0.0);
-    block(&mut dark, [0.0, -0.028, 0.185], [0.024, 0.055, 0.013], 0.0);
-    // Grip, magazine, trigger guard.
-    block(&mut dark, [0.0, -0.079, -0.01], [0.016, 0.045, 0.021], 0.35);
-    block(&mut dark, [0.0, -0.095, -0.15], [0.017, 0.066, 0.033], -0.2);
-    block(&mut dark, [0.0, -0.050, -0.065], [0.006, 0.004, 0.034], 0.0);
+    // The same strip carries on down the drop, so no bare top catches the sky there.
+    let comb = [
+        Vec2::new(0.010, 0.027),
+        Vec2::new(0.010, 0.033),
+        Vec2::new(-0.010, 0.033),
+        Vec2::new(-0.010, 0.027),
+    ];
+    dark.prism(&comb, [(at(-0.024, 0.17), 1.0), (at(0.0, 0.02), 1.0)], 0.2, WHITE);
+    // The ejection port and the charging handle.
+    block(&mut dark, [0.0224, 0.005, -0.12], [0.001, 0.009, 0.034], 0.0);
+    block(&mut dark, [0.028, 0.012, -0.045], [0.007, 0.004, 0.006], 0.0);
+    // Barrel nut, then an eight-sided handguard with vents and its own short rail.
+    let collar = chamfered(0.025, -0.026, 0.031, 0.013);
+    dark.prism(&collar, [(at(0.0, -0.27), 1.0), (at(0.0, -0.288), 1.0)], 0.2, WHITE);
+    let guard = chamfered(0.021, -0.022, 0.026, 0.012);
+    green.prism(&guard, [(at(0.0, -0.288), 1.0), (at(0.002, -0.49), 0.86)], 0.3, WHITE);
+    block(&mut dark, [0.0, 0.0275, -0.385], [0.006, 0.0025, 0.09], 0.0);
+    for k in 0..4 {
+        for side in [-1.0f32, 1.0] {
+            block(
+                &mut dark,
+                [side * 0.0196, 0.001, -0.316 - 0.044 * k as f32],
+                [0.002, 0.007, 0.013],
+                0.0,
+            );
+        }
+    }
+    // The stock sits low, out of the sight picture.
+    block(&mut green, [0.0, -0.040, 0.10], [0.015, 0.020, 0.078], 0.0);
+    block(&mut dark, [0.0, -0.052, 0.185], [0.019, 0.042, 0.012], 0.0);
+    // Grip, curved magazine, trigger guard and trigger.
+    block(&mut dark, [0.0, -0.079, -0.002], [0.015, 0.043, 0.019], 0.35);
+    block(&mut dark, [0.0, -0.072, -0.143], [0.014, 0.030, 0.029], -0.12);
+    block(&mut dark, [0.0, -0.121, -0.157], [0.014, 0.027, 0.029], -0.34);
+    block(&mut green, [0.0, -0.148, -0.167], [0.016, 0.004, 0.032], -0.34);
+    block(&mut dark, [0.0, -0.075, -0.062], [0.005, 0.003, 0.037], 0.0);
+    block(&mut dark, [0.0, -0.057, -0.060], [0.003, 0.012, 0.004], 0.3);
     // Barrel and muzzle brake.
     dark.tube(
         &[Vec3::new(0.0, 0.012, -0.46), Vec3::new(0.0, 0.012, -0.64)],
@@ -121,18 +176,31 @@ pub fn spawn(ctx: &mut SystemCtx, camera: Entity, materials: &Materials) -> Weap
         0.2,
         |_, _| WHITE,
     );
-    // The sight: a squared ring with a dot in it, and a front post.
-    for (c, h) in [
-        ([0.0, 0.088, -0.07], [0.028, 0.003, 0.006]),
-        ([-0.026, 0.070, -0.07], [0.003, 0.019, 0.006]),
-        ([0.026, 0.070, -0.07], [0.003, 0.019, 0.006]),
-        ([0.0, 0.055, -0.07], [0.018, 0.006, 0.022]),
-    ] {
-        block(&mut dark, c, h, 0.0);
-    }
-    red.ellipsoid(Vec3::new(0.0, 0.1085 - 0.035, -0.07), Vec3::splat(0.0014), 8, 4, WHITE);
-    for side in [-1.0, 1.0] {
-        block(&mut cyan, [side * 0.0292, 0.008, -0.11], [0.0008, 0.004, 0.085], 0.0);
+    // The sight: a round window on a riser, with the dot in its middle.
+    let rim: Vec<Vec3> = (0..=32)
+        .map(|k| {
+            let a = k as f32 / 32.0 * std::f32::consts::TAU;
+            SIGHT + Vec3::new(a.cos(), a.sin(), 0.0) * 0.023
+        })
+        .collect();
+    dark.tube(&rim, &[0.0028; 33], 8, 1.0, 0.2, |_, _| WHITE);
+    let riser = [
+        Vec2::new(0.013, 0.036),
+        Vec2::new(0.007, SIGHT.y - 0.022),
+        Vec2::new(-0.007, SIGHT.y - 0.022),
+        Vec2::new(-0.013, 0.036),
+    ];
+    black.prism(&riser, [(at(0.0, -0.058), 1.0), (at(0.0, -0.084), 1.0)], 0.2, WHITE);
+    red.ellipsoid(SIGHT, Vec3::splat(0.0011), 10, 6, WHITE);
+    // Light strips on the upper corners, which both the hip and the sights can see.
+    for side in [-1.0f32, 1.0] {
+        cyan.oriented_box(
+            Vec3::new(side * 0.0178, 0.0248, -0.15),
+            Vec3::new(0.0022, 0.0007, 0.075),
+            Quat::from_rotation_z(-side * std::f32::consts::FRAC_PI_4),
+            0.4,
+            WHITE,
+        );
     }
     // Hands and forearms.
     for (hand, elbow) in [
@@ -151,12 +219,27 @@ pub fn spawn(ctx: &mut SystemCtx, camera: Entity, materials: &Materials) -> Weap
         }
         let wrist = hand.lerp(elbow, 0.16);
         black.tube(&[hand, wrist], &[0.030, 0.034], 10, 1.0, 0.2, |_, _| WHITE);
-        cloth.tube(&[wrist, elbow], &[0.040, 0.060], 12, 1.0, 0.3, |_, _| WHITE);
+        let cuff = hand.lerp(elbow, 0.21);
+        black.tube(&[wrist, cuff], &[0.043, 0.044], 14, 1.0, 0.2, |_, _| WHITE);
+        // A camouflaged sleeve with creases along it.
+        let points: Vec<Vec3> = (0..=10).map(|k| cuff.lerp(elbow, k as f32 / 10.0)).collect();
+        let radii: Vec<f32> = (0..=10)
+            .map(|k| 0.040 + 0.002 * k as f32 + if k % 2 == 1 { 0.004 } else { 0.0 })
+            .collect();
+        cloth.tube(&points, &radii, 18, 1.0, 0.3, |ring, around| {
+            let patch = noise3(Vec3::new(ring as f32 * 0.7, around.cos() * 1.6, around.sin() * 1.6), 7);
+            let tone = if patch > 0.58 {
+                Vec3::new(1.0, 0.96, 0.78)
+            } else if patch > 0.42 {
+                Vec3::new(0.72, 0.80, 0.62)
+            } else {
+                Vec3::new(0.42, 0.46, 0.40)
+            };
+            tone.extend(1.0)
+        });
     }
 
-    let rig = ctx
-        .world
-        .spawn((Name("rifle".into()), Transform::from_translation(HIP), Parent(camera)));
+    let rig = ctx.world.spawn((Name("rifle".into()), moved_to(HIP), Parent(camera)));
     for (mesh, material) in [
         (dark, steel),
         (green, body),
@@ -259,7 +342,7 @@ impl Weapon {
         let run = if sprinting { 1.0 } else { 0.0 };
         self.lowered += (run - self.lowered) * (dt * 9.0).min(1.0);
         let phase = stride * std::f32::consts::PI;
-        let steady = 1.0 - self.aim * 0.85;
+        let steady = 1.0 - self.aim * 0.94;
         let bob = Vec3::new(phase.sin() * 0.008, -(phase.cos().abs()) * 0.007, 0.0) * gait * steady;
         let position = HIP.lerp(AIMED, self.aim)
             + bob
@@ -268,8 +351,8 @@ impl Weapon {
             + Vec3::new(-0.05, -0.04, 0.05) * self.lowered;
         let rotation = Quat::from_euler(
             EulerRot::YXZ,
-            self.sway.x * 1.4 * steady + 0.55 * self.lowered + 0.025 * steady,
-            self.kick * 0.075 - down * 0.55 - self.sway.y * steady - 0.25 * self.lowered,
+            self.sway.x * 1.4 * steady + 0.55 * self.lowered + 0.025 * (1.0 - self.aim),
+            self.kick * 0.075 * (1.0 - self.aim * 0.8) - down * 0.55 - self.sway.y * steady - 0.25 * self.lowered,
             down * 0.5 + self.sway.x * steady,
         );
         if let Ok(mut t) = world.get::<&mut Transform>(self.rig) {
@@ -341,7 +424,9 @@ fn fire(s: &mut Session, solids: &Solids, ctx: &mut SystemCtx, view: &Transform)
     };
 
     let flash = s.fx.muzzle;
-    ctx.spawn_effect(flash, EffectSpawn::at(muzzle).facing(dir));
+    // Smaller down the sights, so it does not cover the target.
+    let size = 1.0 - s.weapon.aim * 0.6;
+    ctx.spawn_effect(flash, EffectSpawn::at(muzzle).facing(dir).scale(size));
     s.weapon.tracer(ctx.world, muzzle, end);
     s.sound(ctx, Cue::Shot, 0.5);
     s.weapon.kick = (s.weapon.kick + 0.55).min(1.0);
@@ -437,7 +522,7 @@ pub fn step(s: &mut Session, level: &Level, ctx: &mut SystemCtx, view: &Transfor
         let look = view.rotation * Vec3::NEG_Z;
         let position = view.translation + look * 0.5 - Vec3::Y * 0.15;
         let entity = ctx.world.spawn((
-            Transform::from_translation(position),
+            moved_to(position),
             Mesh3d(s.weapon.grenade_mesh),
             s.weapon.grenade_material.clone(),
         ));
@@ -496,5 +581,17 @@ pub fn step(s: &mut Session, level: &Level, ctx: &mut SystemCtx, view: &Transfor
                 transform.scale = Vec3::ZERO;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_aimed_sight_sits_on_the_view_axis() {
+        let dot = AIMED + SIGHT;
+        assert_eq!((dot.x, dot.y), (0.0, 0.0), "shots leave along the axis");
+        assert!(dot.z < -0.2, "and the sight is in front of the eye");
     }
 }

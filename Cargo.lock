@@ -2530,6 +2530,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jungle_shooter"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "space3d",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -42,5 +42,7 @@ pub fn drive(s: &mut Session, level: &Level, time: f32, dt: f32) {
         }
         intent.reload = s.weapon.ammo < 20;
     }
+    // For pictures down the sights.
+    intent.aim |= crate::knob("JUNGLE_AIM", 0.0) > 0.5;
     s.intent = intent;
 }

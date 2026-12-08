@@ -29,6 +29,7 @@ mod world;
 use crate::collide::Surface;
 use crate::enemies::Horde;
 use crate::fx::Fx;
+use crate::math::moved_to;
 use crate::player::Player;
 use crate::session::{Feedback, Intent, Mode, Session};
 use crate::sound::{Cue, Sounds};
@@ -66,6 +67,10 @@ pub struct Game {
     mouse: Vec2,
     fov: f32,
     focused: bool,
+    /// Whether the pointer was captured last frame.
+    captured: bool,
+    /// Frames drawn with the renderer up, before the growing starts.
+    waited: u8,
     /// The trigger counts once the mouse was released after a click into the game.
     armed: bool,
 }
@@ -117,8 +122,13 @@ fn setup(ctx: &mut SystemCtx) {
 
 /// Once the renderer exists: pick the tier and start growing the jungle.
 fn start(ctx: &mut SystemCtx) {
-    let game = ctx.resources.expect::<Game>();
+    let game = ctx.resources.expect_mut::<Game>();
     if game.quality.is_some() || game.camera.is_none() {
+        return;
+    }
+    // Where there are no threads (a browser), growing stops the page: show the card first.
+    if game.waited < 3 {
+        game.waited += 1;
         return;
     }
     let wanted = game.wanted.or_else(quality_from_env);
@@ -194,21 +204,39 @@ fn load(ctx: &mut SystemCtx) {
     ctx.resources.insert(session);
 }
 
+/// Whether the pointer really is captured. A browser can take it back (Esc) without telling
+/// the page's keys, and may refuse to give it; elsewhere asking for it is enough.
+fn is_captured(asked: bool) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = asked;
+        web_sys::window()
+            .and_then(|w| w.document())
+            .is_some_and(|d| d.pointer_lock_element().is_some())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    asked
+}
+
 /// Keys and mouse into what the player wants.
 fn controls(ctx: &mut SystemCtx) {
     let Some(mut s) = ctx.resources.remove::<Session>() else {
         return;
     };
-    let (focused, grabbed) = ctx
+    let (focused, asked) = ctx
         .resources
         .get::<WindowState>()
         .map_or((true, false), |w| (w.focused, w.cursor_grab));
+    let grabbed = is_captured(asked);
     let game = ctx.resources.expect_mut::<Game>();
     let lost_focus = std::mem::replace(&mut game.focused, focused) && !focused;
+    let lost_capture = std::mem::replace(&mut game.captured, grabbed) && !grabbed;
     let mut armed = game.armed;
     let mut mouse = Vec2::ZERO;
     let mut cycle = false;
     let mut restart = false;
+    let mut ask_again = false;
+    let uncaptured = cfg!(target_arch = "wasm32") && s.mode == Mode::Playing && !grabbed && !s.autoplay;
     if let Some(input) = ctx.resources.get::<Input>() {
         let key = |k: KeyCode| input.just_pressed(k);
         if key(KeyCode::KeyH) {
@@ -223,7 +251,7 @@ fn controls(ctx: &mut SystemCtx) {
                 }
             }
             Mode::Playing => {
-                if key(KeyCode::Escape) || lost_focus && !s.autoplay {
+                if key(KeyCode::Escape) || (lost_focus || lost_capture) && !s.autoplay {
                     s.mode = Mode::Paused;
                 }
             }
@@ -241,7 +269,9 @@ fn controls(ctx: &mut SystemCtx) {
             };
             s.intent.movement = Vec2::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyS, KeyCode::KeyW));
             s.intent.sprint = input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight);
-            s.intent.crouch = input.pressed(KeyCode::KeyC) || input.pressed(KeyCode::ControlLeft);
+            // In a browser Ctrl with W closes the tab, so there C alone crouches.
+            let ctrl = cfg!(not(target_arch = "wasm32")) && input.pressed(KeyCode::ControlLeft);
+            s.intent.crouch = input.pressed(KeyCode::KeyC) || ctrl;
             // Taps are kept until a fixed step has seen them.
             s.intent.jump |= key(KeyCode::Space);
             s.intent.reload |= key(KeyCode::KeyR);
@@ -254,6 +284,14 @@ fn controls(ctx: &mut SystemCtx) {
                 let k = s.sensitivity * (1.0 - s.weapon.aim * 0.4);
                 s.player.yaw -= mouse.x * k;
                 s.player.pitch = (s.player.pitch - mouse.y * k).clamp(-1.5, 1.5);
+            } else if uncaptured {
+                // A click asks for the pointer again, and does not fire.
+                s.feedback.say("Click to look around", 0.4);
+                if input.mouse_just_pressed(MouseButton::Left) {
+                    ask_again = true;
+                    armed = false;
+                    s.intent.fire = false;
+                }
             }
         }
     }
@@ -262,7 +300,8 @@ fn controls(ctx: &mut SystemCtx) {
     }
     let grab = s.mode == Mode::Playing && !s.autoplay;
     if let Some(window) = ctx.resources.get_mut::<WindowState>() {
-        window.cursor_grab = grab;
+        // Asking again takes letting go for one frame.
+        window.cursor_grab = grab && !ask_again;
         window.cursor_visible = !grab;
     }
     let game = ctx.resources.expect_mut::<Game>();
@@ -321,7 +360,7 @@ fn present(ctx: &mut SystemCtx) {
     };
     let playing = s.mode == Mode::Playing;
     let dt = ctx.time().delta_secs();
-    let alpha = if playing { ctx.time().alpha() } else { 1.0 };
+    let alpha = if playing { ctx.time().alpha } else { 1.0 };
     let game = ctx.resources.expect_mut::<Game>();
     let posing = game.posing();
     let (time, mouse, camera) = (game.time, game.mouse, game.camera);
@@ -341,7 +380,7 @@ fn present(ctx: &mut SystemCtx) {
         // A slow look around from the landing site.
         let eye = Vec3::new((time * 0.07).sin() * 2.4, 2.3 + (time * 0.11).sin() * 0.4, 52.0);
         let target = Vec3::new((time * 0.05).sin() * 9.0, 12.0, -40.0);
-        Transform::from_translation(eye).looking_at(target, Vec3::Y)
+        moved_to(eye).looking_at(target, Vec3::Y)
     } else {
         s.player.camera(alpha, time, s.weapon.climb)
     };
@@ -422,7 +461,7 @@ fn pose_for_shots(ctx: &mut SystemCtx) {
         return;
     };
     if let Ok(mut transform) = ctx.world.get::<&mut Transform>(camera) {
-        *transform = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+        *transform = moved_to(eye).looking_at(target, Vec3::Y);
     }
 }
 
@@ -454,6 +493,8 @@ fn add_game(app: &mut App) {
         mouse: Vec2::ZERO,
         fov: 68.0,
         focused: false,
+        captured: false,
+        waited: 0,
         armed: false,
     });
     app.add_system(Stage::Startup, setup);

@@ -35,7 +35,7 @@ fn text(
         anchor,
         &words,
         font.clone(),
-        shade(color.a().saturating_sub(60)),
+        shade((u16::from(color.a()) * 9 / 10) as u8),
     );
     p.text(at, anchor, &words, font, color);
 }
@@ -94,6 +94,12 @@ fn bearing(yaw: f32, to: Vec3) -> f32 {
 fn compass(p: &egui::Painter, rect: egui::Rect, yaw: f32, enemies: &[Vec3], from: Vec3) {
     let center = egui::pos2(rect.center().x, rect.top() + 28.0);
     let half = 210.0;
+    // A dim strip behind, so it reads against the bright sky.
+    p.rect_filled(
+        egui::Rect::from_center_size(center + egui::vec2(0.0, 2.0), egui::vec2(half * 2.0 + 24.0, 28.0)),
+        14.0,
+        shade(80),
+    );
     p.line_segment(
         [center + egui::vec2(-half, 12.0), center + egui::vec2(half, 12.0)],
         egui::Stroke::new(1.0, faded(INK, 0.35)),
@@ -250,13 +256,19 @@ fn flight_deck(p: &egui::Painter, rect: egui::Rect, s: &Session) {
             26.0,
             INK,
         );
+        let left = s.horde.left();
+        let (words, color) = if left > 0 {
+            (format!("{left} hostile"), WARN)
+        } else {
+            (format!("next wave in {:.0}", s.horde.rest.max(0.0).ceil()), ACCENT)
+        };
         text(
             p,
             at + egui::vec2(0.0, 32.0),
             egui::Align2::LEFT_TOP,
-            format!("{} hostile", s.horde.left()),
+            words,
             15.0,
-            faded(WARN, 0.95),
+            color,
         );
     }
 }
@@ -322,17 +334,27 @@ fn title(ui: &egui::Context, time: f32) {
         big * 0.24,
         faded(ACCENT, pulse),
     );
-    let keys = "WASD move    SHIFT sprint    C crouch    SPACE jump\n\
-                left mouse fire    right mouse aim    R reload    G grenade\n\
-                Q graphics    H hide HUD    ESC pause";
-    text(
-        &p,
-        egui::pos2(c.x, rect.bottom() - 60.0),
-        egui::Align2::CENTER_CENTER,
-        keys,
-        15.0,
-        faded(INK, 0.75),
+    let keys = [
+        "WASD move    SHIFT sprint    C crouch    SPACE jump",
+        "left mouse fire    right mouse aim    R reload    G grenade",
+        "Q graphics    H hide HUD    ESC pause",
+    ];
+    p.rect_filled(
+        egui::Rect::from_center_size(egui::pos2(c.x, rect.bottom() - 60.0), egui::vec2(470.0, 74.0)),
+        12.0,
+        shade(110),
     );
+    // Line by line, so that each is centred.
+    for (row, line) in keys.into_iter().enumerate() {
+        text(
+            &p,
+            egui::pos2(c.x, rect.bottom() - 80.0 + 20.0 * row as f32),
+            egui::Align2::CENTER_CENTER,
+            line,
+            15.0,
+            faded(INK, 0.85),
+        );
+    }
 }
 
 /// What the menus ask for; the game acts on it after the UI is done.

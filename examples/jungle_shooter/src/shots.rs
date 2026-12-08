@@ -25,6 +25,7 @@ pub struct Shots {
     times: Vec<f32>,
     since: Option<f64>,
     index: usize,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     dir: String,
     waited: u32,
     pending: Option<Task<Result<ImageData, space3d::render::RenderError>>>,

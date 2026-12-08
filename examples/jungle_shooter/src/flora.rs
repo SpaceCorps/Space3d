@@ -917,7 +917,7 @@ impl Flora {
 
 /// Ropes sagging from great tree to great tree.
 fn lianas(trunks: &[(Vec3, f32)]) -> Vec<(Mat, MeshData)> {
-    let mut rng = Rng::new(0x11A_4A);
+    let mut rng = Rng::new(0x0001_1A4A);
     let mut ropes = Mesh::new();
     let mut leaves = Mesh::new();
     for (i, &(a, ra)) in trunks.iter().enumerate() {

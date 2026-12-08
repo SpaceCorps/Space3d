@@ -4,6 +4,7 @@
 use crate::collide::Solids;
 use crate::flora::Flora;
 use crate::materials::{self, Mat, Materials, Painted};
+use crate::math::moved_to;
 use crate::mesh::Mesh;
 use crate::ruins::{self, Lamp, Ruins};
 use crate::{knob, sky, terrain};
@@ -71,7 +72,7 @@ pub fn lights_and_camera(ctx: &mut SystemCtx) -> Entity {
     ));
     let grade = ColorGrading {
         saturation: knob("JUNGLE_SATURATION", 1.14),
-        contrast: knob("JUNGLE_CONTRAST", 1.08),
+        contrast: knob("JUNGLE_CONTRAST", 1.12),
         temperature: knob("JUNGLE_TEMPERATURE", 0.05),
         gain: Vec3::new(1.02, 1.0, 0.96),
         lift: Vec3::new(0.0, 0.003, 0.006),
@@ -87,7 +88,7 @@ pub fn lights_and_camera(ctx: &mut SystemCtx) -> Entity {
     }
     let post = PostProcess::default()
         .with_tonemapper(Tonemapper::AgX)
-        .with_exposure(knob("JUNGLE_EXPOSURE", 0.15))
+        .with_exposure(knob("JUNGLE_EXPOSURE", 0.08))
         .with_bloom(
             Bloom::glow()
                 .with_intensity(knob("JUNGLE_BLOOM", 0.45))
@@ -111,16 +112,16 @@ pub fn lights_and_camera(ctx: &mut SystemCtx) -> Entity {
         .with_fog(Fog {
             enabled: true,
             color: Vec3::new(0.30, 0.43, 0.34),
-            density: knob("JUNGLE_FOG", 0.0075),
+            density: knob("JUNGLE_FOG", 0.0044),
             height_falloff: 0.028,
             sky_amount: 0.35,
             sky_falloff: 3.0,
             sun_color: Vec3::new(1.0, 0.82, 0.5),
-            sun_intensity: knob("JUNGLE_FOG_SUN", 1.1),
+            sun_intensity: knob("JUNGLE_FOG_SUN", 0.32),
             sun_exponent: 6.0,
             ..Fog::default()
         })
-        .with_ssao(Ssao::on().with_radius(1.1).with_intensity(knob("JUNGLE_SSAO", 1.25)))
+        .with_ssao(Ssao::on().with_radius(0.7).with_intensity(knob("JUNGLE_SSAO", 0.6)))
         .with_ssr(
             Ssr::on()
                 .with_distance(60.0)
@@ -212,7 +213,7 @@ pub fn spawn(ctx: &mut SystemCtx, content: Content, camera: Entity, sky_face: u3
     let crystal = assets.add_mesh(crystal_mesh());
     let crystal = ctx.world.spawn((
         Name("crystal".into()),
-        Transform::from_translation(ruins.crystal),
+        moved_to(ruins.crystal),
         Mesh3d(crystal),
         crystal_material,
     ));
@@ -224,7 +225,7 @@ pub fn spawn(ctx: &mut SystemCtx, content: Content, camera: Entity, sky_face: u3
     } in ruins.lamps
     {
         ctx.world.spawn((
-            Transform::from_translation(position),
+            moved_to(position),
             PointLight {
                 color,
                 intensity,
@@ -262,11 +263,14 @@ pub fn spawn(ctx: &mut SystemCtx, content: Content, camera: Entity, sky_face: u3
                 .expect_mut::<InstanceBuffers>()
                 .insert(InstanceBuffer::from_vec(list, BufferUsage::Static));
             for (mesh, material) in &parts {
-                ctx.world.spawn((InstancedMesh {
-                    mesh: *mesh,
-                    material: material.clone(),
-                    instances: buffer,
-                },));
+                ctx.world.spawn((
+                    Name(kind.name.into()),
+                    InstancedMesh {
+                        mesh: *mesh,
+                        material: material.clone(),
+                        instances: buffer,
+                    },
+                ));
             }
         }
     }

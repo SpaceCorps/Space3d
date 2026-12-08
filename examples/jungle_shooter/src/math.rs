@@ -132,6 +132,10 @@ pub fn noise3(p: Vec3, seed: u32) -> f32 {
     lerp(layer(z), layer(z + 1), t)
 }
 
-pub fn rgb(r: f32, g: f32, b: f32) -> Vec3 {
-    Vec3::new(r, g, b)
+/// A transform that only moves.
+pub fn moved_to(translation: Vec3) -> Transform {
+    Transform {
+        translation,
+        ..Transform::IDENTITY
+    }
 }

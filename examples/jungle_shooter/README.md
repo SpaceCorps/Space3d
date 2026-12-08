@@ -7,6 +7,9 @@ to 120 m, a stepped temple, and the machines that still guard them.
 cargo run -p jungle_shooter --release
 ```
 
+It also runs in a browser, from the site's examples page (mouse and keyboard needed). There `C`
+alone crouches, and growing the jungle holds the page still for a few seconds.
+
 Everything is generated at start-up, in the background: terrain, plants, ruins, textures, sky and
 sounds. The only files used are three concrete textures (see [ASSETS.md](ASSETS.md)).
 
@@ -33,8 +36,8 @@ The temple's stair and the outside stairs of the two nearest towers can be climb
 
 ## What it shows off
 
-- **Instanced vegetation**: tens of thousands of plants in per-square instance buffers, so each
-  square is culled on its own.
+- **Instanced vegetation**: some sixteen thousand plants at the high tier, in per-square instance
+  buffers, so each square is culled on its own.
 - **Custom shaders**: wind, leaves lit from behind, mossy ground, flowing water.
 - **Volumetric light shafts**: a render node that marches each pixel's ray against the sun's
   shadow map (`src/volumetric.rs`).
@@ -60,6 +63,7 @@ Native only. With `SPACE3D_HEADLESS=1920x1080` no window opens.
 |---|---|
 | `JUNGLE_SHOTS=all` or `spawn,temple,…` | pictures from fixed viewpoints, then exit |
 | `JUNGLE_AUTOPLAY=1` | a stand-in player fights (it cannot die) |
+| `JUNGLE_AIM=1` | the stand-in player keeps the sights up |
 | `JUNGLE_PLAY_SHOTS=5,12,20` | pictures of the player's view at those seconds, then exit |
 | `JUNGLE_SHOT_DIR=dir` | where the pictures go |
 | `JUNGLE_REPORT=1` | frame rate, GPU time and draw calls every two seconds |

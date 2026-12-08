@@ -5,6 +5,7 @@
 use crate::collide::Solids;
 use crate::materials::{Mat, Materials};
 use crate::math::Rng;
+use crate::math::moved_to;
 use crate::mesh::{Mesh, WHITE};
 use crate::session::Session;
 use crate::sound::Cue;
@@ -232,6 +233,8 @@ fn models(assets: &mut RenderAssets, materials: &Materials) -> Models {
     armor.base_color = Vec4::new(0.32, 0.30, 0.24, 1.0);
     let mut joint = materials.get(Mat::Metal);
     joint.base_color = Vec4::new(0.09, 0.09, 0.10, 1.0);
+    // A hit makes the armor glow for an instant. It stays lit, so the machine keeps its shape.
+    let flash = armor.clone().with_emissive(Vec3::new(1.1, 0.55, 0.25));
     Models {
         sentinel: assets.add_mesh(sentinel_body()),
         ring: assets.add_mesh(ring_mesh()),
@@ -244,7 +247,7 @@ fn models(assets: &mut RenderAssets, materials: &Materials) -> Models {
         armor,
         joint,
         eye: Material::unlit(Vec4::new(11.0, 0.9, 0.35, 1.0)),
-        flash: Material::unlit(Vec4::new(2.4, 2.2, 1.9, 1.0)),
+        flash,
     }
 }
 
@@ -384,14 +387,9 @@ impl Horde {
 
     fn spawn(&mut self, world: &mut World, species: Species, at: Vec3, rng: &mut Rng) {
         let m = &self.models;
-        let root = world.spawn((Transform::from_translation(at),));
+        let root = world.spawn((moved_to(at),));
         let part = |world: &mut World, mesh: MeshHandle, material: &Material, offset: Vec3| {
-            world.spawn((
-                Transform::from_translation(offset),
-                Mesh3d(mesh),
-                material.clone(),
-                Parent(root),
-            ))
+            world.spawn((moved_to(offset), Mesh3d(mesh), material.clone(), Parent(root)))
         };
         let mut shell = Vec::new();
         let mut legs = Vec::new();
@@ -410,8 +408,8 @@ impl Horde {
                     let hip = Vec3::new(x * 0.48, -0.04, z * 0.45);
                     let rest = Vec3::new(x * 1.08, -STANCE, z * 0.92);
                     let foot = at + rest;
-                    let thigh = world.spawn((Transform::from_translation(at), Mesh3d(m.thigh), m.armor.clone()));
-                    let shin = world.spawn((Transform::from_translation(at), Mesh3d(m.shin), m.joint.clone()));
+                    let thigh = world.spawn((moved_to(at), Mesh3d(m.thigh), m.armor.clone()));
+                    let shin = world.spawn((moved_to(at), Mesh3d(m.shin), m.joint.clone()));
                     legs.push(Leg {
                         hip,
                         rest,
@@ -711,17 +709,12 @@ pub fn step(s: &mut Session, level: &Level, ctx: &mut SystemCtx, dt: f32) {
             let l = d.length();
             if l < 2.0 && l > 0.001 {
                 let push = d / l * (2.0 - l) * dt * 1.8;
-                let push = push.with_y(if s.horde.enemies[i].species == Species::Sentinel {
-                    push.y
-                } else {
-                    0.0
-                });
-                s.horde.enemies[i].position -= push;
-                s.horde.enemies[j].position += push.with_y(if s.horde.enemies[j].species == Species::Sentinel {
-                    push.y
-                } else {
-                    0.0
-                });
+                // Walkers stay on the ground; only sentinels are pushed up or down.
+                for (k, sign) in [(i, -1.0), (j, 1.0)] {
+                    let e = &mut s.horde.enemies[k];
+                    let lift = if e.species == Species::Sentinel { push.y } else { 0.0 };
+                    e.position += push.with_y(lift) * sign;
+                }
             }
         }
     }
@@ -806,7 +799,7 @@ pub fn step(s: &mut Session, level: &Level, ctx: &mut SystemCtx, dt: f32) {
                 s.horde.models.joint.clone()
             };
             let entity = ctx.world.spawn((
-                Transform::from_translation(at).with_scale(Vec3::splat(s.rng.range(0.5, 1.5))),
+                moved_to(at).with_scale(Vec3::splat(s.rng.range(0.5, 1.5))),
                 Mesh3d(s.horde.models.shard),
                 material,
             ));

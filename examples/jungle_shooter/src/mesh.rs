@@ -69,6 +69,54 @@ impl Mesh {
         self.oriented_box(center, half, Quat::IDENTITY, tile, color);
     }
 
+    /// A convex `profile` in the XY plane swept from one end to the other, flat-shaded and
+    /// closed (hard-surface parts). An end is where the profile's origin lies there and how
+    /// much it is scaled.
+    pub fn prism(&mut self, profile: &[Vec2], ends: [(Vec3, f32); 2], tile: f32, color: Vec4) {
+        let [near, far] = ends.map(|(at, scale)| {
+            profile
+                .iter()
+                .map(|p| at + (*p * scale).extend(0.0))
+                .collect::<Vec<_>>()
+        });
+        let middle = near.iter().chain(&far).sum::<Vec3>() / (near.len() * 2) as f32;
+        let mut face = |corners: &[Vec3]| {
+            let centre = corners.iter().sum::<Vec3>() / corners.len() as f32;
+            let mut normal = (corners[1] - corners[0])
+                .cross(corners[2] - corners[0])
+                .normalize_or(Vec3::Y);
+            let flipped = normal.dot(centre - middle) < 0.0;
+            if flipped {
+                normal = -normal;
+            }
+            let first = self.m.positions.len() as u32;
+            for &p in corners {
+                let uv = if normal.z.abs() > 0.7 {
+                    Vec2::new(p.x, p.y)
+                } else if normal.x.abs() > normal.y.abs() {
+                    Vec2::new(p.z, p.y)
+                } else {
+                    Vec2::new(p.x, p.z)
+                };
+                // Off by half a tile, so the texture's edge does not run down the middle.
+                self.vertex(p, normal, uv / tile + Vec2::splat(0.5), color);
+            }
+            for i in 1..corners.len() as u32 - 1 {
+                if flipped {
+                    self.tri(first, first + i + 1, first + i);
+                } else {
+                    self.tri(first, first + i, first + i + 1);
+                }
+            }
+        };
+        for i in 0..profile.len() {
+            let j = (i + 1) % profile.len();
+            face(&[near[i], near[j], far[j], far[i]]);
+        }
+        face(&near);
+        face(&far);
+    }
+
     /// A tube along `points` with the radius at each; `color(i, around)` colors its rings.
     /// `v_tile` metres of bark per texture repeat along it, `u_repeat` repeats around it.
     pub fn tube(
@@ -331,6 +379,23 @@ mod tests {
             1.0,
             |_, _| WHITE,
         );
+        // So does every face of a prism, whichever end is given first.
+        let square = [
+            Vec2::new(1.0, -1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(-1.0, 1.0),
+            Vec2::new(-1.0, -1.0),
+        ];
+        for ends in [[1.0f32, -1.0], [-1.0, 1.0]] {
+            let mut p = Mesh::new();
+            p.prism(&square, ends.map(|z| (Vec3::Z * z, 1.0)), 1.0, WHITE);
+            well_formed(&p.m);
+            for t in p.m.indices.chunks(3) {
+                let v = |i: u32| Vec3::from(p.m.positions[i as usize]);
+                let face = (v(t[1]) - v(t[0])).cross(v(t[2]) - v(t[0]));
+                assert!(face.dot(v(t[0]) + v(t[1]) + v(t[2])) > 0.0);
+            }
+        }
         m.card(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE);
         m.frond(Vec3::ZERO, Vec3::X, 2.0, 0.5, 1.0, 0.3, 4, Vec3::ONE);
         m.rock(Vec3::ZERO, Vec3::ONE, 4, 3, |_| WHITE);

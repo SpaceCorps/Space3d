@@ -432,7 +432,7 @@ fn tower(out: &mut Vec<(Mat, MeshData)>, solids: &mut Vec<Solid>, t: &Tower, see
                 // Floor 1 of each tower is mostly open, for cover and a way in.
                 let walled = if k == 1 { 0.3 } else { 0.55 * (1.0 - damage) };
                 let low = FLOOR_H * (k - 1) as f32 + 0.16;
-                let mut slab = |p: &mut Part, solids: &mut Vec<Solid>, x: f32, y0: f32, y1: f32, hw: f32| {
+                let slab = |p: &mut Part, solids: &mut Vec<Solid>, x: f32, y0: f32, y1: f32, hw: f32| {
                     let at = c + q * Vec3::new(along + x, (y0 + y1) * 0.5, depth - 0.2);
                     let half = Vec3::new(hw, (y1 - y0) * 0.5, 0.15);
                     p.concrete
@@ -567,7 +567,7 @@ fn tower(out: &mut Vec<(Mat, MeshData)>, solids: &mut Vec<Solid>, t: &Tower, see
 }
 
 fn plaza(out: &mut Vec<(Mat, MeshData)>, solids: &mut Vec<Solid>, lamps: &mut Vec<Lamp>) {
-    let mut rng = Rng::new(0x91A_2A);
+    let mut rng = Rng::new(0x0009_1A2A);
     let mut p = Part::default();
 
     // Paving, much of it heaved up or gone.
@@ -767,7 +767,7 @@ fn plaza(out: &mut Vec<(Mat, MeshData)>, solids: &mut Vec<Solid>, lamps: &mut Ve
     }
 
     // Supplies left at the landing site and around.
-    let mut crate_at = |p: &mut Part, solids: &mut Vec<Solid>, x: f32, z: f32, level: f32, yaw: f32, size: f32| {
+    let crate_at = |p: &mut Part, solids: &mut Vec<Solid>, x: f32, z: f32, level: f32, yaw: f32, size: f32| {
         let y = terrain::height(x, z) + size + level;
         let q = Quat::from_rotation_y(yaw);
         let at = Vec3::new(x, y, z);

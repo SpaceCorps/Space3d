@@ -98,7 +98,7 @@ fn my_march(in: FullscreenOut) -> vec4<f32> {
         through *= exp(-density * dt);
         t += dt;
     }
-    return vec4<f32>(sun.color.rgb * sum * phase * view.globals.z, 0.0);
+    return vec4<f32>(sun.color.rgb * sum * phase * view.globals.z * 0.15, 0.0);
 }
 "#;
 

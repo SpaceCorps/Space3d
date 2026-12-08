@@ -2,6 +2,7 @@
 //! and the camera that bobs, leans, dips on landing and shakes when things go off.
 
 use crate::collide::{Solids, Surface};
+use crate::math::moved_to;
 use crate::session::Intent;
 use crate::terrain;
 use space3d::prelude::*;
@@ -201,7 +202,7 @@ impl Player {
             (self.pitch + recoil + jolt.y).clamp(-1.54, 1.54),
             self.roll + jolt.z,
         );
-        Transform::from_translation(at).with_rotation(rotation)
+        moved_to(at).with_rotation(rotation)
     }
 }
 
