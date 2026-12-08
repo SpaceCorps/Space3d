@@ -502,6 +502,17 @@ impl RenderAssets {
         h
     }
 
+    /// The GPU texture of a render target once the renderer created it (`None` before the
+    /// first frame after [`Self::add_render_target`] or a resize, and for other textures): for
+    /// copying a camera's output elsewhere, e.g. into an XR swapchain image after the frame.
+    pub fn render_target_texture(&self, handle: TextureHandle) -> Option<wgpu::Texture> {
+        let e = self.textures.get(handle.raw())?;
+        if !e.render_target {
+            return None;
+        }
+        e.gpu.as_ref()?.target_view.as_ref().map(|v| v.texture().clone())
+    }
+
     /// The description a render target was created with (`None` for other textures and stale
     /// handles).
     pub fn render_target_desc(&self, handle: TextureHandle) -> Option<crate::settings::RenderTargetDesc> {

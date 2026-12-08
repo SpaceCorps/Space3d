@@ -49,6 +49,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-audio` | kira-based audio, spatial emitters |
 | `space3d-physics` | rigid bodies, colliders, raycasts |
 | `space3d-scene` | scene/prefab serialization (RON), save/load |
+| `space3d-graph` | visual scripting: node graphs (RON) on entities, deterministic fixed-tick interpreter with a step budget, node library, `graph_node!`; see docs/visual-scripting.md |
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
 | `space3d-ui` | egui integration, debug overlay, profiler |
 | `space3d-editor` | scene inspector, texture editor, model editor |

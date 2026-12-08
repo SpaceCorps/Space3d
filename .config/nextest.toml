@@ -1,0 +1,6 @@
+# cargo-nextest settings (docs/build-speed.md). `cargo nextest run --workspace` runs every test
+# in its own process; `cargo test --workspace --doc` runs the doctests, which nextest does not.
+[profile.default]
+# A test that hangs (a GPU driver that never answers) is reported after 60 s and killed after
+# 10 minutes instead of holding the whole run.
+slow-timeout = { period = "60s", terminate-after = 10 }

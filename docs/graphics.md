@@ -336,7 +336,7 @@ renderer.prewarm(&q.prewarm_request(&materials));
 
 Every area has its own stories (`Engine/Frame/*`, `Engine/Materials/*`, `Engine/Environment/*`,
 `Engine/Lights/*`, `Engine/Post/*`, `Engine/Particles/*`) and goldens; the whole book runs as one
-golden test (`cargo test -p space3d-stories --test storybook`), on Metal and on ANGLE (GL
+golden test (`cargo test -p space3d-stories --test it -- storybook::`), on Metal and on ANGLE (GL
 variants `*.gl.png` where drivers differ).
 
 ![Battle](../crates/space3d-stories/tests/__screenshots__/Engine/Showcase/Battle.png)

@@ -40,14 +40,17 @@ space3d build --target web --release   # dist/web/
 
 What `space3d build --target web` does:
 
-1. `cargo build --target wasm32-unknown-unknown --bin <game>`.
+1. `cargo build --target wasm32-unknown-unknown --bin <game>`. With `--release` it adds a
+   size-tuned profile (`opt-level = "s"`, fat LTO, `strip`; `--keep-profile` keeps yours).
 2. Reads the `wasm-bindgen` version from `Cargo.lock` and checks the installed
    `wasm-bindgen` CLI. They must match exactly; if not it prints
    `cargo install wasm-bindgen-cli --version <x.y.z> --locked` (or installs it with
    `--install-tools`).
 3. `wasm-bindgen --target web --no-typescript --out-name <game> --out-dir dist/web …`.
-4. Release builds: `wasm-opt -Oz` when binaryen is installed.
+4. Release builds: `wasm-opt -Oz` when binaryen is installed (`--install-tools` downloads it).
 5. Copies `web/` (your `index.html`, icons, …) and `assets/` into `dist/web`.
+6. Release builds: writes `.br` and `.gz` copies next to the files; `space3d serve` sends them
+   with `Content-Encoding`. Sizes and hosting notes: [web-size.md](web-size.md).
 
 The page loads the bundle with `import init from "./<game>.js"; init();`. Set
 `WindowPlugin::canvas_id` to render into an existing `<canvas id="…">` (the templates use

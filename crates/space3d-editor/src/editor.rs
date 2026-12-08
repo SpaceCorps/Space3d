@@ -150,6 +150,8 @@ impl Plugin for EditorPlugin {
             scene_ops::resolve_mesh_sources(sys.world, sys.resources.get_mut::<RenderAssets>());
         });
         app.add_system_named(Stage::Update, "editor::ui", editor_ui_system);
+        // Visual scripting: the graph editor window (Window menu, F6).
+        app.add_plugin(crate::GraphEditorPlugin::default());
     }
 }
 
@@ -504,6 +506,9 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
                 ui.checkbox(&mut t.state.show_inspector, "Inspector");
                 ui.checkbox(&mut t.tex.open, "Texture editor");
                 ui.checkbox(&mut t.model.open, "Model editor");
+                if let Some(g) = sys.resources.get_mut::<crate::GraphEditor>() {
+                    ui.checkbox(&mut g.open, "Graph editor (F6)");
+                }
                 if let Some(d) = sys.resources.get_mut::<DebugOverlay>() {
                     ui.checkbox(&mut d.visible, "Debug overlay (F3)");
                 }

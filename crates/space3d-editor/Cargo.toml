@@ -16,6 +16,7 @@ space3d-ui.workspace = true
 egui.workspace = true
 space3d-assets.workspace = true
 space3d-scene.workspace = true
+space3d-graph.workspace = true
 # The storybook viewer lists the engine's UI stories too.
 space3d-stories = { workspace = true, features = ["ui"] }
 serde.workspace = true

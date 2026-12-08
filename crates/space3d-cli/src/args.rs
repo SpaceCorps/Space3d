@@ -191,6 +191,13 @@ pub struct BuildArgs {
     /// Web: skip `wasm-opt` even when it is installed.
     #[arg(long)]
     pub no_wasm_opt: bool,
+    /// Web `--release`: use the project's own `[profile.release]` instead of the size-tuned
+    /// one (`opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"`, `strip`).
+    #[arg(long)]
+    pub keep_profile: bool,
+    /// Web `--release`: do not write `.br` / `.gz` copies next to the output files.
+    #[arg(long)]
+    pub no_precompress: bool,
 }
 
 /// `space3d serve`.

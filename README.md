@@ -172,13 +172,40 @@ Overview and how-tos: [docs/graphics.md](docs/graphics.md) · adopting it in a g
 [docs/graphics/migration.md](docs/graphics/migration.md) · try it:
 `cargo run -p graphics_showcase --release`.
 
+## Install
+
+Prebuilt `space3d` CLI binaries are attached to every
+[GitHub Release](https://github.com/SpaceCorps/Space3d/releases) for Windows (x64, arm64),
+macOS (Apple silicon, Intel) and Linux (x64, arm64), each with a SHA-256 checksum. The install
+scripts download the latest release, refuse it if the checksum does not match, and put the
+binary on your PATH:
+
+```sh
+# macOS / Linux: installs to ~/.space3d/bin
+curl -fsSL https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell): installs to %LOCALAPPDATA%\space3d\bin and adds it to the user PATH
+irm https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.ps1 | iex
+```
+
+`SPACE3D_VERSION=v0.1.1` pins a release and `SPACE3D_INSTALL_DIR` picks the folder (both
+scripts). To verify by hand instead: download the archive and `SHA256SUMS` from the release page
+and run `sha256sum -c SHA256SUMS --ignore-missing`.
+
+Games still build with Rust (1.98+); `space3d doctor` lists the toolchain pieces each target
+needs. **Build from source** instead of a prebuilt binary:
+
+```sh
+cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli --locked
+# ... or from a checkout of this repository
+cargo install --path crates/space3d-cli --locked
+```
+
 ## Quickstart
 
 ```sh
-# install the CLI (Rust 1.98+; builds from source, a few minutes the first time)
-cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli
-# ... or from a checkout of this repository
-# cargo install --path crates/space3d-cli
 space3d doctor                           # lists what is missing, with the fix for each
 
 space3d new my_game --template 3d        # basic | 3d | multiplayer
@@ -291,6 +318,11 @@ the [`instancing_million`](examples/instancing_million) example:
 
 `RenderStats` (draw calls, instances, triangles, bytes uploaded, draw path, …) is a resource, and
 the debug overlay (F3) shows it live. More: [docs/performance.md](docs/performance.md).
+
+**Web download size.** `space3d build --target web --release` builds with a size-tuned profile,
+runs `wasm-opt` and writes `.br`/`.gz` copies, which `space3d serve` sends with
+`Content-Encoding`. The `basic` template's wasm went from 16.1 MB to 9.5 MB uncompressed
+(3.0 MB as brotli). Measurements and hosting notes: [docs/web-size.md](docs/web-size.md).
 
 ## Examples
 
