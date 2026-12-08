@@ -69,6 +69,8 @@ pub struct Game {
     focused: bool,
     /// Whether the pointer was captured last frame.
     captured: bool,
+    /// Seconds the fight has waited for the pointer.
+    without_pointer: f32,
     /// Frames drawn with the renderer up, before the growing starts.
     waited: u8,
     /// The trigger counts once the mouse was released after a click into the game.
@@ -218,6 +220,11 @@ fn is_captured(asked: bool) -> bool {
     asked
 }
 
+/// A browser may not have handed over the pointer yet, or may have refused it: the fight waits.
+fn waiting_for_pointer(s: &Session, captured: bool) -> bool {
+    cfg!(target_arch = "wasm32") && s.mode == Mode::Playing && !s.autoplay && !captured
+}
+
 /// Keys and mouse into what the player wants.
 fn controls(ctx: &mut SystemCtx) {
     let Some(mut s) = ctx.resources.remove::<Session>() else {
@@ -228,15 +235,19 @@ fn controls(ctx: &mut SystemCtx) {
         .get::<WindowState>()
         .map_or((true, false), |w| (w.focused, w.cursor_grab));
     let grabbed = is_captured(asked);
+    let dt = ctx.time().delta_secs();
+    let uncaptured = waiting_for_pointer(&s, grabbed);
     let game = ctx.resources.expect_mut::<Game>();
     let lost_focus = std::mem::replace(&mut game.focused, focused) && !focused;
     let lost_capture = std::mem::replace(&mut game.captured, grabbed) && !grabbed;
+    game.without_pointer = if uncaptured { game.without_pointer + dt } else { 0.0 };
+    // The pointer normally arrives within a few frames of the click: say nothing until then.
+    let say_so = game.without_pointer > 0.3;
     let mut armed = game.armed;
     let mut mouse = Vec2::ZERO;
     let mut cycle = false;
     let mut restart = false;
     let mut ask_again = false;
-    let uncaptured = cfg!(target_arch = "wasm32") && s.mode == Mode::Playing && !grabbed && !s.autoplay;
     if let Some(input) = ctx.resources.get::<Input>() {
         let key = |k: KeyCode| input.just_pressed(k);
         if key(KeyCode::KeyH) {
@@ -286,12 +297,15 @@ fn controls(ctx: &mut SystemCtx) {
                 s.player.pitch = (s.player.pitch - mouse.y * k).clamp(-1.5, 1.5);
             } else if uncaptured {
                 // A click asks for the pointer again, and does not fire.
-                s.feedback.say("Click to look around", 0.4);
+                if say_so {
+                    s.feedback.say("Click to look around", 0.4);
+                }
                 if input.mouse_just_pressed(MouseButton::Left) {
                     ask_again = true;
                     armed = false;
-                    s.intent.fire = false;
                 }
+                // Nothing is kept for later while the fight waits.
+                s.intent = Intent::default();
             }
         }
     }
@@ -325,7 +339,8 @@ fn simulate(ctx: &mut SystemCtx) {
         ctx.resources.insert(s);
         return;
     };
-    if s.mode == Mode::Playing {
+    let waiting = waiting_for_pointer(&s, ctx.resources.expect::<Game>().captured);
+    if s.mode == Mode::Playing && !waiting {
         let dt = ctx.time().fixed_delta_secs();
         let time = ctx.resources.expect::<Game>().time;
         if s.autoplay {
@@ -358,7 +373,7 @@ fn present(ctx: &mut SystemCtx) {
     let Some(mut s) = ctx.resources.remove::<Session>() else {
         return;
     };
-    let playing = s.mode == Mode::Playing;
+    let playing = s.mode == Mode::Playing && !waiting_for_pointer(&s, ctx.resources.expect::<Game>().captured);
     let dt = ctx.time().delta_secs();
     let alpha = if playing { ctx.time().alpha } else { 1.0 };
     let game = ctx.resources.expect_mut::<Game>();
@@ -494,6 +509,7 @@ fn add_game(app: &mut App) {
         fov: 68.0,
         focused: false,
         captured: false,
+        without_pointer: 0.0,
         waited: 0,
         armed: false,
     });

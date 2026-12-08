@@ -10,6 +10,8 @@ use space3d::render::GraphicsQuality;
 const INK: egui::Color32 = egui::Color32::from_rgb(236, 244, 232);
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(128, 255, 196);
 const WARN: egui::Color32 = egui::Color32::from_rgb(255, 104, 72);
+/// A web page keeps a button and a hint along its bottom edge: the HUD sits above them.
+const PAGE_EDGE: f32 = if cfg!(target_arch = "wasm32") { 40.0 } else { 0.0 };
 
 fn shade(alpha: u8) -> egui::Color32 {
     egui::Color32::from_black_alpha(alpha)
@@ -173,7 +175,7 @@ fn crosshair(p: &egui::Painter, rect: egui::Rect, s: &Session) {
 
 fn flight_deck(p: &egui::Painter, rect: egui::Rect, s: &Session) {
     // Health, bottom left.
-    let at = egui::pos2(rect.left() + 34.0, rect.bottom() - 40.0);
+    let at = egui::pos2(rect.left() + 34.0, rect.bottom() - 40.0 - PAGE_EDGE);
     let low = s.player.health < 35.0;
     let bar = egui::Rect::from_min_size(at + egui::vec2(0.0, 2.0), egui::vec2(280.0, 10.0));
     p.rect_filled(bar.expand(2.0), 3.0, shade(140));
@@ -198,7 +200,7 @@ fn flight_deck(p: &egui::Painter, rect: egui::Rect, s: &Session) {
     );
 
     // Ammunition and grenades, bottom right.
-    let at = egui::pos2(rect.right() - 34.0, rect.bottom() - 30.0);
+    let at = egui::pos2(rect.right() - 34.0, rect.bottom() - 30.0 - PAGE_EDGE);
     let empty = s.weapon.ammo <= MAGAZINE / 5;
     text(
         p,
@@ -339,8 +341,9 @@ fn title(ui: &egui::Context, time: f32) {
         "left mouse fire    right mouse aim    R reload    G grenade",
         "Q graphics    H hide HUD    ESC pause",
     ];
+    let bottom = rect.bottom() - PAGE_EDGE;
     p.rect_filled(
-        egui::Rect::from_center_size(egui::pos2(c.x, rect.bottom() - 60.0), egui::vec2(470.0, 74.0)),
+        egui::Rect::from_center_size(egui::pos2(c.x, bottom - 60.0), egui::vec2(470.0, 74.0)),
         12.0,
         shade(110),
     );
@@ -348,7 +351,7 @@ fn title(ui: &egui::Context, time: f32) {
     for (row, line) in keys.into_iter().enumerate() {
         text(
             &p,
-            egui::pos2(c.x, rect.bottom() - 80.0 + 20.0 * row as f32),
+            egui::pos2(c.x, bottom - 80.0 + 20.0 * row as f32),
             egui::Align2::CENTER_CENTER,
             line,
             15.0,
