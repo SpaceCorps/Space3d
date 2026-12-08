@@ -1,0 +1,17 @@
+[package]
+name = "jungle_shooter"
+description = "Space3d example: a first-person shooter in a dense jungle — giant trees and overgrown towers, volumetric light shafts, wind-swayed foliage, SSAO/SSR/ray tracing, hostile machines and synthesized sound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# `test`: the headless PNG (`save_png`).
+space3d = { workspace = true, features = ["particles", "test"] }
+wgpu.workspace = true
+bytemuck.workspace = true
+
+# To tell whether the browser still gives us the pointer.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { workspace = true, features = ["Window", "Document", "Element"] }

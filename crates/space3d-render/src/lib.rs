@@ -66,8 +66,8 @@ mod unproject;
 
 pub use assets::{AddressMode, FilterMode, RenderAssets, SamplerSettings, TextureSource};
 pub use components::{
-    AmbientLight, Camera3d, DirectionalLight, Material, Mesh3d, PointLight, Projection, RenderTarget, Visibility,
-    linear_to_srgb, srgb_to_linear,
+    AmbientLight, Camera3d, DirectionalLight, Material, Mesh3d, PointLight, Projection, RenderTarget, ShaderGlobals,
+    Visibility, linear_to_srgb, srgb_to_linear,
 };
 pub use culling::{Aabb, Frustum, Sphere, max_axis_scale};
 pub use dirty::DirtyRanges;

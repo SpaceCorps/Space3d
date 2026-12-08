@@ -33,7 +33,8 @@
 /// get a pixel's world direction exactly at any distance from the origin, where
 /// `inv_view_proj`, the `f32` inverse of `view_proj`, jitters by pixels), `viewport` (pixels of
 /// the target), `target_size` (w, h, 1/w, 1/h), `depth` (near, far, orthographic), `output`
-/// and `exposure`. The output helpers of [`crate::OUTPUT_WGSL`]
+/// `exposure` and `globals` (the game's [`crate::ShaderGlobals`] resource: a clock, wind or
+/// any other per-frame value). The output helpers of [`crate::OUTPUT_WGSL`]
 /// (`s3d_tonemap`, `s3d_luma`, `s3d_linear_to_srgb`, …) are in scope too. The color returned by
 /// `fragment_hook` is linear: the template encodes it for the pass (`s3d_output` with the
 /// pipeline override `S3D_OUTPUT`). `MANUAL_SRGB` — true when the target needs sRGB encoded in

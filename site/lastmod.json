@@ -204,8 +204,8 @@
   "date": "2026-12-03"
  },
  "/examples.html": {
-  "hash": "1f70b8df315b7324",
-  "date": "2026-12-04"
+  "hash": "da45b07df735d5bc",
+  "date": "2026-12-08"
  },
  "/play/city_demo/": {
   "hash": "9a81e7f57d76e43e",
@@ -226,6 +226,10 @@
  "/play/instancing_million/": {
   "hash": "3659c8fefa1627e4",
   "date": "2026-12-04"
+ },
+ "/play/jungle_shooter/": {
+  "hash": "697c26cb244a944d",
+  "date": "2026-12-06"
  },
  "/play/particles/": {
   "hash": "6b426fd0bb6ce5ff",
