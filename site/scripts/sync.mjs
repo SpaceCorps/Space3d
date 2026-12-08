@@ -51,6 +51,17 @@ canvas{position:fixed;inset:0;display:block;width:100vw!important;height:100vh!i
 <noscript><p>This example is a real-time 3D program and cannot run without JavaScript. Enable JavaScript to play it.</p></noscript></main>
 <div id="bar"><a href="/examples.html" aria-label="Back to examples">← Examples</a></div>
 <div id="status">loading… (first load downloads the engine)</div>
+<script>
+// A browser keeps sound off until the visitor touches the page, and the engine opens its audio
+// before that: resume what it opened on the first click, tap or key. Not part of the module below,
+// whose import already holds on to AudioContext.
+if (window.AudioContext) {
+  const opened = new Set();
+  window.AudioContext = class extends window.AudioContext { constructor(...a) { super(...a); opened.add(this); } };
+  const unmute = () => { for (const c of opened) if (c.state === "suspended") c.resume(); };
+  for (const type of ["pointerdown", "keydown", "touchend"]) addEventListener(type, unmute, true);
+}
+</script>
 <script type="module">
 import init from "./${e.id}.js";
 // ?webgl2 hides WebGPU so wgpu falls back to WebGL2 (to compare the two paths).
