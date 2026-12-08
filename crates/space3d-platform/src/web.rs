@@ -109,6 +109,13 @@ pub(crate) fn canvas_of(window: &Window) -> Option<HtmlCanvasElement> {
     window.canvas()
 }
 
+/// Whether the page holds the pointer.
+pub(crate) fn pointer_locked() -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .is_some_and(|d| d.pointer_lock_element().is_some())
+}
+
 /// Capture the pointer for mouse look, asking for the mouse's own movement. Without that,
 /// Chrome on Windows works movement out from where the system cursor went, and now and then
 /// the view jumps. Browsers that cannot give it get the plain request.

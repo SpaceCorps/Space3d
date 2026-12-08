@@ -243,9 +243,19 @@ fn temple(out: &mut Vec<(Mat, MeshData)>, solids: &mut Vec<Solid>, lamps: &mut V
         let at = Vec3::new(c.x, top * 0.5, z);
         let half = Vec3::new(4.0, top * 0.5, run * 0.5);
         p.stone.cuboid(at, half, tile, Vec4::new(tint, tint, tint, 1.0));
-        solids.push(Solid::block(at, half, 0.0, Surface::Stone));
+        // Walked on the slope below, except the top step, which is the sill of the terrace.
+        let step = Solid::block(at, half, 0.0, Surface::Stone);
+        solids.push(if i + 1 < steps { step.unwalked() } else { step });
     }
     let climb = steps as f32 * rise;
+    // Through the noses of the steps.
+    solids.push(Solid::ramp(
+        Vec3::new(c.x, 0.0, bottom_z + run),
+        Vec3::new(c.x, climb, top_z + run),
+        4.0,
+        climb + 1.0,
+        Surface::Stone,
+    ));
     let length = Vec2::new(climb, steps as f32 * run).length();
     let slope = Quat::from_rotation_x((rise / run).atan());
     for side in [-4.55f32, 4.55] {
@@ -525,12 +535,21 @@ fn tower(out: &mut Vec<(Mat, MeshData)>, solids: &mut Vec<Solid>, t: &Tower, see
                 let at = Vec3::new(strip, top - 0.19, z);
                 let half = Vec3::new(0.88, 0.19, 0.27);
                 p.metal.cuboid(at, half, 1.5, Vec4::new(0.55, 0.52, 0.45, 1.0));
-                solids.push(Solid::block(at, half, 0.0, Surface::Metal));
+                let step = Solid::block(at, half, 0.0, Surface::Metal);
+                solids.push(if j + 1 < n { step.unwalked() } else { step });
                 if j % 3 == 0 {
                     let post = Vec3::new(strip + s * 0.85, top + 0.5, z);
                     p.metal.cuboid(post, Vec3::new(0.035, 0.5, 0.035), 1.0, RUST);
                 }
             }
+            // The slope the flight is walked on, through the noses of its steps.
+            solids.push(Solid::ramp(
+                Vec3::new(strip, from, t.z - dir * 3.25),
+                Vec3::new(strip, to, t.z + dir * 2.25),
+                0.88,
+                0.4,
+                Surface::Metal,
+            ));
             let landing = Vec3::new(face_x + s * 1.8, to - 0.16, t.z + dir * 3.75);
             let half = Vec3::new(1.8, 0.16, 1.02);
             p.metal.cuboid(landing, half, 1.5, Vec4::new(0.55, 0.52, 0.45, 1.0));
