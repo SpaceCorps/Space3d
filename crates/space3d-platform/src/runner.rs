@@ -48,6 +48,9 @@ pub(crate) struct WinitRunner {
     last_frame: Option<Instant>,
     renderer_requested: bool,
     raw_mouse_motion: bool,
+    /// Keeps a browser's false jumps of a locked pointer from the game.
+    #[cfg(target_arch = "wasm32")]
+    spikes: crate::spikes::SpikeGuard,
     exiting: bool,
     applied_title: String,
     applied_cursor: (bool, bool),
@@ -214,6 +217,8 @@ pub(crate) fn run(app: App, settings: WindowPlugin) {
         last_frame: None,
         renderer_requested: false,
         raw_mouse_motion: false,
+        #[cfg(target_arch = "wasm32")]
+        spikes: Default::default(),
         exiting: false,
         applied_cursor: (true, false),
         applied_icon: None,
@@ -945,8 +950,10 @@ impl ApplicationHandler for WinitRunner {
             // Raw motion is unaccelerated and keeps working with a locked cursor; once seen,
             // cursor moves only update the position.
             self.raw_mouse_motion = true;
-            self.input()
-                .inject_mouse_motion(Vec2::new(delta.0 as f32, delta.1 as f32));
+            let delta = Vec2::new(delta.0 as f32, delta.1 as f32);
+            #[cfg(target_arch = "wasm32")]
+            let delta = self.spikes.filter(delta, crate::web::pointer_locked());
+            self.input().inject_mouse_motion(delta);
         }
     }
 

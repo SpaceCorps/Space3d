@@ -66,6 +66,8 @@ pub mod layout;
 pub mod mobile;
 mod os_buttons;
 mod runner;
+#[cfg(any(target_arch = "wasm32", test))]
+mod spikes;
 pub mod touch_pointer;
 #[cfg(target_arch = "wasm32")]
 mod web;
