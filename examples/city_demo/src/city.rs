@@ -396,7 +396,10 @@ fn lane_marks(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32) {
 /// Standing water on a street segment: mirror-smooth irregular patches, mostly along the lanes.
 fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u32) {
     let mut rng = Rng::new(seed + 90_001);
-    for _ in 0..140 {
+    // puddles never overlap: each reads the ripple tile its own way, so two drawn over each
+    // other at one height would z-fight and cut each other's rings into pieces
+    let mut taken: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for _ in 0..600 {
         let along = rng.range(a + 2.0, c - 2.0);
         let across = rng.range(-6.6, 6.6);
         if across.abs() < 0.6 {
@@ -404,6 +407,15 @@ fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u3
         }
         // at most about one ripple tile long, so the tile never repeats inside one puddle
         let (rl, rw) = (rng.range(2.0, 3.5), rng.range(1.2, 3.0));
+        // the outline reaches 1.15x the radii; keep 0.3 m of dry road between puddles
+        let (hl, hw) = (rl * 1.15 + 0.15, rw * 1.15 + 0.15);
+        if taken
+            .iter()
+            .any(|&(ta, tc, tl, tw)| (ta - along).abs() < tl + hl && (tc - across).abs() < tw + hw)
+        {
+            continue;
+        }
+        taken.push((along, across, hl, hw));
         let n = 14;
         let center = if along_z {
             Vec3::new(at + across, 0.02, along)
@@ -424,7 +436,6 @@ fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u3
             })
             .collect();
         let base = b.m.positions.len() as u32;
-        // each puddle shows its own part of the ripple tile, so neighbours do not repeat
         // each puddle reads the ripple tile at its own offset and angle, so neighbours do not
         // show the same rings in step (the cotangent frame follows the turned UVs)
         let (ou, ov) = (rng.f(), rng.f());
