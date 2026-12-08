@@ -684,7 +684,12 @@ impl WinitRunner {
             } else {
                 CursorGrabMode::None
             };
-            if window.set_cursor_grab(mode).is_err() && cursor.1 {
+            // winit cannot ask a browser for raw mouse movement.
+            #[cfg(target_arch = "wasm32")]
+            let asked = cursor.1 && crate::web::canvas_of(&window).map(crate::web::lock_pointer).is_some();
+            #[cfg(not(target_arch = "wasm32"))]
+            let asked = false;
+            if !asked && window.set_cursor_grab(mode).is_err() && cursor.1 {
                 let _ = window.set_cursor_grab(CursorGrabMode::Confined);
             }
             self.applied_cursor = cursor;

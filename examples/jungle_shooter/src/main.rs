@@ -73,6 +73,8 @@ pub struct Game {
     without_pointer: f32,
     /// Frames drawn with the renderer up, before the growing starts.
     waited: u8,
+    /// Frames still to draw of the standing jungle before a web page is told it is there.
+    unveil: u8,
     /// The trigger counts once the mouse was released after a click into the game.
     armed: bool,
 }
@@ -125,10 +127,11 @@ fn setup(ctx: &mut SystemCtx) {
 /// Once the renderer exists: pick the tier and start growing the jungle.
 fn start(ctx: &mut SystemCtx) {
     let game = ctx.resources.expect_mut::<Game>();
-    if game.quality.is_some() || game.camera.is_none() {
+    if game.quality.is_some() || game.camera.is_none() || !ctx.resources.contains::<Renderer>() {
         return;
     }
     // Where there are no threads (a browser), growing stops the page: show the card first.
+    let game = ctx.resources.expect_mut::<Game>();
     if game.waited < 3 {
         game.waited += 1;
         return;
@@ -193,6 +196,7 @@ fn load(ctx: &mut SystemCtx) {
         return;
     };
     game.loading = None;
+    game.unveil = 3;
     let camera = game.camera.expect("camera");
     let face = scale_of(game.quality.expect("tier")).2;
     let level = world::spawn(ctx, content, camera, face);
@@ -480,6 +484,22 @@ fn pose_for_shots(ctx: &mut SystemCtx) {
     }
 }
 
+/// A web page may keep a loading screen over the game while the jungle grows (the site does):
+/// say when there is a picture behind it.
+fn unveil(ctx: &mut SystemCtx) {
+    let game = ctx.resources.expect_mut::<Game>();
+    if game.unveil == 0 {
+        return;
+    }
+    game.unveil -= 1;
+    #[cfg(target_arch = "wasm32")]
+    if game.unveil == 0
+        && let (Some(window), Ok(event)) = (web_sys::window(), web_sys::Event::new("space3d:ready"))
+    {
+        let _ = window.dispatch_event(&event);
+    }
+}
+
 fn pictures(ctx: &mut SystemCtx) {
     let ready = ctx.resources.contains::<Level>();
     if let Some(mut report) = ctx.resources.expect_mut::<Game>().report.take() {
@@ -511,6 +531,7 @@ fn add_game(app: &mut App) {
         captured: false,
         without_pointer: 0.0,
         waited: 0,
+        unveil: 0,
         armed: false,
     });
     app.add_system(Stage::Startup, setup);
@@ -524,6 +545,7 @@ fn add_game(app: &mut App) {
     app.add_ui_system(hud::hud);
     app.add_system(Stage::Update, menus);
     app.add_system(Stage::PostUpdate, pose_for_shots);
+    app.add_system(Stage::Last, unveil);
     app.add_system(Stage::Last, pictures);
 }
 
