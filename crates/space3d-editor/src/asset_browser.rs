@@ -1196,9 +1196,10 @@ mod tests {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0))),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(raw, |ui| {
+            let mut out = ctx.run_ui(raw, |ui| {
                 b.ui(ui);
             });
+            out.textures_delta.clear();
             if done(b) {
                 return;
             }

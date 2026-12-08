@@ -13,12 +13,12 @@
 //! * **Game manager** (`score_graph`): adds up `coin` and `door_opened` events and logs the score.
 //!
 //! The player walks a fixed path (Rust code, on the fixed tick); physics sensors report the
-//! overlaps, which the `physics` bridge of `space3d-graph` hands to the scripts. Open
-//! Window → Graph editor (F6) to watch the nodes run, select an entity to see its script, and
-//! edit it while the game runs (Space pauses).
+//! overlaps, which the `physics` bridge of `space3d-graph` hands to the scripts. The Script
+//! graph tab (bottom dock; Window menu or F6) shows the nodes run: select an entity to see its
+//! script, and edit it while the game runs (Space pauses, with the pointer outside the graph).
 
 use space3d_core::prelude::*;
-use space3d_editor::{EditorConfig, GraphEditor, MeshSource, run_editor};
+use space3d_editor::{DockArea, EditorConfig, EditorState, GraphEditor, MeshSource, run_editor};
 use space3d_graph::{GraphLog, GraphPlugin, Script, ScriptState, Value, demo};
 use space3d_physics::{Collider, PhysicsPlugin, RigidBody, Sensor};
 use space3d_render::{Camera3d, DirectionalLight, Material};
@@ -43,8 +43,9 @@ struct Walker {
 fn setup(app: &mut App) {
     app.add_plugin(PhysicsPlugin::default());
     app.add_plugin(GraphPlugin::default());
-    if let Some(ed) = app.resources.get_mut::<GraphEditor>() {
-        ed.open = true;
+    // Show the script graph tab (bottom dock) from the start.
+    if let Some(state) = app.resources.get_mut::<EditorState>() {
+        state.layout.open(GraphEditor::PANEL_ID, DockArea::Bottom);
     }
     let w = &mut app.world;
     w.spawn((

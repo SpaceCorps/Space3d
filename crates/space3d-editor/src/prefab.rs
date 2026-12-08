@@ -747,10 +747,11 @@ mod tests {
         },));
         let ctx = egui::Context::default();
         let mut shown = (None, None);
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             shown.0 = Some(prefab_section_ui(ui, &world, plain).is_none());
             shown.1 = Some(prefab_section_ui(ui, &world, inst).is_none());
         });
+        out.textures_delta.clear();
         assert_eq!(shown, (Some(true), Some(true)), "no clicks, no action");
         assert_eq!(
             prefab_path(Path::new("assets"), "My tree"),
