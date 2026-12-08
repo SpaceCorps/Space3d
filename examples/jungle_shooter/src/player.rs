@@ -10,6 +10,8 @@ use space3d::prelude::*;
 pub const RADIUS: f32 = 0.36;
 const STAND: f32 = 1.82;
 const CROUCHED: f32 = 1.15;
+/// A change of ground height in one step that is a ledge, not a slope.
+const LEDGE: f32 = 0.15;
 
 pub struct Player {
     pub feet: Vec3,
@@ -31,9 +33,15 @@ pub struct Player {
     pub gait: f32,
     dip: f32,
     roll: f32,
+    last_roll: f32,
     pub shake: f32,
-    /// The height the camera follows (eases up steps).
-    eased: f32,
+    /// How far the camera still trails behind a sudden change of height (a ledge).
+    lag: f32,
+    /// How high the camera sat at the last two steps; the picture is drawn between them.
+    view_y: f32,
+    last_view_y: f32,
+    /// How steeply the walk climbs, smoothed (rise over run).
+    incline: f32,
     pub surface: Surface,
 }
 
@@ -63,8 +71,12 @@ impl Player {
             gait: 0.0,
             dip: 0.0,
             roll: 0.0,
+            last_roll: 0.0,
             shake: 0.0,
-            eased: feet.y,
+            lag: 0.0,
+            view_y: feet.y + STAND - 0.12,
+            last_view_y: feet.y + STAND - 0.12,
+            incline: 0.0,
             surface: Surface::Ground,
         }
     }
@@ -116,6 +128,8 @@ impl Player {
         if wading {
             speed *= 0.62;
         }
+        // Uphill the pace is that along the slope, so a stair is climbed, not flown up.
+        speed /= (1.0 + self.incline * self.incline).sqrt();
         let right = Quat::from_rotation_y(self.yaw) * Vec3::X;
         let target = (self.forward() * wish.y + right * wish.x) * speed;
         let grip = if self.grounded { 13.0 } else { 2.5 };
@@ -141,6 +155,7 @@ impl Player {
         let moved = Vec2::new(feet.x, feet.z).distance(before);
 
         let was = self.feet.y;
+        let was_grounded = self.grounded;
         feet.y += self.velocity.y * dt;
         let q = Vec2::new(feet.x, feet.z);
         let (floor, surface) = solids.floor(q, RADIUS, was);
@@ -175,20 +190,27 @@ impl Player {
         self.dip *= 1.0 - (dt * 7.0).min(1.0);
         self.shake *= 1.0 - (dt * 4.5).min(1.0);
         let lean = -wish.x * 0.022;
+        self.last_roll = self.roll;
         self.roll += (lean - self.roll) * (dt * 8.0).min(1.0);
-        if self.grounded {
-            self.eased += (self.feet.y - self.eased) * (dt * 16.0).min(1.0);
-            self.eased = self.eased.clamp(self.feet.y - 0.6, self.feet.y + 0.6);
-        } else {
-            self.eased = self.feet.y;
+
+        let rose = self.feet.y - was;
+        let climbing = self.grounded && moved > dt * 0.5;
+        let slope = if climbing { (rose / moved).clamp(0.0, 1.0) } else { 0.0 };
+        self.incline += (slope - self.incline) * (dt * 10.0).min(1.0);
+        // A slope is smooth already and the camera rides it; a ledge it takes up gently.
+        if was_grounded && self.grounded && rose.abs() > LEDGE {
+            self.lag -= rose;
         }
+        self.lag = (self.lag * (1.0 - (dt * 12.0).min(1.0))).clamp(-0.6, 0.6);
+        self.last_view_y = self.view_y;
+        self.view_y = self.feet.y + self.lag + self.eye_height() - self.dip;
         out
     }
 
     /// Where the camera is this frame: `alpha` between the last two steps, `time` for shake.
     pub fn camera(&self, alpha: f32, time: f32, recoil: f32) -> Transform {
         let mut at = self.last_feet.lerp(self.feet, alpha);
-        at.y = self.eased + (self.eye_height() - self.dip);
+        at.y = self.last_view_y + (self.view_y - self.last_view_y) * alpha;
         let phase = (self.last_stride + (self.stride - self.last_stride) * alpha) * std::f32::consts::PI;
         let strength = self.gait * if self.sprinting { 1.6 } else { 1.0 };
         let right = Quat::from_rotation_y(self.yaw) * Vec3::X;
@@ -200,7 +222,7 @@ impl Player {
             EulerRot::YXZ,
             self.yaw + jolt.x,
             (self.pitch + recoil + jolt.y).clamp(-1.54, 1.54),
-            self.roll + jolt.z,
+            self.last_roll + (self.roll - self.last_roll) * alpha + jolt.z,
         );
         moved_to(at).with_rotation(rotation)
     }
@@ -243,5 +265,38 @@ mod tests {
         }
         assert!(highest - p.feet.y > 0.8, "{highest}");
         assert!(p.grounded);
+    }
+
+    #[test]
+    fn the_camera_climbs_the_temple_stair_evenly() {
+        let mut solids = Solids::default();
+        for s in &crate::ruins::build().solids {
+            solids.add(*s);
+        }
+        let mut p = Player::new();
+        p.feet = Vec3::new(0.0, 0.0, -14.0);
+        p.last_feet = p.feet;
+        let intent = Intent {
+            movement: Vec2::Y,
+            ..Intent::default()
+        };
+        // Steps at 60 Hz, pictures at 144 Hz, as the engine draws them.
+        let (step, frame) = (1.0 / 60.0, 1.0 / 144.0);
+        let (mut owed, mut last) = (0.0, 0.0);
+        for f in 0..600 {
+            owed += frame;
+            while owed >= step {
+                p.step(step, &intent, &solids);
+                owed -= step;
+            }
+            let y = p.camera(owed / step, 0.0, 0.0).translation.y;
+            // Two seconds in the middle of the climb: every picture a little higher.
+            if f > 300 {
+                let rose = y - last;
+                assert!((0.017..0.032).contains(&rose), "frame {f}: {rose}");
+            }
+            last = y;
+        }
+        assert!(p.feet.y > 8.0 && p.grounded, "{}", p.feet);
     }
 }
