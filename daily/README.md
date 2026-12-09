@@ -36,3 +36,6 @@ Same as the game's (`marketing/daily/README.md` in the game repo): long, SEO-opt
 An entry can carry a `note`: it says how the images of an already published post were captured when the topic comes from a
 `space3d-render` example binary, the storybook gallery or a server's own output rather than from the ScreenshotPlugin.
 Those ids are marked used in `state.json`. Entries without a note (`mobile-android-ios`, `quality-tiers`) are the open topics.
+
+Open entries can carry a `capture` field instead of a `note`: how their images are to be made when `prepare` alone is not enough
+(`editor-panels`, `web-size`, `build-speed` are the spare topics added on 2026-12-09; city-demo and shield-demo already had posts on 2026-11-28 and 2026-11-21 and are marked used).

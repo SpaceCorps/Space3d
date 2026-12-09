@@ -2,21 +2,29 @@
  "used": {
   "arena-server": "2026-12-06",
   "async-loading": "2026-12-05",
+  "city-demo": "2026-11-28",
   "city-effects-api": "2026-12-06",
   "frame-nodes": "2026-12-06",
+  "graph-demo": "2026-12-08",
   "graphics-showcase": "2026-12-05",
   "hello-cube": "2026-12-05",
   "instancing-million": "2026-12-05",
+  "jungle-shooter": "2026-12-09",
+  "mobile-android-ios": "2026-12-07",
   "networking-chat": "2026-12-06",
   "particles": "2026-12-05",
   "particles-stress": "2026-12-05",
   "pbr-showcase": "2026-12-04",
   "physics-playground": "2026-12-05",
   "post-processing": "2026-12-05",
+  "quality-tiers": "2026-12-07",
   "ray-tracing": "2026-12-06",
   "save-game": "2026-12-05",
+  "shield-demo": "2026-11-21",
   "storybook": "2026-12-06",
+  "template-3d": "2026-12-09",
   "ui-tools": "2026-12-06",
-  "web-demo": "2026-12-06"
+  "web-demo": "2026-12-06",
+  "xr-hello": "2026-12-08"
  }
 }
