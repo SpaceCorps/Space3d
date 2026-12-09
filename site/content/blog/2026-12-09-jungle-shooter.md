@@ -95,7 +95,7 @@ The run ended with `gpu errors: 0`. The example also has a test, `the_jungle_ren
 
 ## Does it run in a browser?
 
-Yes, from the site's [examples page](/examples/), with a mouse and keyboard. On the web the `C` key alone crouches, and growing the jungle holds the page still for a few seconds because there are no threads, so the game shows a card first. The [wasm post](/blog/rust-game-in-the-browser-wasm-webgpu-webgl2/) explains the web build, and the engine falls back to Low on WebGL2.
+Yes, from the site's [examples page](/examples.html), with a mouse and keyboard. On the web the `C` key alone crouches, and growing the jungle holds the page still for a few seconds because there are no threads, so the game shows a card first. The [wasm post](/blog/rust-game-in-the-browser-wasm-webgpu-webgl2/) explains the web build, and the engine falls back to Low on WebGL2.
 
 ## Watch it
 
