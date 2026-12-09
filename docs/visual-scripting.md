@@ -6,7 +6,7 @@ things, pure nodes compute values. Graphs are saved as RON, attached to entities
 panel while the game runs.
 
 * Crate: `space3d-graph` (`GraphPlugin`), wasm-clean.
-* Editor panel: `space3d_editor::GraphEditor` (Window → Graph editor, **F6**).
+* Editor panel: `space3d_editor::GraphEditor` (a dock tab: Window → Script graph, **F6**).
 * Example: `cargo run -p graph_demo` (a door that opens on a trigger, coins and a score counter).
 
 ## Quick start
@@ -158,8 +158,10 @@ control (several outputs, several exec outputs, `Flow::Wait`), build a `NodeDef`
 
 ## Graph editor
 
-`EditorPlugin` adds `GraphEditorPlugin`: **Window → Graph editor** or **F6**. It edits the
-script of the selected entity (or pick one in its entity list), docked inside the viewport.
+`EditorPlugin` adds `GraphEditorPlugin`: a tab in the editor's bottom dock (**Window → Script
+graph** or **F6**; drag the tab to another dock area or out to float it). It edits the script of
+the selected entity (or pick one in its entity list). While the pointer is over the canvas, its
+keys (Delete, Space, Ctrl+Z) go to the graph, not to the editor.
 
 | action | how |
 |---|---|

@@ -128,6 +128,25 @@ impl EditCommand {
         )
     }
 
+    /// Several commands as one undo step: redo runs them in order, undo in reverse.
+    pub fn group(label: impl Into<String>, commands: Vec<EditCommand>) -> Self {
+        let commands = std::sync::Arc::new(commands);
+        let c2 = commands.clone();
+        Self::new(
+            label,
+            move |w, r| {
+                for c in commands.iter().rev() {
+                    (c.undo)(w, r);
+                }
+            },
+            move |w, r| {
+                for c in c2.iter() {
+                    (c.redo)(w, r);
+                }
+            },
+        )
+    }
+
     /// Entities that were just spawned (redo re-spawns them, undo despawns them).
     pub fn spawned(label: impl Into<String>, snapshots: Vec<EntitySnapshot>) -> Self {
         let s2 = snapshots.clone();
@@ -321,6 +340,52 @@ impl EditorHistory {
         self.redo.clear();
         self.merging = false;
     }
+
+    /// Labels of the undo steps, oldest first.
+    pub fn undo_labels(&self) -> impl Iterator<Item = &str> {
+        self.undo.iter().map(EditCommand::label)
+    }
+
+    /// Labels of the redo steps, next redo first.
+    pub fn redo_labels(&self) -> impl Iterator<Item = &str> {
+        self.redo.iter().rev().map(EditCommand::label)
+    }
+
+    /// Drop undo steps after the first `len` (and all redo steps): forget edits made since
+    /// (play mode's Stop restores the world from before them).
+    pub fn truncate(&mut self, len: usize) {
+        self.undo.truncate(len);
+        self.redo.clear();
+        self.merging = false;
+    }
+
+    /// Merge every command pushed since `start` (an [`Self::undo_len`]) into one undo step
+    /// labelled `label` (multi-entity operations). Undo runs them in reverse order.
+    pub fn squash_since(&mut self, start: usize, label: impl Into<String>) {
+        if self.undo.len() <= start + 1 {
+            if let Some(last) = self.undo.get_mut(start) {
+                last.label = label.into();
+            }
+            return;
+        }
+        let parts: Vec<EditCommand> = self.undo.drain(start..).collect();
+        let parts = std::sync::Arc::new(parts);
+        let p2 = parts.clone();
+        self.undo.push(EditCommand::new(
+            label,
+            move |w, r| {
+                for c in parts.iter().rev() {
+                    (c.undo)(w, r);
+                }
+            },
+            move |w, r| {
+                for c in p2.iter() {
+                    (c.redo)(w, r);
+                }
+            },
+        ));
+        self.merging = false;
+    }
 }
 
 #[cfg(test)]
@@ -390,6 +455,34 @@ mod tests {
     }
 
     #[test]
+    fn group_undoes_children_in_reverse() {
+        let r = registry();
+        let mut w = World::new();
+        let e = w.spawn((Transform::IDENTITY,));
+        let id = ensure_stable_id(&mut w, e).unwrap();
+        let (a, b) = (Transform::from_xyz(1.0, 0.0, 0.0), Transform::from_xyz(2.0, 0.0, 0.0));
+        let mut h = EditorHistory::default();
+        // Two steps on the same entity: only reverse-order undo lands back on the start.
+        h.execute(
+            EditCommand::group(
+                "Move",
+                vec![
+                    EditCommand::set("a", id, Some(Transform::IDENTITY), Some(a)),
+                    EditCommand::set("b", id, Some(a), Some(b)),
+                ],
+            ),
+            &mut w,
+            &r,
+        );
+        assert_eq!(h.undo_len(), 1);
+        assert_eq!(*w.get::<&Transform>(e).unwrap(), b);
+        assert_eq!(h.undo(&mut w, &r).as_deref(), Some("Move"));
+        assert_eq!(*w.get::<&Transform>(e).unwrap(), Transform::IDENTITY);
+        h.redo(&mut w, &r);
+        assert_eq!(*w.get::<&Transform>(e).unwrap(), b);
+    }
+
+    #[test]
     fn json_and_reparent_commands() {
         let r = registry();
         let mut w = World::new();
@@ -419,5 +512,46 @@ mod tests {
         h.undo(&mut w, &r);
         assert_eq!(w.get::<&Name>(b).unwrap().0, "b");
         assert!(!h.can_undo() && h.can_redo());
+    }
+
+    #[test]
+    fn squash_truncate_and_labels() {
+        let r = registry();
+        let mut w = World::new();
+        let a = w.spawn((Transform::IDENTITY,));
+        let b = w.spawn((Transform::IDENTITY,));
+        let (ia, ib) = (
+            ensure_stable_id(&mut w, a).unwrap(),
+            ensure_stable_id(&mut w, b).unwrap(),
+        );
+        let mut h = EditorHistory::default();
+        let moved = Transform::from_xyz(1.0, 0.0, 0.0);
+        h.execute(
+            EditCommand::set("Move", ia, Some(Transform::IDENTITY), Some(moved)),
+            &mut w,
+            &r,
+        );
+        let start = h.undo_len();
+        h.execute(
+            EditCommand::set("Move", ia, Some(moved), Some(Transform::from_xyz(2.0, 0.0, 0.0))),
+            &mut w,
+            &r,
+        );
+        h.execute(
+            EditCommand::set("Move", ib, Some(Transform::IDENTITY), Some(moved)),
+            &mut w,
+            &r,
+        );
+        h.squash_since(start, "Move 2 entities");
+        assert_eq!(h.undo_labels().collect::<Vec<_>>(), vec!["Move", "Move 2 entities"]);
+        h.undo(&mut w, &r);
+        assert_eq!(w.get::<&Transform>(a).unwrap().translation.x, 1.0, "undone in reverse");
+        assert_eq!(w.get::<&Transform>(b).unwrap().translation.x, 0.0);
+        assert_eq!(h.redo_labels().collect::<Vec<_>>(), vec!["Move 2 entities"]);
+        h.redo(&mut w, &r);
+        assert_eq!(w.get::<&Transform>(a).unwrap().translation.x, 2.0);
+        h.truncate(1);
+        assert_eq!(h.undo_len(), 1);
+        assert!(!h.can_redo());
     }
 }

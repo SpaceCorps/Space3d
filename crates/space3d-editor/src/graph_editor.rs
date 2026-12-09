@@ -8,9 +8,7 @@
 //! lists the script's variables.
 
 use egui::epaint::CubicBezierShape;
-use egui::{
-    Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
-};
+use egui::{Align2, Color32, CornerRadius, FontId, Key, Modifiers, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Name, Resources};
 use space3d_graph::{
@@ -64,8 +62,6 @@ struct AddMenu {
 /// The graph editor (resource inserted by [`GraphEditorPlugin`]; also usable on its own with
 /// [`GraphEditor::ui`]).
 pub struct GraphEditor {
-    /// Show the window (Window menu, F6).
-    pub open: bool,
     /// Entity whose [`Script`] is edited.
     pub target: Option<Entity>,
     /// Switch to the selected entity when it has a script.
@@ -88,7 +84,6 @@ pub struct GraphEditor {
 impl Default for GraphEditor {
     fn default() -> Self {
         Self {
-            open: false,
             target: None,
             follow_selection: true,
             view: GraphView::default(),
@@ -281,7 +276,6 @@ impl GraphEditor {
     /// Editor showing `target`'s script.
     pub fn for_entity(target: Entity) -> Self {
         Self {
-            open: true,
             target: Some(target),
             ..Default::default()
         }
@@ -1344,71 +1338,36 @@ fn value_editor(ui: &mut egui::Ui, v: &mut Value, ty: PinType) -> bool {
     }
 }
 
-/// Adds the [`GraphEditor`] window to the editor (Window → Graph editor, F6). It edits the
-/// script of the selected entity (or the first entity with one) inside the editor's viewport.
-///
-/// Temporary host: once the editor's panel API (`EditorPanel` / `add_editor_panel`, editor lane)
-/// is on main, this becomes an `EditorPanel` (id [`GraphEditor::PANEL_ID`], default area
-/// Bottom) whose `ui` calls [`GraphEditor::ui`] with `PanelCtx`'s world, resources and primary
-/// selection, and this window goes away. No docking of its own.
+/// Adds the [`GraphEditor`] to the editor as a dock tab (an [`crate::EditorPanel`], id
+/// [`GraphEditor::PANEL_ID`], bottom dock; Window menu or F6). It edits the script of the
+/// selected entity (or the first entity with one).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct GraphEditorPlugin {
-    /// Open at startup.
-    pub open: bool,
-}
+pub struct GraphEditorPlugin;
 
 impl space3d_core::Plugin for GraphEditorPlugin {
     fn build(&self, app: &mut space3d_core::App) {
+        use crate::EditorAppExt;
         if !app.resources.contains::<NodeRegistry>() {
             app.insert_resource(NodeRegistry::with_builtins());
         }
-        app.insert_resource(GraphEditor {
-            open: self.open,
-            ..Default::default()
-        });
-        // Before the editor's own UI (order 0), so the canvas gets Delete / Ctrl+Z first.
-        app.add_system_ordered(
-            space3d_core::Stage::Update,
-            -1,
-            "editor::graph_editor",
-            graph_editor_system,
-        );
+        app.add_editor_panel(GraphEditor::default());
     }
 }
 
-/// `Stage::Update`: the graph editor window.
-pub fn graph_editor_system(sys: &mut space3d_core::SystemCtx) {
-    let Some(ctx) = space3d_ui::EguiContext::active_context(sys) else {
-        return;
-    };
-    let Some(mut ed) = sys.resources.remove::<GraphEditor>() else {
-        return;
-    };
-    if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6)) {
-        ed.open = !ed.open;
+impl crate::EditorPanel for GraphEditor {
+    fn id(&self) -> &str {
+        Self::PANEL_ID
     }
-    let visible = sys.resources.get::<crate::EditorState>().is_none_or(|s| s.visible);
-    if ed.open && visible {
-        let area = sys
-            .resources
-            .get::<space3d_ui::ToolDockArea>()
-            .map_or(ctx.content_rect(), |a| a.0);
-        let selected = sys.resources.get::<crate::EditorState>().and_then(|s| s.selected);
-        let mut open = ed.open;
-        let default = Rect::from_min_size(
-            area.min + Vec2::new(8.0, area.height() * 0.38),
-            Vec2::new((area.width() - 16.0).max(300.0), (area.height() * 0.6).max(240.0)),
-        );
-        egui::Window::new("Graph editor")
-            .id(Id::new("space3d_graph_editor"))
-            .open(&mut open)
-            .default_rect(default)
-            .constrain_to(area)
-            .min_size(Vec2::new(360.0, 220.0))
-            .show(&ctx, |ui| {
-                ed.ui(ui, sys.world, sys.resources, selected);
-            });
-        ed.open = open;
+
+    fn title(&self) -> String {
+        GraphEditor::title(self)
     }
-    sys.resources.insert(ed);
+
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut crate::PanelCtx) {
+        GraphEditor::ui(self, ui, cx.world, cx.resources, cx.selection.primary());
+    }
+
+    fn shortcut(&self) -> Option<egui::KeyboardShortcut> {
+        Some(egui::KeyboardShortcut::new(Modifiers::NONE, Key::F6))
+    }
 }

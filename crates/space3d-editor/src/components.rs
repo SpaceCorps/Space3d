@@ -43,6 +43,13 @@ pub enum MeshSource {
     },
     /// Inline mesh data (e.g. from the model editor).
     Data(MeshData),
+    /// A model file (OBJ, glTF, GLB; all meshes of the file merged), saved by path. Loaded in
+    /// the background by [`crate::EditorAssetsPlugin`] (`poll_editor_assets`): the entity gets
+    /// its `Mesh3d` once the file is read and decoded.
+    File {
+        /// File path (as given; relative paths resolve against the working directory).
+        path: String,
+    },
 }
 
 impl MeshSource {
@@ -57,6 +64,16 @@ impl MeshSource {
                 stacks,
             } => MeshData::sphere(*radius, *sectors, *stacks),
             MeshSource::Data(m) => m.clone(),
+            // Resolved asynchronously (`poll_editor_assets`); never read on the frame.
+            MeshSource::File { .. } => MeshData::default(),
+        }
+    }
+
+    /// The file path of a [`MeshSource::File`].
+    pub fn file_path(&self) -> Option<&str> {
+        match self {
+            MeshSource::File { path } => Some(path),
+            _ => None,
         }
     }
 
@@ -67,8 +84,18 @@ impl MeshSource {
             MeshSource::Plane { .. } => "plane",
             MeshSource::Sphere { .. } => "sphere",
             MeshSource::Data(_) => "mesh data",
+            MeshSource::File { .. } => "file",
         }
     }
+}
+
+/// The image file of an entity's material base-color texture, saved by path (the GPU
+/// `TextureHandle` is session-local). [`crate::EditorAssetsPlugin`] loads it in the background
+/// and sets `Material::base_color_texture` (adding a default `Material` if the entity has none).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextureSource {
+    /// Image file path (PNG, JPEG, ...).
+    pub path: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -715,6 +742,10 @@ pub mod names {
     pub const VISIBILITY: &str = "Visibility";
     /// [`super::MeshSource`].
     pub const MESH_SOURCE: &str = "MeshSource";
+    /// [`super::TextureSource`].
+    pub const TEXTURE_SOURCE: &str = "TextureSource";
+    /// [`crate::prefab::PrefabInstance`].
+    pub const PREFAB_INSTANCE: &str = "PrefabInstance";
     /// [`space3d_render::CameraFrame`].
     pub const CAMERA_FRAME: &str = "CameraFrame";
     /// [`space3d_render::PostProcess`] (cameras without a LUT or grading shader: their
@@ -729,7 +760,8 @@ pub mod names {
     pub const ENVIRONMENT_LIGHT: &str = "EnvironmentLight";
 }
 
-/// Register render components (+ [`MeshSource`]) in a scene registry so the editor can save,
+/// Register render components (+ [`MeshSource`], [`TextureSource`],
+/// [`crate::prefab::PrefabInstance`]) in a scene registry so the editor can save,
 /// load, snapshot and JSON-edit them. Types that are already registered are left alone.
 /// `Mesh3d` is snapshot-only (GPU handles are session-local); `MeshSource` is saved instead.
 pub fn register_editor_components(r: &mut ComponentRegistry) {
@@ -907,6 +939,12 @@ pub fn register_editor_components(r: &mut ComponentRegistry) {
     if !r.is_registered::<Mesh3d>() {
         r.register_snapshot_only::<Mesh3d>("Mesh3d");
     }
+    if !r.is_registered::<TextureSource>() {
+        r.register::<TextureSource>(names::TEXTURE_SOURCE);
+    }
+    if !r.is_registered::<crate::prefab::PrefabInstance>() {
+        r.register::<crate::prefab::PrefabInstance>(names::PREFAB_INSTANCE);
+    }
 }
 
 /// The entity's [`StableId`], inserting a fresh one if it has none.
@@ -985,7 +1023,7 @@ pub fn set_component_value(
 
 /// Remove a component by registration name — supported for the core and render types the
 /// editor knows (`Name`, `Transform`, `Parent`, `Material`, lights, `Camera3d`,
-/// `Visibility`, `MeshSource`, `Mesh3d`, and the graphics components `CameraFrame`,
+/// `Visibility`, `MeshSource`, `TextureSource`, `PrefabInstance`, `Mesh3d`, and the graphics components `CameraFrame`,
 /// `PostProcess`, `DirectionalShadow`, `Skybox`, `EnvironmentLight`).
 pub fn remove_component(world: &mut World, e: Entity, name: &str) -> bool {
     fn rm<T: space3d_core::hecs::Component>(w: &mut World, e: Entity) -> bool {
@@ -1001,6 +1039,8 @@ pub fn remove_component(world: &mut World, e: Entity, name: &str) -> bool {
         names::CAMERA => rm::<Camera3d>(world, e),
         names::VISIBILITY => rm::<Visibility>(world, e),
         names::MESH_SOURCE => rm::<MeshSource>(world, e),
+        names::TEXTURE_SOURCE => rm::<TextureSource>(world, e),
+        names::PREFAB_INSTANCE => rm::<crate::prefab::PrefabInstance>(world, e),
         names::CAMERA_FRAME => rm::<CameraFrame>(world, e),
         names::POST_PROCESS => rm::<PostProcess>(world, e),
         names::DIRECTIONAL_SHADOW => rm::<DirectionalShadow>(world, e),
@@ -1024,6 +1064,8 @@ pub fn can_remove(name: &str) -> bool {
             | names::CAMERA
             | names::VISIBILITY
             | names::MESH_SOURCE
+            | names::TEXTURE_SOURCE
+            | names::PREFAB_INSTANCE
             | names::CAMERA_FRAME
             | names::POST_PROCESS
             | names::DIRECTIONAL_SHADOW
