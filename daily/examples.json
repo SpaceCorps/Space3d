@@ -366,7 +366,8 @@
    "sources": [
     "examples/hello_cube_mobile/src/lib.rs",
     "docs/platforms.md"
-   ]
+   ],
+   "note": "Posted 2026-12-07 with headless captures of hello_cube at 2400x1080 and 1170x2532 (ScreenshotPlugin) and graphics_showcase at Medium, 2400x1080."
   },
   {
    "id": "quality-tiers",
@@ -386,7 +387,136 @@
    ],
    "env": {
     "SPACE3D_QUALITY": "low"
-   }
+   },
+   "note": "Posted 2026-12-07 with graphics_showcase captures per tier (SPACE3D_QUALITY, frame 600: at frame 120 the higher tiers are still generating content) and a crop of the four overlays."
+  },
+  {
+   "id": "graph-demo",
+   "example": "graph_demo",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Visual scripting in Rust: node graphs in a game engine",
+   "tags": [
+    "visual-scripting",
+    "editor",
+    "examples"
+   ],
+   "blurb": "Door, coins and score as three graphs; editor Script graph panel.",
+   "sources": [
+    "examples/graph_demo/src/main.rs",
+    "docs/visual-scripting.md"
+   ],
+   "note": "Posted 2026-12-08. Captured with cargo run -p graph_demo -- --frames 400 --screenshot (editor window, headless) plus the Editor/Graph golden screenshots."
+  },
+  {
+   "id": "xr-hello",
+   "example": "xr_hello",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "VR in Rust: OpenXR, WebXR and a headless XR simulator",
+   "tags": [
+    "xr",
+    "vr",
+    "examples"
+   ],
+   "blurb": "Stereo eyes, controllers as a gamepad, the scripted simulator.",
+   "sources": [
+    "examples/xr_hello/src/main.rs",
+    "docs/xr.md"
+   ],
+   "note": "Posted 2026-12-08. Captured with cargo run -p xr_hello --release -- --sim (left/right eye PNGs, no headset)."
+  },
+  {
+   "id": "jungle-shooter",
+   "example": "jungle_shooter",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Procedural jungle shooter in Rust: Space3d OVERGROWTH",
+   "tags": [
+    "rendering",
+    "procedural",
+    "shooter",
+    "examples"
+   ],
+   "blurb": "Everything generated, 16k instanced plants, a light shaft render node.",
+   "sources": [
+    "examples/jungle_shooter/README.md",
+    "examples/jungle_shooter/src"
+   ],
+   "note": "Posted 2026-12-09. Captured with JUNGLE_SHOTS=all (its own viewpoints), not the ScreenshotPlugin."
+  },
+  {
+   "id": "template-3d",
+   "example": "hello_cube",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Rust 3D game template: space3d new --template 3d",
+   "tags": [
+    "getting-started",
+    "physics",
+    "input",
+    "examples"
+   ],
+   "blurb": "The 3d template: actions, touch regions, fixed tick, input tests.",
+   "sources": [
+    "crates/space3d-cli/templates/3d/src/lib.rs",
+    "docs/getting-started.md"
+   ],
+   "note": "Posted 2026-12-09. Captured by a scratch test in a generated project (TestApp::headless + screenshot), not by prepare."
+  },
+  {
+   "id": "editor-panels",
+   "example": "hello_cube",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Editor panels, prefabs and gizmos in a Rust game engine",
+   "tags": [
+    "editor",
+    "tools",
+    "examples"
+   ],
+   "blurb": "The dock shell, the EditorPanel trait, multi-select, prefabs, snapping gizmos and play/stop restore; link the editor-in-your-browser post instead of repeating it.",
+   "sources": [
+    "docs/editor.md",
+    "crates/space3d-editor/examples/editor.rs"
+   ],
+   "capture": "cargo run -p space3d-editor --example editor -- --frames 120 --screenshot out.png (SPACE3D_HEADLESS=1600x900); a prefab/gizmo state needs a scratch scene or the editor stories"
+  },
+  {
+   "id": "web-size",
+   "example": "web_demo",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Shrinking a Rust wasm game: web size budget",
+   "tags": [
+    "web",
+    "wasm",
+    "performance"
+   ],
+   "blurb": "What docs/web-size.md measures and the scripts/web-size.sh run; link the web-demo post instead of repeating it.",
+   "sources": [
+    "docs/web-size.md",
+    "scripts/web-size.sh"
+   ],
+   "capture": "web_demo frame via prepare, plus terminal output of scripts/web-size.sh rendered as an image"
+  },
+  {
+   "id": "build-speed",
+   "example": "hello_cube",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Faster Rust game builds: the Space3d build-speed guide",
+   "tags": [
+    "build",
+    "rust",
+    "tooling"
+   ],
+   "blurb": "docs/build-speed.md: what was measured and what changed; link the post-quantum TLS post instead of repeating it.",
+   "sources": [
+    "docs/build-speed.md",
+    "scripts/build-speed"
+   ],
+   "capture": "renders of the real timing output (like the networking-chat post); no window"
   }
  ]
 }
