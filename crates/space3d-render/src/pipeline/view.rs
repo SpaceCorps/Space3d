@@ -24,11 +24,11 @@ pub(crate) struct GpuPointLight {
     pub color: [f32; 4],
 }
 
-/// Matches `View` in `shaders/common/view.wgsl` (std140-compatible, 1392 bytes; a WGSL
+/// Matches `View` in `shaders/common/view.wgsl` (std140-compatible, 1408 bytes; a WGSL
 /// `mat3x3<f32>` is three 16-byte columns). The first 752 bytes are the original forward view,
 /// the first 1312 the layout frozen at graphics milestone F3; later fields are appended
-/// (`inv_proj_rot`). It holds no per-frame-varying data: a still camera with static lights
-/// uploads nothing.
+/// (`inv_proj_rot`, `sky_ground`, `globals`). The engine puts no per-frame-varying data in it:
+/// a still camera with static lights uploads nothing unless the game changes `ShaderGlobals`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct GpuView {
@@ -74,4 +74,6 @@ pub(crate) struct GpuView {
     pub inv_proj_rot: [[f32; 4]; 4],
     /// `Skybox::ground`: linear rgb color, blend half-width (0 = off).
     pub sky_ground: [f32; 4],
+    /// The `ShaderGlobals` resource, `view.globals` in custom shaders and render nodes.
+    pub globals: [f32; 4],
 }

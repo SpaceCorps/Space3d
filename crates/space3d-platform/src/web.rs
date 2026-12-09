@@ -108,3 +108,36 @@ pub(crate) fn window_attributes(attrs: WindowAttributes, canvas_id: Option<&str>
 pub(crate) fn canvas_of(window: &Window) -> Option<HtmlCanvasElement> {
     window.canvas()
 }
+
+/// Whether the page holds the pointer.
+pub(crate) fn pointer_locked() -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .is_some_and(|d| d.pointer_lock_element().is_some())
+}
+
+/// Capture the pointer for mouse look, asking for the mouse's own movement. Without that,
+/// Chrome on Windows works movement out from where the system cursor went, and now and then
+/// the view jumps. Browsers that cannot give it get the plain request.
+pub(crate) fn lock_pointer(canvas: HtmlCanvasElement) {
+    let raw = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&raw, &"unadjustedMovement".into(), &true.into());
+    // By name: `web_sys` has no form of `requestPointerLock` that takes options.
+    let Some(request) = js_sys::Reflect::get(&canvas, &"requestPointerLock".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+    else {
+        return;
+    };
+    // Where the answer is a promise (Chrome), it rejects if raw movement is not on offer
+    // (Linux). Others ignore the option and answer with nothing.
+    if let Ok(answer) = request.call1(&canvas, &raw)
+        && let Ok(promise) = answer.dyn_into::<js_sys::Promise>()
+    {
+        wasm_bindgen_futures::spawn_local(async move {
+            if wasm_bindgen_futures::JsFuture::from(promise).await.is_err() {
+                canvas.request_pointer_lock();
+            }
+        });
+    }
+}

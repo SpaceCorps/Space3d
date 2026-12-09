@@ -546,6 +546,11 @@ hook. This is how per-instance custom data is consumed: `tests/custom_shader.rs`
 user `InstanceData` whose `Custom(0)`/`Custom(3)` attributes set each instance's color, on
 every draw path (GPU culling copies whole instances, custom bytes included).
 
+A hook cannot declare bindings, so a game hands it per-frame values with the `ShaderGlobals`
+resource: four floats of its own, read as `view.globals` (a clock for swaying foliage, say).
+The engine never reads them; without the resource they are zero. Render nodes and overlays see
+the same member through `VIEW_WGSL`. Shadow and depth passes do not run vertex hooks.
+
 Each (instance layout, sRGB mode, texture kind, shader version) gets its own module and
 pipelines, cached like the built-in ones; the material's shader is part of its identity and
 of the batch order. `update_shader` (hot reload) bumps a version that drops the old

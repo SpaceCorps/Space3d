@@ -339,6 +339,7 @@ runs `wasm-opt` and writes `.br`/`.gz` copies, which `space3d serve` sends with
 | [`pbr_showcase`](examples/pbr_showcase) | a glTF ship with PBR maps, skybox + IBL, a shadow-casting sun, every blend mode |
 | [`post_processing`](examples/post_processing) | every post effect toggled with keys |
 | [`particles`](examples/particles), [`particles_stress`](examples/particles_stress) | the particle library in a small battle; 100k+ particles |
+| [`jungle_shooter`](examples/jungle_shooter) | a first-person shooter in a dense jungle city: instanced vegetation, wind, volumetric light shafts, the post stack, headless pictures |
 
 ```sh
 cargo run -p hello_cube
