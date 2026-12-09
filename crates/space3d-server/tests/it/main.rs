@@ -11,6 +11,5 @@ mod deploy;
 mod e2e;
 mod handoff;
 mod hardening;
-mod logging;
 mod player_service;
 mod split;
