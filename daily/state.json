@@ -4,6 +4,7 @@
   "async-loading": "2026-12-05",
   "city-demo": "2026-11-28",
   "city-effects-api": "2026-12-06",
+  "editor-panels": "2026-12-10",
   "frame-nodes": "2026-12-06",
   "graph-demo": "2026-12-08",
   "graphics-showcase": "2026-12-05",
@@ -25,6 +26,7 @@
   "template-3d": "2026-12-09",
   "ui-tools": "2026-12-06",
   "web-demo": "2026-12-06",
+  "web-size": "2026-12-10",
   "xr-hello": "2026-12-08"
  }
 }
