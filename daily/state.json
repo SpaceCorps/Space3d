@@ -2,6 +2,7 @@
  "used": {
   "arena-server": "2026-12-06",
   "async-loading": "2026-12-05",
+  "build-speed": "2026-12-11",
   "city-demo": "2026-11-28",
   "city-effects-api": "2026-12-06",
   "editor-panels": "2026-12-10",
@@ -11,6 +12,7 @@
   "hello-cube": "2026-12-05",
   "instancing-million": "2026-12-05",
   "jungle-shooter": "2026-12-09",
+  "materials-guide": "2026-12-11",
   "mobile-android-ios": "2026-12-07",
   "networking-chat": "2026-12-06",
   "particles": "2026-12-05",
