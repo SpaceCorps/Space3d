@@ -517,6 +517,42 @@
     "scripts/build-speed"
    ],
    "capture": "renders of the real timing output (like the networking-chat post); no window"
+  },
+  {
+   "id": "frame-budget",
+   "example": "instancing_million",
+   "frame": 120,
+   "size": "1920x1080",
+   "title": "Rust game performance: the Space3d frame budget guide",
+   "tags": [
+    "performance",
+    "rust",
+    "rendering"
+   ],
+   "blurb": "docs/performance.md: never block the frame, few draw calls, upload only what changed, measuring, build settings.",
+   "sources": [
+    "docs/performance.md",
+    "examples/instancing_million/src"
+   ],
+   "capture": "hello-style frames of instancing_million at other frame numbers"
+  },
+  {
+   "id": "materials-guide",
+   "example": "pbr_showcase",
+   "frame": 200,
+   "size": "1920x1080",
+   "title": "Rust PBR materials: maps, blend modes and glTF import",
+   "tags": [
+    "materials",
+    "gltf",
+    "rendering"
+   ],
+   "blurb": "docs/graphics/materials.md: maps, blend modes, shading models, glTF import, prewarm; link the pbr-showcase post instead of repeating it.",
+   "sources": [
+    "docs/graphics/materials.md",
+    "examples/pbr_showcase/src"
+   ],
+   "capture": "extra frames of pbr_showcase at other frame numbers"
   }
  ]
 }
