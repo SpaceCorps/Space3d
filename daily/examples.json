@@ -521,7 +521,7 @@
   {
    "id": "frame-budget",
    "example": "instancing_million",
-   "frame": 120,
+   "frame": 900,
    "size": "1920x1080",
    "title": "Rust game performance: the Space3d frame budget guide",
    "tags": [
@@ -553,6 +553,25 @@
     "examples/pbr_showcase/src"
    ],
    "capture": "extra frames of pbr_showcase at other frame numbers"
+  },
+  {
+   "id": "graphics-api-policy",
+   "example": "graphics_showcase",
+   "frame": 200,
+   "size": "1920x1080",
+   "title": "Rust engine API stability: the Space3d graphics policy",
+   "tags": [
+    "rendering",
+    "api",
+    "rust"
+   ],
+   "blurb": "docs/graphics/api.md: semver policy, config structs with Default and builders, where each graphics API lives, ownership map.",
+   "sources": [
+    "docs/graphics/api.md",
+    "docs/graphics.md",
+    "examples/graphics_showcase/src"
+   ],
+   "capture": "graphics_showcase at frames 200, 280 and 360"
   }
  ]
 }
