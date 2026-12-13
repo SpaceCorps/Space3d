@@ -572,6 +572,42 @@
     "examples/graphics_showcase/src"
    ],
    "capture": "graphics_showcase at frames 200, 280 and 360"
+  },
+  {
+   "id": "spinning-cubes",
+   "example": "space3d-platform",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Rust GPU instancing: 52,500 spinning cubes in Space3d",
+   "tags": [
+    "rendering",
+    "instancing",
+    "platform"
+   ],
+   "blurb": "crates/space3d-platform/examples/spinning_cubes.rs: 2,500 ECS entities batched plus 50,000 explicit instances; link the instancing-million and frame-budget posts.",
+   "sources": [
+    "crates/space3d-platform/examples/spinning_cubes.rs",
+    "docs/performance.md"
+   ],
+   "capture": "cargo run -p space3d-platform --example spinning_cubes -- --capture out.png --frames 100 (SPACE3D_HEADLESS=1920x1080)"
+  },
+  {
+   "id": "headless-capture",
+   "example": "space3d-render",
+   "frame": 0,
+   "size": "1600x900",
+   "title": "Headless rendering in Rust: render a scene to PNG",
+   "tags": [
+    "rendering",
+    "headless",
+    "testing"
+   ],
+   "blurb": "crates/space3d-render/examples/headless_capture.rs: RenderPlugin::headless and render_to_image; link the golden-screenshot post.",
+   "sources": [
+    "crates/space3d-render/examples/headless_capture.rs",
+    "docs/testing.md"
+   ],
+   "capture": "cargo run -p space3d-render --example headless_capture -- out.png gpu|cpu"
   }
  ]
 }
