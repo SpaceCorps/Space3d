@@ -42,7 +42,7 @@ code,kbd,pre,.mono{font-family:var(--font-mono)}
 .nav{position:sticky;top:0;z-index:50;background:color-mix(in oklab,var(--background) 80%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid var(--line)}
 .nav .wrap{display:flex;align-items:center;gap:8px;height:64px}
 .brand{display:inline-flex;align-items:center;gap:10px;color:var(--foreground);text-decoration:none;font-weight:650;font-size:1.08rem;letter-spacing:-.025em;margin-right:auto}
-.brand svg{width:28px;height:28px;color:var(--sc-green)}
+.brand svg{width:28px;height:28px}
 .brand b{font-weight:650;color:var(--accent-text)}
 .nav-links{display:flex;align-items:center;gap:2px}
 .nav-links a{color:var(--muted-foreground);text-decoration:none;font-size:.9rem;font-weight:500;padding:8px 12px;border-radius:8px;transition:color .15s,background .15s}
