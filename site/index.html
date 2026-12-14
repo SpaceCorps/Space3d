@@ -13,7 +13,10 @@
 </div></header>
 <main id="main">
 <section class="hero space" aria-labelledby="h1"><div class="hero-panel">
-<div class="hero-bg"></div><div class="hero-grid"></div><canvas id="stars" aria-hidden="true"></canvas>
+<div class="hero-media" aria-hidden="true">
+<picture><source media="(max-width:720px)" srcset="/video/hero-sm-poster.webp"><img src="/video/hero-poster.webp" alt="" width="1260" height="628" fetchpriority="high"></picture>
+<video data-hero-video muted loop playsinline autoplay preload="none" tabindex="-1" disablepictureinpicture></video>
+</div>
 <div class="hero-inner">
 <div class="hero-copy">
 <p class="eyebrow"><span class="dot"></span>Rust · wgpu · desktop, web, Android, iOS</p>
@@ -22,11 +25,11 @@
 <div class="cta"><a class="btn" href="#quickstart">Quickstart</a><a class="btn o" href="/play/editor/">Try the editor</a><a class="btn o" href="/claude-code.html">Claude Code setup</a><a class="btn o" href="/docs/">Docs</a><a class="btn o" href="https://github.com/SpaceCorps/Space3d">GitHub</a></div>
 <div class="install" data-copy="cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli"><span class="p">$</span><code>cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli</code><button class="copy" type="button" aria-label="Copy install command"></button></div>
 </div>
-<figure class="shot hero-shot">
-<div class="shot-frame"><div class="shot-bar"><i></i><i></i><i></i><span>Space3d render</span></div>
-<img src="/img/hero-1600.webp" srcset="/img/hero-800.webp 800w, /img/hero-1600.webp 1600w" sizes="(max-width:960px) 92vw, 600px" width="1600" height="900" alt="A frame rendered by the Space3d engine: lit ships and particle effects in space." fetchpriority="high"></div>
+<div class="hero-side">
 <div class="term" aria-hidden="true"><span class="dim">~/games</span><br><span class="ok">$</span> space3d new asteroids --template 3d<br><span class="ok">$</span> claude "Make a top-down asteroid shooter. Add tests, run space3d test, show me a screenshot."</div>
-</figure>
+<p class="hero-caption">In the background: <b>OVERGROWTH</b>, a jungle shooter built on Space3d with Claude Code, recorded in a browser. <a href="/play/jungle_shooter/">Play it</a> · <a href="/blog/procedural-jungle-shooter-rust-engine-overgrowth/">Watch and read how</a></p>
+<button class="hero-pause" type="button" hidden>Pause video</button>
+</div>
 </div>
 <dl class="telemetry"><div><dt>Platforms</dt><dd>Desktop · Web · Android · iOS</dd></div><div><dt>Language</dt><dd>Rust 1.98+</dd></div><div><dt>Simulation</dt><dd>Fixed tick, 60 Hz default</dd></div><div><dt>Licence</dt><dd>Apache-2.0</dd></div></dl>
 </div></section>
@@ -84,6 +87,6 @@ space3d test         # input simulation + golden screenshots</code></pre></li>
 <div><h4>Project</h4><ul><li><a href="https://github.com/SpaceCorps/Space3d">GitHub</a></li><li><a href="https://github.com/SpaceCorps/Space3d/issues">Issues</a></li><li><a href="https://github.com/SpaceCorps/Space3d/blob/main/LICENSE">Licence</a></li><li><a href="/about/">About</a></li><li><a href="/contact/">Contact</a></li><li><a href="/privacy/">Privacy</a></li></ul></div>
 <div><h4>For agents</h4><ul><li><a href="/feed.xml">RSS feed</a></li><li><a href="/llms.txt">llms.txt</a></li><li><a href="/llms-full.txt">llms-full.txt</a></li><li><a href="/agents/">When to use Space3d</a></li><li><a href="/claude/AGENTS.md">AGENTS.md template</a></li><li><a href="/openapi.json">openapi.json</a></li><li><a href="/sitemap.xml">sitemap.xml</a></li></ul></div>
 </div>
-<div class="foot-base"><span>Space3d is Apache-2.0.</span><span>Made by <a href="https://spacecorps.tech">SpaceCorps</a></span></div>
+<div class="foot-base"><span>Space3d is Apache-2.0.</span><span>Made by <a href="https://spacecorps.tech">SpaceCorps</a>, whose <a href="https://play.spacecorps.tech">space game SpaceCorps</a> is built on Space3d</span></div>
 </div></footer>
 </body></html>

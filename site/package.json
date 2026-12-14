@@ -9,6 +9,7 @@
     "build": "vp build && node scripts/postbuild.mjs",
     "preview": "vp preview",
     "check": "vp check",
+    "check:links": "node scripts/check-links.mjs",
     "sync:tokens": "node scripts/sync-tokens.mjs",
     "new-post": "node scripts/new-post.mjs"
   },

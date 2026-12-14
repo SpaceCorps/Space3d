@@ -78,7 +78,7 @@ jobs:
         with: { node-version: 24 }
       - run: corepack enable && corepack install
         working-directory: site
-      - run: pnpm install --frozen-lockfile && pnpm run build
+      - run: pnpm install --frozen-lockfile && pnpm run build && pnpm run check:links
         working-directory: site
       - name: Serve dist with site/nginx.conf and crawl the site
         run: |
@@ -124,6 +124,16 @@ jobs:
               code=$(curl -s -o /dev/null -w '%{http_code}' -L "$B$l")
               [ "$code" = 200 ] || bad "BROKEN $code $l (on $page)"
             done
+          done
+          # www redirects to the apex, keeping path and query
+          curl -sI -H 'Host: www.space3d.dev' "$B/blog/?a=1" | grep -qi '^location: https://space3d.dev/blog/?a=1' || bad "www does not redirect"
+          # twins point at their page; non-pages are kept out of the index; pages are not
+          curl -sI "$B/docs/getting-started/index.md" | grep -qi '^link: <https://space3d.dev/docs/getting-started/>; rel="canonical"' || bad "twin canonical"
+          for p in /llms.txt /llms-full.txt /feed.xml /claude/SKILL.md /api/posts.json; do
+            curl -sI "$B$p" | grep -qi '^x-robots-tag: noindex' || bad "$p: no X-Robots-Tag"
+          done
+          for p in / /blog/ /blog/page/2/ /play/editor/ /sitemap.xml /video/hero.webm; do
+            curl -sI "$B$p" | grep -qi '^x-robots-tag' && bad "$p: must be indexable"
           done
           # the feed is RSS and lists every post; pages carry a feed autodiscovery link
           curl -s $B/feed.xml | python3 -c "import sys,xml.dom.minidom as m;d=m.parseString(sys.stdin.read());assert d.getElementsByTagName('item')" || bad "feed.xml"

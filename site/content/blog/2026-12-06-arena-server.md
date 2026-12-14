@@ -2,6 +2,7 @@
 title: Dedicated Game Server in Rust: Authoritative Arena with Prediction
 description: A dedicated, authoritative Rust game server with Space3d: player service, rooms, client prediction, interpolation and bots, run locally with multiplayer_arena.
 date: 2026-12-06
+updated: 2026-12-14
 slug: dedicated-game-server-rust-authoritative-arena
 tags: [daily, networking, server, examples]
 image: /img/blog/2026-12-06-arena-server.webp
@@ -94,7 +95,7 @@ The guide records a load test: 200 bots on one Apple M4 Max running server and b
 
 ## Watch it
 
-The GDC talk [Overwatch Gameplay Architecture and Netcode](https://www.youtube.com/watch?v=W3aieHjyNvw) is a good companion to prediction and reconciliation, and the [Space3d engine reel](https://spacecorps.tech/blog/media/space3d-engine.mp4) shows the engine. A [dedicated server](https://en.wikipedia.org/wiki/Dedicated_server) is defined on Wikipedia, and the [SpaceCorps blog](https://play.spacecorps.tech/blog/) follows the game built on this stack.
+The GDC talk [Overwatch Gameplay Architecture and Netcode](https://www.youtube.com/watch?v=W3aieHjyNvw) is a good companion to prediction and reconciliation, and the [Space3d engine reel](https://spacecorps.tech/blog/media/space3d-engine.mp4) shows the engine. A [dedicated server](https://en.wikipedia.org/wiki/Dedicated_server) is defined on Wikipedia, and the [SpaceCorps blog](https://play.spacecorps.tech/blog/) follows the game built on this stack, with a post on its [clan dungeons](https://play.spacecorps.tech/blog/2026-12-14-clan-dungeons/).
 
 ## Questions developers ask
 
