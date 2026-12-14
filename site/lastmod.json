@@ -1,7 +1,7 @@
 {
  "/": {
-  "hash": "5e0edc2268af95e9",
-  "date": "2026-12-09"
+  "hash": "16ab0d98e3aaec59",
+  "date": "2026-12-14"
  },
  "/about/": {
   "hash": "92b89a0b1f7b103e",
@@ -12,84 +12,112 @@
   "date": "2026-12-07"
  },
  "/blog/": {
-  "hash": "56a198a1f1e83186",
-  "date": "2026-12-09"
+  "hash": "a1fae30018ef4c8c",
+  "date": "2026-12-14"
+ },
+ "/blog/page/2/": {
+  "hash": "50a1240eebc14187",
+  "date": "2026-12-14"
+ },
+ "/blog/page/3/": {
+  "hash": "8d14a9cdddcccd3d",
+  "date": "2026-12-14"
+ },
+ "/blog/page/4/": {
+  "hash": "809430f2b31655f1",
+  "date": "2026-12-14"
+ },
+ "/blog/page/5/": {
+  "hash": "c85b91436888878c",
+  "date": "2026-12-14"
  },
  "/blog/tag/agents/": {
-  "hash": "aea375671abd55de",
-  "date": "2026-12-09"
+  "hash": "2aa0195cdc6383af",
+  "date": "2026-12-14"
+ },
+ "/blog/tag/claude-code/": {
+  "hash": "f3ed22e96577c999",
+  "date": "2026-11-30"
  },
  "/blog/tag/comparison/": {
-  "hash": "49d9a75088975d84",
-  "date": "2026-12-09"
+  "hash": "4700740535e7bd00",
+  "date": "2026-12-14"
  },
  "/blog/tag/daily/": {
-  "hash": "3099e20b58846788",
-  "date": "2026-12-09"
+  "hash": "901c56d3e2783755",
+  "date": "2026-12-14"
  },
  "/blog/tag/deterministic-simulation/": {
-  "hash": "0c0b99ab65cd5ee2",
-  "date": "2026-12-09"
+  "hash": "f73eb3b6ecd1bad0",
+  "date": "2026-12-14"
  },
  "/blog/tag/editor/": {
-  "hash": "cafd0de36943d257",
-  "date": "2026-12-09"
+  "hash": "8177e5b3e2df2d88",
+  "date": "2026-12-14"
  },
  "/blog/tag/engines/": {
-  "hash": "826b83a584d5cad3",
-  "date": "2026-12-09"
+  "hash": "d6f72be411ad21f3",
+  "date": "2026-12-14"
  },
  "/blog/tag/examples/": {
-  "hash": "e739fe06a3e093c6",
-  "date": "2026-12-09"
+  "hash": "f258463be99da483",
+  "date": "2026-12-14"
  },
  "/blog/tag/getting-started/": {
-  "hash": "df6f2bda730ce54d",
-  "date": "2026-12-09"
+  "hash": "c8a018b28a13c576",
+  "date": "2026-12-14"
  },
  "/blog/tag/networking/": {
-  "hash": "babc3186045e5272",
-  "date": "2026-12-09"
+  "hash": "d365c8483b4d01c9",
+  "date": "2026-12-14"
  },
  "/blog/tag/particles/": {
-  "hash": "db03914296a9ed2d",
-  "date": "2026-12-09"
+  "hash": "694c660e84f8ba3c",
+  "date": "2026-12-14"
  },
  "/blog/tag/performance/": {
-  "hash": "fd36d406c060e9b2",
-  "date": "2026-12-09"
+  "hash": "59bf59308ac31070",
+  "date": "2026-12-14"
  },
  "/blog/tag/physics/": {
-  "hash": "f1e663480b9d6968",
-  "date": "2026-12-09"
+  "hash": "8dee801d57f729a5",
+  "date": "2026-12-14"
  },
  "/blog/tag/post-processing/": {
-  "hash": "2fb15b2af12fc5d7",
-  "date": "2026-12-09"
+  "hash": "5a9ad00992d97f5f",
+  "date": "2026-12-14"
  },
  "/blog/tag/release-notes/": {
-  "hash": "3be42a12b8d5ff23",
-  "date": "2026-12-09"
+  "hash": "896c035371e625cf",
+  "date": "2026-12-14"
  },
  "/blog/tag/rendering/": {
-  "hash": "fee022df13cb0e27",
-  "date": "2026-12-09"
+  "hash": "1046077330844a2f",
+  "date": "2026-12-14"
  },
  "/blog/tag/rust/": {
-  "hash": "fc858d5a8b239a48",
-  "date": "2026-12-09"
+  "hash": "dd2d089af041182e",
+  "date": "2026-12-14"
  },
  "/blog/tag/testing/": {
-  "hash": "c27c2d520fe09b84",
-  "date": "2026-12-09"
+  "hash": "69ada0c1a1b444d5",
+  "date": "2026-12-14"
+ },
+ "/blog/tag/tooling/": {
+  "hash": "ef021d259cc96406",
+  "date": "2026-12-14"
+ },
+ "/blog/tag/wasm/": {
+  "hash": "5ac92c8d4330c53a",
+  "date": "2026-12-14"
  },
  "/blog/tag/web/": {
-  "hash": "f7da06515c28c935",
-  "date": "2026-12-09"
+  "hash": "c499c94409acb950",
+  "date": "2026-12-14"
  },
  "/blog/tag/webgpu/": {
-  "hash": "1871b2120328ee32",
-  "date": "2026-12-09"
+  "hash": "8cce00b4f69054b4",
+  "date": "2026-12-14"
  },
  "/claude-code.html": {
   "hash": "2ad434d632915627",
@@ -112,8 +140,8 @@
   "date": "2026-12-09"
  },
  "/docs/design/game-server/": {
-  "hash": "58647ba6bdd32526",
-  "date": "2026-12-09"
+  "hash": "0ff98badaa17b890",
+  "date": "2026-12-14"
  },
  "/docs/design/game-server/part-1/": {
   "hash": "e0fadad7dfd9614d",
@@ -128,8 +156,8 @@
   "date": "2026-12-09"
  },
  "/docs/design/graphics/": {
-  "hash": "c7e3649deaf61b30",
-  "date": "2026-12-09"
+  "hash": "eb981eb46a23b405",
+  "date": "2026-12-14"
  },
  "/docs/design/graphics/part-1/": {
   "hash": "3bb09146aba24c67",
