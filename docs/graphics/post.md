@@ -385,7 +385,10 @@ LDR grading (lift/gamma/gain, LUT, the LDR hook), display gamma and grain work o
 brought down to SDR white and are scaled back up, so they act on a highlight's hue and not on
 its brightness. `AfterTonemap` overlays (egui) draw into a transparent sRGB layer of their own,
 so they look and blend as in SDR; under a translucent overlay the scene comes down to SDR white
-as far as the overlay covers it.
+as far as the overlay covers it. That layer starts
+transparent and goes over the frame by its alpha, so an overlay of your own has to write alpha
+as coverage (premultiplied, as egui does): with a color-only write mask its pixels only add light
+over an HDR frame.
 
 **Brightness.** `paper_white_nits` and `peak_nits` override what the system reports (Windows:
 the "SDR content brightness" slider and the display's peak). `None` without a report: 203 and
