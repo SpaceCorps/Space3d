@@ -608,6 +608,47 @@
     "docs/testing.md"
    ],
    "capture": "cargo run -p space3d-render --example headless_capture -- out.png gpu|cpu"
+  },
+  {
+   "id": "skybox-ibl",
+   "example": "pbr_showcase",
+   "frame": 90,
+   "size": "1920x1080",
+   "title": "Skybox and image-based lighting in a Rust engine",
+   "tags": [
+    "rendering",
+    "skybox",
+    "ibl",
+    "examples"
+   ],
+   "blurb": "A procedural nebula cubemap as Skybox and EnvironmentLight: the same sky lights the ship through an IblSettings bake.",
+   "sources": [
+    "examples/pbr_showcase/src",
+    "docs/graphics.md"
+   ],
+   "capture": "pbr_showcase at SPACE3D_PBR_OFF=env and SPACE3D_PBR_OFF=shadow,env for the comparison frames"
+  },
+  {
+   "id": "color-grading-lut",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Color grading with a 3D LUT in Rust",
+   "tags": [
+    "rendering",
+    "post-processing",
+    "color-grading",
+    "examples"
+   ],
+   "blurb": "ColorGrading (temperature, saturation, contrast) plus a ColorLut built from a generated .cube file.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "1,7"
+   },
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics.md"
+   ],
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =1,7 and =1,2,4,7 for the comparison frames"
   }
  ]
 }
