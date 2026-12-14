@@ -585,7 +585,12 @@ impl Renderer {
             self.hdr.info = s.surface.display_hdr_info(&self.adapter);
         }
         let plan = if wanted {
-            plan_display(&output, &self.hdr.info, self.hdr.surface_format.is_some(), cfg!(windows))
+            plan_display(
+                &output,
+                &self.hdr.info,
+                self.hdr.surface_format.is_some(),
+                cfg!(windows),
+            )
         } else {
             DisplayPlan::SDR
         };
@@ -641,7 +646,10 @@ impl Renderer {
         format: wgpu::TextureFormat,
         params: PresentParams,
     ) {
-        let presenter = self.hdr.presenter.get_or_insert_with(|| HdrPresenter::new(&self.device));
+        let presenter = self
+            .hdr
+            .presenter
+            .get_or_insert_with(|| HdrPresenter::new(&self.device));
         let timestamps = self.timer.render("hdr present", None);
         presenter.encode(
             &self.device,
@@ -694,7 +702,11 @@ mod tests {
         assert_eq!((plan.headroom, plan.scale), (5.0, 2.5));
         assert_eq!((plan.paper_white_nits, plan.peak_nits), (Some(200.0), Some(1000.0)));
         assert_eq!(plan_display(&auto, &sdr, true, true), DisplayPlan::SDR);
-        assert_eq!(plan_display(&auto, &hdr, false, true), DisplayPlan::SDR, "no color space");
+        assert_eq!(
+            plan_display(&auto, &hdr, false, true),
+            DisplayPlan::SDR,
+            "no color space"
+        );
         assert_eq!(
             plan_display(&output(HdrOutputMode::Off), &hdr, true, true),
             DisplayPlan::SDR
@@ -779,7 +791,10 @@ mod tests {
         use wgpu::SurfaceColorSpaces as S;
         let both = hdr_surface_format(&caps(S::EXTENDED_SRGB_LINEAR | S::EXTENDED_SRGB));
         assert_eq!(both.map(|f| f.encoded), Some(false));
-        assert_eq!(hdr_surface_format(&caps(S::EXTENDED_SRGB)).map(|f| f.encoded), Some(true));
+        assert_eq!(
+            hdr_surface_format(&caps(S::EXTENDED_SRGB)).map(|f| f.encoded),
+            Some(true)
+        );
         assert_eq!(hdr_surface_format(&caps(S::SRGB)), None);
         assert_eq!(hdr_surface_format(&wgpu::SurfaceCapabilities::default()), None);
     }

@@ -366,12 +366,18 @@ mod tests {
                 assert_eq!(t.apply_hdr(c, 1.0), t.apply(c), "{t:?}({x}) at a peak of 1");
                 assert_eq!(t.apply_hdr(c, f32::NAN), t.apply(c), "{t:?}({x})");
                 let y = t.apply_hdr(c, 4.0);
-                assert!(y.min_element() >= 0.0 && y.max_element() <= 4.0 + 1e-4, "{t:?}({x}) = {y}");
+                assert!(
+                    y.min_element() >= 0.0 && y.max_element() <= 4.0 + 1e-4,
+                    "{t:?}({x}) = {y}"
+                );
             }
             // Below scene white the SDR picture, except where the Neutral curves start to
             // compress (0.76, 0.8): they compress less with more room.
             let mid = Vec3::new(0.4, 0.3, 0.2);
-            assert!((t.apply_hdr(mid, 4.0) - t.apply(mid)).abs().max_element() < 1e-6, "{t:?}");
+            assert!(
+                (t.apply_hdr(mid, 4.0) - t.apply(mid)).abs().max_element() < 1e-6,
+                "{t:?}"
+            );
             // Monotonic in the light, and a strong one is well above SDR white.
             let mut last = 0.0;
             for i in 0..=640 {
