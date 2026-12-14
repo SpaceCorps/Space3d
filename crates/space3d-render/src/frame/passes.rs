@@ -14,7 +14,6 @@ use super::views::{ViewData, ViewTarget};
 use crate::node::{FrameInfo, FrameKind, FrameMode, PassTarget, SceneDepthRef, SceneReads, ViewRole};
 use crate::output::{OutputEncoding, Tonemapper};
 use crate::overlay::{OverlayScene, OverlayStage, OverlayTarget, OverlayTargetKind, lock_overlay};
-use crate::pipeline::OFFSCREEN_FORMAT;
 use crate::post::{PostEncode, PostGroupInput};
 use crate::renderer::Renderer;
 use glam::Vec4;
@@ -281,7 +280,8 @@ impl Renderer {
                     resolve: a.msaa_view.as_ref().map(|_| target.clone()),
                     single: target,
                     depth: a.depth_view.clone(),
-                    format: OFFSCREEN_FORMAT,
+                    // (a float one while an HDR capture replays into it)
+                    format: a.format,
                     samples: a.samples,
                     size: (a.width, a.height),
                     manual_srgb: false,

@@ -359,6 +359,54 @@ with other apps holding the shared GPU at 50–60 % device utilization, runs mea
 and one of two invocations passed; on a quieter GPU the review measured 0.13–0.16 ms. It is not
 part of `cargo test --workspace` or CI (hosted runners have software or paravirtual GPUs).
 
+## HDR display output
+
+The scene above is HDR either way; a normal window shows it tonemapped into 0..1. The
+`HdrOutput` resource presents it on an HDR monitor instead:
+
+```rust
+app.insert_resource(HdrOutput { mode: HdrOutputMode::Auto, ..Default::default() });
+```
+
+| `mode` | the window is in HDR when |
+|---|---|
+| `Off` (default) | never |
+| `Auto` | the surface offers an extended-range color space **and** the display says it shows HDR (Windows: "Use HDR" on for that monitor). Follows the window between displays. |
+| `On` | the surface offers it. On a display that shows SDR the picture is the SDR one. |
+
+**What it looks like.** 1.0 is *SDR white* (the UI, a sheet of paper). Below scene white the
+picture is the SDR one; highlights go on up to the display's peak (`Tonemapper::apply_hdr`):
+
+* the Neutral curves roll off at the peak instead of at 1;
+* AgX, ACES and Reinhard keep their SDR look and scale what is brighter than scene white up
+  toward the peak;
+* without a post camera (Direct mode) colors pass through and clip at the peak.
+
+LDR grading (lift/gamma/gain, LUT, the LDR hook), display gamma and grain work on the color
+brought down to SDR white and are scaled back up, so they act on a highlight's hue and not on
+its brightness. `AfterTonemap` overlays (egui) draw into a transparent sRGB layer of their own,
+so they look and blend as in SDR; under a translucent overlay the scene comes down to SDR white
+as far as the overlay covers it.
+
+**Brightness.** `paper_white_nits` and `peak_nits` override what the system reports (Windows:
+the "SDR content brightness" slider and the display's peak). `None` without a report: 203 and
+1000 nits. macOS and browsers deal in multiples of SDR white only.
+
+**Where it works.** The surface is `Rgba16Float` in linear scRGB (DirectX 12, Vulkan with
+`VK_EXT_swapchain_colorspace`, Metal) or extended sRGB (browsers that offer it). OpenGL and
+WebGL2 are SDR. HDR10 (PQ) output is not implemented.
+
+**For settings screens** `Renderer::hdr_status()` reports `supported`, `display_hdr`, `active`,
+`headroom` and the nits in use. `Renderer::surface_format()` is the overlay layer's format while
+HDR is active, so overlays built from `OverlayTarget::format` need nothing new.
+
+**Captures.** `capture()` stays SDR. `capture_display_hdr_blocking()` returns the frame as an HDR
+window presents it, overlays included, as linear floats with SDR white at 1.0 (headless
+renderers take the headroom from the two nit values).
+
+**Cost** while active: one `Rgba16Float` window-size target and one 8-bit layer (12 bytes per
+pixel) and a fullscreen pass. Off costs nothing.
+
 ## Auto exposure
 
 ```rust

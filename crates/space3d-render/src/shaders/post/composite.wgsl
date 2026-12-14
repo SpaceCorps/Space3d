@@ -43,7 +43,7 @@ struct PostParams {
     exposure: vec4<f32>,        // linear multiplier (the compensation with auto exposure), 1 / display gamma, bloom intensity, bloom mode (0 add, 1 mix)
     vignette: vec4<f32>,        // intensity, smoothness, roundness, center.x
     vignette_color: vec4<f32>,  // linear multiplier at full vignette (rgb), center.y
-    lens: vec4<f32>,            // chromatic aberration scale (S px⁻²), -, distortion scale (view heights per encoded unit), distortion chromatic split
+    lens: vec4<f32>,            // chromatic aberration scale (S px⁻²), HDR headroom (≥ 1), distortion scale (view heights per encoded unit), distortion chromatic split
     grain: vec4<f32>,           // intensity, cell size (D px), luminance response, -
     grade_matrix: mat3x3<f32>,  // white balance × saturation (linear HDR)
     lift_contrast: vec4<f32>,   // lift (offset), contrast (log2, around middle grey)
@@ -287,6 +287,16 @@ fn post_grain(e: vec3<f32>, px: vec2<f32>) -> vec3<f32> {
     return e + vec3<f32>(n * amp);
 }
 
+// What the SDR-range steps (LDR grading, the hook, display gamma, grain) work on in a float
+// target: the color brought down to SDR white by this factor and back up after them, so an HDR
+// highlight keeps its brightness. 1 for every color at or below SDR white.
+fn post_sdr_scale(c: vec3<f32>) -> f32 {
+    if (S3D_POST_OUT != 2u) {
+        return 1.0;
+    }
+    return max(max(c.r, max(c.g, c.b)), 1.0);
+}
+
 // Decorrelates the dither of the LDR intermediate L from the last pass's (both are hashed from
 // the frame's two dither seeds at the same pixel).
 const S3D_POST_DITHER_L: u32 = 0xA511E9B3u;
@@ -320,7 +330,8 @@ fn post_finish_with(rgb_in: vec3<f32>, px_f: vec2<f32>, may_dither: bool) -> vec
         }
         return rgb_in;
     }
-    var e = s3d_linear_to_srgb(clamp(rgb_in, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let range = post_sdr_scale(rgb_in);
+    var e = s3d_linear_to_srgb(clamp(rgb_in / range, vec3<f32>(0.0), vec3<f32>(1.0)));
     if (grain) {
         e = post_grain(e, px_f);
     }
@@ -332,7 +343,7 @@ fn post_finish_with(rgb_in: vec3<f32>, px_f: vec2<f32>, may_dither: bool) -> vec
     if (S3D_POST_OUT == 1u) {
         return e;
     }
-    return s3d_srgb_to_linear(e);
+    return s3d_srgb_to_linear(e) * range;
 }
 
 @fragment
@@ -379,7 +390,14 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
         rgb = post_grade_hdr(rgb);
     }
     rgb = post_hdr_hook(rgb, uv);
-    rgb = s3d_tonemap(post.flags.y, rgb);
+    // A float target shows more than SDR white: tonemap to the display's peak.
+    if (S3D_POST_OUT == 2u) {
+        rgb = s3d_tonemap_hdr(post.flags.y, rgb, post.lens.y);
+    } else {
+        rgb = s3d_tonemap(post.flags.y, rgb);
+    }
+    let range = post_sdr_scale(rgb);
+    rgb = rgb / range;
     if (post_has(S3D_POST_GRADE_LDR | S3D_POST_LUT)) {
         rgb = post_grade_ldr(rgb);
     }
@@ -387,9 +405,10 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (post_has(S3D_POST_DISPLAY_GAMMA)) {
         rgb = post_display_gamma(rgb);
     }
+    rgb = rgb * range;
     if (post.flags.z != 0u) {
         rgb = post_finish(rgb, in.pos.xy);
-    } else if (post_has(S3D_POST_DITHER)) {
+    } else if (post_has(S3D_POST_DITHER) && S3D_POST_OUT != 2u) {
         rgb = post_dither_intermediate(rgb, in.pos.xy);
     }
     if (transparent) {
