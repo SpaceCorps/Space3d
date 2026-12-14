@@ -217,7 +217,7 @@ pub(crate) struct FrameState {
     /// Workgroup records of all culling jobs this frame.
     wg_total: u32,
     /// Primary target size the current `views` were prepared for (windowed capture).
-    last_primary_size: (u32, u32),
+    pub(crate) last_primary_size: (u32, u32),
     path: DrawPath,
     storage: bool,
     uniform_align: usize,

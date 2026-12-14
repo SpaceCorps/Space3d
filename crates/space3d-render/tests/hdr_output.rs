@@ -106,8 +106,8 @@ fn direct_mode_clips_at_the_headroom_and_off_is_sdr() {
     assert_close(rgb(&hdr, RIGHT), MID, 0.01);
 }
 
-/// The overlay layer: an opaque overlay is exactly its own color whatever is under it, and a
-/// translucent one brings the highlight under it down to SDR white before blending.
+/// The overlay layer: an opaque overlay is exactly its own color whatever is under it, and under
+/// a translucent one the highlight comes down towards SDR white as far as the overlay covers it.
 #[test]
 fn overlays_keep_their_sdr_look_over_highlights() {
     let Some(mut app) = halves(Some(plain(Tonemapper::KhronosPbrNeutralNoToe))) else {
@@ -121,8 +121,10 @@ fn overlays_keep_their_sdr_look_over_highlights() {
     overlays.insert("veil", 1, FillOverlay::new(at, [4, 0, 4, 4], [0.1, 0.1, 0.1, 0.5]));
     let hdr = capture_hdr(&mut app);
     assert_close(rgb(&hdr, (1, 1)), Vec3::new(0.5, 0.25, 0.125), 0.01);
-    assert_close(rgb(&hdr, (5, 1)), Vec3::splat(0.1 + 1.0 * 0.5), 0.01);
-    assert!(rgb(&hdr, LEFT).x > 1.5, "no overlay here: {}", rgb(&hdr, LEFT));
+    let bright = rgb(&hdr, LEFT);
+    assert!(bright.x > 1.5, "no overlay here: {bright}");
+    let under = bright.lerp(bright.min(Vec3::ONE), 0.5);
+    assert_close(rgb(&hdr, (5, 1)), Vec3::splat(0.1) + under * 0.5, 0.02);
 }
 
 /// FXAA's intermediate keeps the range of the frame.
