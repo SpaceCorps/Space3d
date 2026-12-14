@@ -50,31 +50,27 @@ else {
   rv.forEach((e, n) => { e.style.setProperty("--i", String(n % 4)); io.observe(e); });
 }
 
-/* Starfield: ~150 points on one canvas. Static under reduced motion, paused off-screen or hidden. */
-const cv = document.getElementById("stars");
-if (cv) {
-  const ctx = cv.getContext("2d");
-  let w = 0, h = 0, stars = [], raf = 0, visible = true, t0 = performance.now();
-  const resize = () => {
-    const r = cv.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
-    w = r.width; h = r.height; cv.width = w * dpr; cv.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    stars = Array.from({ length: Math.round(Math.min(160, (w * h) / 5500)) }, () => ({ x: Math.random(), y: Math.random(), z: Math.random(), p: Math.random() * 6.28 }));
-    draw(0);
-  };
-  const draw = (t) => {
-    ctx.clearRect(0, 0, w, h);
-    for (const s of stars) {
-      const tw = reduce ? 0.7 : 0.55 + 0.45 * Math.sin(t / 1400 + s.p);
-      const x = (s.x * w + (reduce ? 0 : (t / 1000) * (2 + s.z * 8))) % w;
-      ctx.globalAlpha = (0.25 + 0.6 * s.z) * tw;
-      ctx.fillStyle = s.z > 0.86 ? "#9ad9ff" : s.z > 0.7 ? "#7bf0cf" : "#ffffff";
-      ctx.fillRect(x, s.y * h, 0.6 + s.z * 1.5, 0.6 + s.z * 1.5);
+/* Hero video: nothing is downloaded until the page has loaded, and never with reduced motion or data saving;
+   the poster stays then. Narrow screens get the small files. Pauses off screen, and on request. */
+const hv = document.querySelector("[data-hero-video]");
+const link = navigator.connection;
+if (hv && !reduce && !link?.saveData && !/2g/.test(link?.effectiveType ?? "") && !matchMedia("(prefers-reduced-data: reduce)").matches) {
+  const btn = document.querySelector(".hero-pause");
+  let visible = true, paused = false;
+  const sync = () => { if (visible && !paused) hv.play().catch(() => {}); else hv.pause(); };
+  const start = () => {
+    const small = matchMedia("(max-width:720px)").matches ? "-sm" : "";
+    for (const type of ["webm", "mp4"]) {
+      const s = document.createElement("source");
+      s.src = `/video/hero${small}.${type}`; s.type = `video/${type}`;
+      hv.append(s);
     }
+    hv.muted = true;
+    hv.addEventListener("playing", () => { hv.classList.add("on"); if (btn) btn.hidden = false; });
+    hv.load();
+    new IntersectionObserver(([e]) => { visible = e.isIntersecting; sync(); }).observe(hv);
   };
-  const loop = (now) => { draw(now - t0); raf = visible && !document.hidden ? requestAnimationFrame(loop) : 0; };
-  const kick = () => { if (!reduce && !raf && visible && !document.hidden) raf = requestAnimationFrame(loop); };
-  new ResizeObserver(resize).observe(cv);
-  new IntersectionObserver(([e]) => { visible = e.isIntersecting; kick(); }).observe(cv);
-  document.addEventListener("visibilitychange", kick);
-  kick();
+  btn?.addEventListener("click", () => { paused = !paused; btn.textContent = paused ? "Play video" : "Pause video"; sync(); });
+  if (document.readyState === "complete") start();
+  else addEventListener("load", start, { once: true });
 }
