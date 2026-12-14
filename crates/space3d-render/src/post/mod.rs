@@ -91,6 +91,9 @@ pub(crate) struct PostGroupPlan {
     /// The group's Distortion phase runs this frame (distortion enabled and a writer has work
     /// in the settings camera's view): its distortion buffer is written before the composite.
     pub distortion: bool,
+    /// Peak of the display the frame is presented on, as a multiple of SDR white (1 in SDR):
+    /// what the composite tonemaps to when its target is a float one.
+    pub headroom: f32,
 }
 
 /// What a post group needs this frame.
@@ -1054,23 +1057,28 @@ impl PostState {
         });
         // With FXAA the composite writes the LDR intermediate L (pooled, the output's size, the
         // same rect) and the FXAA pass writes the output.
+        let kind = OutputKind::of(input.output_format, input.output_manual_srgb);
+        // (a float output keeps its range through the intermediate too)
+        let (ldr_format, ldr_kind, ldr_texel) = match kind {
+            OutputKind::Linear => (wgpu::TextureFormat::Rgba16Float, OutputKind::Linear, 8),
+            _ => (LDR_FORMAT, OutputKind::Srgb, 4),
+        };
         let ldr = group.fxaa.map(|_| {
             let desc = PoolDesc {
                 size: input.output_size,
-                format: LDR_FORMAT,
+                format: ldr_format,
                 mips: 1,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             };
             let index = cx.pool.acquire(cx.device, desc);
             let texture = cx.pool.get(index);
-            let bytes = 4 * input.output_size.0 as u64 * input.output_size.1 as u64;
+            let bytes = ldr_texel * input.output_size.0 as u64 * input.output_size.1 as u64;
             let (view, generation) = (texture.view.clone(), texture.generation);
             self.count_target(cx.stats, input.replay, generation, bytes);
             (view, generation)
         });
-        let kind = OutputKind::of(input.output_format, input.output_manual_srgb);
         let (composite_format, composite_kind) = match ldr {
-            Some(_) => (LDR_FORMAT, OutputKind::Srgb),
+            Some(_) => (ldr_format, ldr_kind),
             None => (input.output_format, kind),
         };
         let composite_key = self.composite_pipeline(cx.device, composite_format, composite_kind, group.hook);
@@ -1370,6 +1378,7 @@ mod tests {
             transparent: false,
             passthrough: false,
             distortion: false,
+            headroom: 1.0,
         };
         let mut reallocs = 0;
         assert!(

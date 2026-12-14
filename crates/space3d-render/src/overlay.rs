@@ -447,7 +447,7 @@ impl Renderer {
             (Some(s), Some(view)) => {
                 let target = surface_target(&s.config, s.view_format, self.overlays.scale_factor);
                 // The renderer already cleared the surface if no camera drew to it.
-                self.encode_overlays(encoder, view, &target, false);
+                self.encode_overlays(encoder, view, &target, None);
             }
             // Surface frame unavailable (minimized/occluded): nothing to draw into.
             (Some(_), None) => {}
@@ -475,8 +475,31 @@ impl Renderer {
             scale_factor: self.overlays.scale_factor,
             kind,
         };
-        let clear = !self.frame.has_primary_view();
+        let clear = (!self.frame.has_primary_view()).then_some(wgpu::Color::BLACK);
         self.encode_overlays(encoder, &view, &target, clear);
+    }
+
+    /// The `AfterTonemap` overlays of an HDR frame (or of its capture), into a transparent layer
+    /// of `size` that the present pass puts over the frame. `false`, with nothing recorded, when
+    /// there are none.
+    pub(crate) fn encode_overlay_layer(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        layer: &wgpu::TextureView,
+        size: (u32, u32),
+        kind: OverlayTargetKind,
+    ) -> bool {
+        if !self.overlays.has_stage(OverlayStage::AfterTonemap) {
+            return false;
+        }
+        let target = OverlayTarget {
+            size,
+            format: crate::display::UI_FORMAT,
+            scale_factor: self.overlays.scale_factor,
+            kind,
+        };
+        self.encode_overlays(encoder, layer, &target, Some(wgpu::Color::TRANSPARENT));
+        true
     }
 
     fn encode_overlays(
@@ -484,18 +507,14 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         target: &OverlayTarget,
-        clear: bool,
+        clear: Option<wgpu::Color>,
     ) {
         for (overlay, stage, _) in self.overlays.iter() {
             if stage == OverlayStage::AfterTonemap {
                 lock_overlay(overlay).prepare(&self.device, &self.queue, encoder, target);
             }
         }
-        let load = if clear {
-            wgpu::LoadOp::Clear(wgpu::Color::BLACK)
-        } else {
-            wgpu::LoadOp::Load
-        };
+        let load = clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
         let mut pass = encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("space3d overlays"),

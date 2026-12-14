@@ -270,6 +270,10 @@ pub(crate) struct SurfaceState {
     pub attachments: Attachments,
     /// A frame was acquired with the current configuration.
     pub presented: bool,
+    /// (surface format, view format) of the SDR configuration, to return to from HDR.
+    pub sdr_formats: (wgpu::TextureFormat, wgpu::TextureFormat),
+    /// Set while the surface is configured in an extended-range color space.
+    pub hdr: Option<crate::display::HdrSurfaceFormat>,
 }
 
 impl SurfaceState {
@@ -279,6 +283,7 @@ impl SurfaceState {
         self.config.view_formats.clear();
         self.view_format = self.config.format;
         self.manual_srgb = !self.view_format.is_srgb();
+        self.sdr_formats = (self.view_format, self.view_format);
         let a = &self.attachments;
         self.attachments = Attachments::new(
             device,
@@ -376,6 +381,8 @@ pub struct Renderer {
     pub(crate) lighting: crate::lighting::Lighting,
     /// Depth views injected by [`crate::testing`] (renderer tests), drawn after the lighting's.
     pub(crate) injected_depth_views: Vec<crate::lighting::DepthViewRequest>,
+    /// HDR display output (see `display.rs`).
+    pub(crate) hdr: crate::display::HdrState,
 }
 
 /// What [`Renderer::prewarm`] builds, in addition to the post pipelines of the current post
@@ -654,6 +661,7 @@ impl Renderer {
             in_flight: Default::default(),
             lighting,
             injected_depth_views: Vec::new(),
+            hdr: Default::default(),
         };
         if let Some(surface) = surface {
             renderer.configure_surface(surface)?;
@@ -724,7 +732,12 @@ impl Renderer {
             config,
             attachments,
             presented: false,
+            sdr_formats: (format, view_format),
+            hdr: None,
         });
+        // The next frame switches the new surface to HDR again where it should.
+        self.hdr.forget_surface();
+        self.hdr.plan = crate::display::DisplayPlan::SDR;
         Ok(())
     }
 
@@ -864,12 +877,16 @@ impl Renderer {
         &self.stats
     }
 
-    /// Format frames are rendered in when windowed (for overlays drawing into the same view):
-    /// the surface format, or its sRGB view format where the surface itself has no sRGB format
-    /// (browser WebGPU canvases). It changes if a browser rejects the sRGB view format, so
-    /// overlays should check it every frame.
+    /// Format of the targets overlays draw into when windowed: the surface format, or its sRGB
+    /// view format where the surface itself has no sRGB format (browser WebGPU canvases), and
+    /// in HDR ([`crate::HdrOutput`]) the format of the overlay layer. It changes if a browser
+    /// rejects the sRGB view format and when HDR output starts or stops, so overlays should
+    /// check it every frame.
     pub fn surface_format(&self) -> Option<wgpu::TextureFormat> {
-        self.surface.as_ref().map(|s| s.view_format)
+        self.surface.as_ref().map(|s| match s.hdr {
+            Some(_) => crate::display::UI_FORMAT,
+            None => s.view_format,
+        })
     }
 
     /// Whether textures of `format` can be uploaded and sampled by materials: compressed
@@ -1326,6 +1343,24 @@ impl Renderer {
     /// `S` first, like [`Self::capture`]'s replay does. For tests and tools; never blocks.
     pub fn capture_scene_hdr(&mut self) -> Task<Result<space3d_core::HdrImageData, RenderError>> {
         let submitted = self.submit_scene_capture();
+        self.spawn_hdr_readback(submitted)
+    }
+
+    /// The last frame as an HDR window presents it, overlays included, as linear float pixels in
+    /// which 1.0 is SDR white and highlights go up to the headroom of [`crate::HdrOutput`] (1.0
+    /// with the output off, or when the window is in SDR). A headless renderer takes the
+    /// headroom from the output's `peak_nits` / `paper_white_nits`. Like [`Self::capture`] it
+    /// re-records the frame's primary views, and it never blocks.
+    pub fn capture_display_hdr(&mut self) -> Task<Result<space3d_core::HdrImageData, RenderError>> {
+        let submitted = self.submit_display_capture();
+        self.spawn_hdr_readback(submitted)
+    }
+
+    /// Wait for a submitted float readback on a background task.
+    fn spawn_hdr_readback(
+        &self,
+        submitted: Result<HdrSubmission, RenderError>,
+    ) -> Task<Result<space3d_core::HdrImageData, RenderError>> {
         #[cfg(not(target_arch = "wasm32"))]
         let device = self.device.clone();
         space3d_tasks::spawn(async move {
@@ -1352,7 +1387,22 @@ impl Renderer {
     /// [`Self::capture_scene_hdr`], waiting on the calling thread (tests and tools only).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn capture_scene_hdr_blocking(&mut self) -> Result<space3d_core::HdrImageData, RenderError> {
-        let (readback, mut rx, submission, error) = self.submit_scene_capture()?;
+        let submitted = self.submit_scene_capture()?;
+        self.wait_hdr_readback(submitted)
+    }
+
+    /// [`Self::capture_display_hdr`], waiting on the calling thread (tests and tools only).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn capture_display_hdr_blocking(&mut self) -> Result<space3d_core::HdrImageData, RenderError> {
+        let submitted = self.submit_display_capture()?;
+        self.wait_hdr_readback(submitted)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wait_hdr_readback(
+        &self,
+        (readback, mut rx, submission, error): HdrSubmission,
+    ) -> Result<space3d_core::HdrImageData, RenderError> {
         if let Some(e) = futures::FutureExt::now_or_never(error).flatten() {
             return Err(RenderError::Capture(e));
         }
@@ -1378,18 +1428,7 @@ impl Renderer {
 
     /// Record and submit the copy of the primary group's `S` into a `MAP_READ` buffer (inside a
     /// validation error scope, like [`Self::submit_capture`]).
-    #[allow(clippy::type_complexity)]
-    fn submit_scene_capture(
-        &mut self,
-    ) -> Result<
-        (
-            SceneReadback,
-            MapReceiver,
-            wgpu::SubmissionIndex,
-            impl Future<Output = Option<String>> + use<>,
-        ),
-        RenderError,
-    > {
+    fn submit_scene_capture(&mut self) -> Result<HdrSubmission, RenderError> {
         let primary = crate::frame::GroupTarget::Primary;
         let Some(t) = self.frame.intermediate_textures(primary) else {
             return Err(RenderError::Capture(
@@ -1422,12 +1461,90 @@ impl Renderer {
             .expect("checked above")
             .scene
             .clone();
+        Ok(self.submit_hdr_readback(encoder, &texture, scope))
+    }
+
+    /// Replay the last frame into a float frame and present it, unencoded and at SDR white = 1,
+    /// into a texture to read back.
+    fn submit_display_capture(&mut self) -> Result<HdrSubmission, RenderError> {
+        use crate::display::{HDR_FORMAT, PresentParams};
+        if self.frame_index == 0 {
+            return Err(RenderError::Capture("no frame has been rendered yet".into()));
+        }
+        let size = self.frame.last_primary_size;
+        let headroom = self.hdr.plan.headroom;
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("space3d display capture"),
+        });
+        // The replay draws into the offscreen target: stand a float one in for it.
+        let float = Attachments::new(
+            &self.device,
+            size.0,
+            size.1,
+            self.config.msaa_samples,
+            HDR_FORMAT,
+            true,
+            self.graphics.msaa_depth_resolve,
+        );
+        let sdr = std::mem::replace(&mut self.offscreen, float);
+        self.encode_primary_to_offscreen(&mut encoder);
+        let frame = std::mem::replace(&mut self.offscreen, sdr);
+        let frame_view = frame.color_view.clone().expect("offscreen color");
+        // Overlays into their own layer and over the frame, as a window shows them.
+        let size = (frame.width, frame.height);
+        let ui_view = crate::display::frame_texture(
+            &self.device,
+            size,
+            "space3d display capture overlays",
+            crate::display::UI_FORMAT,
+        );
+        let kind = crate::overlay::OverlayTargetKind::Capture;
+        let ui = self.encode_overlay_layer(&mut encoder, &ui_view, size, kind);
+        let output = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("space3d display capture"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        self.encode_present(
+            &mut encoder,
+            (&frame_view, &ui_view),
+            &view,
+            HDR_FORMAT,
+            PresentParams {
+                scale: 1.0,
+                headroom,
+                encoded: false,
+                ui,
+            },
+        );
+        Ok(self.submit_hdr_readback(encoder, &output, scope))
+    }
+
+    /// Copy `texture` into a `MAP_READ` buffer at the end of `encoder` and submit it; `scope` is
+    /// the validation error scope around the commands.
+    fn submit_hdr_readback(
+        &mut self,
+        mut encoder: wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        scope: wgpu::ErrorScopeGuard,
+    ) -> HdrSubmission {
         let format = texture.format();
         let (w, h) = (texture.width(), texture.height());
         let texel = format.block_copy_size(None).unwrap_or(4) as u64;
         let padded = align_up(w as u64 * texel, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("space3d scene capture readback"),
+            label: Some("space3d float capture readback"),
             size: padded * h as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -1457,14 +1574,14 @@ impl Renderer {
         #[cfg(not(target_arch = "wasm32"))]
         let error = std::future::ready(futures::FutureExt::now_or_never(error).flatten().map(|e| e.to_string()));
         #[cfg(target_arch = "wasm32")]
-        let error = async move { error.await.map(|e| e.to_string()) };
+        let error: ScopeError = Box::pin(async move { error.await.map(|e| e.to_string()) });
         let readback = SceneReadback {
             buffer,
             size: (w, h),
             padded,
             format,
         };
-        Ok((readback, rx, submission, error))
+        (readback, rx, submission, error)
     }
 
     /// Last read-back exposure (stops, incl. compensation) of a post camera
@@ -1504,6 +1621,16 @@ impl Renderer {
 
 /// Receives the result of a capture buffer's mapping.
 type MapReceiver = futures::channel::oneshot::Receiver<Result<(), wgpu::BufferAsyncError>>;
+
+/// A submitted float readback: the buffer, its mapping result, the submission and the
+/// validation error of its commands, if any.
+type HdrSubmission = (SceneReadback, MapReceiver, wgpu::SubmissionIndex, ScopeError);
+
+/// What an error scope answers: native backends resolve it immediately, the browser later.
+#[cfg(not(target_arch = "wasm32"))]
+type ScopeError = std::future::Ready<Option<String>>;
+#[cfg(target_arch = "wasm32")]
+type ScopeError = std::pin::Pin<Box<dyn Future<Output = Option<String>>>>;
 
 /// What is left of a frame's [`crate::UploadBudget`] while its uploads are chosen.
 struct UploadAllowance {
