@@ -42,9 +42,14 @@ const git = (args) => {
     return "";
   }
 };
-const postDates = new Map(
-  JSON.parse(readFileSync(join(site, "public", "api", "posts.json"), "utf8")).posts.map((p) => [`/blog/${p.slug}/`, p.updated ?? p.date]),
-);
+const allPosts = JSON.parse(readFileSync(join(site, "public", "api", "posts.json"), "utf8")).posts;
+const postDates = new Map(allPosts.map((p) => [`/blog/${p.slug}/`, p.updated ?? p.date]));
+const videos = new Map(allPosts.filter((p) => p.video).map((p) => [`/blog/${p.slug}/`, p.video]));
+// The video extension of the sitemap: https://developers.google.com/search/docs/crawling-indexing/sitemaps/video-sitemaps
+const videoXml = (v) =>
+  v
+    ? `<video:video><video:thumbnail_loc>${v.thumbnail}</video:thumbnail_loc><video:title>${esc(v.name)}</video:title><video:description>${esc(v.description)}</video:description><video:content_loc>${v.content}</video:content_loc><video:duration>${v.duration}</video:duration><video:publication_date>${v.uploaded}</video:publication_date></video:video>`
+    : "";
 // The file a page is made from, for the first date of a page that lastmod.json does not know yet.
 const sourceOf = (path) => {
   const doc = path.match(/^\/docs\/(.+?)\/(part-\d+\/)?$/);
@@ -153,7 +158,7 @@ for (const file of htmlFiles) {
   const isNotFound = path === "/404/";
   const noindex = /<meta name="robots" content="[^"]*noindex/.test(html) || isNotFound;
   if (html.includes("<!--LATEST_POSTS-->")) {
-    const posts = JSON.parse(readFileSync(join(site, "public", "api", "posts.json"), "utf8")).posts.slice(0, 3);
+    const posts = allPosts.slice(0, 3);
     html = html.replace("<!--LATEST_POSTS-->", posts.map((p) => `<li><a href="${p.url.replace(ORIGIN, "")}">${esc(p.title)}</a>: ${esc(p.description)}</li>`).join(""));
     writeFileSync(file, html);
   }
@@ -195,8 +200,8 @@ for (const file of htmlFiles) {
 sitemap.sort((a, b) => (a === "/" ? -1 : b === "/" ? 1 : a.localeCompare(b)));
 writeFileSync(
   join(dist, "sitemap.xml"),
-  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemap
-    .map((p) => `  <url><loc>${ORIGIN}${p}</loc>${dates.get(p) ? `<lastmod>${dates.get(p)}</lastmod>` : ""}</url>`)
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">\n${sitemap
+    .map((p) => `  <url><loc>${ORIGIN}${p}</loc>${dates.get(p) ? `<lastmod>${dates.get(p)}</lastmod>` : ""}${videoXml(videos.get(p))}</url>`)
     .join("\n")}\n</urlset>\n`,
 );
 if (inGit) {
