@@ -649,6 +649,52 @@
     "docs/graphics.md"
    ],
    "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =1,7 and =1,2,4,7 for the comparison frames"
+  },
+  {
+   "id": "directional-shadows",
+   "example": "pbr_showcase",
+   "frame": 150,
+   "size": "1920x1080",
+   "title": "Directional shadows in a Rust game engine",
+   "tags": [
+    "rendering",
+    "shadows",
+    "examples"
+   ],
+   "blurb": "One DirectionalLight with a DirectionalShadow fitted top-down over the flight plane; the S key adds and removes it at run time.",
+   "env": {
+    "SPACE3D_PBR_OFF": "env"
+   },
+   "sources": [
+    "examples/pbr_showcase/src",
+    "docs/graphics.md",
+    "docs/graphics/materials.md"
+   ],
+   "capture": "pbr_showcase at SPACE3D_PBR_OFF=env (hero), SPACE3D_PBR_OFF=shadow,env (no shadow), frames 150"
+  },
+  {
+   "id": "tonemappers",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Tonemapping in Rust: AgX, ACES and Reinhard",
+   "tags": [
+    "rendering",
+    "tonemapping",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "The five Tonemapper choices of the post_processing example (AgX, AcesFitted, KhronosPbrNeutral, Reinhard, None) on the same HDR frame.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "none",
+    "SPACE3D_POST_TONEMAPPER": "0"
+   },
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics.md",
+    "docs/graphics/post.md"
+   ],
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and SPACE3D_POST_TONEMAPPER=0..4 for the comparison frames"
   }
  ]
 }
