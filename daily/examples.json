@@ -695,6 +695,53 @@
     "docs/graphics/post.md"
    ],
    "capture": "post_processing with SPACE3D_POST_EFFECTS=none and SPACE3D_POST_TONEMAPPER=0..4 for the comparison frames"
+  },
+  {
+   "id": "screen-distortion",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Screen-space distortion in Rust: shockwave and haze",
+   "tags": [
+    "rendering",
+    "distortion",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "DistortionMaterial meshes in the post_processing example: a Radial warp shockwave ring and Normal heat haze behind the engine nozzles.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "1,8"
+   },
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ],
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=1 (no distortion) and =1,8 and =1,8 at other frames for the comparison frames"
+  },
+  {
+   "id": "fxaa-anti-aliasing",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "FXAA anti-aliasing in a Rust game engine",
+   "tags": [
+    "rendering",
+    "fxaa",
+    "anti-aliasing",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "PostProcess::with_fxaa(FxaaQuality): the FXAA 3.11 pass after tonemapping in the post_processing example, on and off.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "3"
+   },
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ],
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =3 for the comparison frames (zoom crops of ship edges)"
   }
  ]
 }
