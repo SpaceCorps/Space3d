@@ -742,6 +742,53 @@
     "docs/graphics.md"
    ],
    "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =3 for the comparison frames (zoom crops of ship edges)"
+  },
+  {
+   "id": "bloom-hdr-glow",
+   "title": "Bloom in Rust: HDR glow for a game engine",
+   "tags": [
+    "rendering",
+    "bloom",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "The Bloom settings on the PostProcess of the post_processing example: engine nozzles and lasers glow above the HDR threshold, on and off.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "1"
+   },
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =1 for the comparison frames (zoom crops of engine glow)",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "lens-effects-vignette-grain",
+   "title": "Vignette, chromatic aberration and film grain in Rust",
+   "tags": [
+    "rendering",
+    "vignette",
+    "film-grain",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "Vignette, with_chromatic_aberration and FilmGrain on the PostProcess of the post_processing example, keys 4, 5 and 6.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "4,5,6"
+   },
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =4,5,6 for the comparison frames",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ]
   }
  ]
 }
