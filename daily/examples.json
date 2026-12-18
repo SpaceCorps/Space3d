@@ -789,6 +789,52 @@
     "docs/graphics/post.md",
     "docs/graphics.md"
    ]
+  },
+  {
+   "id": "auto-exposure-eye-adaptation",
+   "title": "Auto exposure in Rust: eye adaptation for a game engine",
+   "tags": [
+    "rendering",
+    "auto-exposure",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "AutoExposure::on() with a -1.5 EV compensation on the post_processing example: the metered exposure, the histogram and the percentile window.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "2"
+   },
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =2 for the comparison frames",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "dither-banding",
+   "title": "Dithering in Rust: removing banding from dark gradients",
+   "tags": [
+    "rendering",
+    "dither",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "PostProcess::dither in the post_processing example (key 9): triangular dither in the last pass, on and off, on the dark nebula gradient.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "9"
+   },
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =9, zoomed crops of the dark nebula gradient with levels stretched for comparison",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ]
   }
  ]
 }
