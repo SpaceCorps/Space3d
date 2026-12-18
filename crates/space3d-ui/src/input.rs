@@ -1435,6 +1435,11 @@ mod tests {
     /// A real egui text field holding `start`, after one keystroke: the keys in `held` are down, `tap` goes down and up and the layout types `letter` with it (the key event and the text
     /// of one keystroke come in one frame, as a platform delivers them). Returns the field's text.
     fn field_after(start: &str, held: &[KeyCode], tap: KeyCode, letter: &str) -> String {
+        field_after_as(start, held, tap, letter, false)
+    }
+
+    /// [`field_after`], and with `before_the_fix` the Key events get their Ctrl and Command back, as the translator sent them before `key_modifiers` took them off an AltGr keystroke.
+    fn field_after_as(start: &str, held: &[KeyCode], tap: KeyCode, letter: &str, before_the_fix: bool) -> String {
         let ctx = egui::Context::default();
         let id = egui::Id::new("altgr-field");
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0));
@@ -1464,7 +1469,15 @@ mod tests {
         }
         // (the tap carries the text of the key: `KeyEvent::press`)
         input.inject_key_tap_logical(tap, ch(letter));
-        let events = translate_frame(&mut t, &mut input, "");
+        let mut events = translate_frame(&mut t, &mut input, "");
+        if before_the_fix {
+            for e in &mut events {
+                if let egui::Event::Key { modifiers, .. } = e {
+                    modifiers.ctrl = true;
+                    modifiers.command = true;
+                }
+            }
+        }
         frame(events, false);
         frame(Vec::new(), false);
         text
@@ -1500,6 +1513,13 @@ mod tests {
                 "AltGr+W ({alt:?})"
             );
         }
+        // negative control: the same keystroke with the Ctrl and the Command back on its Key events (what the translator sent before the fix) makes egui's field run Ctrl+A, and the
+        // character replaces the whole text: the harness sees the defect. If egui ever stops doing that, this fails: `key_modifiers` is then no longer needed.
+        assert_eq!(
+            field_after_as("abc", &[K::ControlLeft, K::AltRight], K::KeyA, "ą", true),
+            "ą",
+            "egui's field acts on Ctrl+A whatever Alt says"
+        );
         // control: with no AltGr a plain letter types as before (the harness types at all)
         assert_eq!(field_after("abc", &[], K::KeyA, "a"), "abca");
         // and Ctrl alone is still a chord: Ctrl+A types no "a" (its text is withheld)
