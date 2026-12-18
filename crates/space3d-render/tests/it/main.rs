@@ -18,6 +18,7 @@ mod gl;
 mod gl_materials;
 mod gl_post;
 mod gpu_timings;
+mod hdr_output;
 mod headless;
 mod instancing;
 mod materials;
