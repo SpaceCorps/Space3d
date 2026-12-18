@@ -587,7 +587,8 @@ impl Renderer {
     pub fn render_frame(&mut self, world: &World, resources: &mut Resources) {
         use crate::timing::part;
         self.frame_index += 1;
-        self.update_display(resources.get::<crate::HdrOutput>().copied().unwrap_or_default());
+        let output = resources.get::<crate::HdrOutput>().copied().unwrap_or_default();
+        self.update_display(output, resources.get_mut::<crate::HdrCalibration>());
         self.ensure_offscreen();
         // GPU-culling counts of earlier frames whose copies the GPU has finished.
         self.frame.readback.collect();
@@ -769,6 +770,7 @@ impl Renderer {
                         headroom: self.hdr.plan.headroom,
                         encoded: format.encoded,
                         ui,
+                        patches: self.hdr.patch_list(),
                     };
                     self.encode_present(&mut encoder, (scene, layer), surface, HDR_FORMAT, params);
                 }
