@@ -503,6 +503,14 @@ pub(crate) fn modifiers(input: &Input) -> egui::Modifiers {
     }
 }
 
+/// Whether the AltGr layer is held: Ctrl and Alt together, and no Super key. Windows reports AltGr as Ctrl+Alt (a browser on Windows
+/// does too: `ctrlKey` and `altKey`, and winit's web input holds both `ControlLeft` and `AltRight`), and it maps Ctrl+Alt of either Alt
+/// to the AltGr layer, so what the platform delivers as text under it (`$ @ { } [ ] \ ~ €` and the letters of the Estonian, Polish or
+/// Hungarian layouts) is typed text and not a shortcut. A chord with Ctrl alone, or with Cmd or the Windows key, stays one.
+fn altgr_held(input: &Input, mods: egui::Modifiers) -> bool {
+    mods.ctrl && mods.alt && !input.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
+}
+
 fn printable(c: char) -> bool {
     let private_use = ('\u{e000}'..='\u{f8ff}').contains(&c)
         || ('\u{f0000}'..='\u{ffffd}').contains(&c)
@@ -619,6 +627,7 @@ impl InputTranslator {
     ) -> bool {
         let to_points = |p: Vec2| egui::pos2(p.x / ppp, p.y / ppp);
         let mods = modifiers(input);
+        let altgr = altgr_held(input, mods);
         if mods != self.last_modifiers {
             out.push(egui::Event::ModifiersChanged(mods));
             self.last_modifiers = mods;
@@ -716,7 +725,8 @@ impl InputTranslator {
                 held.map(|i| self.held.remove(i).1).or_else(|| press_key(input, code))
             };
             let Some(key) = key else { continue };
-            if down && mods.command {
+            // (Ctrl+Alt is no clipboard shortcut: it is AltGr, and AltGr+C, +X and +V type "&", "#" and "@" on a Hungarian layout.)
+            if down && mods.command && !altgr {
                 match key {
                     egui::Key::C => {
                         out.push(egui::Event::Copy);
@@ -750,9 +760,9 @@ impl InputTranslator {
 
         self.key_repeats(input, time, mods, out);
 
-        // Typed text (not while a command shortcut is held).
+        // Typed text (not while a command shortcut is held; the AltGr layer is typed text, see `altgr_held`).
         let text: String = input.text().chars().filter(|&c| printable(c)).collect();
-        if !text.is_empty() && !(mods.command || (mods.ctrl && !mods.alt)) {
+        if !text.is_empty() && (altgr || !(mods.command || mods.ctrl)) {
             out.push(egui::Event::Text(text));
         }
 
@@ -1241,6 +1251,94 @@ mod tests {
         input.inject_key_tap_logical(KeyCode::KeyX, ch("x"));
         let ev = translate_frame(&mut t, &mut input, "");
         assert!(ev.contains(&egui::Event::Copy) && ev.contains(&egui::Event::Cut));
+    }
+
+    /// The text egui is given in one frame with `held` down and `text` typed (the platform's text of a press).
+    fn typed_under(held: &[KeyCode], text: &str) -> Vec<String> {
+        let mut t = InputTranslator::default();
+        let mut input = Input::default();
+        for key in held {
+            input.inject_key_down(*key);
+        }
+        input.inject_text(text);
+        translate_frame(&mut t, &mut input, "")
+            .into_iter()
+            .filter_map(|e| match e {
+                egui::Event::Text(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// AltGr is typed text. A Windows browser reports it as Ctrl+Alt (the fake Ctrl and the right Alt), and Windows maps Ctrl+Alt of either Alt to the
+    /// AltGr layer, so `$` on an Estonian keyboard (Ctrl+Alt+4) and `@ { } [ ] \ ~ €` reach a text field; a Ctrl chord, a Cmd chord and the Windows
+    /// key with it still type nothing.
+    #[test]
+    fn altgr_characters_are_typed() {
+        use KeyCode as K;
+        let dollar = |held: &[K]| typed_under(held, "$");
+        // the AltGr key: the browser's Ctrl and the right Alt; the owner's literal Ctrl+Alt (the left one)
+        assert_eq!(dollar(&[K::ControlLeft, K::AltRight]), vec!["$"]);
+        assert_eq!(dollar(&[K::ControlLeft, K::AltLeft]), vec!["$"]);
+        assert_eq!(dollar(&[K::ControlRight, K::AltLeft]), vec!["$"]);
+        // with Shift too (a layer's shifted character)
+        assert_eq!(
+            typed_under(&[K::ControlLeft, K::AltRight, K::ShiftLeft], "€"),
+            vec!["€"]
+        );
+        // Alt alone and nothing at all type, as they did
+        assert_eq!(dollar(&[K::AltLeft]), vec!["$"]);
+        assert_eq!(dollar(&[]), vec!["$"]);
+        // Ctrl alone is a shortcut: its letter is no text
+        assert!(dollar(&[K::ControlLeft]).is_empty());
+        assert!(typed_under(&[K::ControlRight], "v").is_empty());
+        // a Super key (Cmd in a browser on a Mac, the Windows key) keeps the chord a chord
+        assert!(dollar(&[K::SuperLeft, K::ControlLeft, K::AltLeft]).is_empty());
+        assert!(dollar(&[K::SuperRight, K::ControlLeft, K::AltRight]).is_empty());
+        if cfg!(any(target_os = "macos", target_os = "ios")) {
+            // (Cmd is the command key there)
+            assert!(dollar(&[K::SuperLeft]).is_empty());
+            assert!(dollar(&[K::SuperLeft, K::AltLeft]).is_empty());
+        }
+        // what is no printable text stays out, under AltGr too
+        assert!(typed_under(&[K::ControlLeft, K::AltRight], "\u{3}").is_empty());
+    }
+
+    /// Ctrl+Alt is not a clipboard shortcut: AltGr+C, +X and +V are "&", "#" and "@" on a Hungarian keyboard and must not copy, cut or paste.
+    /// Ctrl+C, +X and +V (and Cmd's) still do.
+    #[test]
+    fn altgr_letters_are_not_clipboard_shortcuts() {
+        use KeyCode as K;
+        let events = |held: &[K], tap: K, letter: &str| {
+            let mut t = InputTranslator::default();
+            let mut input = Input::default();
+            for key in held {
+                input.inject_key_down(*key);
+            }
+            input.inject_key_tap_logical(tap, ch(letter));
+            translate_frame(&mut t, &mut input, "clip")
+        };
+        let clipboard = |ev: &[egui::Event]| {
+            ev.iter()
+                .any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)))
+        };
+        for (letter, name) in [(K::KeyC, "c"), (K::KeyX, "x"), (K::KeyV, "v")] {
+            let ev = events(&[K::ControlLeft, K::AltRight], letter, name);
+            assert!(!clipboard(&ev), "Ctrl+Alt+{name}: {ev:?}");
+            // the key itself still goes to egui, with both modifiers
+            assert!(
+                ev.iter().any(|e| matches!(e, egui::Event::Key { modifiers, pressed: true, .. } if modifiers.ctrl && modifiers.alt)),
+                "Ctrl+Alt+{name}: {ev:?}"
+            );
+        }
+        let cmd = if cfg!(any(target_os = "macos", target_os = "ios")) {
+            K::SuperLeft
+        } else {
+            K::ControlLeft
+        };
+        assert!(clipboard(&events(&[cmd], K::KeyV, "v")), "Ctrl/Cmd+V is still a paste");
+        assert!(clipboard(&events(&[cmd], K::KeyC, "c")), "Ctrl/Cmd+C is still a copy");
+        assert!(clipboard(&events(&[cmd], K::KeyX, "x")), "Ctrl/Cmd+X is still a cut");
     }
 
     #[test]
