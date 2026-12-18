@@ -1410,7 +1410,7 @@ impl Renderer {
     /// headroom from the output's `peak_nits` / `paper_white_nits`. Like [`Self::capture`] it
     /// re-records the frame's primary views, and it never blocks.
     pub fn capture_display_hdr(&mut self) -> Task<Result<space3d_core::HdrImageData, RenderError>> {
-        let submitted = self.submit_display_capture();
+        let submitted = self.submit_display_capture(false);
         self.spawn_hdr_readback(submitted)
     }
 
@@ -1452,8 +1452,24 @@ impl Renderer {
     /// [`Self::capture_display_hdr`], waiting on the calling thread (tests and tools only).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn capture_display_hdr_blocking(&mut self) -> Result<space3d_core::HdrImageData, RenderError> {
-        let submitted = self.submit_display_capture()?;
+        let submitted = self.submit_display_capture(false)?;
         self.wait_hdr_readback(submitted)
+    }
+
+    /// [`Self::capture_display_hdr_blocking`] in nits: the light each pixel would give on a
+    /// window that deals in nits (Windows' scRGB: the surface value times 80), channel by channel.
+    /// SDR white is the output's paper white (203 unless [`crate::HdrOutput::paper_white_nits`]
+    /// says otherwise) and nothing is brighter than its peak. Tests and tools only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn capture_display_nits_blocking(&mut self) -> Result<space3d_core::HdrImageData, RenderError> {
+        let submitted = self.submit_display_capture(true)?;
+        let mut image = self.wait_hdr_readback(submitted)?;
+        for p in &mut image.pixels {
+            for c in &mut p[..3] {
+                *c *= crate::display::SCRGB_NITS;
+            }
+        }
+        Ok(image)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1522,15 +1538,21 @@ impl Renderer {
         Ok(self.submit_hdr_readback(encoder, &texture, scope))
     }
 
-    /// Replay the last frame into a float frame and present it, unencoded and at SDR white = 1,
-    /// into a texture to read back.
-    fn submit_display_capture(&mut self) -> Result<HdrSubmission, RenderError> {
+    /// Replay the last frame into a float frame and present it, unencoded, into a texture to
+    /// read back: at SDR white = 1, or (`nits`) as the surface of a window that deals in nits
+    /// would hold it, SDR white being the paper white's share of 80 nits.
+    fn submit_display_capture(&mut self, nits: bool) -> Result<HdrSubmission, RenderError> {
         use crate::display::{HDR_FORMAT, PresentParams};
         if self.frame_index == 0 {
             return Err(RenderError::Capture("no frame has been rendered yet".into()));
         }
         let size = self.frame.last_primary_size;
         let headroom = self.hdr.plan.headroom;
+        let scale = match (nits, self.hdr.plan.paper_white_nits) {
+            (true, Some(paper)) => paper / crate::display::SCRGB_NITS,
+            (true, None) => crate::display::DEFAULT_PAPER_WHITE_NITS / crate::display::SCRGB_NITS,
+            _ => 1.0,
+        };
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("space3d display capture"),
@@ -1580,10 +1602,11 @@ impl Renderer {
             &view,
             HDR_FORMAT,
             PresentParams {
-                scale: 1.0,
+                scale,
                 headroom,
                 encoded: false,
                 ui,
+                patches: self.hdr.patch_list(),
             },
         );
         Ok(self.submit_hdr_readback(encoder, &output, scope))

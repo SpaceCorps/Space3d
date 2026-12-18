@@ -72,7 +72,10 @@ pub use components::{
 };
 pub use culling::{Aabb, Frustum, Sphere, max_axis_scale};
 pub use dirty::DirtyRanges;
-pub use display::{DEFAULT_PAPER_WHITE_NITS, DEFAULT_PEAK_NITS, HdrOutput, HdrOutputMode, HdrStatus};
+pub use display::{
+    AUTO_PEAK_RANGE_NITS, DEFAULT_PAPER_WHITE_NITS, DEFAULT_PEAK_NITS, HDR_IN_NITS, HdrCalibration, HdrOutput,
+    HdrOutputMode, HdrPatch, HdrStatus, MAX_CALIBRATION_PATCHES, MAX_PEAK_NITS, PAPER_WHITE_RANGE_NITS,
+};
 pub use dynamic_resolution::DynamicResolution;
 pub use frame::RenderSettings;
 pub use handles::{InstanceBufferHandle, MeshHandle, ShaderHandle, TextureHandle};
