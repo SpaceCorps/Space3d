@@ -835,6 +835,46 @@
     "docs/graphics/post.md",
     "docs/graphics.md"
    ]
+  },
+  {
+   "id": "particle-ribbons-beams",
+   "title": "Particle ribbons and beams in Rust: trails and lasers",
+   "tags": [
+    "particles",
+    "ribbons",
+    "beams",
+    "examples"
+   ],
+   "blurb": "RibbonLayer trails and BeamLayer beams from docs/graphics/particles.md, used by the particles example (held laser, repair beam, missile trails, LASER_SHOT hitscan beams).",
+   "capture": "particles at frames 150 (hero), 90 and 220 for the extra images",
+   "example": "particles",
+   "frame": "150",
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "docs/graphics/particles.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "procedural-game-audio",
+   "title": "Procedural game audio in Rust: synthesize every sound",
+   "tags": [
+    "audio",
+    "procedural",
+    "jungle",
+    "examples"
+   ],
+   "blurb": "jungle_shooter/src/sound.rs synthesizes its cues and a 12 s seamless ambience at 32 kHz; space3d::audio (kira) buses, PlayParams, sound_from_samples, distance and pan.",
+   "capture": "jungle_shooter at frames 60, 120 and 200 for the extra images",
+   "example": "jungle_shooter",
+   "frame": "60",
+   "size": "1920x1080",
+   "sources": [
+    "examples/jungle_shooter/src/sound.rs",
+    "examples/jungle_shooter/src/session.rs",
+    "crates/space3d-audio/src/lib.rs"
+   ]
   }
  ]
 }
