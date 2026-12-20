@@ -8,6 +8,7 @@ use std::f32::consts::TAU;
 pub struct Model {
     pub meshes: [MeshData; 2],
     pub half: f32,
+    pub close: Option<(usize, MeshData)>,
 }
 
 #[derive(Clone, Copy)]
@@ -23,7 +24,7 @@ struct Shape {
     tint: Vec4,
 }
 
-pub fn fleet() -> Vec<Model> {
+pub fn fleet(shells: &[Option<crate::coachwork::Shell>; 4]) -> Vec<Model> {
     // Half-length and half-width, shoulder and roof heights, front and
     // rear extents of the glasshouse, backlight rake, tyre radius.
     let coupe = (2.29, 0.93, 0.88, 1.34, -1.69, 1.00, 0.91, 0.338);
@@ -52,23 +53,31 @@ pub fn fleet() -> Vec<Model> {
         (hatch, slate),
     ]
     .into_iter()
-    .map(|((length, width, sill, height, rear, front, rake, wheel), rgb)| {
-        let car = Shape {
-            length,
-            width,
-            sill,
-            height,
-            rear,
-            front,
-            rake,
-            wheel,
-            tint: Vec3::from_array(rgb).extend(1.0),
-        };
-        Model {
-            meshes: [car.build(false), car.build(true)],
-            half: length,
-        }
-    })
+    .enumerate()
+    .map(
+        |(index, ((length, width, sill, height, rear, front, rake, wheel), rgb))| {
+            let car = Shape {
+                length,
+                width,
+                sill,
+                height,
+                rear,
+                front,
+                rake,
+                wheel,
+                tint: Vec3::from_array(rgb).extend(1.0),
+            };
+            let body = [0, 1, 2, 1, 3, 0, 1, 3, 0, 2, 1, 3, 0, 1][index];
+            let size = Vec3::new(width + 0.065, height, length);
+            Model {
+                close: shells[body]
+                    .as_ref()
+                    .map(|shell| (body, shell.painted(size, Vec3::from_array(rgb)))),
+                meshes: [car.build(false), car.build(true)],
+                half: length,
+            }
+        },
+    )
     .collect()
 }
 
@@ -508,7 +517,7 @@ impl Shape {
 mod tests {
     #[test]
     fn fleet_budget_and_bounds() {
-        for model in super::fleet() {
+        for model in super::fleet(&[None, None, None, None]) {
             let [far, near] = model.meshes;
             assert!(far.indices.len() < near.indices.len());
             assert!(far.indices.len() / 3 < 1200 && near.indices.len() / 3 < 4000);
