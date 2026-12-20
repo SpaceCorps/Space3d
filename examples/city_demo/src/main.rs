@@ -33,11 +33,12 @@ mod procgen;
 mod props;
 mod real;
 mod traffic;
+mod vehicles;
 
 use city::{CityData, LightSpot};
 use mesh::MeshBuilder;
 use procgen::{Facade, TextureSet};
-use space3d::assets::render::{RenderModel, spawn_model};
+use space3d::assets::render::spawn_model;
 use space3d::particles::prelude::*;
 use space3d::prelude::*;
 use space3d::render::{
@@ -70,6 +71,8 @@ struct Rest {
     walls: [Option<(TextureSet, f32)>; 4],
     glow: ImageData,
     leaf: ImageData,
+    trunk: MeshData,
+    crown: MeshData,
     ripples: Vec<ImageData>,
 }
 
@@ -105,6 +108,9 @@ struct Car {
     entity: Entity,
     id: usize,
 }
+
+/// The same profile at two resolutions. Both share the same paint and wheelbase.
+struct VehicleLod([MeshHandle; 2]);
 
 struct Slot {
     entity: Entity,
@@ -490,7 +496,9 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
                 real::wall(Facade::Stone, low),
             ],
             glow: procgen::glow_texture(),
-            leaf: foliage::leaf_texture(),
+            leaf: foliage::jacaranda(),
+            trunk: foliage::trunk(),
+            crown: foliage::crown(),
             ripples: foliage::ripple_frames(24, if low { 192 } else { 384 }),
         })),
         city: Some(space3d::tasks::spawn_compute(city::generate)),
@@ -644,8 +652,8 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     let leaf_tex = assets.add_image(rest.leaf);
     let mut leaf_mat = Material::color(Vec4::ONE)
         .with_texture(leaf_tex)
-        .with_alpha_mask(0.5)
-        .with_metallic_roughness(0.0, 0.95);
+        .with_alpha_mask(0.41)
+        .with_metallic_roughness(0.0, 0.76);
     leaf_mat.double_sided = true;
     spawn_mesh(ctx.world, assets, city.ground, &road_mat);
     // beyond the city: damp dark earth, rough (no mirror), and the distant skyline in the haze
@@ -657,6 +665,10 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     let mut streaks = Vec::new();
     let mut street_props = Vec::new();
     let mut walkers: Vec<people::Walker> = Vec::new();
+    let trunk = assets.add_mesh(rest.trunk);
+    let crown = assets.add_mesh(rest.crown);
+    let bark = Material::color(Vec4::new(0.154, 0.113, 0.089, 1.0)).with_metallic_roughness(0.0, 0.86);
+    let mut groves = Vec::new();
     for chunk in city.chunks {
         parked.extend(chunk.parked);
         walkers.extend(chunk.walkers);
@@ -689,103 +701,41 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             ctx.world
                 .spawn((Transform::IDENTITY, Mesh3d(h), puddle_mat.clone(), Puddle));
         }
-        spawn_mesh(ctx.world, assets, chunk.leaves, &leaf_mat);
-    }
-    let vehicle_handles: Vec<MeshHandle> = city.vehicles.into_iter().map(|m| assets.add_mesh(m)).collect();
-
-    // Vehicles: the CC0 models (the renderer instances their parts), the procedural cars where
-    // a model did not load.
-    struct CarAsset {
-        /// The model in its paint jobs.
-        variants: Vec<RenderModel>,
-        half_len: f32,
-        scale: f32,
-        weight: u32,
-        lights: MeshHandle,
-        streaks: MeshHandle,
-    }
-    let palette = models.palette.map(|p| {
-        let tex: Vec<TextureHandle> = p.variants.into_iter().map(|i| assets.add_image(i)).collect();
-        (tex, assets.add_image_linear(p.orm))
-    });
-    let mut car_assets: Vec<CarAsset> = Vec::new();
-    for m in models.cars {
-        let rm = m.model.upload(assets);
-        // paint, glass, chrome and rubber come from the packed map of the palette; the models
-        // that carry a livery (taxi, police, trucks) keep their own colours
-        let paintable = ["sedan", "sedan-sports", "hatchback-sports", "suv", "suv-luxury", "van"].contains(&m.name);
-        let mut variants = Vec::new();
-        match &palette {
-            Some((tex, orm)) => {
-                for t in tex.iter().take(if paintable { tex.len() } else { 1 }) {
-                    let mut v = rm.clone();
-                    for part in &mut v.parts {
-                        part.material.base_color_texture = Some(*t);
-                        part.material = part
-                            .material
-                            .clone()
-                            .with_orm_map(*orm)
-                            .with_metallic_roughness(1.0, 1.0);
-                    }
-                    variants.push(v);
-                }
-            }
-            None => {
-                let mut v = rm;
-                for part in &mut v.parts {
-                    let wheel = part.name.as_deref().is_some_and(|n| n.contains("wheel"));
-                    part.material.roughness = if wheel { 0.75 } else { 0.28 };
-                    part.material.metallic = if wheel { 0.0 } else { 0.25 };
-                }
-                variants.push(v);
-            }
+        if !chunk.trees.is_empty() {
+            groves.push(chunk.trees);
         }
-        let mut lb = MeshBuilder::new();
-        props::add_car_lights(&mut lb, m.lights);
-        // the lights' reflections on the wet road, ahead of and behind the car, in line with them
-        let mut sb = MeshBuilder::new();
-        let ys = 0.05 / m.scale;
-        let [(hx, ..), (tx, ..)] = m.lights;
-        let (zf, zb) = (m.lights[0].4, m.lights[1].4);
-        for side in [-1.0f32, 1.0] {
-            city::streak(
-                &mut sb,
-                Vec3::new(side * hx, ys, zf + 3.4),
-                Vec3::Z,
-                3.3,
-                0.22,
-                Vec3::new(1.0, 0.92, 0.75) * 1.4,
-            );
-            city::streak(
-                &mut sb,
-                Vec3::new(side * tx, ys, zb - 2.3),
-                Vec3::Z,
-                2.2,
-                0.2,
-                Vec3::new(1.0, 0.06, 0.03) * 1.4,
-            );
-        }
-        car_assets.push(CarAsset {
-            variants,
-            half_len: m.half_len * m.scale,
-            scale: m.scale,
-            weight: m.weight,
-            lights: assets.add_mesh(lb.finish()),
-            streaks: assets.add_mesh(sb.finish()),
-        });
     }
-    let total_weight: u32 = car_assets.iter().map(|c| c.weight).sum();
-    let pick = |r: &mut city::Rng| {
-        let mut x = r.int(total_weight.max(1));
-        for (i, c) in car_assets.iter().enumerate() {
-            if x < c.weight {
-                return i;
+    let bus_mesh = assets.add_mesh(city.bus);
+    let fleet: Vec<_> = models
+        .cars
+        .into_iter()
+        .map(|m| {
+            let mut sb = MeshBuilder::new();
+            for side in [-1.0, 1.0] {
+                city::streak(
+                    &mut sb,
+                    Vec3::new(side * 0.55, 0.05, m.half + 3.4),
+                    Vec3::Z,
+                    3.3,
+                    0.22,
+                    Vec3::new(1.0, 0.92, 0.75) * 1.4,
+                );
+                city::streak(
+                    &mut sb,
+                    Vec3::new(side * 0.55, 0.05, -m.half - 2.3),
+                    Vec3::Z,
+                    2.2,
+                    0.2,
+                    Vec3::new(1.0, 0.06, 0.03) * 1.4,
+                );
             }
-            x -= c.weight;
-        }
-        0
-    };
-
+            (
+                m.meshes.map(|mesh| assets.add_mesh(mesh)),
+                m.half,
+                assets.add_mesh(sb.finish()),
+            )
+        })
+        .collect();
     // Traffic on the streets around the center: a lane loop each way, two lanes a side.
     let mut cars = Vec::new();
     let mut rng = city::Rng::new(4242);
@@ -815,30 +765,21 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     let mut sim = traffic::Traffic::new(lanes);
     for (lane, along) in lane_cars {
         let bus = rng.chance(0.07);
-        let (entity, half_len) = if bus || car_assets.is_empty() {
-            let variant = if bus {
-                vehicle_handles.len() - 1
-            } else {
-                rng.int(vehicle_handles.len() as u32 - 1) as usize
-            };
+        let (entity, half_len) = if bus {
+            (
+                ctx.world.spawn((Transform::IDENTITY, Mesh3d(bus_mesh), hot.clone())),
+                5.5,
+            )
+        } else {
+            let (meshes, len, reflection) = fleet[rng.int(fleet.len() as u32) as usize];
             let e = ctx
                 .world
-                .spawn((Transform::IDENTITY, Mesh3d(vehicle_handles[variant]), hot.clone()));
-            (e, if bus { 5.5 } else { 2.2 })
-        } else {
-            let a = &car_assets[pick(&mut rng)];
-            let e = spawn_model(
-                ctx.world,
-                &a.variants[rng.int(a.variants.len() as u32) as usize],
-                Transform::IDENTITY.with_scale(Vec3::splat(a.scale)),
-            );
-            ctx.world
-                .spawn((Transform::IDENTITY, Mesh3d(a.lights), hot.clone(), Parent(e)));
+                .spawn((Transform::IDENTITY, Mesh3d(meshes[0]), hot.clone(), VehicleLod(meshes)));
             streaks.push(
                 ctx.world
-                    .spawn((Transform::IDENTITY, Mesh3d(a.streaks), glow_mat.clone(), Parent(e))),
+                    .spawn((Transform::IDENTITY, Mesh3d(reflection), glow_mat.clone(), Parent(e))),
             );
-            (e, a.half_len)
+            (e, len)
         };
         let id = sim.add(lane, along, half_len);
         cars.push(Car { entity, id });
@@ -846,20 +787,13 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     // Parked cars (no lights on).
     for (pos, yaw, seed) in parked.into_iter().take(1500) {
         let rot = Quat::from_rotation_y(yaw);
-        if car_assets.is_empty() {
-            let h = vehicle_handles[seed as usize % (vehicle_handles.len() - 1)];
-            ctx.world.spawn((
-                Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(rot),
-                Mesh3d(h),
-                cold.clone(),
-            ));
-        } else {
-            let a = &car_assets[seed as usize % car_assets.len()];
-            let t = Transform::from_xyz(pos.x, pos.y, pos.z)
-                .with_rotation(rot)
-                .with_scale(Vec3::splat(a.scale));
-            spawn_model(ctx.world, &a.variants[(seed / 7) as usize % a.variants.len()], t);
-        }
+        let (meshes, _, _) = fleet[seed as usize % fleet.len()];
+        ctx.world.spawn((
+            Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(rot),
+            Mesh3d(meshes[0]),
+            cold.clone(),
+            VehicleLod(meshes),
+        ));
     }
     // Hydrants, bins and benches (high-detail scans: only near the flythrough).
     let path: Vec<Vec3> = (0..flight::duration() as i32)
@@ -999,6 +933,19 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         sb.ground = Some((Vec3::new(0.18, 0.295, 0.46) * knob("CITY_GROUND", 0.7), 0.07));
         let _ = ctx.world.insert(cam, (sb, env));
     }
+    for trees in groves {
+        let instances = ctx
+            .resources
+            .expect_mut::<InstanceBuffers>()
+            .insert(InstanceBuffer::from_vec(trees, BufferUsage::Static));
+        for (mesh, material) in [(trunk, &bark), (crown, &leaf_mat)] {
+            ctx.world.spawn((InstancedMesh {
+                mesh,
+                material: material.clone(),
+                instances,
+            },));
+        }
+    }
     let d = ctx.resources.expect_mut::<Demo>();
     d.sky = Some(sky);
     d.spots = city.lights;
@@ -1092,6 +1039,17 @@ fn street_lights(ctx: &mut SystemCtx) {
     let Ok(cam_pos) = ctx.world.get::<&Transform>(cam).map(|t| t.translation) else {
         return;
     };
+    // Camera-relative selection also covers parked vehicles and free flight.
+    // Hysteresis keeps cars near the boundary from switching back and forth.
+    let radius = if d.quality == Some(GraphicsQuality::Low) {
+        24.0
+    } else {
+        48.0
+    };
+    for (t, mesh, lod) in ctx.world.query_mut::<(&Transform, &mut Mesh3d, &VehicleLod)>() {
+        let limit = if mesh.0 == lod.0[1] { radius + 6.0 } else { radius };
+        mesh.0 = lod.0[usize::from(t.translation.distance_squared(cam_pos) < limit * limit)];
+    }
     let lamp_scale = knob("CITY_LAMPS", 1.0);
     // candidates: (id, distance², spot)
     let mut cands: Vec<(u32, f32, LightSpot)> = Vec::new();

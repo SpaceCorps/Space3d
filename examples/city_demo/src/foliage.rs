@@ -72,61 +72,86 @@ pub fn leaf_texture() -> ImageData {
     img
 }
 
-/// A street tree: a tapering trunk with a few branches, and a crown of crossed leaf cards in
-/// `leaves` (outward-pointing normals so the crown shades like one soft volume).
-pub fn tree(trunk: &mut MeshBuilder, leaves: &mut MeshBuilder, p: Vec3, rng: &mut Rng) {
-    let h = rng.range(5.5, 8.0);
-    let bark = Vec4::new(0.55, 0.42, 0.32, 1.0);
-    // trunk: two stacked segments for a taper
-    trunk.cylinder(p, Vec3::Y, 0.2, h * 0.35, 8, cell::RUBBER, bark);
-    trunk.cylinder(p + Vec3::Y * h * 0.35, Vec3::Y, 0.14, h * 0.3, 8, cell::RUBBER, bark);
-    let k = rng.range(0.85, 1.35);
-    let center = p + Vec3::Y * (h * 0.74);
-    // branches into the crown
-    for i in 0..4 {
-        let a = i as f32 * 1.57 + rng.f();
-        let dir = Vec3::new(a.cos() * 0.8, rng.range(0.9, 1.4), a.sin() * 0.8).normalize();
-        let base = p + Vec3::Y * (h * rng.range(0.4, 0.6));
-        trunk.cylinder(base, dir, 0.07, h * 0.3, 5, cell::RUBBER, bark);
+/// Load the simplified jacaranda once. Each street block shares the same
+/// geometry, with orientation, scale and tint in its instance buffer.
+pub fn trunk() -> MeshData {
+    use space3d::assets::{LoadContext, loaders::load_gltf};
+    if let Some(mut mesh) = asset!("models/jacaranda.glb")
+        .and_then(|b| load_gltf(b, &LoadContext::new("jacaranda.glb"), false).ok())
+        .and_then(|m| m.meshes.into_iter().next()?.primitives.into_iter().next())
+        .map(|p| p.mesh)
+    {
+        mesh.colors = mesh
+            .positions
+            .iter()
+            .map(|p| {
+                let shade = 0.5 + 0.5 * (p[1] * 0.55).clamp(0.0, 1.0);
+                [shade, shade, shade, 1.0]
+            })
+            .collect();
+        return mesh;
     }
-    let radii = Vec3::new(2.3, 2.0, 2.3) * k;
-    let cards = 56;
-    for i in 0..cards {
-        // a point in the ellipsoid, denser toward the shell
-        let d = loop {
-            let v = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
-            if v.length() <= 1.0 && v.length() > 0.25 {
-                break v;
-            }
-        };
-        let c = center + d * radii + Vec3::Y * 0.3;
-        let out = (c - center).normalize_or_zero();
-        // card orientation: random, leaning toward facing outward
-        let rnd = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::Y);
-        let n = (rnd * 0.8 + out * 0.6).normalize();
-        let side = n.cross(Vec3::Y).normalize_or(Vec3::X);
-        let upv = n.cross(side);
-        let s = rng.range(1.0, 1.7) * k.sqrt();
-        let lit = 0.75 + 0.5 * rng.f() + 0.25 * (out.y * 0.5 + 0.5);
-        let tint = Vec4::new(lit * rng.range(0.9, 1.15), lit, lit * rng.range(0.8, 1.0), 1.0);
-        let base = leaves.m.positions.len() as u32;
-        for (sx, sy, u, v) in [
-            (-1.0, -1.0, 0.0, 1.0),
-            (1.0, -1.0, 1.0, 1.0),
-            (1.0, 1.0, 1.0, 0.0),
-            (-1.0, 1.0, 0.0, 0.0),
-        ] {
-            let pos = c + side * (sx * s * 0.5) + upv * (sy * s * 0.5);
-            // normals: mostly outward from the crown centre, a little of the card's own
-            let nn = ((pos - center).normalize_or(Vec3::Y) * 0.8 + n * 0.2).normalize();
-            leaves.push_vertex(pos, nn, [u, v], tint);
+    let mut b = MeshBuilder::new();
+    b.cylinder(Vec3::ZERO, Vec3::Y, 0.15, 3.8, 8, cell::RUBBER, Vec4::ONE);
+    b.finish()
+}
+
+pub fn jacaranda() -> ImageData {
+    let Some(mut img) = asset!("tex/jacaranda.png").and_then(|b| space3d::assets::edit::texture::decode_image(b).ok())
+    else {
+        return leaf_texture();
+    };
+    for p in img.pixels.chunks_exact_mut(4) {
+        // Keep fine leaf edges green in the lower mip levels.
+        if p[3] < 32 {
+            p[..3].copy_from_slice(&[50, 76, 39]);
+        } else {
+            p[0] = (p[0] as f32 * 1.08) as u8;
+            p[1] = (p[1] as f32 * 1.37) as u8;
+            p[2] = (p[2] as f32 * 1.19) as u8;
+            p[3] = p[3].saturating_mul(2);
         }
-        leaves
-            .m
-            .indices
-            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-        let _ = i;
     }
+    img
+}
+
+pub fn crown() -> MeshData {
+    let mut leaves = MeshBuilder::new();
+    let mut rng = Rng::new(67);
+    // Graduated, asymmetric whorls. Each fork carries several tilted sprays.
+    for i in 0..15 {
+        let a = i as f32 * 2.39996;
+        let dir = Vec3::new(a.cos(), 0.0, a.sin());
+        let side = Vec3::Y.cross(dir);
+        let t = i as f32 / 15.0;
+        let height = 3.28 + 3.46 * t;
+        let length = (1.0 - t * t) * rng.range(1.48, 2.52);
+        let center = Vec3::Y * height + dir * length;
+        for j in 0..7 {
+            let turn = a + rng.range(-1.5, 1.5);
+            let across = Vec3::new(turn.cos(), rng.range(-0.15, 0.4), turn.sin()).normalize();
+            let up = (Vec3::Y + across.cross(Vec3::Y) * rng.range(-1.35, 1.35)).normalize();
+            let c = center
+                + side * rng.range(-0.69, 0.69)
+                + dir * rng.range(-0.86, 0.48)
+                + Vec3::Y * rng.range(-0.55, 0.44);
+            let size = rng.range(0.98, 1.52);
+            let k = rng.range(0.74, 1.22) * (0.82 + t * 0.80);
+            let tint = Vec4::new(k * rng.range(0.8, 1.2), k, k * 0.84, 1.0);
+            let base = leaves.m.positions.len() as u32;
+            for (x, y) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                let p = c + size * (across * x + up * y);
+                let normal = (p - center + dir * 0.56 + Vec3::Y * 0.94).normalize_or(Vec3::Y);
+                let u = if j % 2 == 0 { x } else { -x };
+                leaves.push_vertex(p, normal, [0.5 + 0.5 * u, 0.5 - 0.5 * y], tint);
+            }
+            leaves
+                .m
+                .indices
+                .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+    }
+    leaves.finish()
 }
 
 // ----------------------------------------------------------------------------------------------
