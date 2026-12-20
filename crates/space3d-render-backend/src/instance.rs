@@ -5,7 +5,7 @@
 //! (on capable GPUs) frustum-culls every instance in a compute shader.
 //!
 //! ```
-//! use space3d_render::*;
+//! use space3d_render_backend::*;
 //! # fn demo(assets: &mut RenderAssets, buffers: &mut InstanceBuffers) {
 //! let mesh = assets.add_mesh(space3d_core::MeshData::cube(1.0));
 //! let mut buf = InstanceBuffer::new(BufferUsage::Dynamic);

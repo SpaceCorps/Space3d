@@ -7,7 +7,7 @@
 //! the scene's depth, its HDR color space or its view uniform.
 //!
 //! ```no_run
-//! use space3d_render::*;
+//! use space3d_render_backend::*;
 //! struct DepthTint;
 //! static SLOTS: [PhaseSlot; 1] = [PhaseSlot::new(RenderPhase::Transparent, 100).reading(SceneReads::DEPTH)];
 //! impl RenderNode for DepthTint {

@@ -5532,9 +5532,24 @@ dependencies = [
 name = "space3d-render"
 version = "0.1.0"
 dependencies = [
- "ahash",
  "bytemuck",
  "criterion",
+ "glam 0.34.3",
+ "image",
+ "pollster",
+ "space3d-core",
+ "space3d-mesh-lod",
+ "space3d-render-backend",
+ "space3d-test",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-render-backend"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "bytemuck",
  "dlss_wgpu",
  "futures",
  "glam 0.34.3",
@@ -5545,12 +5560,10 @@ dependencies = [
  "space3d-core",
  "space3d-gpu",
  "space3d-instance-layout",
- "space3d-mesh-lod",
  "space3d-render-math",
  "space3d-render-settings",
  "space3d-rt",
  "space3d-tasks",
- "space3d-test",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

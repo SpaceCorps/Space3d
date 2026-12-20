@@ -32,7 +32,7 @@
 //! renderer keeps a snapshot of the list so windowed captures can replay it.
 //!
 //! ```no_run
-//! use space3d_render::*;
+//! use space3d_render_backend::*;
 //! struct Hud;
 //! impl RenderOverlay for Hud {
 //!     fn prepare(&mut self, _: &wgpu::Device, _: &wgpu::Queue, _: &mut wgpu::CommandEncoder, _: &OverlayTarget) {}

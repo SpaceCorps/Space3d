@@ -99,7 +99,7 @@ for p in $PHASES; do
     scene) edit_phase scene crates/space3d-scene/src/lib.rs test -p space3d-scene --no-run ;;
     core) edit_phase core crates/space3d-core/src/lib.rs test -p space3d-core --no-run ;;
     core_ws) REPEAT=1 edit_phase core_ws crates/space3d-core/src/lib.rs test --workspace $EXCLUDE --no-run ;;
-    render) edit_phase render crates/space3d-render/src/lib.rs test -p space3d-render --no-run ;;
+    render) edit_phase render crates/space3d-render-backend/src/lib.rs test -p space3d-render-backend -p space3d-render --no-run ;;
     render_test) edit_phase render_test "$RENDER_TEST_FILE" test -p space3d-render --no-run ;;
     check)
       timed check_first cargo check --workspace $EXCLUDE --all-targets

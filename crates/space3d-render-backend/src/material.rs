@@ -213,7 +213,7 @@ impl Default for TextureTransform {
     }
 }
 
-pub use space3d_mesh_lod::MeshExtras;
+pub use space3d_core::data::MeshExtras;
 
 #[cfg(test)]
 mod tests {
