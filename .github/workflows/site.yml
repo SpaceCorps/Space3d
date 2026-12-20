@@ -43,8 +43,11 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Registry cache, not type=gha: the repo's 10 GB Actions cache is always full, so GitHub evicted the
+          # big Rust (wasm) layers and every site commit recompiled all examples. ghcr has no such cap.
+          # PRs only read it; main/release builds write it (first main build after this is cold, then cached).
+          cache-from: type=registry,ref=ghcr.io/spacecorps/space3d-site:buildcache
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=registry,ref=ghcr.io/spacecorps/space3d-site:buildcache,mode=max,image-manifest=true,oci-mediatypes=true' || '' }}
       # Sliplane: create the service from this image once, then add its deploy webhook URL as the
       # repo secret SLIPLANE_DEPLOY_HOOK. Skipped while the secret is unset.
       - name: Redeploy on Sliplane
