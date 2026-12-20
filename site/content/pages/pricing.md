@@ -25,4 +25,4 @@ path: pricing
 - **Seats.** Each seat has its own AI key and its own monthly cap, which resets on its own. Add seats when your team grows and drop them when it shrinks.
 - **Cancel any time.** You go back to Free and keep your games.
 
-<p><a class="btn" href="https://studio.space3d.dev">Create a free account</a></p>
+<p><a class="btn" href="https://space3d-studio.sliplane.app">Create a free account</a></p>
