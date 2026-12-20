@@ -13,6 +13,14 @@
 //!   either ([`Input::just_cancelled_touches`]).
 //! * [Keyboard layouts](#keyboard-layouts) — logical keys ([`KeyEvent`]) and key labels
 //!   ([`Input::key_label`]) that follow the player's layout; see [`layout`].
+//! * Input methods (IME, for typing Chinese, Japanese and Korean): on a desktop the window's
+//!   input method is on while a text field has the focus ([`TextInput`]), its composition comes
+//!   as [`Input::ime_events`] ([`ImeEvent`]) and the candidate list opens at the caret
+//!   ([`ImeArea`]); `SPACE3D_NO_IME=1` ([`ENV_NO_IME`]) or `WindowPlugin::ime` switch it off.
+//!   See docs/platforms.md.
+//! * Content under the title bar ([`WindowPlugin::content_under_title_bar`], [`title_bar`]): the
+//!   app's picture fills the title bar's strip, the window buttons sit on top of it, and the
+//!   [`TitleBar`] resource says what they cover.
 //! * Web: `init_web_logging()` (wasm32 only), canvas attachment via [`WindowPlugin::canvas_id`].
 //! * Mobile: `android_main_entry` (Android) and the iOS `start_app` pattern — see [`mobile`].
 //!
@@ -59,6 +67,7 @@
 mod android;
 pub mod background;
 pub mod gamepad;
+mod ime;
 mod input;
 #[cfg(target_os = "ios")]
 pub mod ios;
@@ -68,12 +77,14 @@ mod os_buttons;
 mod runner;
 #[cfg(any(target_arch = "wasm32", test))]
 mod spikes;
+pub mod title_bar;
 pub mod touch_pointer;
 #[cfg(target_arch = "wasm32")]
 mod web;
 mod window;
 
 pub use background::{background_mode, set_background_mode};
+pub use ime::{ENV_NO_IME, ImeArea, ImeEvent};
 pub use input::{
     ActionMap, ActionState, ActionValue, Binding, ButtonState, Gamepad, GamepadAxis, GamepadButton, GamepadChange,
     Input, InputPlugin, KeyCode, KeyEvent, MouseButton, MouseButtonCause, MouseButtonEvent, Touch, TouchGesture,
@@ -86,6 +97,7 @@ pub use layout::{
 #[cfg(target_os = "android")]
 pub use mobile::{AndroidApp, android_app, android_main_entry};
 pub use mobile::{immersive, set_immersive};
+pub use title_bar::{TitleBar, TitleBarRect, WindowButton, WindowControl};
 #[cfg(target_arch = "wasm32")]
 pub use web::{find_canvas, init_web_logging, is_web_paused, set_web_paused, web_log_config};
 pub use window::{

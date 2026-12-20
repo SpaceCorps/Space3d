@@ -10,10 +10,11 @@
 
 use crate::input::InputTranslator;
 use crate::overlay::EguiOverlay;
+use crate::title_bar::TitleBarPass;
 use crate::{UiPlugin, UiTheme, UiThemeSync};
 use space3d_core::glam::Vec2;
 use space3d_core::{SystemCtx, Time};
-use space3d_platform::{Input, WindowState};
+use space3d_platform::{Input, TitleBar, WindowState};
 use space3d_render::{RenderOverlays, Renderer};
 use std::any::TypeId;
 use std::sync::{Arc, Mutex};
@@ -98,6 +99,8 @@ pub struct EguiContext {
     plugin_hooks: Vec<(TypeId, HookRunner)>,
     /// The pass's top-level `Ui`, handed to the plugins' begin and end hooks.
     top_ui: Option<egui::Ui>,
+    /// The strip of a window with content under its title bar (`crate::title_bar`).
+    title_bar: TitleBarPass,
 }
 
 impl std::fmt::Debug for EguiContext {
@@ -132,6 +135,7 @@ impl EguiContext {
             stats: UiFrameStats::default(),
             plugin_hooks: builtin_hooks(),
             top_ui: None,
+            title_bar: TitleBarPass::default(),
         }
     }
 
@@ -475,6 +479,12 @@ pub(crate) fn begin_frame(
 /// `Stage::PostUpdate`: end the pass, tessellate and hand the frame to the render overlay.
 pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) {
     let natives = crate::textures::resolve_native_views(sys.resources);
+    // A window with content under its title bar: what its strip is this frame.
+    let title_bar = sys.resources.get::<TitleBar>().filter(|bar| bar.active).map(|bar| {
+        let buttons = bar.buttons.filter(|_| bar.draw_buttons);
+        (bar.height, buttons, bar.maximized)
+    });
+    let focused = sys.resources.get::<WindowState>().is_none_or(|w| w.focused);
     // A focused text field asks the platform for typed text: on a phone, the on-screen
     // keyboard (`space3d_platform::TextInput`; the last pass's answer, one frame late).
     // (a text field, not any focus: a focused button takes Enter and wants no keyboard on screen)
@@ -489,8 +499,9 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
     };
     if !e.in_pass {
         if !e.enabled {
-            // Nothing to draw while disabled.
+            // Nothing to draw while disabled, and nothing of the UI's in the title bar.
             crate::overlay::lock(overlay).clear_frame();
+            publish_title_bar_claims(sys);
         }
         return;
     }
@@ -511,6 +522,13 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
     let any_down = e.ctx.input(|i| i.pointer.any_down());
     e.wants_pointer = e.ctx.egui_is_using_pointer() || (e.pointer_over && !any_down);
     e.wants_keyboard = e.ctx.egui_wants_keyboard_input();
+    // After all UI: what of the title bar's strip is the UI's, and the window buttons over it.
+    if let Some((height, buttons, maximized)) = title_bar {
+        e.title_bar.collect(&e.ctx, height, e.pixels_per_point);
+        if let Some(buttons) = buttons {
+            crate::title_bar::paint_buttons(&e.ctx, &buttons, maximized, focused, e.pixels_per_point);
+        }
+    }
     let span = part("ui::end_frame.pass");
     let output = e.end_pass();
     drop(span);
@@ -525,6 +543,11 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
     let cursor_changed = new_cursor != e.cursor_icon || !e.cursor_sent;
     e.cursor_icon = new_cursor;
     let ppp = output.pixels_per_point;
+    let interrupt = output
+        .platform_output
+        .ime
+        .is_some_and(|ime| ime.should_interrupt_composition);
+    let (password, caret) = ime_text_input(output.platform_output.ime, ppp);
     let span = part("ui::end_frame.tessellate");
     let primitives = e.ctx.tessellate(output.shapes, ppp);
     drop(span);
@@ -550,6 +573,59 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
             e.cursor_sent = true;
         }
     }
+    // What a desktop's input method needs to know of the focused field, from this pass (as
+    // `wanted`): a password field gets none, and the others open their candidate list at the caret.
+    let text_input = sys.resources.init::<space3d_platform::TextInput>();
+    if text_input.password != password {
+        text_input.password = password;
+    }
+    if text_input.caret != caret {
+        text_input.caret = caret;
+    }
+    // (egui sets it in every pass where the focus is requested, a click into a field included:
+    // the platform acts on the first pass of a run of them, and only while a composition is going on)
+    if text_input.interrupt != interrupt {
+        text_input.interrupt = interrupt;
+    }
+    publish_title_bar_claims(sys);
+}
+
+/// Hands the strip's claims of the pass (none without one) to `space3d_platform::TitleBar`.
+fn publish_title_bar_claims(sys: &mut SystemCtx) {
+    if sys.resources.get::<TitleBar>().is_none() {
+        return;
+    }
+    let Some(e) = sys.resources.get_mut::<EguiContext>() else {
+        return;
+    };
+    let mut claims = std::mem::take(&mut e.title_bar.claims);
+    if let Some(bar) = sys.resources.get_mut::<TitleBar>() {
+        bar.set_ui_claims(&mut claims);
+    }
+    // The buffer that came back, for the next pass.
+    if let Some(e) = sys.resources.get_mut::<EguiContext>() {
+        e.title_bar.claims = claims;
+    }
+}
+
+/// What the text field that owns the keyboard in a pass (`PlatformOutput::ime`, which a focused
+/// `TextEdit` sets) tells the platform: whether it is a password field, and where its caret is
+/// in physical pixels (`pixels_per_point` the pass's; the caret's rectangle, or the field's when
+/// that is no rectangle). A password field has no caret to tell, and nothing focused has none.
+fn ime_text_input(
+    ime: Option<egui::output::IMEOutput>,
+    pixels_per_point: f32,
+) -> (bool, Option<space3d_platform::ImeArea>) {
+    let Some(ime) = ime else {
+        return (false, None);
+    };
+    if ime.purpose == egui::IMEPurpose::Password {
+        return (true, None);
+    }
+    let area = |r: egui::Rect| {
+        space3d_platform::ImeArea::from_points([r.min.x, r.min.y], [r.width(), r.height()], pixels_per_point)
+    };
+    (false, area(ime.cursor_rect).or_else(|| area(ime.rect)))
 }
 
 /// egui's cursor as the window's (`None` hides the pointer), as egui-winit maps it.
@@ -593,4 +669,67 @@ pub fn winit_cursor(icon: egui::CursorIcon) -> Option<space3d_platform::CursorIc
         E::ZoomIn => W::ZoomIn,
         E::ZoomOut => W::ZoomOut,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ime(purpose: egui::IMEPurpose, rect: egui::Rect, cursor_rect: egui::Rect) -> egui::output::IMEOutput {
+        egui::output::IMEOutput {
+            purpose,
+            rect,
+            cursor_rect,
+            should_interrupt_composition: false,
+        }
+    }
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+    }
+
+    #[test]
+    fn the_caret_goes_to_the_platform_in_physical_pixels() {
+        let field = rect(50.0, 280.0, 300.0, 24.0);
+        let caret = rect(100.0, 284.0, 2.0, 16.0);
+        let out = ime(egui::IMEPurpose::Normal, field, caret);
+        let at = |ppp| ime_text_input(Some(out), ppp);
+        let area = |x, y, width, height| Some(space3d_platform::ImeArea { x, y, width, height });
+        assert_eq!(at(1.0), (false, area(100, 284, 2, 16)));
+        assert_eq!(at(1.5), (false, area(150, 426, 3, 24)));
+        assert_eq!(at(2.0), (false, area(200, 568, 4, 32)));
+    }
+
+    #[test]
+    fn a_password_field_is_told_and_has_no_caret() {
+        let out = ime(
+            egui::IMEPurpose::Password,
+            rect(50.0, 280.0, 300.0, 24.0),
+            rect(100.0, 284.0, 2.0, 16.0),
+        );
+        assert_eq!(ime_text_input(Some(out), 1.0), (true, None));
+    }
+
+    #[test]
+    fn no_field_no_caret() {
+        assert_eq!(ime_text_input(None, 1.0), (false, None));
+    }
+
+    #[test]
+    fn the_fields_rectangle_stands_in_for_a_caret_that_is_none() {
+        let field = rect(50.0, 280.0, 300.0, 24.0);
+        let nan = rect(f32::NAN, 0.0, 1.0, 1.0);
+        let out = ime(egui::IMEPurpose::Terminal, field, nan);
+        let (password, caret) = ime_text_input(Some(out), 1.0);
+        assert!(!password, "a terminal field is no password field");
+        assert_eq!(
+            caret,
+            Some(space3d_platform::ImeArea {
+                x: 50,
+                y: 280,
+                width: 300,
+                height: 24
+            })
+        );
+    }
 }
