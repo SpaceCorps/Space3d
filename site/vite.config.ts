@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { defineConfig } from "vite-plus";
+import { STUDIO_URL } from "./scripts/lib/studio.mjs";
 
 const root = import.meta.dirname;
 
@@ -41,6 +42,15 @@ try {
 }
 
 export default defineConfig({
+  plugins: [
+    {
+      // @STUDIO_URL@ in any page (the header's Log in / Get started, the home page button, the pricing
+      // page) becomes the address of Studio, in `vp dev` and in the build. The address itself lives in
+      // scripts/lib/studio.mjs and nowhere else.
+      name: "studio-url",
+      transformIndexHtml: { order: "pre", handler: (html: string) => html.replaceAll("@STUDIO_URL@", STUDIO_URL) },
+    },
+  ],
   build: {
     rollupOptions: {
       input: {
