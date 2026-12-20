@@ -1,7 +1,7 @@
 """Warm, edit and relink a renderer example; run in a disposable Space3d checkout.
 
-The script changes the shadow fade threshold twice and restores the original
-source for the last measured build. Compare revisions using this same script
+The script changes the shadow fade or bloom knee twice and restores the
+original source for the last measured build. Compare revisions using this same script
 with an idle build cache. Timings include Cargo startup and link time.
 """
 
@@ -42,23 +42,32 @@ def build(linker, warmup=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--linker", help="e.g. rust-lld (only changes the example)")
+    parser.add_argument("--bloom", action="store_true", help="edit the bloom shader instead of shadow fitting")
     args = parser.parse_args()
-    source = Path("crates/space3d-render-lighting/src/shadow.rs")
-    if not source.exists():
-        source = Path("crates/space3d-render-backend/src/lighting/shadow.rs")
+    if args.bloom:
+        source = Path("crates/space3d-render-post/src/shaders/bloom.wgsl")
+        if not source.exists():
+            source = Path("crates/space3d-render-backend/src/shaders/post/bloom.wgsl")
+        key = b"const S3D_BLOOM_KNEE: f32 = 32.0;"
+        values = (b"30.0", b"31.0", b"32.0")
+    else:
+        source = Path("crates/space3d-render-lighting/src/shadow.rs")
+        if not source.exists():
+            source = Path("crates/space3d-render-backend/src/lighting/shadow.rs")
+        key = b"const FADE_START: f32 = 0.9;"
+        values = (b"0.88", b"0.89", b"0.9")
     subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", str(source)], check=True)
-    key = b"const FADE_START: f32 = 0.9;"
     original = source.read_bytes()
     if original.count(key) != 1:
-        raise SystemExit("Expected one shadow fade constant")
+        raise SystemExit("Expected exactly one occurrence of the benchmark constant")
     build(args.linker, warmup=True)
     written = original
     samples = []
     try:
-        for value in (b"0.88", b"0.89", b"0.9"):
+        for value in values:
             if source.read_bytes() != written:
                 raise SystemExit("Concurrent edit detected")
-            written = original.replace(key, key.replace(b"0.9", value))
+            written = original.replace(key, key.replace(values[-1], value))
             source.write_bytes(written)
             samples.append(build(args.linker))
     finally:

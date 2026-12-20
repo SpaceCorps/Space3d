@@ -16,26 +16,44 @@
 //! and the composite samples the scene, its chromatic split and the bloom where the buffer
 //! points.
 
-pub(crate) mod api;
+use space3d_gpu::{gpu, timing};
+use space3d_render_data::{components, handles, shader};
+use space3d_render_geometry::{arena, instance};
+use space3d_render_math::culling;
+use space3d_render_pipeline::pipeline;
+use space3d_render_resources::{assets, caps, node, output, rt};
+use space3d_render_settings::{settings, stats};
+
+/// Applies only the post-processing knobs of a graphics preset. The backend
+/// owns the full graphics quality policy, including MSAA and shadow settings.
+#[doc(hidden)]
+pub trait PostQuality {
+    fn adjust_post(self, post: api::PostProcess) -> api::PostProcess;
+}
+
+pub mod api;
 mod bloom;
 mod chain;
+pub mod pool;
+#[cfg(test)]
+mod test_device;
 use space3d_render_settings::city;
 mod distortion_mesh;
 mod exposure;
 mod fxaa;
 mod grading;
 mod lut;
-pub(crate) use space3d_rt as raytracing;
+pub use space3d_rt as raytracing;
 mod readback;
 mod screenfx;
 
 use crate::assets::RenderAssets;
 use crate::caps::GraphicsCaps;
-use crate::frame::PoolDesc;
 use crate::gpu::{TrackedBuffer, Uploader};
 use crate::handles::{FastMap, ShaderHandle, TextureHandle};
 use crate::node::{FULLSCREEN_WGSL, FrameInfo, FrameMode, RenderNodes};
 use crate::output::{HASH_WGSL, OUTPUT_WGSL, OutputEncoding};
+use crate::pool::PoolDesc;
 use crate::settings::FrameSettings;
 use crate::shader::CustomShader;
 use crate::stats::RenderStats;
@@ -44,10 +62,10 @@ use bloom::{BloomPlan, BloomState};
 use chain::{CompositePlan, GpuPost, SeedKey};
 use exposure::{MeterPath, MeterPlan, Meters};
 use fxaa::{FxaaModules, LDR_FORMAT};
-pub(crate) use screenfx::{FxEncode, FxInput, FxPlan, GBUFFER_FORMAT, ScreenFx};
+pub use screenfx::{FxEncode, FxInput, FxPlan, GBUFFER_FORMAT, ScreenFx};
 
 /// The city effects a post group runs (see `screenfx::plan`).
-pub(crate) fn screen_fx_plan(
+pub fn screen_fx_plan(
     s: &PostProcess,
     mode: FrameMode,
     depth: bool,
@@ -63,15 +81,15 @@ use std::sync::Arc;
 
 /// Source of the composite pass (`shaders/post/composite.wgsl` after the output tail, the hash
 /// functions and the full-screen triangle; its `//#HOOKS` marker takes the grading hooks).
-pub(crate) const COMPOSITE_WGSL: &str = include_str!("../shaders/post/composite.wgsl");
+pub const COMPOSITE_WGSL: &str = include_str!("shaders/composite.wgsl");
 
 /// The composite source with identity grading hooks.
-pub(crate) fn composite_source() -> String {
+pub fn composite_source() -> String {
     composite_source_with(None)
 }
 
 /// The composite source with the grading hooks of `hook` (identity for the ones it lacks).
-pub(crate) fn composite_source_with(hook: Option<&CustomShader>) -> String {
+pub fn composite_source_with(hook: Option<&CustomShader>) -> String {
     let composite = COMPOSITE_WGSL.replace("//#HOOKS", &grading::hooks_wgsl(hook));
     format!("{OUTPUT_WGSL}\n{HASH_WGSL}\n{FULLSCREEN_WGSL}\n{composite}")
 }
@@ -85,7 +103,7 @@ type InputsKey = (u64, u64, u64, u64, u64);
 
 /// One post group of the frame plan (graphics spec §1.3): the settings camera, its rect and the
 /// storage of its target group.
-pub(crate) struct PostGroupPlan {
+pub struct PostGroupPlan {
     /// The settings camera (highest-order post camera of the rect).
     pub camera: Entity,
     pub settings: PostProcess,
@@ -114,7 +132,7 @@ pub(crate) struct PostGroupPlan {
     dead_code,
     reason = "graphics contract (spec §2.6): wired by the F4–F8 frame milestones"
 )]
-pub(crate) struct PostGroupNeeds {
+pub struct PostGroupNeeds {
     pub bloom: bool,
     pub auto_exposure: bool,
     pub fxaa: bool,
@@ -128,7 +146,7 @@ pub(crate) struct PostGroupNeeds {
     dead_code,
     reason = "graphics contract (spec §2.6): wired by the F4–F8 frame milestones"
 )]
-pub(crate) struct PostEncode<'a> {
+pub struct PostEncode<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub encoder: &'a mut wgpu::CommandEncoder,
@@ -136,7 +154,7 @@ pub(crate) struct PostEncode<'a> {
     /// The frame's texture pool (bloom chain, LDR intermediate, log-luminance chain): textures
     /// acquired here are released after the group.
     #[allow(dead_code, reason = "the post area's effects (PO1–PO3) acquire pooled textures")]
-    pub pool: &'a mut crate::frame::TexturePool,
+    pub pool: &'a mut crate::pool::TexturePool,
     /// GPU timings (`FrameSettings::gpu_timing`): labels `post.exposure`, `post.bloom`,
     /// `post.composite`, `post.fxaa` (graphics spec §4.4).
     pub timing: &'a crate::timing::GpuTimer,
@@ -147,12 +165,8 @@ pub(crate) struct PostEncode<'a> {
     dead_code,
     reason = "graphics contract (spec §2.6): wired by the F4–F8 frame milestones"
 )]
-pub(crate) struct PostGroupInput<'a> {
-    #[cfg(all(
-        feature = "dlss",
-        target_arch = "x86_64",
-        any(target_os = "windows", target_os = "linux")
-    ))]
+pub struct PostGroupInput<'a> {
+    /// Reconstructed color for the final composite, when available.
     pub resolved: Option<(&'a wgpu::TextureView, u64)>,
     pub camera: Entity,
     pub settings: PostProcess,
@@ -235,7 +249,7 @@ impl OutputKind {
 
 /// Post state: pool users, per-camera history (exposure, distortion buffers), pipelines,
 /// readback.
-pub(crate) struct PostState {
+pub struct PostState {
     frame: u64,
     distortion: FastMap<Entity, DistortionTarget>,
     /// `GpuPost` of every post group planned this frame, one aligned slot each.
@@ -1118,13 +1132,7 @@ impl PostState {
         }
         // Exposure and bloom sample the original scene. The full-screen composite
         // samples the reconstructed HDR texture in normalized UVs before UI.
-        let source = (input.scene, input.scene_generation);
-        #[cfg(all(
-            feature = "dlss",
-            target_arch = "x86_64",
-            any(target_os = "windows", target_os = "linux")
-        ))]
-        let source = input.resolved.unwrap_or(source);
+        let source = input.resolved.unwrap_or((input.scene, input.scene_generation));
         let key = (
             source.1,
             distortion,
@@ -1378,16 +1386,16 @@ mod tests {
 
     #[test]
     fn distortion_targets_persist_per_camera() {
-        let Ok(r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
+        let Ok(r) = pollster::block_on(crate::test_device::request()) else {
             eprintln!("skipping GPU test: no adapter available");
             return;
         };
-        let mut post = PostState::new(r.device(), r.graphics_caps());
+        let mut post = PostState::new(&r.device, &r.graphics);
         let mut world = World::new();
         let (a, b) = (world.spawn(()), world.spawn(()));
-        let (_, size) = post.distortion_target(r.device(), a, [0, 0, 101, 60], DistortionResolution::Half);
+        let (_, size) = post.distortion_target(&r.device, a, [0, 0, 101, 60], DistortionResolution::Half);
         assert_eq!(size, (51, 30));
-        let (_, size) = post.distortion_target(r.device(), b, [0, 0, 101, 60], DistortionResolution::Full);
+        let (_, size) = post.distortion_target(&r.device, b, [0, 0, 101, 60], DistortionResolution::Full);
         assert_eq!(size, (101, 60));
         assert_eq!(post.distortion.len(), 2);
         let plan = PostGroupPlan {
@@ -1425,6 +1433,6 @@ mod tests {
         let mut nodes = RenderNodes::default();
         PostState::register_nodes(&mut nodes);
         assert!(nodes.contains("space3d/distortion-meshes"));
-        assert_eq!(r.gpu_error_count(), 0);
+        assert_eq!(r.errors(), 0);
     }
 }

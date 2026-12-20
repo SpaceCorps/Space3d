@@ -13,10 +13,9 @@
 use crate::assets::{AddressMode, FilterMode, SamplerSettings, TextureSource};
 use crate::handles::{ShaderHandle, TextureHandle};
 use crate::output::Tonemapper;
-use crate::quality::GraphicsQuality;
 use glam::{Vec2, Vec3};
 
-/// Post-processing of one camera: insert next to a [`crate::Camera3d`]. Cameras without it (or
+/// Post-processing of one camera: insert next to a [`crate::components::Camera3d`]. Cameras without it (or
 /// with `enabled: false`) render exactly as before.
 ///
 /// Colors reaching post are linear HDR radiance: 1.0 is diffuse white at `exposure = 0`;
@@ -149,25 +148,10 @@ impl PostProcess {
     /// Adjust only the performance-relevant fields to a tier: bloom mips and first-level height
     /// (Low 4 / 270, Medium 6 / 540, High 7 / 720, Ultra 8 / 720) and its cheap filters
     /// ([`Bloom::fast`]: Low and Medium, off above), the FXAA quality when FXAA
-    /// is on, and no chromatic aberration on Low. [`GraphicsQuality::post`] applies the whole
+    /// is on, and no chromatic aberration on Low. `GraphicsQuality::post` applies the whole
     /// tier (anti-aliasing, auto exposure and lens effects too).
-    pub fn with_quality(mut self, q: GraphicsQuality) -> Self {
-        let (mips, height, fxaa) = match q {
-            GraphicsQuality::Low => (4, 270, FxaaQuality::Low),
-            GraphicsQuality::Medium => (6, 540, FxaaQuality::Medium),
-            GraphicsQuality::High => (7, 720, FxaaQuality::High),
-            _ => (8, 720, FxaaQuality::Ultra),
-        };
-        self.bloom.mip_count = mips;
-        self.bloom.max_mip_height = height;
-        self.bloom.fast = q <= GraphicsQuality::Medium;
-        if let AntiAliasing::Fxaa(_) = self.anti_aliasing {
-            self.anti_aliasing = AntiAliasing::Fxaa(fxaa);
-        }
-        if q == GraphicsQuality::Low {
-            self.chromatic_aberration.enabled = false;
-        }
-        self
+    pub fn with_quality(self, q: impl crate::PostQuality) -> Self {
+        q.adjust_post(self)
     }
 
     /// Set [`Self::exposure`] (stops).
@@ -698,7 +682,7 @@ pub const DISTORTION_BLEND: wgpu::BlendState = wgpu::BlendState {
     },
 };
 
-/// WGSL for distortion writers — render nodes drawing in [`crate::RenderPhase::Distortion`]
+/// WGSL for distortion writers — render nodes drawing in [`crate::node::RenderPhase::Distortion`]
 /// (particles, user nodes) — to put after `VIEW_WGSL` and `scene_wgsl(&ctx.target)`:
 /// * `const DISTORTION_RANGE = 0.0625;` the largest offset per axis, in view heights;
 /// * `distortion_encode(offset: vec2<f32>, weight: f32) -> vec4<f32>`: the fragment output for
@@ -919,7 +903,7 @@ mod tests {
         let e = 0.5f32.exp2();
         let magenta = Vec3::new(0.84, 0.10, 0.40) * 0.04 * e;
         let laser = Vec3::new(2.5, 0.625, 0.5) * e;
-        let vivid = crate::ColorGrading::vivid();
+        let vivid = crate::api::ColorGrading::vivid();
         let look = |t: Tonemapper, g: bool, c: Vec3| to_u8(t.apply(if g { vivid.grade_hdr(c) } else { c }));
         let sat = |c: [u8; 3]| {
             let (lo, hi) = (
@@ -966,15 +950,6 @@ mod tests {
         assert_eq!(c.anti_aliasing, AntiAliasing::Fxaa(FxaaQuality::Medium));
         assert!(c.vignette.enabled && c.chromatic_aberration.enabled && c.film_grain.enabled);
         assert_eq!((c.chromatic_aberration.intensity, c.film_grain.intensity), (0.15, 0.05));
-        let low = c.with_quality(GraphicsQuality::Low);
-        assert_eq!((low.bloom.mip_count, low.bloom.max_mip_height), (4, 270));
-        assert!(low.bloom.fast && c.with_quality(GraphicsQuality::Medium).bloom.fast);
-        let high = c
-            .with_bloom(Bloom::glow().with_fast(true))
-            .with_quality(GraphicsQuality::High);
-        assert!(!high.bloom.fast && !c.with_quality(GraphicsQuality::Ultra).bloom.fast);
-        assert_eq!(low.anti_aliasing, AntiAliasing::Fxaa(FxaaQuality::Low));
-        assert!(!low.chromatic_aberration.enabled);
         let n = Bloom::natural();
         assert_eq!((n.threshold, n.composite), (0.0, BloomComposite::EnergyConserving));
         assert!(AutoExposure::on().instant().adapt_to_dark.is_infinite());

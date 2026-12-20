@@ -624,6 +624,12 @@ impl Renderer {
                     any(target_os = "windows", target_os = "linux")
                 ))]
                 resolved: resolved.as_ref().map(|(v, g)| (v, *g)),
+                #[cfg(not(all(
+                    feature = "dlss",
+                    target_arch = "x86_64",
+                    any(target_os = "windows", target_os = "linux")
+                )))]
+                resolved: None,
                 camera,
                 settings: pg.settings,
                 mode,

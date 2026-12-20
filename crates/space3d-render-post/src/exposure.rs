@@ -24,21 +24,21 @@
 use super::PostEncode;
 use super::api::{AutoExposure, Metering};
 use crate::caps::GraphicsCaps;
-use crate::frame::PoolDesc;
 use crate::gpu::{TrackedBuffer, Uploader};
 use crate::handles::FastMap;
 use crate::node::FULLSCREEN_WGSL;
 use crate::output::OUTPUT_WGSL;
+use crate::pool::PoolDesc;
 use bytemuck::{Pod, Zeroable};
 use space3d_core::Entity;
 use std::borrow::Cow;
 
 /// What both metering paths share (`ExposureParams`, the metering weight).
-pub(crate) const EXPOSURE_COMMON_WGSL: &str = include_str!("../shaders/post/exposure_common.wgsl");
+pub(crate) const EXPOSURE_COMMON_WGSL: &str = include_str!("shaders/exposure_common.wgsl");
 /// The compute path.
-pub(crate) const EXPOSURE_WGSL: &str = include_str!("../shaders/post/exposure.wgsl");
+pub(crate) const EXPOSURE_WGSL: &str = include_str!("shaders/exposure.wgsl");
 /// The render-pass path.
-pub(crate) const EXPOSURE_DL_WGSL: &str = include_str!("../shaders/post/exposure_dl.wgsl");
+pub(crate) const EXPOSURE_DL_WGSL: &str = include_str!("shaders/exposure_dl.wgsl");
 
 pub(crate) fn compute_source() -> String {
     format!("{OUTPUT_WGSL}\n{EXPOSURE_COMMON_WGSL}\n{EXPOSURE_WGSL}")
@@ -882,8 +882,8 @@ mod tests {
     /// command buffers of `runs` meterings between two empty timestamped passes, best round.
     /// `None` without an adapter, `TIMESTAMP_QUERY` or the path.
     fn gpu_ms_per_metering(path: MeterPath, runs: u32, rounds: u32) -> Option<f64> {
-        let r = pollster::block_on(crate::Renderer::new_headless(64, 64)).ok()?;
-        let caps = r.graphics_caps().clone();
+        let r = pollster::block_on(crate::test_device::request()).ok()?;
+        let caps = r.graphics.clone();
         if !caps.timestamps {
             return None;
         }
@@ -891,7 +891,7 @@ mod tests {
         if path == MeterPath::Compute && !(caps.compute_histogram && format == wgpu::TextureFormat::R32Float) {
             return None;
         }
-        let (device, queue) = (r.device(), r.queue());
+        let (device, queue) = (&r.device, &r.queue);
         let size = (1920u32, 1080u32);
         let scene_texture = device.create_texture(&wgpu::TextureDescriptor {
             texture_binding_view_dimension: None,
@@ -979,7 +979,7 @@ mod tests {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        let mut pool = crate::frame::TexturePool::default();
+        let mut pool = crate::pool::TexturePool::default();
         let mut stats = crate::RenderStats::default();
         let timer = crate::timing::GpuTimer::new(false, 1.0);
         let mut record = |encoder: &mut wgpu::CommandEncoder, timed: Option<u32>| {
@@ -1048,7 +1048,7 @@ mod tests {
             .map(|p| p[1].saturating_sub(p[0]) as f64 * period / runs as f64)
             .filter(|ms| *ms > 0.0)
             .fold(f64::MAX, f64::min);
-        assert_eq!(r.gpu_error_count(), 0);
+        assert_eq!(r.errors(), 0);
         Some(best)
     }
 

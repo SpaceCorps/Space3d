@@ -314,6 +314,27 @@ struct QualityAuthored {
     applied: PostProcess,
 }
 
+impl crate::post::PostQuality for GraphicsQuality {
+    fn adjust_post(self, mut post: PostProcess) -> PostProcess {
+        let (mips, height, fxaa) = match self {
+            GraphicsQuality::Low => (4, 270, FxaaQuality::Low),
+            GraphicsQuality::Medium => (6, 540, FxaaQuality::Medium),
+            GraphicsQuality::High => (7, 720, FxaaQuality::High),
+            _ => (8, 720, FxaaQuality::Ultra),
+        };
+        post.bloom.mip_count = mips;
+        post.bloom.max_mip_height = height;
+        post.bloom.fast = self <= GraphicsQuality::Medium;
+        if let AntiAliasing::Fxaa(_) = post.anti_aliasing {
+            post.anti_aliasing = AntiAliasing::Fxaa(fxaa);
+        }
+        if self == GraphicsQuality::Low {
+            post.chromatic_aberration.enabled = false;
+        }
+        post
+    }
+}
+
 impl std::fmt::Display for GraphicsQuality {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name())
@@ -324,6 +345,21 @@ impl std::fmt::Display for GraphicsQuality {
 mod tests {
     use super::*;
     use crate::post::api::{AutoExposure, FilmGrain};
+
+    #[test]
+    fn cinematic_post_presets() {
+        use crate::post::api::Bloom;
+        let c = PostProcess::cinematic();
+        let low = c.with_quality(GraphicsQuality::Low);
+        assert_eq!((low.bloom.mip_count, low.bloom.max_mip_height), (4, 270));
+        assert!(low.bloom.fast && c.with_quality(GraphicsQuality::Medium).bloom.fast);
+        let high = c
+            .with_bloom(Bloom::glow().with_fast(true))
+            .with_quality(GraphicsQuality::High);
+        assert!(!high.bloom.fast && !c.with_quality(GraphicsQuality::Ultra).bloom.fast);
+        assert_eq!(low.anti_aliasing, AntiAliasing::Fxaa(FxaaQuality::Low));
+        assert!(!low.chromatic_aberration.enabled);
+    }
 
     fn caps(backend: wgpu::Backend, device_type: wgpu::DeviceType, max_msaa: u32) -> RenderCapabilities {
         RenderCapabilities {

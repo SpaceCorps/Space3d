@@ -14,9 +14,9 @@
 //! A camera with all three off records none of it and allocates nothing.
 
 use super::api::{Fog, PostProcess, Ssao, Ssr};
-use crate::frame::{PoolDesc, TexturePool};
 use crate::handles::FastMap;
 use crate::node::{FULLSCREEN_WGSL, FrameLayouts, FrameMode, VIEW_WGSL, scene_wgsl_for};
+use crate::pool::{PoolDesc, TexturePool};
 use crate::rt::RtBindings;
 use crate::stats::RenderStats;
 use bytemuck::{Pod, Zeroable};
@@ -24,7 +24,7 @@ use glam::Vec3;
 use space3d_core::Entity;
 
 /// Source of the effects (after VIEW_WGSL, the scene group and FULLSCREEN_WGSL).
-const SCREENFX_WGSL: &str = include_str!("../shaders/post/screenfx.wgsl");
+const SCREENFX_WGSL: &str = include_str!("shaders/screenfx.wgsl");
 /// Source of the ray-traced effects (after `SCREENFX_WGSL`, behind `enable wgpu_ray_query;`).
 use space3d_rt::RT_WGSL;
 
@@ -34,7 +34,7 @@ pub(crate) const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 pub(crate) const REFL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Format of the SSR G-buffer-lite: octahedral world normal (rg), roughness (b), F0 (a, 0 = no
 /// reflection).
-pub(crate) const GBUFFER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const GBUFFER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Tag of the generation of the effects' output (see [`ScreenFx::encode`]).
 const FX_GENERATION: u64 = 1 << 62;
@@ -81,7 +81,7 @@ pub(crate) struct GpuFx {
 
 /// Which effects run for a post group this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FxPlan {
+pub struct FxPlan {
     pub fog: bool,
     /// SSAO or ray-traced AO (`rt_ao`) fills the AO target.
     pub ao: bool,
@@ -348,7 +348,7 @@ struct ReflHistory {
 }
 
 /// Encoder and device access of [`ScreenFx::encode`].
-pub(crate) struct FxEncode<'a> {
+pub struct FxEncode<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub encoder: &'a mut wgpu::CommandEncoder,
@@ -358,7 +358,7 @@ pub(crate) struct FxEncode<'a> {
 }
 
 /// Inputs of one post group's effects.
-pub(crate) struct FxInput<'a> {
+pub struct FxInput<'a> {
     pub camera: Entity,
     pub settings: PostProcess,
     pub plan: FxPlan,
@@ -380,7 +380,7 @@ pub(crate) struct FxInput<'a> {
 }
 
 /// Pipelines, layouts and the camera G-buffers of the city effects.
-pub(crate) struct ScreenFx {
+pub struct ScreenFx {
     bgl: wgpu::BindGroupLayout,
     layout: wgpu::PipelineLayout,
     module: wgpu::ShaderModule,

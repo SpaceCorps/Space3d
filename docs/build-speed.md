@@ -187,8 +187,9 @@ with `./scripts/bench-rebuild.ps1 -Package space3d-render-backend`.
 Applications keep depending on `space3d-render`. For day-to-day work on the
 engine, use the narrowest package for the code being edited. None of the
 following packages depends on `space3d-render-backend`. Geometry, IBL and
-pipeline can build in parallel. Resources uses all three. Lighting uses the
-resource types without pulling in the frame driver or post-processing.
+pipeline can build in parallel. Resources uses all three. Lighting and
+post-processing can build in parallel on top of resources. Neither depends
+on the frame driver.
 
 | Package | What to edit |
 |---|---|
@@ -197,6 +198,7 @@ resource types without pulling in the frame driver or post-processing.
 | `space3d-ibl` | Environment baking, lighting compute shaders and BRDF lookup table |
 | `space3d-render-pipeline` | Pipeline cache, shader generation and validation, forward and depth WGSL |
 | `space3d-render-resources` | GPU assets and textures, cubemap uploads, device capabilities, render-node contracts, output and ray tracing |
+| `space3d-render-post` | Bloom, exposure, grading, distortion, FXAA, screen effects and pooled textures |
 | `space3d-render-lighting` | Lighting, shadows, skybox and environment bindings |
 
 For example, after a shader change run
@@ -204,8 +206,10 @@ For example, after a shader change run
 This runs the offline shader tests without building the renderer. The tests
 that create pipelines on a real device stay in the backend. Run those with
 `cargo test --locked --profile iterate -p space3d-render-backend --lib pipeline_device_tests -- --test-threads=1`.
-Run the backend tests when checking the frame, post-processing, or interaction
-between packages. Building a full application after changing a dependency can
+Run `cargo test --locked --profile iterate -p space3d-render-post --lib`
+to check post-processing without rebuilding the frame driver. Its GPU tests
+request an offscreen device and submit their own passes. Run the backend
+tests to check frame scheduling and interaction between packages. Building a full application after changing a dependency can
 still recompile its consumers and relink the application.
 
 Run `cargo test --locked --profile iterate -p space3d-render-lighting --lib`
@@ -217,3 +221,5 @@ for the third timed build. Each sample includes Cargo startup, compilation
 and the final executable link. Cargo's timing reports separate the example
 from the library builds. For comparisons use the same script and toolchain
 on both revisions. Discard samples with lock waits or unrelated rebuilds.
+Use `python scripts/bench-shadow-edit.py --bloom` for the same measurement
+with edits to the bloom shader knee (30, 31 and the original 32).

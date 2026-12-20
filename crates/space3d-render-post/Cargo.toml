@@ -1,0 +1,31 @@
+[package]
+name = "space3d-render-post"
+description = "Space3d post-processing passes, screen effects and transient texture pool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-gpu.workspace = true
+space3d-render-data.workspace = true
+space3d-render-geometry.workspace = true
+space3d-render-math.workspace = true
+space3d-render-pipeline.workspace = true
+space3d-render-resources.workspace = true
+space3d-render-settings.workspace = true
+space3d-rt.workspace = true
+space3d-tasks.workspace = true
+bytemuck.workspace = true
+futures.workspace = true
+glam.workspace = true
+naga.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+space3d-render-pipeline = { workspace = true, features = ["test-support"] }
+pollster.workspace = true

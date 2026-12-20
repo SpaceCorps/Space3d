@@ -33,6 +33,7 @@ space3d-ibl = { path = "crates/space3d-ibl" }
 space3d-render-pipeline = { path = "crates/space3d-render-pipeline" }
 space3d-render-resources = { path = "crates/space3d-render-resources" }
 space3d-render-lighting = { path = "crates/space3d-render-lighting" }
+space3d-render-post = { path = "crates/space3d-render-post" }
 space3d-render-backend = { path = "crates/space3d-render-backend" }
 space3d-render = { path = "crates/space3d-render" }
 space3d-assets = { path = "crates/space3d-assets" }
