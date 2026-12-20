@@ -1,6 +1,6 @@
 //! OVERGROWTH: a first-person shooter in a jungle that has swallowed a city.
 //!
-//! Everything is generated at startup (plants, ruins, textures, sky and sounds). `JUNGLE_SHOTS`,
+//! Procedural plants and ruins use scanned surfaces. `JUNGLE_SHOTS`,
 //! `JUNGLE_PLAY_SHOTS`, `JUNGLE_AUTOPLAY` and `JUNGLE_REPORT` drive it without a player; see
 //! the README.
 
@@ -592,6 +592,14 @@ mod tests {
         assert!(app.resources.contains::<Level>(), "the level arrived");
         app.step_ticks(30);
         let img = render_to_image(&mut app).expect("capture");
+        // A bad custom shader falls back to the built-in one and can still
+        // produce a lit frame without raising a wgpu validation error.
+        let renderer = app.resources.expect::<Renderer>();
+        for material in app.world.query_mut::<&Material>() {
+            if let Some(shader) = material.shader {
+                assert_eq!(renderer.shader_error(shader), None);
+            }
+        }
         assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
         let lit = img.pixels.chunks(4).filter(|p| p[0].max(p[1]).max(p[2]) > 60).count();
         assert!(lit > 2000, "{lit} lit pixels");

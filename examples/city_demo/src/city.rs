@@ -270,7 +270,7 @@ fn ground_mesh() -> (MeshData, MeshData) {
     use crate::procgen::ASPHALT_TILE_M;
     let mut b = MeshBuilder::new();
     let half = (street(GRID) + 40.0).max(660.0);
-    let step = 15.0;
+    let step = 7.5;
     let n = (2.0 * half / step) as i32;
     let up = Vec3::Y;
     for j in 0..n {
@@ -286,7 +286,12 @@ fn ground_mesh() -> (MeshData, MeshData) {
                 let v = t(x, z);
                 Vec4::new(v, v, v * 1.02, 1.0)
             };
-            let uv = |x: f32, z: f32| [x / ASPHALT_TILE_M, z / ASPHALT_TILE_M];
+            // Shared vertices must agree. Warp the repeat over several metres
+            // so that pools never line up in a grid down the avenue.
+            let uv = |x: f32, z: f32| {
+                let offset = |seed| crate::procgen::fbm_t(x / 8.0, z / 8.0, 256, 2, seed);
+                [x / ASPHALT_TILE_M + offset(51), z / ASPHALT_TILE_M + offset(87)]
+            };
             let base = b.m.positions.len() as u32;
             for (x, z) in [(x0, z1), (x1, z1), (x1, z0), (x0, z0)] {
                 b.m.positions.push([x, 0.0, z]);
@@ -907,8 +912,8 @@ fn building(
 ) {
     let slot = facade_slot(kind);
     let tint = {
-        let v = rng.range(0.82, 1.1);
-        Vec4::new(v * rng.range(0.96, 1.04), v, v * rng.range(0.94, 1.04), 1.0)
+        let v = rng.range(0.55, 1.17);
+        Vec4::new(v * rng.range(0.85, 1.12), v, v * rng.range(0.8, 1.15), 1.0)
     };
     let n_parts = parts.len();
     for part in parts.iter().filter(|p| p.fs == 0) {
@@ -1253,6 +1258,31 @@ fn wall_details(
 ) {
     let c = Vec4::new(0.85, 0.83, 0.8, 1.0);
     let floors = ((y1 - y0) / FLOOR_M) as u32;
+    // Deep fins catch the low sun along curtain walls. A projecting mechanical
+    // band every few floors breaks up the tower silhouette.
+    if kind == Facade::Glass {
+        let finish = Vec4::new(0.64, 0.71, 0.76, 1.0);
+        let bays = (len / BAY_M).round() as usize;
+        let step = if floors > 24 { 1 } else { 2 };
+        for bay in (0..=bays).step_by(step) {
+            let at = (bay as f32 * BAY_M - 0.09).clamp(0.0, len - 0.18);
+            wall_box(&mut ch.props_cold, frame, at, 0.18, 0.38, y0, y1, cell::STEEL, finish);
+        }
+        for f in (0..floors).step_by(7) {
+            let y = y1 - f as f32 * FLOOR_M;
+            wall_box(
+                &mut ch.props_cold,
+                frame,
+                0.0,
+                len,
+                0.46,
+                y - 0.42,
+                y,
+                cell::STEEL,
+                finish,
+            );
+        }
+    }
     if matches!(kind, Facade::Brick | Facade::Stone) {
         for along in [0.0, len - 0.5] {
             wall_box(

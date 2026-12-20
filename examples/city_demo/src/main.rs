@@ -231,7 +231,7 @@ fn add_game(app: &mut App, headless: bool) {
         streaks: Vec::new(),
         streak_fade: 1.0,
         slots: Vec::new(),
-        hud: !headless,
+        hud: !headless && !cfg!(target_arch = "wasm32"),
         shots: shots_from_env(),
         timings: knob("CITY_REPORT", 0.0) > 0.5,
         ripples: Vec::new(),
@@ -292,8 +292,8 @@ fn setup(ctx: &mut SystemCtx) {
         Name("sun".into()),
         Transform::IDENTITY.looking_at(-sun_dir, Vec3::Y),
         DirectionalLight {
-            color: Vec3::new(1.0, 0.56, 0.26),
-            intensity: knob("CITY_SUN", 4.2),
+            color: Vec3::new(1.0, 0.45, 0.18),
+            intensity: knob("CITY_SUN", 5.2),
         },
         DirectionalShadow::new().with_fit(ShadowFit::Camera {
             camera: None,
@@ -302,20 +302,20 @@ fn setup(ctx: &mut SystemCtx) {
         }),
     ));
     let grade = ColorGrading {
-        saturation: knob("CITY_SATURATION", 1.12),
-        contrast: knob("CITY_CONTRAST", 1.08),
-        temperature: knob("CITY_TEMPERATURE", 0.06),
+        saturation: knob("CITY_SATURATION", 1.23),
+        contrast: knob("CITY_CONTRAST", 1.19),
+        temperature: knob("CITY_TEMPERATURE", -0.035),
         tint: knob("CITY_TINT", 0.0),
-        gain: Vec3::new(1.03, 1.0, 0.97),
-        lift: Vec3::new(0.0, 0.0, 0.008),
+        gain: Vec3::new(1.0, 1.025, 1.06),
+        lift: Vec3::new(0.0, 0.004, 0.009),
         ..ColorGrading::default()
     };
     let post = PostProcess::default()
         .with_tonemapper(Tonemapper::AgX)
-        .with_exposure(knob("CITY_EXPOSURE", -0.3))
+        .with_exposure(knob("CITY_EXPOSURE", -0.86))
         .with_bloom(
             Bloom::glow()
-                .with_intensity(knob("CITY_BLOOM", 0.5))
+                .with_intensity(knob("CITY_BLOOM", 0.32))
                 .with_threshold(knob("CITY_BLOOM_THRESHOLD", 1.0), 0.6)
                 .with_scatter(0.78),
         )
@@ -328,24 +328,23 @@ fn setup(ctx: &mut SystemCtx) {
         })
         .with_film_grain(FilmGrain {
             enabled: true,
-            intensity: 0.03,
+            intensity: 0.008,
             ..FilmGrain::default()
         })
-        .with_chromatic_aberration(0.07)
         .with_fxaa(FxaaQuality::High);
     // Height fog, SSAO and screen-space reflections (opt-in post effects; the tiers drop them
     // where the device cannot run them).
     let post = if knob("CITY_EFFECTS", 1.0) > 0.5 {
         post.with_fog(Fog {
             enabled: true,
-            color: Vec3::new(0.52, 0.46, 0.55),
-            density: knob("CITY_FOG", 0.0007),
+            color: Vec3::new(0.18, 0.295, 0.46),
+            density: knob("CITY_FOG", 0.00105),
             height_falloff: 0.012,
             sky_amount: 0.95,
             sky_falloff: 7.0,
-            sun_color: Vec3::new(1.0, 0.6, 0.3),
-            sun_intensity: knob("CITY_FOG_SUN", 1.3),
-            sun_exponent: 8.0,
+            sun_color: Vec3::new(1.0, 0.43, 0.16),
+            sun_intensity: knob("CITY_FOG_SUN", 0.86),
+            sun_exponent: 19.0,
             ..Fog::default()
         })
         .with_ssao(Ssao::on().with_radius(1.5).with_intensity(1.0))
@@ -585,7 +584,8 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     let assets = ctx.resources.expect_mut::<RenderAssets>();
     let sun = sky.sun;
     let sky = assets.add_cubemap(sky.source);
-    let emissive = knob("CITY_WINDOWS", 1.8);
+    let emissive = knob("CITY_WINDOWS", 2.45);
+    let windows = assets.add_shader(CustomShader::new("city_windows", include_str!("windows.wgsl")));
     // Real walls (tiled at world scale) under alpha-masked window layers; glass towers are the
     // atlas alone (opaque, smooth, dark, metallic).
     let mut wall_mats: [Option<Material>; 4] = [None, None, None, None];
@@ -604,18 +604,18 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             Facade::Glass => 2,
             Facade::Stone => 3,
         };
-        let mat = lit_material(&maps, emissive);
+        let mat = lit_material(&maps, emissive).with_shader(windows);
         facade_mats[slot] = Some(if wall_mats[slot].is_some() {
             mat.with_alpha_mask(0.5)
         } else {
             mat
         });
     }
-    let shop_mat = lit_material(&upload(assets, rest.shop), knob("CITY_SHOPS", 1.4));
+    let shop_mat = lit_material(&upload(assets, rest.shop), knob("CITY_SHOPS", 2.8));
     // the water film on the wet road fills the grain: a full-strength gravel normal map under a
     // near-mirror finish glitters in the low sun like a patch of sparks (`CITY_ROAD_NORMAL`)
     let mut road_mat = lit_material(&upload(assets, rest.asphalt), 0.0);
-    road_mat.normal_scale = knob("CITY_ROAD_NORMAL", 0.2);
+    road_mat.normal_scale = knob("CITY_ROAD_NORMAL", 0.44);
     let paving_mat = lit_material(&upload(assets, rest.paving), 0.0);
     let roof_mat = lit_material(&upload(assets, rest.roof), 0.0);
     let (pb, po, pe) = (
@@ -630,7 +630,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             .with_metallic_roughness(1.0, 1.0)
             .with_emissive_map(pe, Vec3::splat(emissive))
     };
-    let hot = props(knob("CITY_PROPS_GLOW", 14.0));
+    let hot = props(knob("CITY_PROPS_GLOW", 10.0));
     let cold = props(0.0);
     let glow_tex = assets.add_image(rest.glow);
     let glow_mat = Material::additive(Vec4::ONE)
@@ -991,12 +991,12 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     }
     if let Some(cam) = camera {
         let mut env =
-            EnvironmentLight::new(sky).with_intensity(knob("CITY_ENV_DIFFUSE", 0.9), knob("CITY_ENV_SPECULAR", 0.7));
+            EnvironmentLight::new(sky).with_intensity(knob("CITY_ENV_DIFFUSE", 0.53), knob("CITY_ENV_SPECULAR", 0.59));
         env.rotation = rot;
         let mut sb = Skybox::new(sky);
         sb.rotation = rot;
-        sb.intensity = knob("CITY_SKY", 0.55);
-        sb.ground = Some((Vec3::new(0.52, 0.46, 0.55) * knob("CITY_GROUND", 0.7), 0.07));
+        sb.intensity = knob("CITY_SKY", 0.45);
+        sb.ground = Some((Vec3::new(0.18, 0.295, 0.46) * knob("CITY_GROUND", 0.7), 0.07));
         let _ = ctx.world.insert(cam, (sb, env));
     }
     let d = ctx.resources.expect_mut::<Demo>();
@@ -1539,6 +1539,14 @@ mod tests {
         assert!(app.resources.expect::<Demo>().sky.is_some(), "content arrived");
         app.step_ticks(30);
         let img = render_to_image(&mut app).expect("capture");
+        // A bad custom shader falls back to the built-in one and can still
+        // produce a lit frame without raising a wgpu validation error.
+        let renderer = app.resources.expect::<Renderer>();
+        for material in app.world.query_mut::<&Material>() {
+            if let Some(shader) = material.shader {
+                assert_eq!(renderer.shader_error(shader), None);
+            }
+        }
         assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
         let lit = img.pixels.chunks(4).filter(|p| p[0].max(p[1]).max(p[2]) > 60).count();
         assert!(lit > 2000, "{lit} lit pixels");

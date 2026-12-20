@@ -41,8 +41,19 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {{
     // Looking toward the sun through a leaf.
     let through = pow(max(dot(-to_eye, l), 0.0), 3.0);
     let lit = s3d_shadow_factor(in.world_pos, l, l);
-    let scatter = albedo * vec3<f32>(1.25, 1.55, 0.45) * sun.color.rgb * (0.10 + 0.9 * through) * lit * MY_GLOW;
-    return vec4<f32>(color.rgb + scatter, color.a);
+    // Broad leaves transmit most when the light crosses the blade. Keep edge-on
+    // leaves dark, and tint the transmitted light warmer than the shaded face.
+    let n = normalize(in.normal);
+    let incidence = abs(dot(n, l));
+    let scatter = albedo * vec3<f32>(1.65, 1.38, 0.52) * sun.color.rgb
+        * (0.08 + 1.35 * through) * lit * MY_GLOW * (0.35 + 0.65 * incidence);
+    // A card can reflect the sun across dozens of blades at once. Limit
+    // this broad glint to a diffuse response plus a soft waxy highlight.
+    let diffuse = albedo * sun.color.rgb * incidence;
+    let excess = max(color.rgb - diffuse, vec3<f32>(0.0));
+    let peak = max(excess.r, max(excess.g, excess.b));
+    let reflected = min(color.rgb, diffuse) + excess / (1.0 + 1.8 * peak);
+    return vec4<f32>(reflected + scatter, color.a);
 }}
 "#
     )
@@ -71,7 +82,8 @@ fn my_noise(p: vec2<f32>) -> f32 {
 fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
     let p = in.world_pos.xz;
     let broad = my_noise(p * 0.11) * 0.6 + my_noise(p * 0.47) * 0.4;
-    var c = color.rgb * (0.72 + 0.56 * broad);
+    let mottling = my_noise(p * 1.6) * 0.65 + my_noise(p * 5.3) * 0.35;
+    var c = color.rgb * (0.42 + 0.68 * broad + 0.46 * mottling);
     c = mix(c, c * vec3<f32>(0.85, 1.12, 0.7), smoothstep(0.55, 0.8, my_noise(p * 0.19 + vec2<f32>(17.0))));
     let wet = 1.0 - smoothstep(-0.6, -0.15, in.world_pos.y);
     c *= 1.0 - 0.45 * wet;

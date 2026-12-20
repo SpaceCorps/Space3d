@@ -253,15 +253,15 @@ fn lit_window(cx: u32, cy: u32, seed: u32, p: f32) -> Lit {
     let b = 0.08 + 0.92 * r(2).powi(3);
     let t = r(3);
     let tint = if t < 0.5 {
-        Vec3::new(1.0, 0.70, 0.36)
+        Vec3::new(1.0, 0.51, 0.18)
     } else if t < 0.78 {
         Vec3::new(1.0, 0.84, 0.62)
     } else if t < 0.9 {
         Vec3::new(0.62, 0.78, 1.0)
     } else if t < 0.96 {
-        Vec3::new(1.0, 0.38, 0.62)
+        Vec3::new(1.0, 0.35, 0.13)
     } else {
-        Vec3::new(0.5, 1.0, 0.6)
+        Vec3::new(0.48, 0.8, 1.0)
     };
     Lit {
         on,
@@ -413,14 +413,14 @@ fn brick_texel(x: u32, y: u32, cx: u32, cy: u32, lx: u32, ly: u32, seed: u32) ->
         if inside(lx, ly, fx0, fy0, fx1, fy1) {
             // two sashes with a transom
             if lx.abs_diff(32) < 1 || ly.abs_diff(fy0 + (fy1 - fy0) / 3) < 1 {
-                let mut f = Texel::new(Vec3::splat(0.55), 0.55);
+                let mut f = Texel::new(Vec3::splat(0.21), 0.55);
                 f.height = 0.4;
                 return f;
             }
             let lit = lit_window(cx, cy, seed, 0.3);
             return window_glass(&lit, ly, fy0, fy1, 4.0);
         }
-        let mut f = Texel::new(Vec3::new(0.62, 0.6, 0.55), 0.6);
+        let mut f = Texel::new(Vec3::new(0.21, 0.19, 0.17), 0.6);
         f.height = 0.6;
         return f;
     }
@@ -461,15 +461,17 @@ fn glass_texel(x: u32, y: u32, cx: u32, cy: u32, lx: u32, ly: u32, seed: u32) ->
     t.metal = 0.85;
     t.height = -0.3;
     // whole floors light up together, with gaps
-    let floor_on = unit(hash(cx * 2 + pane, cy, seed + 3)) < 0.22 && unit(hash(0, cy, seed + 11)) < 0.7;
+    let occupancy = unit(hash(0, cy, seed + 11));
+    let floor_on = unit(hash(cx / 2, cy, seed + 3)) < 0.16 + 0.64 * occupancy.powi(3)
+        && unit(hash(cx * 2 + pane, cy, seed + 13)) > 0.12;
     if floor_on {
-        let c = unit(hash(cx * 2 + pane, cy, seed + 4));
+        let c = unit(hash(cx / 2, cy, seed + 4));
         let tintc = if c < 0.6 {
-            Vec3::new(1.0, 0.88, 0.7)
+            Vec3::new(1.0, 0.68, 0.37)
         } else if c < 0.85 {
             Vec3::new(0.85, 0.92, 1.0)
         } else {
-            Vec3::new(1.0, 0.72, 0.45)
+            Vec3::new(1.0, 0.46, 0.17)
         };
         let v = ly as f32 / 46.0;
         t.emis = tintc * (0.55 + 0.4 * (1.0 - v)) * (0.8 + 0.2 * n);
@@ -522,6 +524,39 @@ fn stone_texel(x: u32, y: u32, cx: u32, cy: u32, lx: u32, ly: u32, seed: u32) ->
     t
 }
 
+/// Illuminated shop signs. Each byte is one column of a 5 by 7 glyph,
+/// with the top row in the low bit. Space letters across the bay.
+fn sign_pixel(bay: u32, x: u32, y: u32) -> bool {
+    const SIGNS: [&[u8]; 8] = [b"CAFE", b"DELI", b"METRO", b"BOOKS", b"BAKE", b"FILM", b"TEA", b"ART"];
+    let name = SIGNS[bay as usize];
+    let start = (CELL - name.len() as u32 * 8) / 2;
+    if x < start || !(5..12).contains(&y) {
+        return false;
+    }
+    let Some(letter) = name.get(((x - start) / 8) as usize) else {
+        return false;
+    };
+    let glyph: [u8; 5] = match letter {
+        b'A' => [126, 9, 9, 9, 126],
+        b'B' => [127, 73, 73, 73, 54],
+        b'C' => [62, 65, 65, 65, 34],
+        b'D' => [127, 65, 65, 34, 28],
+        b'E' => [127, 73, 73, 73, 65],
+        b'F' => [127, 9, 9, 9, 1],
+        b'I' => [0, 65, 127, 65, 0],
+        b'K' => [127, 8, 20, 34, 65],
+        b'L' => [127, 64, 64, 64, 64],
+        b'M' => [127, 2, 12, 2, 127],
+        b'O' => [62, 65, 65, 65, 62],
+        b'R' => [127, 9, 25, 41, 70],
+        b'S' => [38, 73, 73, 73, 50],
+        b'T' => [1, 1, 127, 1, 1],
+        _ => return false,
+    };
+    let column = ((x - start) % 8) as usize;
+    column < glyph.len() && glyph[column] & (1 << (y - 5)) != 0
+}
+
 /// The ground-floor shopfronts: 8 bays, each a different shop (lit windows, doors, signs,
 /// shutters).
 pub fn shop_textures(seed: u32) -> TextureSet {
@@ -546,27 +581,23 @@ pub fn shop_textures(seed: u32) -> TextureSet {
             };
             t.base = Vec3::splat(0.03);
             t.height = 1.0;
-            if inside(lx, y, 6, 4, CELL - 6, 14) {
-                // letter-like bars
-                let bars = unit(hash(x / 4, 3, seed + cx)) > 0.35;
-                if bars && kind > 0.2 {
-                    t.emis = sign * 0.9;
-                    t.base = sign * 0.3;
-                }
+            if kind > 0.08 && sign_pixel(cx, lx, y) {
+                t.emis = sign;
+                t.base = sign * 0.3;
             }
             return t;
         }
         // awning stripe
         if (18..26).contains(&y) {
-            let stripe = (x / 8) % 2 == 0;
+            let seam = x.is_multiple_of(16);
             let c = if accent < 0.5 {
                 Vec3::new(0.35, 0.04, 0.05)
             } else {
                 Vec3::new(0.04, 0.12, 0.28)
             };
-            t.base = if stripe { c } else { Vec3::splat(0.5) };
-            t.rough = 0.75;
-            t.height = if stripe { 0.8 } else { 0.0 };
+            t.base = c * if seam { 0.27 } else { 0.54 };
+            t.rough = 0.48;
+            t.height = if seam { 0.0 } else { 0.8 };
             return t;
         }
         let shutter = kind < 0.08;
