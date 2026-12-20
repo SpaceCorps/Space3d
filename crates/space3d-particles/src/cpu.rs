@@ -837,12 +837,55 @@ fn pack_particle(
     } else {
         rot.to_bits()
     };
+    let (vel_age, tint) = pack_halves([dir.x, dir.y, dir.z, t], [rgb.x, rgb.y, rgb.z, a]);
     out.push(ParticleInstance {
         pos_size: [pos.x, pos.y, pos.z, size],
-        vel_age: [f16_bits(dir.x), f16_bits(dir.y), f16_bits(dir.z), f16_bits(t)],
-        tint: [f16_bits(rgb.x), f16_bits(rgb.y), f16_bits(rgb.z), f16_bits(a)],
+        vel_age,
+        tint,
         rot_frame: [rot_bits, pcg(seed.wrapping_add(stream::BITS.wrapping_mul(GOLDEN)))],
     });
+}
+
+/// Pack both four-component vertex attributes in one conversion.
+#[inline]
+fn pack_halves(v: [f32; 4], tint: [f32; 4]) -> ([u16; 4], [u16; 4]) {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("f16c") && std::is_x86_feature_detected!("avx") {
+        // SAFETY: F16C and OS support for AVX were checked above.
+        return unsafe { pack_f16c(v, tint) };
+    }
+    (v.map(f16_bits), tint.map(f16_bits))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx,f16c")]
+unsafe fn pack_f16c(v: [f32; 4], tint: [f32; 4]) -> ([u16; 4], [u16; 4]) {
+    use crate::pack::F16_MAX;
+    use std::arch::x86_64::*;
+    // SAFETY: both arrays contain four floats. Loads do not require alignment.
+    let x = unsafe { _mm256_set_m128(_mm_loadu_ps(tint.as_ptr()), _mm_loadu_ps(v.as_ptr())) };
+    let finite = _mm256_and_ps(x, _mm256_cmp_ps::<_CMP_ORD_Q>(x, x));
+    let limited = _mm256_max_ps(_mm256_set1_ps(-F16_MAX), _mm256_min_ps(_mm256_set1_ps(F16_MAX), finite));
+    let bits = _mm256_cvtps_ph::<_MM_FROUND_TO_NEAREST_INT>(limited);
+    // SAFETY: 128 bits of packed integer lanes, all bit patterns valid.
+    let [a, b] = unsafe { std::mem::transmute::<__m128i, [[u16; 4]; 2]>(bits) };
+    (a, b)
+}
+
+#[test]
+fn packed_attributes_match_scalar_rounding() {
+    let mut seed = 42u32;
+    for _ in 0..16384 {
+        let mut sample = || {
+            f32::from_bits({
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed
+            })
+        };
+        let a = std::array::from_fn(|_| sample());
+        let b = std::array::from_fn(|_| sample());
+        assert_eq!(pack_halves(a, b), (a.map(f16_bits), b.map(f16_bits)));
+    }
 }
 
 /// Inputs of [`pack_bridges`].
