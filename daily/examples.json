@@ -875,6 +875,46 @@
     "examples/jungle_shooter/src/session.rs",
     "crates/space3d-audio/src/lib.rs"
    ]
+  },
+  {
+   "id": "particle-soft-depth-sorting",
+   "title": "Soft particles and sorting in a Rust engine",
+   "tags": [
+    "particles",
+    "depth",
+    "sorting",
+    "examples"
+   ],
+   "blurb": "Soft particles fade against scene depth and layers sort so overlapping smoke, glow and sprites blend in order (docs/graphics/particles.md: Soft particles and scene depth, Sorting).",
+   "capture": "particles at frames 110 (hero), 70 and 200 for the extra images",
+   "frame": "110",
+   "example": "particles",
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "docs/graphics/particles.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "particle-quality-lod-budgets",
+   "title": "Particle quality, LOD and budgets in Rust",
+   "tags": [
+    "particles",
+    "performance",
+    "lod",
+    "examples"
+   ],
+   "blurb": "Quality tiers, LOD and per-frame particle budgets plus the CPU and GPU backends from docs/graphics/particles.md, shown by the particles example.",
+   "capture": "particles at frames 180 (hero), 100 and 240 for the extra images",
+   "frame": "180",
+   "example": "particles",
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "docs/graphics/particles.md",
+    "docs/graphics.md"
+   ]
   }
  ]
 }
