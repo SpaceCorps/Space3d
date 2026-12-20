@@ -71,7 +71,7 @@ pub enum HdrOutputMode {
 /// Resource: HDR display output of the window. Read every frame; change it at any time.
 ///
 /// ```
-/// use space3d_render::{HdrOutput, HdrOutputMode};
+/// use space3d_render_backend::{HdrOutput, HdrOutputMode};
 /// let hdr = HdrOutput { mode: HdrOutputMode::Auto, ..Default::default() };
 /// assert_eq!(hdr.paper_white_nits, None, "the system's SDR white");
 /// ```
@@ -153,7 +153,7 @@ pub struct HdrPatch {
 /// the SDR window is exactly what it was.
 ///
 /// ```
-/// use space3d_render::{HdrCalibration, HdrPatch};
+/// use space3d_render_backend::{HdrCalibration, HdrPatch};
 /// let ladder = HdrCalibration {
 ///     patches: vec![HdrPatch { rect: [10.0, 10.0, 50.0, 30.0], nits: 203.0 }],
 /// };
