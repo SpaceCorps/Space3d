@@ -24,6 +24,7 @@
 mod files;
 
 mod city;
+mod coachwork;
 mod effects;
 mod flight;
 mod foliage;
@@ -65,6 +66,7 @@ struct Textures {
 struct Rest {
     shop: TextureSet,
     asphalt: TextureSet,
+    paint: ImageData,
     paving: TextureSet,
     roof: TextureSet,
     palette: procgen::Palette,
@@ -72,6 +74,7 @@ struct Rest {
     glow: ImageData,
     leaf: ImageData,
     trunk: MeshData,
+    bark: Option<TextureSet>,
     crown: MeshData,
     ripples: Vec<ImageData>,
 }
@@ -109,8 +112,17 @@ struct Car {
     id: usize,
 }
 
-/// The same profile at two resolutions. Both share the same paint and wheelbase.
-struct VehicleLod([MeshHandle; 2]);
+/// Meshes and material handles shared across all traffic with the same paint.
+struct VehicleLod {
+    meshes: [MeshHandle; 2],
+    close: Option<(MeshHandle, usize)>,
+    moving: bool,
+}
+
+struct TrafficMaterials {
+    palette: [Material; 2],
+    paint: [Option<[Material; 2]>; 4],
+}
 
 struct Slot {
     entity: Entity,
@@ -144,6 +156,8 @@ struct Demo {
     spots: Vec<LightSpot>,
     cars: Vec<Car>,
     traffic: Option<traffic::Traffic>,
+    materials: Option<TrafficMaterials>,
+    contact: Option<InstanceBufferHandle>,
     /// Each chunk's signal heads and their reflections, one mesh per signal phase, and the
     /// phase showing.
     signals: Vec<(Entity, [MeshHandle; 5])>,
@@ -229,6 +243,8 @@ fn add_game(app: &mut App, headless: bool) {
         spots: Vec::new(),
         cars: Vec::new(),
         traffic: None,
+        materials: None,
+        contact: None,
         signals: Vec::new(),
         signal_phase: usize::MAX,
         signals_spots: Vec::new(),
@@ -482,9 +498,10 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
         tex_b: Some(space3d::tasks::spawn_compute(move || {
             facades([Facade::Glass, Facade::Stone])
         })),
-        models: Some(space3d::tasks::spawn_compute(real::models)),
+        models: Some(space3d::tasks::spawn_compute(move || real::models(low))),
         rest: Some(space3d::tasks::spawn_compute(move || Rest {
             shop: procgen::shop_textures(5),
+            paint: procgen::lane_paint(),
             asphalt: real::asphalt(low).unwrap_or_else(|| procgen::asphalt_textures(21)),
             paving: real::paving(low).unwrap_or_else(|| procgen::paving_textures(33)),
             roof: real::roof(low).unwrap_or_else(|| procgen::roof_textures(44)),
@@ -498,6 +515,7 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
             glow: procgen::glow_texture(),
             leaf: foliage::jacaranda(),
             trunk: foliage::trunk(),
+            bark: real::bark(low),
             crown: foliage::crown(),
             ripples: foliage::ripple_frames(24, if low { 192 } else { 384 }),
         })),
@@ -620,10 +638,16 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         });
     }
     let shop_mat = lit_material(&upload(assets, rest.shop), knob("CITY_SHOPS", 2.8));
-    // the water film on the wet road fills the grain: a full-strength gravel normal map under a
-    // near-mirror finish glitters in the low sun like a patch of sparks (`CITY_ROAD_NORMAL`)
-    let mut road_mat = lit_material(&upload(assets, rest.asphalt), 0.0);
-    road_mat.normal_scale = knob("CITY_ROAD_NORMAL", 0.44);
+    let asphalt = upload(assets, rest.asphalt);
+    let mut road_mat = lit_material(&asphalt, 0.0);
+    road_mat.normal_scale = knob("CITY_ROAD_NORMAL", 0.85);
+    let road_shader = assets.add_shader(CustomShader::new("city_road", include_str!("road.wgsl")));
+    road_mat = road_mat.with_shader(road_shader);
+    let paint_mat = Material::color(Vec4::ONE)
+        .with_texture(assets.add_image(rest.paint))
+        .with_normal_map(asphalt.normal, 0.55)
+        .with_metallic_roughness(0.0, 0.52)
+        .with_alpha_mask(0.42);
     let paving_mat = lit_material(&upload(assets, rest.paving), 0.0);
     let roof_mat = lit_material(&upload(assets, rest.roof), 0.0);
     let (pb, po, pe) = (
@@ -655,6 +679,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         .with_alpha_mask(0.41)
         .with_metallic_roughness(0.0, 0.94);
     leaf_mat.double_sided = true;
+    leaf_mat.shader = Some(assets.add_shader(CustomShader::new("city_leaves", include_str!("leaves.wgsl"))));
     spawn_mesh(ctx.world, assets, city.ground, &road_mat);
     // beyond the city: damp dark earth, rough (no mirror), and the distant skyline in the haze
     let far_mat = Material::color(Vec4::new(0.05, 0.047, 0.045, 1.0)).with_metallic_roughness(0.0, 0.85);
@@ -667,7 +692,10 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     let mut walkers: Vec<people::Walker> = Vec::new();
     let trunk = assets.add_mesh(rest.trunk);
     let crown = assets.add_mesh(rest.crown);
-    let bark = Material::color(Vec4::new(0.154, 0.113, 0.089, 1.0)).with_metallic_roughness(0.0, 0.86);
+    let bark = rest
+        .bark
+        .map(|set| lit_material(&upload(assets, set), 0.))
+        .unwrap_or_else(|| Material::color(Vec4::new(0.154, 0.113, 0.089, 1.)).with_metallic_roughness(0., 0.86));
     let mut groves = Vec::new();
     for chunk in city.chunks {
         parked.extend(chunk.parked);
@@ -681,6 +709,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
                 spawn_mesh(ctx.world, assets, w, m);
             }
         }
+        spawn_mesh(ctx.world, assets, chunk.paint, &paint_mat);
         spawn_mesh(ctx.world, assets, chunk.shop, &shop_mat);
         spawn_mesh(ctx.world, assets, chunk.roof, &roof_mat);
         spawn_mesh(ctx.world, assets, chunk.paving, &paving_mat);
@@ -706,6 +735,20 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         }
     }
     let bus_mesh = assets.add_mesh(city.bus);
+    let paint = models.paint.map(|set| {
+        set.map(|set| {
+            let maps = upload(assets, set);
+            [0., 7.5].map(|light| {
+                let mut m = lit_material(&maps, light);
+                m.normal_scale = 0.53;
+                m
+            })
+        })
+    });
+    let materials = TrafficMaterials {
+        palette: [cold.clone(), hot.clone()],
+        paint,
+    };
     let fleet: Vec<_> = models
         .cars
         .into_iter()
@@ -733,6 +776,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
                 m.meshes.map(|mesh| assets.add_mesh(mesh)),
                 m.half,
                 assets.add_mesh(sb.finish()),
+                m.close.map(|(body, mesh)| (assets.add_mesh(mesh), body)),
             )
         })
         .collect();
@@ -771,10 +815,17 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
                 5.5,
             )
         } else {
-            let (meshes, len, reflection) = fleet[rng.int(fleet.len() as u32) as usize];
-            let e = ctx
-                .world
-                .spawn((Transform::IDENTITY, Mesh3d(meshes[0]), hot.clone(), VehicleLod(meshes)));
+            let (meshes, len, reflection, close) = fleet[rng.int(fleet.len() as u32) as usize];
+            let e = ctx.world.spawn((
+                Transform::IDENTITY,
+                Mesh3d(meshes[0]),
+                hot.clone(),
+                VehicleLod {
+                    meshes,
+                    close,
+                    moving: true,
+                },
+            ));
             streaks.push(
                 ctx.world
                     .spawn((Transform::IDENTITY, Mesh3d(reflection), glow_mat.clone(), Parent(e))),
@@ -784,15 +835,28 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         let id = sim.add(lane, along, half_len);
         cars.push(Car { entity, id });
     }
+    let (contact_mesh, contact_mat) = coachwork::footprint(assets);
+    let mut footprints = Vec::new();
+    // A changing prefix for moving cars, then the static curbside rows.
+    for (_, lod) in ctx.world.query_mut::<(&Transform, &VehicleLod)>() {
+        if lod.moving {
+            footprints.push(InstancePacked::new(Vec3::ZERO, Quat::IDENTITY, 1., Vec4::ONE, 0));
+        }
+    }
     // Parked cars (no lights on).
     for (pos, yaw, seed) in parked.into_iter().take(1500) {
         let rot = Quat::from_rotation_y(yaw);
-        let (meshes, _, _) = fleet[seed as usize % fleet.len()];
+        let (meshes, length, _, close) = fleet[seed as usize % fleet.len()];
+        footprints.push(InstancePacked::new(pos, rot, length / 2.34, Vec4::ONE, 0));
         ctx.world.spawn((
             Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(rot),
             Mesh3d(meshes[0]),
             cold.clone(),
-            VehicleLod(meshes),
+            VehicleLod {
+                meshes,
+                close,
+                moving: false,
+            },
         ));
     }
     // Hydrants, bins and benches (high-detail scans: only near the flythrough).
@@ -933,6 +997,15 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         sb.ground = Some((Vec3::new(0.18, 0.295, 0.46) * knob("CITY_GROUND", 0.7), 0.07));
         let _ = ctx.world.insert(cam, (sb, env));
     }
+    let contact = ctx
+        .resources
+        .expect_mut::<InstanceBuffers>()
+        .insert(InstanceBuffer::from_vec(footprints, BufferUsage::Dynamic));
+    ctx.world.spawn((InstancedMesh {
+        mesh: contact_mesh,
+        material: contact_mat,
+        instances: contact,
+    },));
     for trees in groves {
         let instances = ctx
             .resources
@@ -952,6 +1025,8 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     d.signals_spots = city.signals;
     d.cars = cars;
     d.traffic = Some(sim);
+    d.materials = Some(materials);
+    d.contact = Some(contact);
     d.signals = signal_meshes;
     d.signal_phase = usize::MAX;
     if knob("CITY_DEBUG", 0.0) > 0.5 {
@@ -1026,6 +1101,22 @@ fn traffic(ctx: &mut SystemCtx) {
             t.rotation = Quat::from_rotation_y(yaw);
         }
     }
+    if let Some(handle) = d.contact
+        && let Some(buf) = ctx
+            .resources
+            .expect_mut::<InstanceBuffers>()
+            .get_mut::<InstancePacked>(handle)
+    {
+        for (i, (t, _)) in ctx
+            .world
+            .query_mut::<(&Transform, &VehicleLod)>()
+            .into_iter()
+            .filter(|(_, lod)| lod.moving)
+            .enumerate()
+        {
+            buf.set(i, InstancePacked::new(t.translation, t.rotation, 1., Vec4::ONE, 0));
+        }
+    }
 }
 
 /// Hand the lamps, signals, signs and car headlights nearest the camera to the real lights,
@@ -1046,9 +1137,28 @@ fn street_lights(ctx: &mut SystemCtx) {
     } else {
         48.0
     };
-    for (t, mesh, lod) in ctx.world.query_mut::<(&Transform, &mut Mesh3d, &VehicleLod)>() {
-        let limit = if mesh.0 == lod.0[1] { radius + 6.0 } else { radius };
-        mesh.0 = lod.0[usize::from(t.translation.distance_squared(cam_pos) < limit * limit)];
+    let Some(materials) = &d.materials else { return };
+    for (t, mesh, mat, lod) in ctx
+        .world
+        .query_mut::<(&Transform, &mut Mesh3d, &mut Material, &VehicleLod)>()
+    {
+        let d2 = t.translation.distance_squared(cam_pos);
+        let state = usize::from(lod.moving);
+        if let Some((close, body)) = lod.close {
+            let limit = if mesh.0 == close { 32.0 } else { 27.0 };
+            if radius > 24. && d2 < limit * limit {
+                if mesh.0 != close {
+                    mesh.0 = close;
+                    *mat = materials.paint[body].as_ref().unwrap()[state].clone();
+                }
+                continue;
+            }
+            if mesh.0 == close {
+                *mat = materials.palette[state].clone();
+            }
+        }
+        let limit = if mesh.0 == lod.meshes[1] { radius + 6.0 } else { radius };
+        mesh.0 = lod.meshes[usize::from(d2 < limit * limit)];
     }
     let lamp_scale = knob("CITY_LAMPS", 1.0);
     // candidates: (id, distance², spot)

@@ -700,7 +700,23 @@ pub fn shop_textures(seed: u32) -> TextureSet {
 
 /// Wet asphalt, one tile of `ASPHALT_TILE_M` meters: aggregate grain, hairline cracks, patches
 /// and puddles (low roughness, flat normals).
-pub const ASPHALT_TILE_M: f32 = 4.0;
+pub const ASPHALT_TILE_M: f32 = 3.2;
+
+/// Worn thermoplastic. Missing flakes reveal the road through the alpha
+/// mask. Small chips merge into an unbroken line at distance.
+pub fn lane_paint() -> ImageData {
+    let mut img = ImageData::new(512, 512);
+    for y in 0..512 {
+        for x in 0..512 {
+            let dirt = fbm_t(x as f32 / 32., y as f32 / 32., 16, 4, 91);
+            let grit = unit(hash(x, y, 74));
+            let cover = smooth(0.29, 0.50, dirt * 0.72 + grit * 0.28);
+            let value = (102. + 62. * grit + 57. * dirt) as u8;
+            img.set(x, y, [value, value, value, (cover * 255.) as u8]);
+        }
+    }
+    img
+}
 
 pub fn asphalt_textures(seed: u32) -> TextureSet {
     let s = 1024u32;

@@ -45,7 +45,11 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {{
     // leaves dark, and tint the transmitted light warmer than the shaded face.
     let n = normalize(in.normal);
     let incidence = abs(dot(n, l));
-    let scatter = albedo * vec3<f32>(1.65, 1.38, 0.52) * sun.color.rgb
+    // Thick veins and woody stems transmit less sunlight. Chlorophyll
+    // passes yellow-green light most efficiently through the thin blades.
+    let thickness = smoothstep(0.025,0.19,tex.g);
+    let transmission=mix(0.42,1.45,thickness);
+    let scatter = transmission * albedo * vec3<f32>(1.65, 1.38, 0.52) * sun.color.rgb
         * (0.08 + 1.35 * through) * lit * MY_GLOW * (0.35 + 0.65 * incidence);
     // A card can reflect the sun across dozens of blades at once. Limit
     // this broad glint to a diffuse response plus a soft waxy highlight.
@@ -53,7 +57,11 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {{
     let excess = max(color.rgb - diffuse, vec3<f32>(0.0));
     let peak = max(excess.r, max(excess.g, excess.b));
     let reflected = min(color.rgb, diffuse) + excess / (1.0 + 1.8 * peak);
-    return vec4<f32>(reflected + scatter, color.a);
+    // Cool the waxy rim at glancing angles and break up the uniform
+    // colour at the tips where the leaf thins.
+    let rim=pow(1.0-clamp(abs(dot(n,to_eye)),0.0,1.0),4.0);
+    let sheen = rim * albedo * vec3<f32>(0.26,0.57,0.39) * lit * thickness;
+    return vec4<f32>(reflected + scatter + sheen, color.a);
 }}
 "#
     )

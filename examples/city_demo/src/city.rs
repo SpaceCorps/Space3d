@@ -113,6 +113,7 @@ pub struct ChunkMeshes {
     /// Long light reflections on the wet road (street lamps, signs): they only read from street
     /// level, so the demo fades them out as the camera climbs.
     pub streaks: MeshData,
+    pub paint: MeshData,
     pub puddle: MeshData,
     /// Rotated and scaled jacarandas in this chunk.
     pub trees: Vec<space3d::render::InstancePacked>,
@@ -140,6 +141,7 @@ struct ChunkBuild {
     signals: [MeshBuilder; 5],
     signal_glow: [MeshBuilder; 5],
     streaks: MeshBuilder,
+    paint: MeshBuilder,
     puddle: MeshBuilder,
     trees: Vec<space3d::render::InstancePacked>,
     parked: Vec<(Vec3, f32, u32)>,
@@ -172,6 +174,7 @@ impl ChunkBuild {
             signals: self.signals.map(MeshBuilder::finish),
             signal_glow: self.signal_glow.map(MeshBuilder::finish),
             streaks: self.streaks.finish(),
+            paint: self.paint.finish(),
             puddle: self.puddle.finish(),
             trees: self.trees,
             parked: self.parked,
@@ -228,11 +231,11 @@ pub fn generate() -> CityData {
             let mid = (a + b) * 0.5;
             // a street along Z at x = street(s)
             let ch = &mut chunks[chunk_index(street(s), mid)];
-            lane_marks(&mut ch.props_cold, true, street(s), a, b);
+            lane_marks(&mut ch.paint, true, street(s), a, b);
             puddles(&mut ch.puddle, true, street(s), a, b, (s * 64 + t) as u32);
             // a street along X at z = street(s)
             let ch = &mut chunks[chunk_index(mid, street(s))];
-            lane_marks(&mut ch.props_cold, false, street(s), a, b);
+            lane_marks(&mut ch.paint, false, street(s), a, b);
             puddles(&mut ch.puddle, false, street(s), a, b, (s * 64 + t + 5000) as u32);
         }
     }
@@ -279,11 +282,13 @@ fn ground_mesh() -> (MeshData, MeshData) {
                 let v = t(x, z);
                 Vec4::new(v, v, v * 1.02, 1.0)
             };
-            // Shared vertices must agree. Warp the repeat over several metres
-            // so that pools never line up in a grid down the avenue.
+            // The scan stays at full resolution near the camera. Keep shared vertices aligned.
             let uv = |x: f32, z: f32| {
                 let offset = |seed| crate::procgen::fbm_t(x / 8.0, z / 8.0, 256, 2, seed);
-                [x / ASPHALT_TILE_M + offset(51), z / ASPHALT_TILE_M + offset(87)]
+                [
+                    x / ASPHALT_TILE_M + offset(51) * 0.38,
+                    z / ASPHALT_TILE_M + offset(87) * 0.38,
+                ]
             };
             let base = b.m.positions.len() as u32;
             for (x, z) in [(x0, z1), (x1, z1), (x1, z0), (x0, z0)] {
@@ -355,22 +360,24 @@ fn far_city() -> MeshData {
 // ----------------------------------------------------------------------------------------------
 
 fn flat_quad(b: &mut MeshBuilder, x0: f32, z0: f32, x1: f32, z1: f32, y: f32, cell_id: u32) {
-    b.quad_cell(
-        [
-            Vec3::new(x0, y, z1),
-            Vec3::new(x1, y, z1),
-            Vec3::new(x1, y, z0),
-            Vec3::new(x0, y, z0),
-        ],
-        Vec3::Y,
-        cell_id,
-        Vec4::ONE,
-    );
+    let points = [
+        Vec3::new(x0, y, z1),
+        Vec3::new(x1, y, z1),
+        Vec3::new(x1, y, z0),
+        Vec3::new(x0, y, z0),
+    ];
+    let uv = points.map(|p| [p.x / 2.6, p.z / 2.6]);
+    let tint = if cell_id == cell::PAINT_YELLOW {
+        Vec4::new(1.0, 0.57, 0.06, 1.0)
+    } else {
+        Vec4::new(0.85, 0.84, 0.78, 1.0)
+    };
+    b.quad(points, Vec3::Y, uv, tint);
 }
 
 /// Center double line and dashed lane lines of a street segment `a..b` (along Z when `along_z`).
 fn lane_marks(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32) {
-    let y = 0.03;
+    let y = 0.014;
     let rect = |b: &mut MeshBuilder, w0: f32, w1: f32, l0: f32, l1: f32, cell_id: u32| {
         if along_z {
             flat_quad(b, at + w0, l0, at + w1, l1, y, cell_id);
@@ -397,14 +404,23 @@ fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u3
     // puddles never overlap: each reads the ripple tile its own way, so two drawn over each
     // other at one height would z-fight and cut each other's rings into pieces
     let mut taken: Vec<(f32, f32, f32, f32)> = Vec::new();
-    for _ in 0..600 {
-        let along = rng.range(a + 2.0, c - 2.0);
-        let across = rng.range(-6.6, 6.6);
-        if across.abs() < 0.6 {
-            continue;
-        }
-        // at most about one ripple tile long, so the tile never repeats inside one puddle
-        let (rl, rw) = (rng.range(2.0, 3.5), rng.range(1.2, 3.0));
+    // Water collects along the camber, with smaller isolated depressions
+    // between wheel paths. Keep the centre of each lane mostly exposed.
+    for _ in 0..14 {
+        let along = rng.range(a + 3.3, c - 3.3);
+        let edge = rng.chance(0.73);
+        let radius = if edge {
+            rng.range(5.68, 6.65)
+        } else {
+            rng.range(1.1, 4.8)
+        };
+        let across = if rng.chance(0.5) { radius } else { -radius };
+        let rl = rng.range(0.63, 2.52);
+        let rw = if edge {
+            rng.range(0.19, 0.58)
+        } else {
+            rng.range(0.12, 0.39)
+        };
         // the outline reaches 1.15x the radii; keep 0.3 m of dry road between puddles
         let (hl, hw) = (rl * 1.15 + 0.15, rw * 1.15 + 0.15);
         if taken
@@ -414,16 +430,16 @@ fn puddles(b: &mut MeshBuilder, along_z: bool, at: f32, a: f32, c: f32, seed: u3
             continue;
         }
         taken.push((along, across, hl, hw));
-        let n = 14;
+        let n = 24;
         let center = if along_z {
-            Vec3::new(at + across, 0.02, along)
+            Vec3::new(at + across, 0.009, along)
         } else {
-            Vec3::new(along, 0.02, at + across)
+            Vec3::new(along, 0.009, at + across)
         };
         let ring: Vec<Vec3> = (0..n)
             .map(|i| {
                 let ang = std::f32::consts::TAU * i as f32 / n as f32;
-                let j = 0.75 + 0.4 * rng.f();
+                let j = 0.54 + 0.61 * rng.f();
                 let (u, v) = (ang.cos() * rl * j, -ang.sin() * rw * j);
                 center
                     + if along_z {
@@ -484,8 +500,8 @@ fn intersection(
     z: f32,
 ) {
     let mut rng = Rng::new((sx * 131 + sz * 7919) as u32 + 17);
-    let b = &mut ch.props_cold;
-    let y = 0.03;
+    let b = &mut ch.paint;
+    let y = 0.014;
     // crosswalks and stop bars on the four arms
     for dir in [Vec3::Z, Vec3::NEG_Z, Vec3::X, Vec3::NEG_X] {
         let (ax, az) = (dir.x, dir.z);

@@ -385,8 +385,9 @@ fn botanical<const N: usize>(bytes: &[u8]) -> [MeshData; N] {
             .positions
             .iter()
             .map(|p| {
-                let k = 0.46 + 0.64 * smoothstep(0.0, 0.82, p[1] / height);
-                [k, k, k, 1.0]
+                let tip = smoothstep(0.0, 0.94, p[1] / height);
+                let shade = 0.32 + 0.78 * tip;
+                [shade * (0.78 + 0.36 * tip), shade, shade * (1.12 - 0.31 * tip), 1.0]
             })
             .collect();
         mesh

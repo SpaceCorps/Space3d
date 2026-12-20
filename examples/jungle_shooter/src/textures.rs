@@ -635,6 +635,15 @@ pub fn palm(size: u32) -> TextureSource {
     c.finish()
 }
 
+pub fn linear_map(bytes: &[u8], limit: u32) -> ImageData {
+    let img = decode_image(bytes).expect("embedded leaf channel");
+    if img.width > limit {
+        resize(&img, limit, limit, Filter::Bilinear)
+    } else {
+        img
+    }
+}
+
 /// Pack photographic colour and a separate coverage mask (or an RGBA
 /// branch bake) into the same coverage-preserving mip chain as the palms.
 pub fn botanical(color: &[u8], mask: Option<&[u8]>, limit: u32, tint: Vec3) -> TextureSource {
