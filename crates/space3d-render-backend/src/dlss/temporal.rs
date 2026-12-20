@@ -257,7 +257,12 @@ impl Motion {
     ) {
         let prev = if s.reset { s.vp } else { last.unwrap_or(s).vp };
         let mut data = [0f32; 52];
-        for (dst, m) in data.chunks_exact_mut(16).zip([s.vp, prev, prev * s.vp.inverse()]) {
+        for (dst, m) in data
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .zip([s.vp, prev, prev * s.vp.inverse()])
+        {
             dst.copy_from_slice(&m.to_cols_array());
         }
         data[48..].copy_from_slice(&[s.size.0 as f32, s.size.1 as f32, s.jitter[0], s.jitter[1]]);
