@@ -5554,7 +5554,7 @@ dependencies = [
  "space3d-core",
  "space3d-mesh-lod",
  "space3d-render-backend",
- "space3d-test",
+ "space3d-test-image",
  "wgpu",
 ]
 
@@ -5575,8 +5575,10 @@ dependencies = [
  "space3d-ibl",
  "space3d-render-data",
  "space3d-render-geometry",
+ "space3d-render-lighting",
  "space3d-render-math",
  "space3d-render-pipeline",
+ "space3d-render-resources",
  "space3d-render-settings",
  "space3d-rt",
  "space3d-tasks",
@@ -5617,6 +5619,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-render-lighting"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "space3d-core",
+ "space3d-gpu",
+ "space3d-ibl",
+ "space3d-render-data",
+ "space3d-render-math",
+ "space3d-render-pipeline",
+ "space3d-render-resources",
+ "space3d-render-settings",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
 name = "space3d-render-math"
 version = "0.1.0"
 dependencies = [
@@ -5633,6 +5653,25 @@ dependencies = [
  "space3d-instance-layout",
  "space3d-render-data",
  "space3d-tasks",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-render-resources"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "space3d-core",
+ "space3d-gpu",
+ "space3d-ibl",
+ "space3d-render-data",
+ "space3d-render-geometry",
+ "space3d-render-math",
+ "space3d-render-pipeline",
+ "space3d-render-settings",
+ "space3d-rt",
  "tracing",
  "wgpu",
 ]
@@ -5760,18 +5799,29 @@ dependencies = [
 name = "space3d-test"
 version = "0.1.0"
 dependencies = [
- "image",
  "ron",
  "serde",
  "serde_json",
  "space3d-core",
  "space3d-platform",
  "space3d-render",
+ "space3d-test-image",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "web-time",
  "winit",
+]
+
+[[package]]
+name = "space3d-test-image"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
+ "space3d-core",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

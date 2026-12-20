@@ -7,7 +7,7 @@
 //! the scene's depth, its HDR color space or its view uniform.
 //!
 //! ```no_run
-//! use space3d_render_backend::*;
+//! use space3d_render_resources::node::*;
 //! struct DepthTint;
 //! static SLOTS: [PhaseSlot; 1] = [PhaseSlot::new(RenderPhase::Transparent, 100).reading(SceneReads::DEPTH)];
 //! impl RenderNode for DepthTint {
@@ -20,7 +20,7 @@
 //!     }
 //! }
 //! let mut app = space3d_core::App::new();
-//! app.add_plugin(RenderPlugin::default());
+//! app.resources.insert(RenderNodes::default());
 //! app.resources.expect_mut::<RenderNodes>().insert("depth-tint", DepthTint);
 //! ```
 //!
@@ -40,12 +40,12 @@
 
 use crate::assets::RenderAssets;
 use crate::caps::GraphicsCaps;
+use crate::caps::RenderCapabilities;
 use crate::components::RenderTarget;
 use crate::culling::{Frustum, Sphere};
 use crate::gpu::Uploader;
 use crate::handles::{MeshHandle, TextureHandle};
 use crate::output::{OutputEncoding, Tonemapper};
-use crate::renderer::RenderCapabilities;
 use crate::stats::RenderStats;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -170,7 +170,7 @@ pub trait RenderNode: Send + Sync + 'static {
 
     /// Build pipelines for the pass signatures this node will be drawn with; called before the
     /// first draw with a new `(slot, PassTarget)` (registration, mode change, MSAA change) and
-    /// by [`crate::Renderer::prewarm`]. Build pipelines here (WebGL2 links programs at creation).
+    /// by `Renderer::prewarm`. Build pipelines here (WebGL2 links programs at creation).
     fn prewarm(&mut self, device: &wgpu::Device, targets: &[(usize, PassTarget)]) {
         let _ = (device, targets);
     }
@@ -191,7 +191,7 @@ pub fn lock_node(node: &SharedNode) -> MutexGuard<'_, dyn RenderNode> {
 }
 
 /// At most this many slots per node.
-pub(crate) const MAX_SLOTS: usize = 32;
+pub const MAX_SLOTS: usize = 32;
 
 struct NodeEntry {
     name: String,
@@ -206,7 +206,7 @@ fn next_generation() -> u64 {
     GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Registered nodes (resource, inserted by [`crate::RenderPlugin`] with the built-ins
+/// Registered nodes (resource, inserted by `RenderPlugin` with the built-ins
 /// `"space3d/skybox"` and `"space3d/distortion-meshes"`). The renderer re-reads the list and
 /// the nodes' slots only when it changed ([`Self::invalidate`] forces it).
 pub struct RenderNodes {
@@ -310,39 +310,43 @@ impl RenderNodes {
     }
 
     /// Changes whenever the list or its slots may have changed.
-    pub(crate) fn generation(&self) -> u64 {
+    #[doc(hidden)]
+    pub fn generation(&self) -> u64 {
         self.generation
     }
 
     /// The registered nodes in registration order.
-    pub(crate) fn nodes(&self) -> impl Iterator<Item = &SharedNode> {
+    #[doc(hidden)]
+    pub fn nodes(&self) -> impl Iterator<Item = &SharedNode> {
         self.entries.iter().map(|e| &e.node)
     }
 }
 
-/// Deterministic per-frame facts.
-#[derive(Clone, Copy, Debug)]
-#[non_exhaustive]
-pub struct FrameInfo {
-    /// `Time::frame` (App frames), or the renderer's frame count when no `Time` exists. Seeds
-    /// all noise.
-    pub frame: u64,
-    /// `Time::tick`.
-    pub tick: u64,
-    /// `Time::alpha` (fraction of the next fixed tick).
-    pub alpha: f32,
-    /// Render time in seconds: `(tick + alpha) × fixed_delta` (never wall clock).
-    pub time: f64,
-    /// `Time::delta` if `Time::frame` advanced since this renderer's previous frame, else 0
-    /// (and 0 in replays).
-    pub delta: f32,
-    /// Frame or capture replay.
-    pub kind: FrameKind,
-    /// Unique id of this `Renderer` instance (a new renderer or device = a new id: rebuild GPU
-    /// state).
-    pub renderer: u64,
-    /// The device was lost (resources created now are invalid; skip work).
-    pub device_lost: bool,
+frame_record! {
+    /// Deterministic per-frame facts.
+    #[derive(Clone, Copy, Debug)]
+    #[non_exhaustive]
+    pub struct FrameInfo => FrameInfoInit {
+        /// `Time::frame` (App frames), or the renderer's frame count when no `Time` exists. Seeds
+        /// all noise.
+        pub frame: u64,
+        /// `Time::tick`.
+        pub tick: u64,
+        /// `Time::alpha` (fraction of the next fixed tick).
+        pub alpha: f32,
+        /// Render time in seconds: `(tick + alpha) × fixed_delta` (never wall clock).
+        pub time: f64,
+        /// `Time::delta` if `Time::frame` advanced since this renderer's previous frame, else 0
+        /// (and 0 in replays).
+        pub delta: f32,
+        /// Frame or capture replay.
+        pub kind: FrameKind,
+        /// Unique id of this `Renderer` instance (a new renderer or device = a new id: rebuild GPU
+        /// state).
+        pub renderer: u64,
+        /// The device was lost (resources created now are invalid; skip work).
+        pub device_lost: bool,
+    }
 }
 
 /// Why a node is called.
@@ -378,59 +382,61 @@ pub enum ViewRole {
     Display,
 }
 
-/// One camera view of this frame.
-#[derive(Clone, Copy, Debug)]
-#[non_exhaustive]
-pub struct ViewInfo {
-    /// The camera entity.
-    pub camera: space3d_core::Entity,
-    /// `Camera3d::order`.
-    pub order: i32,
-    /// Where the camera renders.
-    pub target: RenderTarget,
-    /// The target is the primary target.
-    pub primary: bool,
-    /// Frame mode of the view's target group.
-    pub mode: FrameMode,
-    /// Scene or display view.
-    pub role: ViewRole,
-    /// World → view.
-    pub view: glam::Mat4,
-    /// View → clip.
-    pub proj: glam::Mat4,
-    /// World → clip.
-    pub view_proj: glam::Mat4,
-    /// Camera position in world space.
-    pub camera_pos: glam::Vec3,
-    /// Near plane distance.
-    pub near: f32,
-    /// Far plane distance.
-    pub far: f32,
-    /// Orthographic projection.
-    pub orthographic: bool,
-    /// Culling frustum.
-    pub frustum: Frustum,
-    /// Rect `[x, y, w, h]` in pixels of the texture the view renders into (the scene texture
-    /// for scene views in intermediate modes, the target otherwise).
-    pub viewport: [u32; 4],
-    /// Size of the scene texture (the target's size in Direct mode).
-    pub scene_size: (u32, u32),
-    /// Size of the target.
-    pub target_size: (u32, u32),
-    /// Render scale of the view's target group.
-    pub render_scale: f32,
-    /// MSAA samples of the view's scene pass.
-    pub samples: u32,
-    /// Color format of the view's scene pass.
-    pub color_format: wgpu::TextureFormat,
-    /// Encoding of the view's scene pass.
-    pub output: OutputEncoding,
-    /// Linear exposure for [`OutputEncoding::Tonemapped`] (1.0 otherwise).
-    pub exposure: f32,
-    /// Operator for [`OutputEncoding::Tonemapped`] (`None` otherwise).
-    pub tonemapper: Tonemapper,
-    /// Dynamic offset of this view's `View` uniform (bind group 0).
-    pub view_offset: u32,
+frame_record! {
+    /// One camera view of this frame.
+    #[derive(Clone, Copy, Debug)]
+    #[non_exhaustive]
+    pub struct ViewInfo => ViewInfoInit {
+        /// The camera entity.
+        pub camera: space3d_core::Entity,
+        /// `Camera3d::order`.
+        pub order: i32,
+        /// Where the camera renders.
+        pub target: RenderTarget,
+        /// The target is the primary target.
+        pub primary: bool,
+        /// Frame mode of the view's target group.
+        pub mode: FrameMode,
+        /// Scene or display view.
+        pub role: ViewRole,
+        /// World → view.
+        pub view: glam::Mat4,
+        /// View → clip.
+        pub proj: glam::Mat4,
+        /// World → clip.
+        pub view_proj: glam::Mat4,
+        /// Camera position in world space.
+        pub camera_pos: glam::Vec3,
+        /// Near plane distance.
+        pub near: f32,
+        /// Far plane distance.
+        pub far: f32,
+        /// Orthographic projection.
+        pub orthographic: bool,
+        /// Culling frustum.
+        pub frustum: Frustum,
+        /// Rect `[x, y, w, h]` in pixels of the texture the view renders into (the scene texture
+        /// for scene views in intermediate modes, the target otherwise).
+        pub viewport: [u32; 4],
+        /// Size of the scene texture (the target's size in Direct mode).
+        pub scene_size: (u32, u32),
+        /// Size of the target.
+        pub target_size: (u32, u32),
+        /// Render scale of the view's target group.
+        pub render_scale: f32,
+        /// MSAA samples of the view's scene pass.
+        pub samples: u32,
+        /// Color format of the view's scene pass.
+        pub color_format: wgpu::TextureFormat,
+        /// Encoding of the view's scene pass.
+        pub output: OutputEncoding,
+        /// Linear exposure for [`OutputEncoding::Tonemapped`] (1.0 otherwise).
+        pub exposure: f32,
+        /// Operator for [`OutputEncoding::Tonemapped`] (`None` otherwise).
+        pub tonemapper: Tonemapper,
+        /// Dynamic offset of this view's `View` uniform (bind group 0).
+        pub view_offset: u32,
+    }
 }
 
 /// How scene depth is available to a pass (graphics spec §1.6).
@@ -445,23 +451,25 @@ pub enum DepthAccess {
     SampledOnly,
 }
 
-/// Exact attachment signature of the pass a draw is recorded into.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub struct PassTarget {
-    /// Color attachment format.
-    pub color: wgpu::TextureFormat,
-    /// Sample count.
-    pub samples: u32,
-    /// `Some(Depth32Float)` in scene and read-only-depth SceneRead passes; `None` in GL
-    /// SceneRead and Distortion passes.
-    pub depth: Option<wgpu::TextureFormat>,
-    /// The depth attachment is read-only.
-    pub depth_read_only: bool,
-    /// Scene depth in group 1.
-    pub depth_access: DepthAccess,
-    /// Encoding fragment shaders must apply.
-    pub output: OutputEncoding,
+frame_record! {
+    /// Exact attachment signature of the pass a draw is recorded into.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[non_exhaustive]
+    pub struct PassTarget => PassTargetInit {
+        /// Color attachment format.
+        pub color: wgpu::TextureFormat,
+        /// Sample count.
+        pub samples: u32,
+        /// `Some(Depth32Float)` in scene and read-only-depth SceneRead passes; `None` in GL
+        /// SceneRead and Distortion passes.
+        pub depth: Option<wgpu::TextureFormat>,
+        /// The depth attachment is read-only.
+        pub depth_read_only: bool,
+        /// Scene depth in group 1.
+        pub depth_access: DepthAccess,
+        /// Encoding fragment shaders must apply.
+        pub output: OutputEncoding,
+    }
 }
 
 impl PassTarget {
@@ -543,20 +551,22 @@ pub struct TextureRef {
     pub version: u32,
 }
 
-/// Raw scene depth for custom bind groups.
-#[derive(Clone, Copy, Debug)]
-#[non_exhaustive]
-pub struct SceneDepthRef<'a> {
-    /// `Depth32Float`; bind as an unfilterable float `texture_2d`.
-    pub view: &'a wgpu::TextureView,
-    /// Size in pixels.
-    pub size: (u32, u32),
-    /// Changes whenever the texture is recreated (cache bind groups by it).
-    pub generation: u64,
+frame_record! {
+    /// Raw scene depth for custom bind groups.
+    #[derive(Clone, Copy, Debug)]
+    #[non_exhaustive]
+    pub struct SceneDepthRef<'a> => SceneDepthRefInit {
+        /// `Depth32Float`; bind as an unfilterable float `texture_2d`.
+        pub view: &'a wgpu::TextureView,
+        /// Size in pixels.
+        pub size: (u32, u32),
+        /// Changes whenever the texture is recreated (cache bind groups by it).
+        pub generation: u64,
+    }
 }
 
 /// A mesh of `assets` as a [`MeshRef`].
-pub(crate) fn mesh_ref(assets: &RenderAssets, handle: MeshHandle) -> Option<MeshRef> {
+pub fn mesh_ref(assets: &RenderAssets, handle: MeshHandle) -> Option<MeshRef> {
     let (gpu, _) = assets.gpu_mesh(handle)?;
     Some(MeshRef {
         vertex_buffer: assets.arena.vertex.clone()?,
@@ -569,7 +579,7 @@ pub(crate) fn mesh_ref(assets: &RenderAssets, handle: MeshHandle) -> Option<Mesh
 }
 
 /// A texture of `assets` as a [`TextureRef`].
-pub(crate) fn texture_ref(assets: &RenderAssets, handle: TextureHandle) -> Option<TextureRef> {
+pub fn texture_ref(assets: &RenderAssets, handle: TextureHandle) -> Option<TextureRef> {
     let e = assets.textures.get(handle.raw())?;
     let g = e.gpu.as_ref()?;
     Some(TextureRef {
@@ -583,35 +593,39 @@ pub(crate) fn texture_ref(assets: &RenderAssets, handle: TextureHandle) -> Optio
     })
 }
 
-/// Context of [`RenderNode::prepare`].
-#[non_exhaustive]
-pub struct PrepareContext<'a> {
-    /// The device.
-    pub device: &'a wgpu::Device,
-    /// The queue.
-    pub queue: &'a wgpu::Queue,
-    /// The frame's command encoder (record compute passes here).
-    pub encoder: &'a mut wgpu::CommandEncoder,
-    /// The world being rendered.
-    pub world: &'a space3d_core::World,
-    /// Resources. `RenderAssets` and `InstanceBuffers` are moved out during the frame: use
-    /// [`Self::assets`].
-    pub resources: &'a mut space3d_core::Resources,
-    /// The render assets.
-    pub assets: &'a RenderAssets,
-    /// Frame facts.
-    pub frame: FrameInfo,
-    /// Camera views of this frame (depth views excluded).
-    pub views: &'a [ViewInfo],
-    /// Device capabilities and draw path.
-    pub caps: &'a RenderCapabilities,
-    /// Graphics capabilities (after downlevel masking).
-    pub graphics: &'a GraphicsCaps,
-    /// Shared bind group layouts and the full-screen module.
-    pub layouts: &'a FrameLayouts,
-    pub(crate) uploader: &'a mut Uploader,
-    pub(crate) stats: &'a mut RenderStats,
-    pub(crate) timing: &'a crate::timing::GpuTimer,
+frame_record! {
+    /// Context of [`RenderNode::prepare`].
+    #[non_exhaustive]
+    pub struct PrepareContext<'a> => PrepareContextInit {
+        /// The device.
+        pub device: &'a wgpu::Device,
+        /// The queue.
+        pub queue: &'a wgpu::Queue,
+        /// The frame's command encoder (record compute passes here).
+        pub encoder: &'a mut wgpu::CommandEncoder,
+        /// The world being rendered.
+        pub world: &'a space3d_core::World,
+        /// Resources. `RenderAssets` and `InstanceBuffers` are moved out during the frame: use
+        /// [`Self::assets`].
+        pub resources: &'a mut space3d_core::Resources,
+        /// The render assets.
+        pub assets: &'a RenderAssets,
+        /// Frame facts.
+        pub frame: FrameInfo,
+        /// Camera views of this frame (depth views excluded).
+        pub views: &'a [ViewInfo],
+        /// Device capabilities and draw path.
+        pub caps: &'a RenderCapabilities,
+        /// Graphics capabilities (after downlevel masking).
+        pub graphics: &'a GraphicsCaps,
+        /// Shared bind group layouts and the full-screen module.
+        pub layouts: &'a FrameLayouts,
+        #[doc(hidden)]
+        pub(crate) uploader: &'a mut Uploader,
+        pub(crate) stats: &'a mut RenderStats,
+        #[doc(hidden)]
+        pub(crate) timing: &'a crate::timing::GpuTimer,
+    }
 }
 
 impl<'a> PrepareContext<'a> {
@@ -633,7 +647,7 @@ impl<'a> PrepareContext<'a> {
     }
 
     /// Timestamp writes for a compute pass the caller records into [`Self::encoder`], reported
-    /// as `label` in [`crate::GpuTimings`] (`None` unless `FrameSettings::gpu_timing` is on and
+    /// as `label` in [`crate::timing::GpuTimings`] (`None` unless `FrameSettings::gpu_timing` is on and
     /// the device offers `TIMESTAMP_QUERY`). The writes borrow the frame's query set, not this
     /// context: pass them to `self.encoder.begin_compute_pass`. Call it once per pass, right
     /// before recording it.
@@ -658,29 +672,33 @@ impl<'a> PrepareContext<'a> {
     }
 }
 
-/// Context of [`RenderNode::prepare_view`].
-#[non_exhaustive]
-pub struct ViewPrepareContext<'a> {
-    /// The device.
-    pub device: &'a wgpu::Device,
-    /// The queue.
-    pub queue: &'a wgpu::Queue,
-    /// The frame's command encoder.
-    pub encoder: &'a mut wgpu::CommandEncoder,
-    /// The world being rendered.
-    pub world: &'a space3d_core::World,
-    /// The view.
-    pub view: &'a ViewInfo,
-    /// Frame facts.
-    pub frame: FrameInfo,
-    /// Pass target each slot will be drawn with in this view (index = slot). Slots that cannot
-    /// draw in this view (a Distortion slot on a camera that is not a post group's settings
-    /// camera) get targets with [`DepthAccess::None`] and their mask bits are ignored.
-    pub targets: &'a [PassTarget],
-    /// Graphics capabilities (after downlevel masking).
-    pub graphics: &'a GraphicsCaps,
-    pub(crate) uploader: &'a mut Uploader,
-    pub(crate) timing: &'a crate::timing::GpuTimer,
+frame_record! {
+    /// Context of [`RenderNode::prepare_view`].
+    #[non_exhaustive]
+    pub struct ViewPrepareContext<'a> => ViewPrepareContextInit {
+        /// The device.
+        pub device: &'a wgpu::Device,
+        /// The queue.
+        pub queue: &'a wgpu::Queue,
+        /// The frame's command encoder.
+        pub encoder: &'a mut wgpu::CommandEncoder,
+        /// The world being rendered.
+        pub world: &'a space3d_core::World,
+        /// The view.
+        pub view: &'a ViewInfo,
+        /// Frame facts.
+        pub frame: FrameInfo,
+        /// Pass target each slot will be drawn with in this view (index = slot). Slots that cannot
+        /// draw in this view (a Distortion slot on a camera that is not a post group's settings
+        /// camera) get targets with [`DepthAccess::None`] and their mask bits are ignored.
+        pub targets: &'a [PassTarget],
+        /// Graphics capabilities (after downlevel masking).
+        pub graphics: &'a GraphicsCaps,
+        #[doc(hidden)]
+        pub(crate) uploader: &'a mut Uploader,
+        #[doc(hidden)]
+        pub(crate) timing: &'a crate::timing::GpuTimer,
+    }
 }
 
 impl<'a> ViewPrepareContext<'a> {
@@ -696,32 +714,34 @@ impl<'a> ViewPrepareContext<'a> {
     }
 }
 
-/// Context of [`RenderNode::draw`].
-#[non_exhaustive]
-pub struct DrawContext<'a> {
-    /// The device.
-    pub device: &'a wgpu::Device,
-    /// Index into `slots()` being drawn.
-    pub slot: usize,
-    /// Its phase.
-    pub phase: RenderPhase,
-    /// The view.
-    pub view: &'a ViewInfo,
-    /// The pass's attachment signature (pipelines must match it).
-    pub target: PassTarget,
-    /// Size of the attachment (Distortion: the distortion buffer's size).
-    pub target_size: (u32, u32),
-    /// Group 0 ([`FrameLayouts::view`]):
-    /// `pass.set_bind_group(0, ctx.view_bind_group, &[ctx.view.view_offset])`.
-    pub view_bind_group: &'a wgpu::BindGroup,
-    /// Group 1 ([`FrameLayouts::scene`]): scene depth per `target.depth_access` (far dummy
-    /// otherwise) and the view's post exposure (0 EV dummy without auto exposure; last frame's
-    /// value during scene passes).
-    pub scene_bind_group: &'a wgpu::BindGroup,
-    /// Raw scene depth, when real depth is bound.
-    pub scene_depth: Option<SceneDepthRef<'a>>,
-    /// Frame facts.
-    pub frame: FrameInfo,
+frame_record! {
+    /// Context of [`RenderNode::draw`].
+    #[non_exhaustive]
+    pub struct DrawContext<'a> => DrawContextInit {
+        /// The device.
+        pub device: &'a wgpu::Device,
+        /// Index into `slots()` being drawn.
+        pub slot: usize,
+        /// Its phase.
+        pub phase: RenderPhase,
+        /// The view.
+        pub view: &'a ViewInfo,
+        /// The pass's attachment signature (pipelines must match it).
+        pub target: PassTarget,
+        /// Size of the attachment (Distortion: the distortion buffer's size).
+        pub target_size: (u32, u32),
+        /// Group 0 ([`FrameLayouts::view`]):
+        /// `pass.set_bind_group(0, ctx.view_bind_group, &[ctx.view.view_offset])`.
+        pub view_bind_group: &'a wgpu::BindGroup,
+        /// Group 1 ([`FrameLayouts::scene`]): scene depth per `target.depth_access` (far dummy
+        /// otherwise) and the view's post exposure (0 EV dummy without auto exposure; last frame's
+        /// value during scene passes).
+        pub scene_bind_group: &'a wgpu::BindGroup,
+        /// Raw scene depth, when real depth is bound.
+        pub scene_depth: Option<SceneDepthRef<'a>>,
+        /// Frame facts.
+        pub frame: FrameInfo,
+    }
 }
 
 /// Shared layouts (renderer lifetime, never recreated).
@@ -745,7 +765,8 @@ pub struct FrameLayouts {
 
 impl FrameLayouts {
     /// The layouts, with group 0 = the forward pipelines' view layout.
-    pub(crate) fn new(device: &wgpu::Device, view: &wgpu::BindGroupLayout) -> Self {
+    #[doc(hidden)]
+    pub fn new(device: &wgpu::Device, view: &wgpu::BindGroupLayout) -> Self {
         let texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -805,7 +826,7 @@ pub fn scene_wgsl(target: &PassTarget) -> &'static str {
 }
 
 /// [`scene_wgsl`] for a depth access instead of a pass target: for shaders drawn outside
-/// node passes, such as `HdrScene` overlays ([`crate::OverlayScene::scene_wgsl`]).
+/// node passes, such as `HdrScene` overlays (`OverlayScene::scene_wgsl`).
 pub fn scene_wgsl_for(access: DepthAccess) -> &'static str {
     match access {
         DepthAccess::None => SCENE_NO_DEPTH_WGSL,
@@ -816,6 +837,9 @@ pub fn scene_wgsl_for(access: DepthAccess) -> &'static str {
 /// `struct FullscreenOut { @builtin(position) pos, @location(0) uv }` and
 /// `vs_fullscreen(vertex_index)` (one triangle; `uv` (0, 0) at the top left).
 pub use space3d_render_data::FULLSCREEN_WGSL;
+
+/// WGSL helpers shared with distortion nodes.
+pub const DISTORTION_WGSL: &str = include_str!("shaders/post/distortion.wgsl");
 
 #[cfg(test)]
 mod tests {
@@ -944,7 +968,7 @@ mod tests {
                 "{VIEW_WGSL}\n{depth}\n{}\n@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
                     return distortion_encode(vec2<f32>(0.01, -0.02), distortion_depth_fade(p, vec2<f32>(64.0), 0.5));
                 }}",
-                crate::DISTORTION_WGSL
+                DISTORTION_WGSL
             );
             validate_wgsl(&distortion).unwrap_or_else(|e| panic!("{e}\n{distortion}"));
         }

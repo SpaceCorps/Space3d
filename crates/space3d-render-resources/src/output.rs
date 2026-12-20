@@ -33,7 +33,7 @@ pub enum Tonemapper {
     /// also pushes **dim** saturated colors toward their strongest channel: a dim magenta
     /// nebula, linear (0.84, 0.10, 0.40) × 0.04 (R:B 2.1), comes out at +0.5 EV as sRGB
     /// (54, 0, 21) (R:B 4.8, green crushed). For dim saturated backdrops prefer `AgX` with
-    /// [`crate::ColorGrading::vivid`] (docs/graphics/frame.md, "Choose the look explicitly").
+    /// `ColorGrading::vivid` (docs/graphics/frame.md, "Choose the look explicitly").
     AgXPunchy,
     /// Khronos PBR Neutral without its toe: colors pass **unchanged** below 0.8 (where Neutral
     /// starts compressing, 0.76, plus the 0.04 the toe subtracts) and the highlights roll off
@@ -166,14 +166,14 @@ fn pbr_neutral_no_toe(c_in: Vec3) -> Vec3 {
     c.lerp(Vec3::splat(new_peak), g)
 }
 
-/// [`crate::PostProcess::display_gamma`] as the composite uses it: inside
-/// [`crate::DISPLAY_GAMMA_RANGE`], 1 for NaN and infinities.
-pub(crate) fn display_gamma_of(gamma: f32) -> f32 {
-    let (lo, hi) = crate::DISPLAY_GAMMA_RANGE;
+/// `PostProcess::display_gamma` as the composite uses it: inside
+/// [`DISPLAY_GAMMA_RANGE`], 1 for NaN and infinities.
+pub fn display_gamma_of(gamma: f32) -> f32 {
+    let (lo, hi) = DISPLAY_GAMMA_RANGE;
     if gamma.is_finite() { gamma.clamp(lo, hi) } else { 1.0 }
 }
 
-/// CPU mirror of the composite's display gamma ([`crate::PostProcess::display_gamma`],
+/// CPU mirror of the composite's display gamma (`PostProcess::display_gamma`,
 /// `post_display_gamma` in composite.wgsl): the sRGB-encoded value `encoded` (0..1) as it is
 /// displayed at `gamma`, `encoded^(1 / gamma)`. 0 and 1 stay; at 1 it is `encoded` itself. For
 /// UI that previews the setting (a calibration strip) and for tests.
@@ -185,7 +185,7 @@ pub fn apply_display_gamma(encoded: f32, gamma: f32) -> f32 {
 
 /// PCG hash (`s3d_pcg` in `shaders/common/hash.wgsl`, bit-identical): the seed of every noise
 /// (dither, grain, particles) — see graphics spec §4.3.
-pub(crate) fn pcg(v: u32) -> u32 {
+pub fn pcg(v: u32) -> u32 {
     let s = v.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
     let w = ((s >> ((s >> 28) + 4)) ^ s).wrapping_mul(277_803_737);
     (w >> 22) ^ w
@@ -196,12 +196,15 @@ pub(crate) fn pcg(v: u32) -> u32 {
     dead_code,
     reason = "graphics contract (spec §2.6): wired by the F4–F8 frame milestones"
 )]
-pub(crate) fn hash01(p: [u32; 2], seed: u32) -> f32 {
+pub fn hash01(p: [u32; 2], seed: u32) -> f32 {
     pcg(p[0] ^ pcg(p[1] ^ pcg(seed))) as f32 * (1.0 / 4_294_967_295.0)
 }
 
 /// `s3d_pcg`, `s3d_hash01` (crate-internal; post and particles copy them).
-pub(crate) const HASH_WGSL: &str = include_str!("shaders/common/hash.wgsl");
+pub const HASH_WGSL: &str = include_str!("shaders/common/hash.wgsl");
+
+/// Valid display gamma values (non-finite inputs use 1).
+pub const DISPLAY_GAMMA_RANGE: (f32, f32) = (0.25, 4.0);
 
 #[cfg(test)]
 mod tests {
@@ -278,7 +281,10 @@ mod tests {
         assert!(a.min_element() > 0.5, "{a}");
         // The punchy look keeps saturated emissives saturated (a 2.5× red laser: AgX's pale
         // pink (234, 187, 179) becomes (246, 162, 149)) and darkens mid grey.
-        let to_u8 = |c: Vec3| c.to_array().map(|x| (crate::linear_to_srgb(x) * 255.0).round() as u8);
+        let to_u8 = |c: Vec3| {
+            c.to_array()
+                .map(|x| (crate::components::linear_to_srgb(x) * 255.0).round() as u8)
+        };
         let red = Vec3::new(2.5, 0.625, 0.5);
         assert_eq!(to_u8(Tonemapper::AgX.apply(red)), [234, 187, 179]);
         assert_eq!(to_u8(Tonemapper::AgXPunchy.apply(red)), [246, 162, 149]);
@@ -286,57 +292,6 @@ mod tests {
         assert!(hot.max_element() <= 1.0 && hot.min_element() > 0.5, "{hot}");
         let grey = |t: Tonemapper| t.apply(Vec3::splat(0.18)).x;
         assert!((grey(Tonemapper::AgX) - 0.21).abs() < 0.01 && (grey(Tonemapper::AgXPunchy) - 0.125).abs() < 0.01);
-    }
-
-    /// game#9 and game#6: the dim, saturated colors of the reported captures through each
-    /// look (sRGB in → sRGB out). Neutral's toe crushes the weakest channel; the toe-less
-    /// Neutral passes them unchanged; AgX Punchy at +0.5 EV skews them toward the strongest
-    /// channel, which plain AgX with the `vivid` grading does far less.
-    #[test]
-    fn dim_saturated_colors() {
-        let to_u8 = |c: Vec3| c.to_array().map(|x| (crate::linear_to_srgb(x) * 255.0).round() as u8);
-        let lin = |s: [u8; 3]| Vec3::from_array(s.map(|v| crate::srgb_to_linear(v as f32 / 255.0)));
-        let teal = lin([21, 47, 65]);
-        assert_eq!(to_u8(Tonemapper::KhronosPbrNeutral.apply(teal)), [1, 40, 60]);
-        assert_eq!(to_u8(Tonemapper::KhronosPbrNeutralNoToe.apply(teal)), [21, 47, 65]);
-        // Unchanged below 0.8, rolled off above like Neutral (never above 1, white at 64).
-        for x in [0.0f32, 0.02, 0.18, 0.5, 0.79] {
-            let c = Vec3::new(x, 0.5 * x, 0.25 * x);
-            assert_eq!(Tonemapper::KhronosPbrNeutralNoToe.apply(c), c);
-        }
-        let hot = Tonemapper::KhronosPbrNeutralNoToe.apply(Vec3::new(64.0, 8.0, 1.0));
-        assert!(hot.min_element() > 0.8 && hot.max_element() <= 1.0, "{hot}");
-        // The M-1 magenta at 4 % (R:B 2.1), a dim teal and a red laser, at +0.5 EV (display
-        // sRGB): AgX Punchy crushes the magenta's green and the teal's red; AgX keeps them
-        // (milky); AgX with `ColorGrading::vivid` keeps them and is more saturated.
-        let e = 0.5f32.exp2();
-        let magenta = Vec3::new(0.84, 0.10, 0.40) * 0.04 * e;
-        let laser = Vec3::new(2.5, 0.625, 0.5) * e;
-        let vivid = crate::ColorGrading::vivid();
-        let look = |t: Tonemapper, g: bool, c: Vec3| to_u8(t.apply(if g { vivid.grade_hdr(c) } else { c }));
-        let sat = |c: [u8; 3]| {
-            let (lo, hi) = (
-                c.iter().min().copied().unwrap_or(0),
-                c.iter().max().copied().unwrap_or(0),
-            );
-            (hi - lo) as f32 / hi.max(1) as f32
-        };
-        let (punchy, plain, graded) = (
-            look(Tonemapper::AgXPunchy, false, magenta),
-            look(Tonemapper::AgX, false, magenta),
-            look(Tonemapper::AgX, true, magenta),
-        );
-        eprintln!("magenta: punchy {punchy:?}, AgX {plain:?}, AgX + vivid {graded:?}");
-        assert_eq!(punchy, [54, 0, 21]);
-        assert_eq!(plain, [70, 10, 41]);
-        assert_eq!(graded, [78, 8, 47]);
-        assert_eq!(look(Tonemapper::AgXPunchy, false, teal * e), [1, 36, 69]);
-        assert_eq!(look(Tonemapper::AgX, true, teal * e), [19, 66, 95]);
-        // The hue (R:B) stays within 5 % of plain AgX's; the saturation rises.
-        let rb = |c: [u8; 3]| c[0] as f32 / c[2] as f32;
-        assert!((rb(graded) / rb(plain) - 1.0).abs() < 0.05, "{graded:?} vs {plain:?}");
-        assert!(sat(graded) > sat(plain));
-        assert!(sat(look(Tonemapper::AgX, true, laser)) > sat(look(Tonemapper::AgX, false, laser)));
     }
 
     /// The display gamma's golden values: the encoded value to the power 1 / gamma. 0 and 1 are
@@ -367,7 +322,7 @@ mod tests {
         assert_eq!([4, 8, 16, 118].map(|c| code(c, 1.3)), [10, 18, 30, 141]);
         assert_eq!([4, 8, 16, 118].map(|c| code(c, 1.5)), [16, 25, 40, 153]);
         // Clamped to the range; NaN and infinities are 1; the input is clamped to 0..1.
-        let (lo, hi) = crate::DISPLAY_GAMMA_RANGE;
+        let (lo, hi) = DISPLAY_GAMMA_RANGE;
         assert_eq!(apply_display_gamma(0.5, 100.0), apply_display_gamma(0.5, hi));
         assert_eq!(apply_display_gamma(0.5, 0.0), apply_display_gamma(0.5, lo));
         assert_eq!(

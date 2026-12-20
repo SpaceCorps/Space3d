@@ -1,7 +1,7 @@
 //! Hardware ray tracing scene: bottom-level acceleration structures (one per mesh of the mesh
 //! arena), the top-level one over the ECS instances, and the tables the traced effects read at a
 //! hit (per-instance mesh placement and material constants). Only exists on devices that were
-//! granted `Features::EXPERIMENTAL_RAY_QUERY` ([`crate::GraphicsCaps::ray_tracing`]) and only
+//! granted `Features::EXPERIMENTAL_RAY_QUERY` ([`crate::caps::GraphicsCaps::ray_tracing`]) and only
 //! while a camera asks for a traced effect (docs/graphics/ray-tracing.md).
 //!
 //! * BLAS: built when a mesh is first seen or uploaded again (`MeshEntry::epoch`), never per
@@ -20,11 +20,11 @@ use crate::handles::{FastMap, MeshHandle};
 use crate::material::BlendMode;
 use crate::stats::RenderStats;
 use space3d_core::{GlobalTransform, World};
-pub(crate) use space3d_rt::{GpuRtInstance, GpuRtMaterial, MASK_BLENDED, MASK_MASKED, MASK_OPAQUE};
+pub use space3d_rt::{GpuRtInstance, GpuRtMaterial, MASK_BLENDED, MASK_MASKED, MASK_OPAQUE};
 
 /// One gathered instance (CPU side, before the hash and the build).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct RtInstance {
+pub struct RtInstance {
     pub mesh: MeshHandle,
     pub epoch: u32,
     pub material: u32,
@@ -34,7 +34,7 @@ pub(crate) struct RtInstance {
 }
 
 /// Row-major 3x4 of a column-major `glam` matrix.
-pub(crate) fn transform_3x4(m: &glam::Mat4) -> [f32; 12] {
+pub fn transform_3x4(m: &glam::Mat4) -> [f32; 12] {
     let c = m.to_cols_array_2d();
     [
         c[0][0], c[1][0], c[2][0], c[3][0], //
@@ -44,7 +44,7 @@ pub(crate) fn transform_3x4(m: &glam::Mat4) -> [f32; 12] {
 }
 
 /// The material table entry of `m`.
-pub(crate) fn rt_material(m: &Material) -> GpuRtMaterial {
+pub fn rt_material(m: &Material) -> GpuRtMaterial {
     let blend = m.effective_blend();
     let blended = matches!(
         blend,
@@ -82,7 +82,7 @@ fn mix(h: u64, w: u32) -> u64 {
 }
 
 /// Hash of an instance list (what decides whether the TLAS must be rebuilt).
-pub(crate) fn hash_instances(list: &[RtInstance], materials: u32) -> u64 {
+pub fn hash_instances(list: &[RtInstance], materials: u32) -> u64 {
     let mut h = 0xCBF2_9CE4_8422_2325u64;
     h = mix(h, list.len() as u32);
     h = mix(h, materials);
@@ -114,7 +114,7 @@ struct TlasState {
 
 /// Buffers and structures the traced passes bind (valid for the frame that updated them).
 #[derive(Clone)]
-pub(crate) struct RtBindings {
+pub struct RtBindings {
     pub tlas: wgpu::Tlas,
     pub instances: wgpu::Buffer,
     pub materials: wgpu::Buffer,
@@ -123,7 +123,7 @@ pub(crate) struct RtBindings {
 }
 
 /// Device and frame access of [`RtScene::update`].
-pub(crate) struct RtUpdate<'a> {
+pub struct RtUpdate<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub encoder: &'a mut wgpu::CommandEncoder,
@@ -136,7 +136,7 @@ pub(crate) struct RtUpdate<'a> {
 }
 
 #[derive(Default)]
-pub(crate) struct RtScene {
+pub struct RtScene {
     blas: FastMap<MeshHandle, BlasEntry>,
     tlas: Option<TlasState>,
     instance_buf: Option<(wgpu::Buffer, u64)>,
@@ -175,7 +175,7 @@ impl RtScene {
 
     /// Gather the ECS instances (the same query as the forward extraction: visible
     /// `Mesh3d` + `Material` + `GlobalTransform` of uploaded meshes).
-    pub(crate) fn gather(&mut self, world: &World, assets: &RenderAssets) {
+    pub fn gather(&mut self, world: &World, assets: &RenderAssets) {
         self.list.clear();
         self.materials.clear();
         self.material_ids.clear();

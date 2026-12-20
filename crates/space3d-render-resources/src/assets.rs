@@ -2,7 +2,7 @@
 //!
 //! Handles are allocated immediately (no GPU needed), so games can create assets in plugin
 //! `build` or `Startup` before a window/renderer exists. The renderer uploads pending
-//! assets at the start of every frame (or on [`crate::Renderer::upload_assets`]) and drops the
+//! assets at the start of every frame (or on `Renderer::upload_assets`) and drops the
 //! CPU copies afterwards (bounds are kept for culling).
 
 use crate::arena::{ArenaAlloc, MeshArena};
@@ -17,12 +17,12 @@ pub use space3d_render_data::texture::{AddressMode, FilterMode, SamplerSettings,
 
 /// GPU mesh placement + culling data.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GpuMesh {
+pub struct GpuMesh {
     pub alloc: ArenaAlloc,
     pub sphere: Sphere,
 }
 
-pub(crate) struct MeshEntry {
+pub struct MeshEntry {
     pub cpu: Option<MeshData>,
     pub gpu: Option<GpuMesh>,
     pub aabb: Aabb,
@@ -40,7 +40,9 @@ pub(crate) struct MeshEntry {
 impl MeshEntry {
     /// Bytes the upload of the waiting CPU data writes: vertices, indices and extension
     /// vertices. Known without converting the mesh, so a frame's uploads are chosen first.
-    pub(crate) fn pending_bytes(&self) -> u64 {
+    #[doc(hidden)]
+    #[doc(hidden)]
+    pub fn pending_bytes(&self) -> u64 {
         let Some(data) = &self.cpu else { return 0 };
         let vertices = data.positions.len() as u64;
         let indices = if data.indices.is_empty() {
@@ -55,7 +57,7 @@ impl MeshEntry {
     }
 }
 
-pub(crate) struct GpuTexture {
+pub struct GpuTexture {
     /// View for sampling: `D2` for single-layer textures, `D2Array` for arrays (`layered`).
     pub view: wgpu::TextureView,
     /// More than one layer: sampled as `texture_2d_array` (see `pipeline::sampled_view_dimension`).
@@ -75,7 +77,7 @@ pub(crate) struct GpuTexture {
     pub layers: u32,
 }
 
-pub(crate) struct TextureEntry {
+pub struct TextureEntry {
     pub source: Option<TextureSource>,
     pub gpu: Option<GpuTexture>,
     pub width: u32,
@@ -92,13 +94,15 @@ pub(crate) struct TextureEntry {
 
 impl TextureEntry {
     /// Bytes the upload of the waiting source writes (0 for render targets, which hold none).
-    pub(crate) fn pending_bytes(&self) -> u64 {
+    #[doc(hidden)]
+    #[doc(hidden)]
+    pub fn pending_bytes(&self) -> u64 {
         self.source.as_ref().map_or(0, |s| s.data.len() as u64)
     }
 }
 
 /// A registered [`CustomShader`]; `version` is bumped by every update (pipelines are rebuilt).
-pub(crate) struct ShaderEntry {
+pub struct ShaderEntry {
     pub shader: Arc<CustomShader>,
     pub version: u32,
 }
@@ -106,15 +110,24 @@ pub(crate) struct ShaderEntry {
 /// Resource holding all meshes, textures and custom shaders (CPU registration + GPU storage).
 #[derive(Default)]
 pub struct RenderAssets {
-    pub(crate) meshes: SlotMap<MeshEntry>,
-    pub(crate) textures: SlotMap<TextureEntry>,
-    pub(crate) shaders: SlotMap<ShaderEntry>,
-    pub(crate) pending_meshes: Vec<MeshHandle>,
-    pub(crate) pending_textures: Vec<TextureHandle>,
-    pub(crate) freed_allocs: Vec<ArenaAlloc>,
-    pub(crate) arena: MeshArena,
-    pub(crate) cubemaps: SlotMap<crate::lighting::cubemap::CubemapEntry>,
-    pub(crate) pending_cubemaps: Vec<crate::handles::CubemapHandle>,
+    #[doc(hidden)]
+    pub meshes: SlotMap<MeshEntry>,
+    #[doc(hidden)]
+    pub textures: SlotMap<TextureEntry>,
+    #[doc(hidden)]
+    pub shaders: SlotMap<ShaderEntry>,
+    #[doc(hidden)]
+    pub pending_meshes: Vec<MeshHandle>,
+    #[doc(hidden)]
+    pub pending_textures: Vec<TextureHandle>,
+    #[doc(hidden)]
+    pub freed_allocs: Vec<ArenaAlloc>,
+    #[doc(hidden)]
+    pub arena: MeshArena,
+    #[doc(hidden)]
+    pub cubemaps: SlotMap<crate::cubemap::CubemapEntry>,
+    #[doc(hidden)]
+    pub pending_cubemaps: Vec<crate::handles::CubemapHandle>,
 }
 
 fn mesh_entry(data: MeshData, extras: Option<&crate::material::MeshExtras>) -> MeshEntry {
@@ -220,7 +233,8 @@ impl RenderAssets {
     /// arena (called by the mesh upload, after the arena's writes): their extension vertices,
     /// or zeros (no extension data) over their range when the stream exists. The stream is
     /// created with the first mesh that has extension data and grows with the vertex buffer.
-    pub(crate) fn upload_extras(
+    #[doc(hidden)]
+    pub fn upload_extras(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -299,7 +313,8 @@ impl RenderAssets {
     /// Whether the mesh has a copy on the GPU that can be drawn: what the frame's extraction and
     /// the level-of-detail selection ask. Unlike [`Self::is_mesh_uploaded`] it stays true while
     /// an update of the mesh waits, because the previous data is still there to draw.
-    pub(crate) fn is_mesh_drawable(&self, handle: MeshHandle) -> bool {
+    #[doc(hidden)]
+    pub fn is_mesh_drawable(&self, handle: MeshHandle) -> bool {
         self.meshes.get(handle.raw()).is_some_and(|e| e.gpu.is_some())
     }
 
@@ -314,7 +329,7 @@ impl RenderAssets {
     }
 
     /// Register any texture (compressed formats need matching device features; see
-    /// [`crate::Renderer::supports_texture_format`] — unsupported ones render white).
+    /// `Renderer::supports_texture_format` — unsupported ones render white).
     pub fn add_texture(&mut self, source: TextureSource) -> TextureHandle {
         let h = TextureHandle::from_raw(self.textures.insert(TextureEntry {
             width: source.width,
@@ -331,7 +346,7 @@ impl RenderAssets {
         h
     }
 
-    /// Create a color texture cameras can render into ([`crate::RenderTarget::Texture`]) and
+    /// Create a color texture cameras can render into ([`crate::components::RenderTarget::Texture`]) and
     /// materials can sample. A size past the device's `max_texture_dimension_2d` is logged
     /// and the target is not created until resized: cameras targeting it are skipped and
     /// materials sample white.
@@ -339,10 +354,10 @@ impl RenderAssets {
         self.add_render_target_with(width, height, crate::settings::RenderTargetDesc::default())
     }
 
-    /// A render target with options ([`crate::RenderTargetDesc`]): `RenderTargetFormat::Hdr`
-    /// creates it in [`crate::GraphicsCaps::hdr_format`] (linear, unclamped radiance; cameras
+    /// A render target with options ([`crate::settings::RenderTargetDesc`]): `RenderTargetFormat::Hdr`
+    /// creates it in [`crate::caps::GraphicsCaps::hdr_format`] (linear, unclamped radiance; cameras
     /// rendering into it render in Direct mode and ignore `PostProcess`) where the device has one
-    /// (else [`RENDER_TARGET_FORMAT`](crate::RENDER_TARGET_FORMAT)); `samples > 1` multisamples
+    /// (else `RENDER_TARGET_FORMAT`); `samples > 1` multisamples
     /// the cameras rendering into it (resolved into the texture; clamped to the device, and 1
     /// for HDR targets whose format cannot be multisampled). The description is kept
     /// ([`Self::render_target_desc`]). The format is chosen when the target is created (the
@@ -472,7 +487,7 @@ impl RenderAssets {
         self.textures.len()
     }
 
-    /// Register a [`CustomShader`] for materials ([`crate::Material::with_shader`]). Its
+    /// Register a [`CustomShader`] for materials ([`crate::components::Material::with_shader`]). Its
     /// pipelines are built on first use.
     pub fn add_shader(&mut self, shader: CustomShader) -> ShaderHandle {
         ShaderHandle::from_raw(self.shaders.insert(ShaderEntry {
@@ -510,7 +525,7 @@ impl RenderAssets {
     }
 
     /// Bytes of mesh and texture data waiting for upload: what the renderer has left to copy
-    /// under an [`crate::UploadBudget`] (0 once everything queued is on the GPU). One pass over
+    /// under an [`crate::settings::UploadBudget`] (0 once everything queued is on the GPU). One pass over
     /// the waiting items; `RenderStats::pending_upload_bytes` is the same figure as of the last
     /// frame, for free.
     pub fn pending_upload_bytes(&self) -> u64 {
@@ -520,7 +535,8 @@ impl RenderAssets {
     /// Meshes and textures waiting for upload, and their bytes. Handles of removed assets and
     /// of assets with nothing left to upload are not counted (they leave the queues when the
     /// renderer reaches them).
-    pub(crate) fn pending_uploads(&self) -> (u32, u32, u64) {
+    #[doc(hidden)]
+    pub fn pending_uploads(&self) -> (u32, u32, u64) {
         let (mut meshes, mut textures, mut bytes) = (0, 0, 0);
         for e in self.pending_meshes.iter().filter_map(|h| self.meshes.get(h.raw())) {
             if e.cpu.is_some() {
@@ -543,14 +559,26 @@ impl RenderAssets {
     }
 
     /// The GPU placement of an uploaded mesh and its upload epoch (hardware ray tracing).
-    pub(crate) fn rt_mesh(&self, handle: MeshHandle) -> Option<(GpuMesh, u32)> {
+    #[doc(hidden)]
+    pub fn rt_mesh(&self, handle: MeshHandle) -> Option<(GpuMesh, u32)> {
         let e = self.meshes.get(handle.raw())?;
         Some((e.gpu?, e.epoch))
     }
 
-    pub(crate) fn gpu_mesh(&self, handle: MeshHandle) -> Option<(GpuMesh, u32)> {
+    #[doc(hidden)]
+    pub fn gpu_mesh(&self, handle: MeshHandle) -> Option<(GpuMesh, u32)> {
         let e = self.meshes.get(handle.raw())?;
         Some((e.gpu?, e.triangles))
+    }
+}
+
+impl RenderAssets {
+    /// A sampleable 2D view (format `RENDER_TARGET_FORMAT`) of a texture created with
+    /// [`RenderAssets::add_render_target`], once the renderer has created it (the frame after
+    /// registration). Used to show render targets in overlays, e.g. as egui images.
+    pub fn render_target_view(&self, handle: TextureHandle) -> Option<wgpu::TextureView> {
+        let entry = self.textures.get(handle.raw())?;
+        entry.gpu.as_ref()?.target_view.clone()
     }
 }
 
@@ -588,14 +616,17 @@ mod tests {
         assert_eq!((hdr.format, hdr.data.len()), (wgpu::TextureFormat::Rgba16Float, 16));
         assert_eq!(&hdr.data[0..4], &[0x00, 0x3C, 0x00, 0x40], "1.0 and 2.0 as f16");
         let mut a = RenderAssets::default();
-        let rt = a.add_render_target_with(8, 8, crate::RenderTargetDesc::hdr());
-        assert_eq!(a.render_target_desc(rt), Some(crate::RenderTargetDesc::hdr()));
+        let rt = a.add_render_target_with(8, 8, crate::settings::RenderTargetDesc::hdr());
+        assert_eq!(a.render_target_desc(rt), Some(crate::settings::RenderTargetDesc::hdr()));
         let plain = a.add_render_target(8, 8);
-        assert_eq!(a.render_target_desc(plain), Some(crate::RenderTargetDesc::default()));
+        assert_eq!(
+            a.render_target_desc(plain),
+            Some(crate::settings::RenderTargetDesc::default())
+        );
         let lin = a.add_image_linear(ImageData::new(1, 1));
         assert_eq!(a.render_target_desc(lin), None);
-        let m = a.add_mesh_with(MeshData::cube(1.0), crate::MeshExtras::new());
-        assert!(a.update_mesh_with(m, MeshData::plane(1.0), crate::MeshExtras::new()));
+        let m = a.add_mesh_with(MeshData::cube(1.0), crate::material::MeshExtras::new());
+        assert!(a.update_mesh_with(m, MeshData::plane(1.0), crate::material::MeshExtras::new()));
     }
 
     #[test]
@@ -608,7 +639,7 @@ mod tests {
         let second = a.add_mesh(MeshData::cube(1.0));
         assert_eq!(a.pending_uploads(), (2, 0, 2 * cube));
         // tangents travel with the mesh: 16 bytes a vertex
-        let tangents = crate::MeshExtras::new().with_tangents(vec![[1.0, 0.0, 0.0, 1.0]; 24]);
+        let tangents = crate::material::MeshExtras::new().with_tangents(vec![[1.0, 0.0, 0.0, 1.0]; 24]);
         assert!(a.update_mesh_with(first, MeshData::cube(2.0), tangents));
         assert_eq!(a.pending_uploads(), (2, 0, 2 * cube + 24 * 16));
         assert_eq!(

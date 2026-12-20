@@ -25,12 +25,12 @@
 //! the whole cube). Re-uploads (`update_cubemap`) replace the texture in the frame they are
 //! uploaded; the old one stays in use until then.
 
-use super::api::{CubemapHandle, CubemapSource, EnvironmentState};
-use super::environment::{BakeParams, Baker, Entry, Job, Plan, Target, Writes, full_mips};
 use crate::assets::{RenderAssets, TextureSource};
+use space3d_ibl::{BakeParams, Baker, Entry, Job, Plan, Target, Writes, full_mips};
+use space3d_render_data::lighting::{CubemapHandle, CubemapSource, EnvironmentState};
 
 /// A registered cubemap.
-pub(crate) struct CubemapEntry {
+pub struct CubemapEntry {
     /// Pixel data waiting for upload.
     pub source: Option<CubemapSource>,
     /// Face edge in texels.
@@ -91,13 +91,13 @@ impl RenderAssets {
     }
 
     /// The uploaded radiance cube of `h`.
-    pub(crate) fn cubemap_gpu(&self, h: CubemapHandle) -> Option<&GpuCubemap> {
+    pub fn cubemap_gpu(&self, h: CubemapHandle) -> Option<&GpuCubemap> {
         self.cubemaps.get(h.raw())?.gpu.as_ref()
     }
 }
 
 /// Float (HDR) formats: kept as `Rgba16Float` where it renders.
-pub(super) fn is_hdr(format: wgpu::TextureFormat) -> bool {
+pub fn is_hdr(format: wgpu::TextureFormat) -> bool {
     use wgpu::TextureFormat as F;
     matches!(
         format,
@@ -107,7 +107,7 @@ pub(super) fn is_hdr(format: wgpu::TextureFormat) -> bool {
 
 /// Format of the radiance cube of a source in `format` (`hdr`: `Rgba16Float` renders;
 /// `compact`: `Rg11b10Ufloat` renders and filters).
-pub(crate) fn radiance_format(format: wgpu::TextureFormat, hdr: bool, compact: bool) -> wgpu::TextureFormat {
+pub fn radiance_format(format: wgpu::TextureFormat, hdr: bool, compact: bool) -> wgpu::TextureFormat {
     use wgpu::TextureFormat as F;
     if is_hdr(format) {
         if compact {
@@ -223,7 +223,7 @@ fn flat_view(texture: &wgpu::Texture, mips: std::ops::Range<u32>) -> wgpu::Textu
 }
 
 /// An upload planned by [`plan_upload`]: the radiance cube and the steps that fill it.
-pub(super) struct Upload {
+pub struct Upload {
     pub gpu: GpuCubemap,
     pub job: Job,
     pub bytes: u64,
@@ -236,7 +236,7 @@ pub(super) struct Upload {
 /// the conversion and mip steps (compute dispatches where `writes` allows them for the cube's
 /// format, else fragment passes; panorama mips are always rendered, and only those the
 /// conversion samples).
-pub(super) fn plan_upload(
+pub fn plan_upload(
     baker: &mut Baker,
     device: &wgpu::Device,
     queue: &wgpu::Queue,

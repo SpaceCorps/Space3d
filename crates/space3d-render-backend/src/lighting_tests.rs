@@ -1,11 +1,15 @@
 //! Lighting unit tests: the pieces the public API cannot reach — budgeted bakes on a headless
 //! renderer, environment states frame by frame, and the baked cubes' texels.
 
-use super::*;
 use crate::assets::{SamplerSettings, TextureSource};
 use crate::components::{Material, Mesh3d, Projection};
+use crate::lighting::{ENV_IDLE_FRAMES, Lighting, api};
 use crate::renderer::Renderer;
+use crate::{RenderAssets, RenderNodes};
+use api::{CubemapHandle, EnvironmentState, LightingSettings};
 use space3d_core::{App, ImageData, MeshData, Transform};
+use space3d_core::{Entity, World};
+use space3d_ibl::EnvKey;
 
 fn headless_app(w: u32, h: u32) -> Option<App> {
     let mut app = App::new();
@@ -456,23 +460,6 @@ fn neutral_without_cubemaps() {
     assert_eq!(r.gpu_error_count(), 0);
 }
 
-#[test]
-fn rotations_are_inverted() {
-    let q = Quat::from_rotation_y(0.7);
-    let m = rotation_columns(q);
-    let m = Mat3::from_cols(
-        glam::Vec4::from(m[0]).truncate(),
-        glam::Vec4::from(m[1]).truncate(),
-        glam::Vec4::from(m[2]).truncate(),
-    );
-    let v = glam::Vec3::new(0.3, -0.2, 0.9);
-    assert!((m * (q * v) - v).length() < 1e-5);
-    assert_eq!(
-        rotation_columns(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0))[0],
-        [1.0, 0.0, 0.0, 0.0]
-    );
-}
-
 /// The shadow map follows the casting light: created at the requested (power-of-two) size,
 /// bound to camera views only (depth views get the neutral map), kept while unused for
 /// `ENV_IDLE_FRAMES` frames, then dropped; a light with strength 0 requests no depth view.
@@ -505,14 +492,14 @@ fn shadow_map_follows_the_light() {
     crate::render_to_image(&mut app).unwrap();
     assert_eq!(app.resources.expect::<crate::RenderStats>().depth_views, 0);
     assert_eq!(lighting(&app).shadow_map_size(), None);
-    assert!(lighting(&app).shadow_map.is_some());
+    assert!(lighting(&app).has_cached_shadow_map());
     assert_eq!(keys(&app).0, 0);
     app.world.remove_one::<api::DirectionalShadow>(light).unwrap();
     for _ in 0..ENV_IDLE_FRAMES {
         crate::render_to_image(&mut app).unwrap();
     }
-    assert!(lighting(&app).shadow_map.is_some());
+    assert!(lighting(&app).has_cached_shadow_map());
     crate::render_to_image(&mut app).unwrap();
-    assert!(lighting(&app).shadow_map.is_none(), "dropped after the idle frames");
+    assert!(!lighting(&app).has_cached_shadow_map(), "dropped after the idle frames");
     assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
 }

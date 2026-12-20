@@ -6,7 +6,7 @@ use crate::common;
 use common::*;
 use space3d_core::prelude::*;
 use space3d_render::*;
-use space3d_test::{CompareOptions, compare_images};
+use space3d_test_image::{CompareOptions, compare_images};
 
 const W: u32 = 64;
 const H: u32 = 32;

@@ -15,6 +15,8 @@ dlss = ["dep:dlss_wgpu", "dep:uuid"]
 angle = ["wgpu/angle"]
 
 [dependencies]
+space3d-render-lighting.workspace = true
+space3d-render-resources.workspace = true
 space3d-render-pipeline.workspace = true
 space3d-ibl.workspace = true
 space3d-render-geometry.workspace = true
@@ -49,6 +51,7 @@ dlss_wgpu = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+space3d-render-lighting = { workspace = true, features = ["test-support"] }
 space3d-render-pipeline = { workspace = true, features = ["test-support"] }
 pollster.workspace = true
 image.workspace = true
