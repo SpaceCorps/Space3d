@@ -1,0 +1,23 @@
+[package]
+name = "space3d-render-pipeline"
+description = "Space3d shader composition, validation and render pipeline cache"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+space3d-tasks.workspace = true
+space3d-render-data.workspace = true
+space3d-instance-layout.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+tracing.workspace = true
+# Validate custom shader portability against GLSL ES 3.00.
+naga = { workspace = true, features = ["glsl-out"] }
+
+[features]
+# Used by the renderer's device tests, which instantiate the real headless renderer.
+test-support = []

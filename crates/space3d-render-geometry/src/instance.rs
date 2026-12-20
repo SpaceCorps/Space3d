@@ -5,9 +5,9 @@
 //! (on capable GPUs) frustum-culls every instance in a compute shader.
 //!
 //! ```
-//! use space3d_render_backend::*;
-//! # fn demo(assets: &mut RenderAssets, buffers: &mut InstanceBuffers) {
-//! let mesh = assets.add_mesh(space3d_core::MeshData::cube(1.0));
+//! use space3d_render_geometry::instance::*;
+//! use space3d_render_data::{components::Material,handles::MeshHandle};
+//! # fn demo(mesh: MeshHandle, buffers: &mut InstanceBuffers) {
 //! let mut buf = InstanceBuffer::new(BufferUsage::Dynamic);
 //! for i in 0..10_000 {
 //!     buf.push(InstanceCompact::new(glam::Vec3::new(i as f32, 0.0, 0.0), glam::Quat::IDENTITY, 0.5));
@@ -44,7 +44,7 @@ pub enum BufferUsage {
 
 /// Instances per CPU culling block: the CPU path keeps one bounding box per block of an
 /// [`InstanceBuffer`] and draws only the blocks in view.
-pub(crate) const CULL_BLOCK: usize = 4096;
+pub const CULL_BLOCK: usize = 4096;
 
 /// Stale blocks at or above which a refresh runs on all rayon workers (native).
 #[cfg(not(target_arch = "wasm32"))]
@@ -314,7 +314,7 @@ impl<T: InstanceData> InstanceBuffer<T> {
 }
 
 /// CPU culling bounds of an instance buffer.
-pub(crate) enum CullBounds<'a> {
+pub enum CullBounds<'a> {
     /// [`InstanceBuffer::set_bounds`] override: one box for the whole buffer, scale 1.
     User(Aabb),
     /// Automatic: the union of all blocks, and one entry per [`CULL_BLOCK`] instances.
@@ -326,10 +326,13 @@ pub(crate) enum CullBounds<'a> {
 }
 
 /// Type-erased access used by the renderer.
-pub(crate) trait ErasedInstanceBuffer: Send + Sync {
+pub trait ErasedInstanceBuffer: Send + Sync {
     fn layout(&self) -> &'static InstanceLayout;
     fn bytes(&self) -> &[u8];
     fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     fn usage(&self) -> BufferUsage;
     fn dirty(&self) -> &DirtyRanges;
     fn clear_dirty(&mut self);
@@ -386,8 +389,26 @@ impl<T: InstanceData> ErasedInstanceBuffer for InstanceBuffer<T> {
 /// Registry (resource) of user instance buffers, addressed by [`InstanceBufferHandle`].
 #[derive(Default)]
 pub struct InstanceBuffers {
-    pub(crate) buffers: SlotMap<Box<dyn ErasedInstanceBuffer>>,
-    pub(crate) removed: Vec<InstanceBufferHandle>,
+    buffers: SlotMap<Box<dyn ErasedInstanceBuffer>>,
+    removed: Vec<InstanceBufferHandle>,
+}
+
+/// Access the storage used for CPU culling and GPU uploads.
+pub fn erased_mut(
+    buffers: &mut InstanceBuffers,
+    h: crate::handles::RawHandle,
+) -> Option<&mut (dyn ErasedInstanceBuffer + 'static)> {
+    buffers.buffers.get_mut(h).map(Box::as_mut)
+}
+
+/// Retrieve retired handles so the renderer can release their GPU allocations.
+pub fn drain_removed(buffers: &mut InstanceBuffers) -> impl Iterator<Item = InstanceBufferHandle> + '_ {
+    buffers.removed.drain(..)
+}
+
+/// Number of instances visited by the most recent bounds update.
+pub fn bounds_scanned(buffers: &InstanceBuffers, h: InstanceBufferHandle) -> Option<usize> {
+    buffers.buffers.get(h.raw()).map(|b| b.bounds_scanned())
 }
 
 impl InstanceBuffers {
@@ -426,7 +447,7 @@ impl InstanceBuffers {
     }
     /// No buffers registered.
     pub fn is_empty(&self) -> bool {
-        self.buffers.len() == 0
+        self.buffers.is_empty()
     }
 }
 

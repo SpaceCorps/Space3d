@@ -44,18 +44,7 @@ pub(crate) struct CubemapEntry {
     pub gpu: Option<GpuCubemap>,
 }
 
-/// A cubemap on the GPU.
-pub(crate) struct GpuCubemap {
-    /// `Cube` view of every mip.
-    pub view: wgpu::TextureView,
-    /// Face edge of mip 0.
-    pub size: u32,
-    pub mips: u32,
-    /// Unique per upload (a re-upload is a new id): environments and bind groups key on it.
-    pub id: u64,
-    /// GPU bytes of the cube (every mip; `RenderStats::lighting_bytes`).
-    pub bytes: u64,
-}
+use space3d_ibl::GpuCubemap;
 
 impl RenderAssets {
     /// Register a cubemap (uploaded, and converted from a panorama, by the renderer).
@@ -353,6 +342,7 @@ pub(super) fn plan_upload(
             plan.cube_mip(Entry::Equirect, &cube, 0, s, params);
             (cube, 1)
         }
+        _ => return Err("unsupported cubemap source".into()),
     };
     for m in first_generated..cube.mips {
         let s = plan.source(cube.cube_view(m - 1..m));

@@ -579,13 +579,14 @@ impl FrameState {
                     // them, and only blocks edited since the last refresh are recomputed.
                     let bounds = if culling {
                         let generation = f.explicit[slot as usize].as_ref().map_or(0, |g| g.generation);
-                        buffers
-                            .buffers
-                            .get_mut(crate::handles::RawHandle {
+                        crate::instance::erased_mut(
+                            buffers,
+                            crate::handles::RawHandle {
                                 index: slot,
                                 generation,
-                            })
-                            .map(|ib| ib.cull_bounds())
+                            },
+                        )
+                        .map(|ib| ib.cull_bounds())
                     } else {
                         None
                     };

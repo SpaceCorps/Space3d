@@ -32,10 +32,8 @@
 //! assert_eq!((image.width, image.height), (256, 256));
 //! ```
 
-mod arena;
 mod assets;
 mod caps;
-mod components;
 #[cfg(all(
     feature = "dlss",
     target_arch = "x86_64",
@@ -44,27 +42,27 @@ mod components;
 pub mod dlss;
 mod dynamic_resolution;
 mod frame;
-mod handles;
-mod instance;
 mod lighting;
 pub mod lod;
-mod material;
 mod node;
 mod output;
 mod overlay;
-mod pipeline;
+#[cfg(test)]
+mod pipeline_device_tests;
 mod post;
 mod quality;
 mod readback;
 mod renderer;
 mod rt;
-mod shader;
 #[doc(hidden)]
 pub mod testing;
 mod texture;
 
 use space3d_gpu::{dirty, gpu, gpu_disabled_by_env, timing};
+use space3d_render_data::{components, handles, material, shader};
+use space3d_render_geometry::{arena, instance};
 use space3d_render_math::{culling, unproject};
+use space3d_render_pipeline::pipeline;
 use space3d_render_settings::{settings, stats};
 
 pub use assets::{AddressMode, FilterMode, RenderAssets, SamplerSettings, TextureSource};
@@ -96,7 +94,7 @@ pub use stats::{DrawPath, RenderStats};
 pub use caps::GraphicsCaps;
 pub use lighting::api::*;
 pub use lod::{LodSettings, MeshLod};
-pub use material::*;
+pub use material::{BlendMode, MapMask, MeshExtras, ShadowMode, TextureTransform};
 pub use node::{
     DepthAccess, DrawContext, FULLSCREEN_WGSL, FrameInfo, FrameKind, FrameLayouts, FrameMode, MESH_VERTEX_LAYOUT,
     MeshRef, PassTarget, PhaseSlot, PrepareContext, RenderNode, RenderNodes, RenderPhase, SceneDepthRef, SceneReads,

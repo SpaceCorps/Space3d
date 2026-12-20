@@ -1237,7 +1237,7 @@ impl FrameState {
             let Some((mesh, triangles)) = assets.gpu_mesh(im.mesh) else {
                 continue;
             };
-            let Some(ib) = buffers.buffers.get_mut(im.instances.raw()) else {
+            let Some(ib) = crate::instance::erased_mut(buffers, im.instances.raw()) else {
                 continue;
             };
             let slot = im.instances.index() as usize;
@@ -1276,7 +1276,7 @@ impl FrameState {
             }
             g.too_large = false;
             if g.synced != frame_index {
-                sync_instances(device, encoder, up, g, ib.as_mut());
+                sync_instances(device, encoder, up, g, ib);
                 g.synced = frame_index;
             }
             if g.len == 0 {

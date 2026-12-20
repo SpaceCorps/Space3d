@@ -5419,6 +5419,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-ibl"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "space3d-instance-layout",
+ "space3d-render-data",
+ "wgpu",
+]
+
+[[package]]
 name = "space3d-instance-layout"
 version = "0.1.0"
 dependencies = [
@@ -5548,7 +5559,6 @@ dependencies = [
 name = "space3d-render-backend"
 version = "0.1.0"
 dependencies = [
- "ahash",
  "bytemuck",
  "dlss_wgpu",
  "futures",
@@ -5559,8 +5569,11 @@ dependencies = [
  "rayon",
  "space3d-core",
  "space3d-gpu",
- "space3d-instance-layout",
+ "space3d-ibl",
+ "space3d-render-data",
+ "space3d-render-geometry",
  "space3d-render-math",
+ "space3d-render-pipeline",
  "space3d-render-settings",
  "space3d-rt",
  "space3d-tasks",
@@ -5573,10 +5586,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-render-data"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "bytemuck",
+ "glam 0.34.3",
+ "space3d-core",
+ "space3d-instance-layout",
+ "space3d-render-math",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-render-geometry"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "rayon",
+ "space3d-core",
+ "space3d-gpu",
+ "space3d-instance-layout",
+ "space3d-render-data",
+ "space3d-render-math",
+ "wgpu",
+]
+
+[[package]]
 name = "space3d-render-math"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
+]
+
+[[package]]
+name = "space3d-render-pipeline"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "futures",
+ "naga",
+ "space3d-instance-layout",
+ "space3d-render-data",
+ "space3d-tasks",
+ "tracing",
+ "wgpu",
 ]
 
 [[package]]

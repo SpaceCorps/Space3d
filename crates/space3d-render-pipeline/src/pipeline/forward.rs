@@ -21,7 +21,7 @@ use std::sync::Arc;
 /// (custom shaders read them).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub(crate) struct GpuMaterial {
+pub struct GpuMaterial {
     pub base_color: [f32; 4],
     /// rgb: emissive factor; w: unlit flag.
     pub emissive: [f32; 4],
@@ -85,7 +85,7 @@ pub(super) fn texture_wgsl(color_layered: bool, data_layered: bool) -> String {
 }
 
 /// First shader location of the extension stream after `layout`'s instance attributes.
-pub(crate) fn ext_location(layout: &InstanceLayout) -> u32 {
+pub fn ext_location(layout: &InstanceLayout) -> u32 {
     4 + instance_locations(layout)
 }
 
@@ -130,7 +130,7 @@ fn ext_wgsl(layout: &InstanceLayout, ext: bool) -> (String, &'static str, &'stat
 /// Full forward shader source for an instance layout, texture kinds (`PipelineKey::kinds`), the
 /// extension vertex stream and a custom shader. The output encoding and the other pipeline
 /// overrides are not part of the source (see `PipelineKey::constants`).
-pub(crate) fn forward_shader(layout: &InstanceLayout, kinds: u8, ext: bool, custom: Option<&CustomShader>) -> String {
+pub fn forward_shader(layout: &InstanceLayout, kinds: u8, ext: bool, custom: Option<&CustomShader>) -> String {
     let mut varyings = String::new();
     if custom.is_some() {
         varyings += "    @location(5) custom: vec4<f32>,";
@@ -167,7 +167,7 @@ pub(crate) fn forward_shader(layout: &InstanceLayout, kinds: u8, ext: bool, cust
 /// (`S3D_OUTPUT`, `MANUAL_SRGB`), alpha masking (`S3D_ALPHA_MASK`, and
 /// `S3D_ALPHA_TO_COVERAGE` with MSAA) and the frame-wide globals (`S3D_SHADING_STANDARD`,
 /// `S3D_NORMAL_MAPS`, `S3D_SHADOW_TAPS`; see [`GLOBAL_SHADING_STANDARD`]).
-pub(crate) fn pipeline_constants(key: &PipelineKey) -> ([(&'static str, f64); 8], usize) {
+pub fn pipeline_constants(key: &PipelineKey) -> ([(&'static str, f64); 8], usize) {
     let (output, n_out) = output_constants(key.output);
     let mut c = [("", 0.0); 8];
     c[..n_out].copy_from_slice(&output[..n_out]);
@@ -196,23 +196,23 @@ pub(crate) fn pipeline_constants(key: &PipelineKey) -> ([(&'static str, f64); 8]
 }
 
 /// `PipelineKey::globals` bit: `ShadingModel::Standard`.
-pub(crate) const GLOBAL_SHADING_STANDARD: u8 = 1;
+pub const GLOBAL_SHADING_STANDARD: u8 = 1;
 /// `PipelineKey::globals` bit: `LightingSettings::normal_maps` is off.
-pub(crate) const GLOBAL_NO_NORMAL_MAPS: u8 = 2;
+pub const GLOBAL_NO_NORMAL_MAPS: u8 = 2;
 /// `PipelineKey::globals` bits 2..=4: the casting light's filter (0 without a casting light,
 /// then `Hard`, `Pcf4`, `Pcf9`, `Pcf16`), the `S3D_SHADOW_TAPS` override.
-pub(crate) const GLOBAL_SHADOW_SHIFT: u8 = 2;
+pub const GLOBAL_SHADOW_SHIFT: u8 = 2;
 const GLOBAL_SHADOW_MASK: u8 = 0b111 << GLOBAL_SHADOW_SHIFT;
 
 /// The frame-wide override bits (`PipelineKey::globals`) of the lighting settings and the
 /// casting light's filter (`None`: no light casts).
-pub(crate) fn lighting_globals(
-    s: &crate::lighting::api::LightingSettings,
-    shadow: Option<crate::lighting::api::ShadowFilter>,
+pub fn lighting_globals(
+    s: &space3d_render_data::lighting::LightingSettings,
+    shadow: Option<space3d_render_data::lighting::ShadowFilter>,
 ) -> u8 {
-    use crate::lighting::api::ShadowFilter;
+    use space3d_render_data::lighting::ShadowFilter;
     let mut g = 0;
-    if s.shading == crate::lighting::api::ShadingModel::Standard {
+    if s.shading == space3d_render_data::lighting::ShadingModel::Standard {
         g |= GLOBAL_SHADING_STANDARD;
     }
     if !s.normal_maps {
@@ -229,7 +229,7 @@ pub(crate) fn lighting_globals(
 }
 
 /// `S3D_SHADOW_TAPS` of a globals set (0: shadows compiled out).
-pub(crate) fn shadow_taps(globals: u8) -> u32 {
+pub fn shadow_taps(globals: u8) -> u32 {
     match (globals & GLOBAL_SHADOW_MASK) >> GLOBAL_SHADOW_SHIFT {
         0 => 0,
         1 => 1,
@@ -240,7 +240,7 @@ pub(crate) fn shadow_taps(globals: u8) -> u32 {
 }
 
 /// Whether a pipeline class reads the extension vertex stream (`PipelineKey::module_key`).
-pub(crate) fn class_ext(class: u8) -> bool {
+pub fn class_ext(class: u8) -> bool {
     class & CLASS_EXT != 0
 }
 
@@ -294,7 +294,7 @@ pub(super) fn gles3_missing_builtin(module: &naga::Module) -> Option<&'static st
 /// Translate the forward entry points (`vs_main`, `fs_main`) to GLSL ES 3.00 the way wgpu's GL
 /// backend does on WebGL2 (overrides at their defaults); the error, if naga refuses (image
 /// queries GLSL ES lacks such as `textureNumLevels`, `pack4x8snorm`, …).
-pub(super) fn gles3_translation_error(module: &naga::Module, info: &naga::valid::ModuleInfo) -> Option<String> {
+pub fn gles3_translation_error(module: &naga::Module, info: &naga::valid::ModuleInfo) -> Option<String> {
     use naga::back::glsl;
     let options = glsl::Options {
         version: glsl::Version::Embedded {
@@ -390,13 +390,13 @@ pub(super) const TEMPLATE_RESOURCES: [(u32, u32, &str); 18] = [
 /// compile it, in the browser only once the pipeline exists). Elsewhere Metal, Vulkan, DX12,
 /// WebGPU and GLES 3.1+ run it, so the shader builds and draws exactly as before; the
 /// portability problem comes back as `Ok(Some(warning))` (reported through
-/// [`crate::Renderer::shader_warning`]), so it still shows up on the machine the shader is
+/// `Renderer::shader_warning`), so it still shows up on the machine the shader is
 /// written on.
 ///
 /// Detected here synchronously, because on browser WebGPU the error scope around pipeline
 /// creation only answers later (see [`Pipelines::poll_pending`]): until then every frame
 /// drawing with the invalid pipeline is lost.
-pub(crate) fn validate_custom_wgsl(src: &str, glsl_es_300: bool) -> Result<Option<String>, String> {
+pub fn validate_custom_wgsl(src: &str, glsl_es_300: bool) -> Result<Option<String>, String> {
     use naga::AddressSpace as A;
     let (module, info) = parse_and_validate(src)?;
     for (_, g) in module.global_variables.iter() {
@@ -511,11 +511,11 @@ pub(super) fn material_bgls(device: &wgpu::Device) -> [wgpu::BindGroupLayout; 4]
 }
 
 /// Format of the second target of the `GBufferSun` pass.
-pub(crate) const SUN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub const SUN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 impl Pipelines {
     /// Forward and depth pipelines built so far (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn pipeline_counts(&self) -> (usize, usize) {
         (self.forward.len(), self.depth.len())
     }
@@ -694,48 +694,10 @@ impl Pipelines {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instance::{
-        InstanceAttribute, InstanceData, InstanceHalf, InstancePacked, InstanceSemantic, InstanceTransform,
-        InstanceTransformColor,
-    };
+    use crate::instance::{InstanceData, InstanceHalf, InstancePacked, InstanceTransform, InstanceTransformColor};
     use crate::material::{CLASS_MODE_MASK, ShadowMode};
-    use wgpu::VertexFormat as F;
 
-    /// 11 instance locations (a matrix, a color, custom data…): no room for the extension
-    /// stream.
-    const WIDE: &InstanceLayout = &InstanceLayout {
-        name: "Wide",
-        stride: 136,
-        attributes: &[
-            InstanceAttribute::new(InstanceSemantic::ModelMatrix, F::Float32x4, 0),
-            InstanceAttribute::new(InstanceSemantic::Color, F::Float32x4, 64),
-            InstanceAttribute::new(InstanceSemantic::UvRect, F::Float32x4, 80),
-            InstanceAttribute::new(InstanceSemantic::TextureLayer, F::Uint32, 96),
-            InstanceAttribute::new(InstanceSemantic::Custom(0), F::Float32x4, 100),
-            InstanceAttribute::new(InstanceSemantic::Custom(1), F::Float32x2, 116),
-            InstanceAttribute::new(InstanceSemantic::Custom(2), F::Float32, 124),
-            InstanceAttribute::new(InstanceSemantic::Custom(3), F::Float32x2, 128),
-        ],
-    };
-
-    /// Custom shaders reading the material-map helpers and the extension accessors.
-    const FIXTURES: [&str; 2] = [
-        "fn vertex_hook(v: VertexInput, inst: InstanceInput, out: VsOut) -> VsOut {
-             var o = out;
-             o.custom = s3d_vertex_tangent(v) + vec4<f32>(s3d_vertex_uv1(v), 0.0, 0.0);
-             return o;
-         }
-         fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> {
-             let n = s3d_sample_normal(in.uv, in.layer) + s3d_sample_mr(in.uv, in.layer);
-             let e = s3d_sample_emissive(in.uv, in.layer) * s3d_sample_occlusion(in.uv, in.layer);
-             return c * n * e + in.custom * material.maps.x + vec4<f32>(f32(material.flags.x));
-         }",
-        "fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> {
-             let uv = s3d_frag_uv1(in) + material.uv_row0.xy;
-             return vec4<f32>(c.rgb * s3d_sample_emissive(uv, in.layer).rgb, c.a) * s3d_frag_tangent(in).w;
-         }",
-    ];
-
+    use super::super::fixtures::*;
     fn layouts() -> [&'static InstanceLayout; 5] {
         [
             InstanceTransform::LAYOUT,
@@ -944,7 +906,7 @@ mod tests {
         );
         assert!(key(CLASS_EXT, 1, 0).module_key().2 && !key(0, 1, 0).module_key().2);
         // The casting light's filter: `S3D_SHADOW_TAPS`, nothing without a casting light.
-        use crate::lighting::api::{LightingSettings, ShadowFilter};
+        use space3d_render_data::lighting::{LightingSettings, ShadowFilter};
         let settings = LightingSettings::default();
         assert_eq!(lighting_globals(&settings, None), 0);
         for (filter, taps) in [
@@ -959,58 +921,5 @@ mod tests {
             assert_eq!(key(0, 1, globals).module_key(), key(0, 1, 0).module_key());
         }
         let _ = ShadowMode::Auto;
-    }
-
-    /// Every material pipeline variant builds on the device without errors: blend modes (and
-    /// alpha to coverage with MSAA), texture kinds, the extension stream, globals, custom shaders.
-    #[test]
-    fn material_pipelines_build_on_the_device() {
-        use crate::material::BlendMode as B;
-        let Ok(mut r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
-            eprintln!("skipping GPU test: no adapter available");
-            return;
-        };
-        let mut assets = crate::RenderAssets::default();
-        let custom = CustomShader::new("fixture", FIXTURES[0]);
-        let handle = assets.add_shader(custom.clone());
-        r.pipelines.sync_custom(handle, 0, &Arc::new(custom));
-        let ids: Vec<u16> = [InstanceTransform::LAYOUT, WIDE]
-            .into_iter()
-            .map(|l| r.pipelines.layout_id(l))
-            .collect();
-        let mut built = 0;
-        for &layout in &ids {
-            for mode in [B::Opaque, B::AlphaMask, B::AlphaBlend, B::Premultiplied, B::Additive] {
-                let transparent = if mode.is_transparent() { CLASS_BLEND } else { 0 };
-                for ext in [0, CLASS_EXT] {
-                    if ext != 0 && layout == ids[1] {
-                        continue;
-                    }
-                    for kinds in 0..4u8 {
-                        // Globals: none; Standard + no normal maps + the 9-tap shadow.
-                        for (samples, globals) in [(1, 0), (4, 3 | 3 << GLOBAL_SHADOW_SHIFT)] {
-                            for shader in [None, Some((handle, 0))] {
-                                let key = PipelineKey {
-                                    layout,
-                                    class: mode.class_bits() | transparent | ext | CLASS_DOUBLE_SIDED,
-                                    format: wgpu::TextureFormat::Rgba16Float,
-                                    samples,
-                                    output: OutputEncoding::Linear,
-                                    kinds,
-                                    shader,
-                                    pass: super::super::PassKind::Forward,
-                                    globals,
-                                };
-                                r.pipelines.forward(&r.device, key);
-                                assert_eq!(r.pipelines.custom_error(handle), None, "{key:?}");
-                                built += 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        assert_eq!(built, 5 * (2 + 1) * 4 * 2 * 2);
-        assert_eq!(r.gpu_error_count(), 0);
     }
 }

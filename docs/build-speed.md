@@ -181,3 +181,26 @@ sample. The reliable change is that Cargo reused the GPU backend for all
 three final edits. These numbers measure neither clean builds nor game links.
 Changes to the GPU backend itself still compile that package. Measure those
 with `./scripts/bench-rebuild.ps1 -Package space3d-render-backend`.
+
+### Editing the GPU backend
+
+Applications keep depending on `space3d-render`. For day-to-day work on the
+engine, use the narrowest package for the code being edited. The last three
+packages in this table depend on the first one and can build in parallel.
+None of them depends on `space3d-render-backend`.
+
+| Package | What to edit |
+|---|---|
+| `space3d-render-data` | Scene components, handles, lighting settings, texture sources and vertex layouts |
+| `space3d-render-geometry` | Mesh arena, CPU culling bounds and instance buffers |
+| `space3d-ibl` | Environment baking, lighting compute shaders and BRDF lookup table |
+| `space3d-render-pipeline` | Pipeline cache, shader generation and validation, forward and depth WGSL |
+
+For example, after a shader change run
+`cargo test --locked --profile iterate -p space3d-render-pipeline --lib`.
+This runs the offline shader tests without building the renderer. The tests
+that create pipelines on a real device stay in the backend. Run those with
+`cargo test --locked --profile iterate -p space3d-render-backend --lib pipeline_device_tests -- --test-threads=1`.
+Run the backend tests when checking the frame, post-processing, or interaction
+between packages. Building a full application after changing a dependency can
+still recompile its consumers and relink the application.

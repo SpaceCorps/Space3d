@@ -781,13 +781,7 @@ impl FrameLayouts {
     }
 }
 
-/// `struct DirLight`, `struct PointLight`, `struct View` (the exact forward layout, graphics
-/// spec §3.3) and `@group(0) @binding(0) var<uniform> view: View;`. Node shaders must not
-/// redefine those names.
-pub const VIEW_WGSL: &str = concat!(
-    include_str!("shaders/common/view.wgsl"),
-    "\n@group(0) @binding(0) var<uniform> view: View;\n"
-);
+pub use space3d_render_pipeline::VIEW_WGSL;
 
 /// Group 1 with real depth.
 const SCENE_DEPTH_WGSL: &str = concat!(
@@ -821,7 +815,7 @@ pub fn scene_wgsl_for(access: DepthAccess) -> &'static str {
 
 /// `struct FullscreenOut { @builtin(position) pos, @location(0) uv }` and
 /// `vs_fullscreen(vertex_index)` (one triangle; `uv` (0, 0) at the top left).
-pub const FULLSCREEN_WGSL: &str = include_str!("shaders/common/fullscreen.wgsl");
+pub use space3d_render_data::FULLSCREEN_WGSL;
 
 #[cfg(test)]
 mod tests {
