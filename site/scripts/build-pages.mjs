@@ -22,6 +22,7 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) {
       title: data.title.includes("Space3d") ? data.title : `${data.title} — Space3d`,
       desc: data.description,
       mainClass: "wrap",
+      current: `/${data.path}/`,
       inner: `<article class="doc page">${html}</article>`,
     }),
   );
