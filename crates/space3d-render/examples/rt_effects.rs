@@ -2,7 +2,7 @@
 //! canopy that shades the sun) with the screen-space fallbacks and each hardware ray-traced
 //! effect, save one PNG per variant and print the GPU time of each pass.
 //!
-//! `cargo run -p space3d-render --example rt_effects -- out_dir [width height]`
+//! `cargo run -p space3d-render --example rt_effects -- out_dir [width height [dusk]]`
 //!
 //! Writes `base.png`, `fallback.png` (SSR + SSAO + shadow map), `rt_shadow.png`,
 //! `rt_reflect.png`, `rt_ao.png` and `rt_all.png` (docs/graphics/ray-tracing.md). Without ray
@@ -13,13 +13,15 @@ use space3d_core::prelude::*;
 use space3d_render::*;
 
 /// A vertical sky gradient panorama (linear HDR): bright warm horizon, blue zenith, dark ground.
-fn sky_panorama() -> HdrImageData {
+fn sky_panorama(dusk: bool) -> HdrImageData {
     let (w, h) = (128u32, 64u32);
     let mut pixels = Vec::with_capacity((w * h) as usize);
     for y in 0..h {
         let t = (y as f32 + 0.5) / h as f32;
         let elev = 1.0 - 2.0 * t;
-        let c = if elev >= 0.0 {
+        let c = if dusk {
+            Vec3::new(0.13, 0.07, 0.16).lerp(Vec3::new(0.006, 0.012, 0.045), elev.max(0.0).sqrt())
+        } else if elev >= 0.0 {
             let k = elev.powf(0.5);
             Vec3::new(0.95, 0.85, 0.75).lerp(Vec3::new(0.25, 0.45, 0.95), k) * 1.4
         } else {
@@ -32,7 +34,7 @@ fn sky_panorama() -> HdrImageData {
     HdrImageData::new(w, h, pixels)
 }
 
-fn build(app: &mut App, post: PostProcess) -> (Entity, Vec<Entity>, [MeshHandle; 2]) {
+fn build(app: &mut App, post: PostProcess, dusk: bool) -> (Entity, Vec<Entity>, [MeshHandle; 2]) {
     let (cube, sphere, plane) = {
         let a = app.resources.expect_mut::<RenderAssets>();
         (
@@ -44,7 +46,7 @@ fn build(app: &mut App, post: PostProcess) -> (Entity, Vec<Entity>, [MeshHandle;
     let sky = app
         .resources
         .expect_mut::<RenderAssets>()
-        .add_cubemap(CubemapSource::from_equirect_hdr(&sky_panorama()));
+        .add_cubemap(CubemapSource::from_equirect_hdr(&sky_panorama(dusk)));
     // Wet asphalt: dark, very smooth.
     app.world.spawn((
         Transform::from_xyz(0.0, 0.0, 0.0),
@@ -83,6 +85,23 @@ fn build(app: &mut App, post: PostProcess) -> (Entity, Vec<Entity>, [MeshHandle;
                 Mesh3d(cube),
                 Material::unlit(neon.extend(1.0)),
             ));
+            // Keep each source just outside the emissive mesh so secondary shadow
+            // rays can reach it. Limit the scene to 16 local lights.
+            if dusk && i < 4 {
+                for (x, y, color, intensity) in [
+                    (5.2, 4.1, Vec3::new(1.0, 0.54, 0.24), 16.0),
+                    (5.95, 3.0, neon.normalize(), 24.0),
+                ] {
+                    app.world.spawn((
+                        Transform::from_xyz(side * x, y, z),
+                        PointLight {
+                            color,
+                            intensity,
+                            range: 9.0,
+                        },
+                    ));
+                }
+            }
         }
     }
     // A glass-like slab (smooth dark metal), a metal sphere, a red car-like box.
@@ -166,7 +185,7 @@ fn build(app: &mut App, post: PostProcess) -> (Entity, Vec<Entity>, [MeshHandle;
         Transform::from_xyz(0.0, 0.0, 0.0).looking_at(Vec3::new(-0.4, -0.5, -0.6), Vec3::Y),
         DirectionalLight {
             color: Vec3::new(1.0, 0.92, 0.8),
-            intensity: 3.0,
+            intensity: if dusk { 0.14 } else { 3.0 },
         },
         DirectionalShadow::default(),
     ));
@@ -174,7 +193,7 @@ fn build(app: &mut App, post: PostProcess) -> (Entity, Vec<Entity>, [MeshHandle;
         Transform::from_xyz(0.0, 2.2, 14.0).looking_at(Vec3::new(0.0, 3.0, -20.0), Vec3::Y),
         Camera3d::default().with_clear_color(Vec4::new(0.5, 0.65, 0.95, 1.0)),
         post,
-        Skybox::new(sky).with_ground(Vec3::new(0.60, 0.70, 0.82) * 0.9, 0.08),
+        Skybox::new(sky).with_ground(Vec3::new(0.60, 0.70, 0.82) * if dusk { 0.04 } else { 0.9 }, 0.08),
         EnvironmentLight::new(sky),
     ));
     (camera, walkers, [ped_a, ped_b])
@@ -201,9 +220,12 @@ fn main() {
     );
     app.insert_resource(FrameSettings::default().with_gpu_timing(true));
     let fxaa = |p: PostProcess| p.with_fxaa(FxaaQuality::Medium);
-    let (camera, walkers, poses) = build(&mut app, fxaa(PostProcess::default()));
+    let dusk = args.next().as_deref() == Some("dusk");
+    let (camera, walkers, poses) = build(&mut app, fxaa(PostProcess::default()), dusk);
     let mut frame = 0usize;
-    let fog = Fog::city_haze().with_density(0.006).with_height(0.0, 0.06);
+    let fog = Fog::city_haze()
+        .with_density(if dusk { 0.001 } else { 0.006 })
+        .with_height(0.0, 0.06);
     let screen = |p: PostProcess| {
         p.with_fog(fog)
             .with_ssao(Ssao::on().with_radius(1.5))
