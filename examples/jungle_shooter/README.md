@@ -10,8 +10,8 @@ cargo run -p jungle_shooter --release
 It also runs in a browser, from the site's examples page (mouse and keyboard needed). There `C`
 alone crouches, and growing the jungle holds the page still for a few seconds.
 
-Everything is generated at start-up, in the background: terrain, plants, ruins, textures, sky and
-sounds. The only files used are three concrete textures (see [ASSETS.md](ASSETS.md)).
+Terrain, plants, ruins, sky and sounds are generated at start-up. The materials combine
+[scanned surfaces](ASSETS.md) with procedural leaves, masonry and ripples.
 
 ## Playing
 

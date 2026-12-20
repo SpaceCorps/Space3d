@@ -1,6 +1,6 @@
 //! OVERGROWTH: a first-person shooter in a jungle that has swallowed a city.
 //!
-//! Everything is generated at startup (plants, ruins, textures, sky and sounds). `JUNGLE_SHOTS`,
+//! Procedural plants and ruins use scanned surfaces. `JUNGLE_SHOTS`,
 //! `JUNGLE_PLAY_SHOTS`, `JUNGLE_AUTOPLAY` and `JUNGLE_REPORT` drive it without a player; see
 //! the README.
 

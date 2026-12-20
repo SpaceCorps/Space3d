@@ -41,7 +41,12 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {{
     // Looking toward the sun through a leaf.
     let through = pow(max(dot(-to_eye, l), 0.0), 3.0);
     let lit = s3d_shadow_factor(in.world_pos, l, l);
-    let scatter = albedo * vec3<f32>(1.25, 1.55, 0.45) * sun.color.rgb * (0.10 + 0.9 * through) * lit * MY_GLOW;
+    // Broad leaves transmit most when the light crosses the blade. Keep edge-on
+    // leaves dark, and tint the transmitted light warmer than the shaded face.
+    let n = normalize(in.normal);
+    let incidence = abs(dot(n, l));
+    let scatter = albedo * vec3<f32>(1.65, 1.38, 0.52) * sun.color.rgb
+        * (0.08 + 1.35 * through) * lit * MY_GLOW * (0.35 + 0.65 * incidence);
     return vec4<f32>(color.rgb + scatter, color.a);
 }}
 "#

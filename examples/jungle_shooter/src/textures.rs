@@ -1,9 +1,8 @@
-//! Every texture of the jungle, painted in code: bark, the leaf litter of the floor, stone
-//! blocks, concrete (the city demo's CC0 scan, with moss and rain streaks), water ripples and
-//! the cut-out leaves. Colors are sRGB bytes; normal and ORM maps are linear.
+//! Scanned surfaces and procedural foliage, masonry and ripples.
+//! Colors are sRGB bytes. Normal and ORM maps are linear.
 
 use crate::math::{fbm_tile, hash, lerp, noise_p, smoothstep};
-use space3d::assets::edit::texture::decode_image;
+use space3d::assets::edit::texture::{Filter, decode_image, resize};
 use space3d::prelude::*;
 use space3d::render::TextureSource;
 
@@ -13,6 +12,49 @@ pub struct Surface {
     pub normal: ImageData,
     /// Occlusion, roughness, metallic.
     pub orm: ImageData,
+}
+
+// Keep the low tier's GPU footprint small. Packed AO/roughness maps need less
+// spatial detail than the base and normal maps and ship at half resolution.
+fn scan(bytes: [&[u8]; 3], limit: u32) -> Option<Surface> {
+    let map = |data: &[u8]| {
+        let image = decode_image(data).ok()?;
+        Some(if image.width > limit {
+            resize(&image, limit, limit, Filter::Bilinear)
+        } else {
+            image
+        })
+    };
+    Some(Surface {
+        base: map(bytes[0])?,
+        normal: map(bytes[1])?,
+        orm: map(bytes[2])?,
+    })
+}
+
+macro_rules! scanned {
+    ($id:literal, $limit:expr) => {
+        scan(
+            [
+                include_bytes!(concat!("../assets/", $id, "_Diffuse.jpg")),
+                include_bytes!(concat!("../assets/", $id, "_nor_gl.jpg")),
+                include_bytes!(concat!("../assets/", $id, "_arm.jpg")),
+            ],
+            $limit,
+        )
+    };
+}
+
+pub fn forest_floor(size: u32) -> Surface {
+    scanned!("brown_mud_leaves_01", size).unwrap_or_else(|| litter(size))
+}
+
+pub fn trunk(size: u32) -> Surface {
+    scanned!("bark_brown_02", size).unwrap_or_else(|| bark(size))
+}
+
+pub fn rock(size: u32) -> Surface {
+    scanned!("mossy_rock", size).unwrap_or_else(|| temple_stone(size))
 }
 
 fn byte(v: f32) -> u8 {
@@ -483,8 +525,8 @@ impl Cutout {
 }
 
 fn green(rng: &mut crate::math::Rng) -> Vec3 {
-    let deep = Vec3::new(0.10, 0.26, 0.05);
-    let lime = Vec3::new(0.38, 0.52, 0.10);
+    let deep = Vec3::new(0.065, 0.24, 0.14);
+    let lime = Vec3::new(0.36, 0.53, 0.16);
     let olive = Vec3::new(0.26, 0.33, 0.07);
     let t = rng.f();
     let base = deep.lerp(lime, t * t);
@@ -567,12 +609,22 @@ pub fn palm(size: u32) -> TextureSource {
     let n = 30;
     for k in 0..n {
         let t = k as f32 / n as f32;
-        let y = 0.95 - t * 0.85;
+        let y = 0.95 - t * 0.85 + rng.range(-0.006, 0.006);
         for side in [-1.0f32, 1.0] {
             let dir = Vec2::new(side * 0.8, -0.75 + rng.range(-0.1, 0.1));
             let col = Vec3::new(0.14, 0.30, 0.06).lerp(Vec3::new(0.42, 0.52, 0.12), rng.f() * 0.7);
-            let len = (0.55 - t * 0.3) * rng.range(0.85, 1.05);
-            c.leaf(Vec2::new(0.5, y), dir, len, 0.022, col, 0.1 * side, 0.0);
+            // Broken tips and gaps between leaflets interrupt the comb silhouette.
+            let wear = if rng.f() < 0.12 { rng.range(0.32, 0.68) } else { 1.0 };
+            let len = (0.55 - t * 0.3) * rng.range(0.8, 1.08) * wear;
+            c.leaf(
+                Vec2::new(0.5, y),
+                dir,
+                len,
+                rng.range(0.011, 0.019),
+                col,
+                0.1 * side,
+                0.0,
+            );
         }
     }
     c.stem(
@@ -686,6 +738,20 @@ mod tests {
         let level2 = cover(&t.data[at..at + 32 * 32 * 4]);
         assert!(level0 > 0.2 && level0 < 0.9, "{level0}");
         assert!((level2 - level0).abs() < 0.08, "{level0} {level2}");
+    }
+
+    #[test]
+    fn forest_scans_decode_and_fit_the_low_tier() {
+        for s in [
+            scanned!("brown_mud_leaves_01", 512),
+            scanned!("bark_brown_02", 512),
+            scanned!("mossy_rock", 512),
+        ] {
+            let s = s.expect("all three maps decode");
+            for image in [s.base, s.normal, s.orm] {
+                assert_eq!((image.width, image.height), (512, 512));
+            }
+        }
     }
 
     #[test]

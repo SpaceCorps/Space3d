@@ -33,6 +33,7 @@ pub enum Mat {
 pub struct Painted {
     bark: Surface,
     litter: Surface,
+    rock: Surface,
     stone: Surface,
     concrete: Surface,
     plating: Surface,
@@ -50,8 +51,9 @@ pub struct Painted {
 pub fn paint(size: u32) -> Painted {
     let cut = (size / 2).max(256);
     Painted {
-        bark: textures::bark(size),
-        litter: textures::litter(size),
+        bark: textures::trunk(size),
+        litter: textures::forest_floor(size),
+        rock: textures::rock(size),
         stone: textures::temple_stone(size),
         concrete: textures::ruin_concrete(),
         plating: textures::plating(size / 2),
@@ -98,17 +100,17 @@ impl Materials {
             let mut m = Material::color(tint.extend(1.0))
                 .with_texture(h)
                 .with_alpha_mask(0.45)
-                .with_metallic_roughness(0.0, 0.72)
+                .with_metallic_roughness(0.0, 0.48)
                 .with_shader(shader);
             m.double_sided = double;
             m
         };
 
         let mut all = HashMap::new();
-        let litter = surface(assets, p.litter, 1.1);
-        all.insert(Mat::Ground, litter.clone().with_shader(ground_shader));
-        all.insert(Mat::Rock, litter.with_shader(ground_shader));
-        all.insert(Mat::Bark, surface(assets, p.bark, 1.2));
+        let litter = surface(assets, p.litter, 0.78);
+        all.insert(Mat::Ground, litter.with_shader(ground_shader));
+        all.insert(Mat::Rock, surface(assets, p.rock, 0.9).with_shader(ground_shader));
+        all.insert(Mat::Bark, surface(assets, p.bark, 0.85));
         all.insert(Mat::Stone, surface(assets, p.stone, 1.0));
         all.insert(Mat::Concrete, surface(assets, p.concrete, 1.0));
         all.insert(Mat::Metal, surface(assets, p.plating, 1.0));
