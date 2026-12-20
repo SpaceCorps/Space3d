@@ -791,6 +791,7 @@ fn viewport_clear_writes_every_target_format() {
             let texture = |format, samples, usage| {
                 r.device
                     .create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
                         label: None,
                         size,
                         mip_level_count: 1,
@@ -884,7 +885,7 @@ fn viewport_clear_writes_every_target_format() {
                     _ => unreachable!(),
                 }
             };
-            let stored = color.map(|c| if format.is_srgb() { linear_to_srgb(c) } else { c });
+            let stored = color.map(|c| if format.has_srgb_suffix() { linear_to_srgb(c) } else { c });
             let expected = [stored[0], stored[1], stored[2], color[3]];
             let step = match format {
                 F::Rgb10a2Unorm => 1.0 / 1023.0,
@@ -1094,7 +1095,8 @@ fn partially_visible_ecs_past_max_buffer_size_is_drawn_unculled() {
             .resources
             .expect_mut::<RenderAssets>()
             .add_mesh(MeshData::cube(0.04));
-        spawn_grid(app, mesh, 50_000, 250, -6.0, [1.0, 0.5, 0.0]);
+        // Saturated channels avoid backend-dependent sRGB rounding in the visibility check.
+        spawn_grid(app, mesh, 50_000, 250, -6.0, [1.0, 0.0, 1.0]);
         for (order, x) in [(-2, -1.5), (-1, 1.5)] {
             let rt = app.resources.expect_mut::<RenderAssets>().add_render_target(64, 64);
             app.world.spawn((
@@ -1118,7 +1120,7 @@ fn partially_visible_ecs_past_max_buffer_size_is_drawn_unculled() {
     set_path(&mut reference, DrawPath::CpuDirect);
     let expected = crate::render_to_image(&mut reference).expect("capture");
     assert!(!reference.resources.expect::<Renderer>().frame.visible_overflow);
-    assert!(count_px(&expected, [255, 188, 0]) > 500, "the grid is visible");
+    assert!(count_px(&expected, [255, 0, 255]) > 500, "the grid is visible");
     let best = reference.resources.expect::<Renderer>().capabilities().best_draw_path;
     drop(reference);
     for path in paths_up_to(best) {

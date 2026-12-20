@@ -1,4 +1,4 @@
-Space3d patch to epaint 0.36.2: kinsoku (禁則処理) line breaking for Chinese and Japanese,
+Space3d patch to epaint 0.38.1: kinsoku (禁則処理) line breaking for Chinese and Japanese,
 and three rules of Unicode line breaking (UAX #14) for every script: no break before a no-break
 space, none after an ASCII opening bracket, none next to a word joiner. See third_party/README.md. Applied to the published
 crate with `git apply -p1` from its root (scripts/update-epaint.py does it); regenerate with
@@ -1562,38 +1562,38 @@ index 0000000..bcbd16c
 +    }
 +}
 diff --git a/src/text/mod.rs b/src/text/mod.rs
-index 9bae95a..9938599 100644
+index 5cc57f4..0b8bd5f 100644
 --- a/src/text/mod.rs
 +++ b/src/text/mod.rs
-@@ -4,6 +4,7 @@ pub mod cursor;
- mod font;
- mod fonts;
+@@ -14,6 +14,7 @@ mod galley_cache;
+ mod glyph_atlas;
+ mod glyph_rasterizer;
  mod index;
-+pub mod kinsoku; // Space3d patch: kinsoku (禁則処理) line breaking for Chinese and Japanese.
++pub mod kinsoku;
+ mod styled_metrics;
  mod text_layout;
  mod text_layout_types;
- 
 diff --git a/src/text/text_layout.rs b/src/text/text_layout.rs
-index 06ddc3b..b586ad2 100644
+index 88157b4..754bcd0 100644
 --- a/src/text/text_layout.rs
 +++ b/src/text/text_layout.rs
-@@ -12,6 +12,7 @@ use crate::{
-         ByteIndex, ByteRange,
-         font::{StyledMetrics, UvRect, is_cjk, is_cjk_break_allowed},
-         fonts::FontFaceKey,
+@@ -11,6 +11,7 @@ use crate::{
+     tessellator::Path,
+     text::{
+         ByteIndex, ByteRange, FontPriority,
 +        kinsoku,
-     },
- };
+         face_store::FontFaceKey,
+         fonts::FontsImpl,
+         styled_metrics::StyledMetrics,
+@@ -755,6 +756,7 @@ fn line_break(
+     let wrap_width = job.effective_wrap_width();
  
-@@ -653,6 +654,7 @@ fn line_break(
+     // Keeps track of good places to insert row break if we exceed `wrap_width`.
++    let mut has_cjk = None;
+     let mut row_break_candidates = RowBreakCandidates::default();
+ 
      let mut first_row_indentation = paragraph.glyphs[0].pos.x;
-     let mut row_start_x = 0.0;
-     let mut row_start_idx = 0;
-+    let mut has_cjk = None; // Space3d patch (kinsoku): see `kinsoku::may_leave_row_empty`.
- 
-     for i in 0..paragraph.glyphs.len() {
-         if job.wrap.max_rows <= out_rows.len() {
-@@ -667,6 +669,15 @@ fn line_break(
+@@ -784,6 +786,15 @@ fn line_break(
  
              if first_row_indentation > 0.0
                  && !row_break_candidates.has_good_candidate(job.wrap.break_anywhere)
@@ -1609,7 +1609,7 @@ index 06ddc3b..b586ad2 100644
              {
                  // Allow the first row to be completely empty, because we know there will be more space on the next row:
                  // TODO(emilk): this records the height of this first row as zero, though that is probably fine since first_row_indentation usually comes with a first_row_min_height.
-@@ -682,7 +693,8 @@ fn line_break(
+@@ -799,7 +810,8 @@ fn line_break(
                  });
                  row_start_x += first_row_indentation;
                  first_row_indentation = 0.0;
@@ -1619,7 +1619,7 @@ index 06ddc3b..b586ad2 100644
              {
                  let glyphs: Vec<Glyph> = paragraph.glyphs[row_start_idx..=last_kept_index]
                      .iter()
-@@ -1276,11 +1288,37 @@ struct RowBreakCandidates {
+@@ -1478,11 +1490,37 @@ struct RowBreakCandidates {
      /// Breaking after just random character is some
      /// times necessary.
      any: Option<usize>,
@@ -1654,10 +1654,10 @@ index 06ddc3b..b586ad2 100644
 +            kinsoku::Break::Upstream => {}
 +        }
 +        self.any_allowed = Some(index);
-         const NON_BREAKING_SPACE: char = '\u{A0}';
-         if chr.is_whitespace() && chr != NON_BREAKING_SPACE {
+         if is_breaking_space(chr) {
              self.space = Some(index);
-@@ -1311,14 +1349,39 @@ impl RowBreakCandidates {
+         } else if is_cjk(chr) && (glyphs.len() == 1 || is_cjk_break_allowed(glyphs[1].chr)) {
+@@ -1512,14 +1550,39 @@ impl RowBreakCandidates {
          }
      }
  
@@ -1701,7 +1701,7 @@ index 06ddc3b..b586ad2 100644
          }
      }
  
-@@ -1330,6 +1393,9 @@ impl RowBreakCandidates {
+@@ -1531,6 +1594,9 @@ impl RowBreakCandidates {
              dash,
              punctuation,
              any,
@@ -1711,7 +1711,7 @@ index 06ddc3b..b586ad2 100644
          } = self;
          if space.is_some_and(|s| s < index) {
              *space = None;
-@@ -1349,6 +1415,12 @@ impl RowBreakCandidates {
+@@ -1550,6 +1616,12 @@ impl RowBreakCandidates {
          if any.is_some_and(|s| s < index) {
              *any = None;
          }

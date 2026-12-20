@@ -723,7 +723,7 @@ impl MaterialTable {
             }
             available |= 1 << slot;
             let format = gpu[slot].and_then(|e| e.gpu.as_ref()).map(|g| g.format);
-            if DATA_SLOTS.contains(&slot) && format.is_some_and(|f| f.is_srgb()) {
+            if DATA_SLOTS.contains(&slot) && format.is_some_and(|f| f.has_srgb_suffix()) {
                 srgb |= 1 << slot;
             }
         }
@@ -875,6 +875,7 @@ impl MaterialTable {
 /// staging buffer: rows of 256 bytes).
 fn white_array(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d white array"),
         size: wgpu::Extent3d {
             width: 1,

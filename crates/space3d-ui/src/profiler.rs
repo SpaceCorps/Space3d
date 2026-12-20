@@ -847,7 +847,7 @@ fn placement(
     let mut profiler = placed(dock_pos);
     // The overlay is docked at the top-left corner (its size from the last frame).
     let overlay = ctx
-        .memory(|m| m.area_rect(egui::Id::new(crate::debug::OVERLAY_ID)))
+        .memory(|m| m.area_rect(egui::Id::unique(crate::debug::OVERLAY_ID)))
         .filter(|_| overlay_open)
         .map(|r| egui::Rect::from_min_size(bounds.left_top(), r.size()));
     // (Beside the console, the console keeps left of it.)
@@ -1033,7 +1033,9 @@ mod tests {
         for s in &shapes {
             texts(&s.shape, &mut all);
         }
-        let window = ctx.memory(|m| m.area_rect(egui::Id::new(PROFILER_ID))).expect("shown");
+        let window = ctx
+            .memory(|m| m.area_rect(egui::Id::unique(PROFILER_ID)))
+            .expect("shown");
         (all, window)
     }
 

@@ -696,6 +696,11 @@ impl Renderer {
             .cloned()
             .unwrap_or_default();
         self.lighting.prepare(&mut crate::lighting::LightingPrepare {
+            cube_storage_views: self
+                .adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::VIEW_FORMATS | wgpu::DownlevelFlags::ARBITRARY_BINDING_VIEW_DIMENSIONS),
             device: &self.device,
             queue: &self.queue,
             encoder: &mut encoder,
@@ -811,7 +816,7 @@ impl Renderer {
         {
             // (with the GPU behind, this is where the frame waits for it)
             let _part = part("render.pace");
-            if !self.pace_frames(submission) {
+            if !submission.is_some_and(|index| self.pace_frames(index)) {
                 // Non-blocking: fires staging-chunk recycling and capture callbacks.
                 let _ = self.device.poll(wgpu::PollType::Poll);
             }

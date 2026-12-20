@@ -167,7 +167,7 @@ fn texture_display(assets: &RenderAssets, h: TextureHandle) -> Option<((u32, u32
     let g = e.gpu.as_ref()?;
     g.target_view.as_ref()?;
     g.depth_view.as_ref()?;
-    let hdr = e.target_desc.is_some_and(|d| d.format == RenderTargetFormat::Hdr) && !g.format.is_srgb();
+    let hdr = e.target_desc.is_some_and(|d| d.format == RenderTargetFormat::Hdr) && !g.format.has_srgb_suffix();
     Some(((e.width, e.height), g.format, g.samples, hdr))
 }
 

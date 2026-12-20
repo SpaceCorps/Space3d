@@ -108,7 +108,7 @@ struct DerivedStyle {
 /// per frame while `ui`'s style is unchanged (`ui.spacing_mut()` / `ui.style_mut()` would copy
 /// the whole style every frame).
 pub(crate) fn derived_style(ui: &mut egui::Ui, key: &'static str, derive: fn(&mut egui::Style)) {
-    let id = egui::Id::new(("space3d_ui::tool_style", key));
+    let id = egui::Id::unique(("space3d_ui::tool_style", key));
     let base = ui.style().clone();
     let cached = ui
         .ctx()
@@ -183,12 +183,12 @@ fn contrast(text: egui::Color32, fill: egui::Color32, alpha: f32) -> f32 {
 
 /// A per-window flag of the tools (`false` until set).
 fn flag(ctx: &egui::Context, id: &str, name: &'static str) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(egui::Id::new(id).with(name)))
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique(id).with(name)))
         .unwrap_or(false)
 }
 
 fn set_flag(ctx: &egui::Context, id: &str, name: &'static str, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(id).with(name), on));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(id).with(name), on));
 }
 
 const FLOATING: &str = "space3d_ui::floating";
@@ -208,15 +208,15 @@ const APPLIED_USER_SIZE: &str = "space3d_ui::applied_user_size";
 const DEFAULT_SIZE: &str = "space3d_ui::default_size";
 
 fn data<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, id: &str, name: &'static str) -> Option<T> {
-    ctx.data(|d| d.get_temp::<T>(egui::Id::new(id).with(name)))
+    ctx.data(|d| d.get_temp::<T>(egui::Id::unique(id).with(name)))
 }
 
 fn set_data<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, id: &str, name: &'static str, value: T) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(id).with(name), value));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(id).with(name), value));
 }
 
 fn remove_data<T: Clone + Default + Send + Sync + 'static>(ctx: &egui::Context, id: &str, name: &'static str) {
-    ctx.data_mut(|d| d.remove_temp::<T>(egui::Id::new(id).with(name)));
+    ctx.data_mut(|d| d.remove_temp::<T>(egui::Id::unique(id).with(name)));
 }
 
 /// The default size a docked tool window `id` last took (see [`window`]).
@@ -262,7 +262,7 @@ pub(crate) fn placed_rect(
     bounds: egui::Rect,
     follow_default: bool,
 ) -> egui::Rect {
-    let last = ctx.memory(|m| m.area_rect(egui::Id::new(id)));
+    let last = ctx.memory(|m| m.area_rect(egui::Id::unique(id)));
     match last {
         Some(rect) if is_floating(ctx, id) => rect,
         _ => {
@@ -347,7 +347,7 @@ pub(crate) fn window<R>(
         .min(bounds.size())
         .min(egui::vec2(spec.max_width, f32::INFINITY))
         .max(MIN_SIZE);
-    let id = egui::Id::new(spec.id);
+    let id = egui::Id::unique(spec.id);
     let fit_id = id.with("fit_height");
     let last_rect = ctx.memory(|m| m.area_rect(id));
     let mut window = egui::Window::new(spec.title)

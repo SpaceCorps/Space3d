@@ -664,7 +664,7 @@ impl GraphEditor {
         let rect = ui.available_rect_before_wrap();
         let bg = ui.allocate_rect(rect, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        let id_base = ui.id().with("space3d_graph_canvas");
+        let id_base = ui.scope_id().with("space3d_graph_canvas");
         painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgb(24, 26, 30));
 
         // Zoom about the pointer; pan with the background or the middle button.
@@ -1135,7 +1135,7 @@ impl GraphEditor {
         let Some(mut menu) = self.menu.take() else { return };
         let mut pick: Option<Arc<NodeDef>> = None;
         let mut close = false;
-        let area = egui::Area::new(ui.id().with("space3d_graph_add_menu"))
+        let area = egui::Area::new(ui.scope_id().with("space3d_graph_add_menu"))
             .fixed_pos(menu.screen_pos)
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {

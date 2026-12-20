@@ -1,5 +1,5 @@
 #![warn(missing_docs)]
-//! Space3d renderer: a wgpu 30 forward renderer built around instancing and minimal
+//! Space3d renderer: a wgpu 31 forward renderer built around instancing and minimal
 //! CPU→GPU traffic. Works windowed (via `space3d-platform`) and **headless** (tests,
 //! storybook, CI screenshots). See `ARCHITECTURE.md` for the full data-flow description.
 //!
@@ -38,6 +38,12 @@ mod caps;
 mod components;
 mod culling;
 mod dirty;
+#[cfg(all(
+    feature = "dlss",
+    target_arch = "x86_64",
+    any(target_os = "windows", target_os = "linux")
+))]
+pub mod dlss;
 mod dynamic_resolution;
 mod frame;
 mod gpu;

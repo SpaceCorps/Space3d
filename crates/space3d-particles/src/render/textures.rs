@@ -264,6 +264,7 @@ pub(crate) struct GpuBuiltin {
 pub(crate) fn create_builtin(device: &wgpu::Device, queue: &wgpu::Queue, kind: BuiltinTexture) -> GpuBuiltin {
     let g = builtin_data(kind);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d particles built-in texture"),
         size: wgpu::Extent3d {
             width: g.size,

@@ -50,11 +50,11 @@ harness = false
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 vigem-client = "0.1.4"
 
-# The scene delegate (src/ios.rs); the objc2 winit 0.30 itself uses.
+# The scene delegate (src/ios.rs).
 [target.'cfg(target_os = "ios")'.dependencies]
-objc2 = "0.5.2"
+objc2 = "0.6.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }
 # Questions to the activity (src/android.rs); the jni android-activity itself uses.
-jni = "0.22.4"
+jni = "0.22.5"

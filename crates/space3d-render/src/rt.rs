@@ -19,45 +19,8 @@ use crate::components::{Material, Mesh3d, Visibility};
 use crate::handles::{FastMap, MeshHandle};
 use crate::material::BlendMode;
 use crate::stats::RenderStats;
-use bytemuck::{Pod, Zeroable};
 use space3d_core::{GlobalTransform, World};
-
-/// Instance mask of opaque instances (shadow rays use it alone).
-pub(crate) const MASK_OPAQUE: u8 = 1;
-/// Instance mask of blended / additive instances (seen by reflection rays only).
-pub(crate) const MASK_BLENDED: u8 = 2;
-/// Instance mask of alpha-masked instances (foliage cards, fences): the acceleration structure
-/// has no texture to test, so no ray sees them (they are solid quads to it, which would shade
-/// and occlude as walls).
-pub(crate) const MASK_MASKED: u8 = 4;
-
-/// Matches `RtInstance` in rt.wgsl: where the instance's mesh lives in the arena and its material.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
-pub(crate) struct GpuRtInstance {
-    /// Arena vertex index of the mesh's first vertex.
-    pub vertex_base: u32,
-    /// Arena index-buffer position of the mesh's first index.
-    pub first_index: u32,
-    /// Index into the material table.
-    pub material: u32,
-    pub flags: u32,
-}
-
-/// Matches `RtMaterial` in rt.wgsl.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub(crate) struct GpuRtMaterial {
-    /// Linear base color (rgb) and alpha.
-    pub base: [f32; 4],
-    /// Emissive radiance (rgb), w: 1 for unlit.
-    pub emissive: [f32; 4],
-    /// x metallic, y roughness, z 1 for blended, w 1 for alpha-masked.
-    pub params: [f32; 4],
-}
-
-const _: () = assert!(std::mem::size_of::<GpuRtInstance>() == 16);
-const _: () = assert!(std::mem::size_of::<GpuRtMaterial>() == 48);
+pub(crate) use space3d_rt::{GpuRtInstance, GpuRtMaterial, MASK_BLENDED, MASK_MASKED, MASK_OPAQUE};
 
 /// One gathered instance (CPU side, before the hash and the build).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -410,6 +373,8 @@ impl RtScene {
                 inst.transform,
                 k as u32,
                 inst.mask,
+                0,
+                wgpu::AccelerationStructureInstanceFlags::empty(),
             ));
             self.gpu_instances.push(GpuRtInstance {
                 vertex_base,

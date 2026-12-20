@@ -552,7 +552,7 @@ impl TextureEditor {
         // On the tools' layer (they are foreground windows so a game's windows never cover
         // them): the one clicked last is in front.
         let mut window = egui::Window::new("Texture editor")
-            .id(egui::Id::new("space3d_texture_editor"))
+            .id(egui::Id::unique("space3d_texture_editor"))
             .order(egui::Order::Foreground)
             .open(&mut open)
             .default_size([760.0, 620.0]);
@@ -1072,6 +1072,6 @@ mod tests {
         e.set_max_texture_side(64);
         e.sync_texture(&ctx);
         assert_eq!(e.image().unwrap().width, 300);
-        assert_eq!(e.texture.as_ref().unwrap().size(), [64, 4]);
+        assert_eq!(e.texture.as_ref().unwrap().resolution(), [64, 4]);
     }
 }

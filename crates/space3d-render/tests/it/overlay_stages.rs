@@ -34,7 +34,7 @@ type Log = Arc<Mutex<Vec<(&'static str, Event)>>>;
 
 /// Fills `rect` (target pixels) with the linear color `value`: in `OverlayScene::output`'s
 /// encoding for HdrScene overlays, or — `legacy` — the way 249c874-era overlays did (manual
-/// sRGB iff `!format.is_srgb()`).
+/// sRGB iff `!format.has_srgb_suffix()`).
 struct StageOverlay {
     name: &'static str,
     stage: OverlayStage,
@@ -82,7 +82,7 @@ impl RenderOverlay for StageOverlay {
         let (encoding, exposure, op) = match self.scene.take() {
             Some((output, exposure, tonemapper)) => (output.id(), exposure, tonemapper.id()),
             // The legacy rule (wrong for float targets: `shader_encodes_srgb` is the fix).
-            None => (u32::from(!target.format.is_srgb()), 1.0, 0),
+            None => (u32::from(!target.format.has_srgb_suffix()), 1.0, 0),
         };
         let [r, g, b, a] = self.value;
         let src = format!(
@@ -663,7 +663,7 @@ fn hdr_scene_overlay_composes_scene_wgsl() {
 }
 
 /// `OverlayTarget::shader_encodes_srgb` is the right test for manual encoding: false for float
-/// scene colors (where the legacy `!format.is_srgb()` rule is wrong).
+/// scene colors (where the legacy `!format.has_srgb_suffix()` rule is wrong).
 #[test]
 fn overlay_targets_report_their_encoding() {
     let t = |format| OverlayTarget {

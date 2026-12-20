@@ -161,6 +161,7 @@ pub(crate) fn create_gpu_texture(
             1
         };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("space3d render target"),
             size,
             mip_level_count: 1,
@@ -175,6 +176,7 @@ pub(crate) fn create_gpu_texture(
         let msaa_view = (samples > 1).then(|| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("space3d render target (msaa)"),
                     size,
                     mip_level_count: 1,
@@ -194,6 +196,7 @@ pub(crate) fn create_gpu_texture(
             wgpu::TextureUsages::RENDER_ATTACHMENT
         };
         let depth = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("space3d render target depth"),
             size,
             mip_level_count: 1,
@@ -292,6 +295,7 @@ fn upload_source(
         usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
     }
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d texture"),
         size: wgpu::Extent3d {
             width: src.width,
@@ -469,6 +473,7 @@ fn generate_mips(
 /// texture.
 pub(crate) fn white_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d white"),
         size: wgpu::Extent3d {
             width: 1,

@@ -11,7 +11,8 @@ publish.workspace = true
 space3d-core.workspace = true
 space3d-render.workspace = true
 space3d-platform.workspace = true
-egui.workspace = true
+# egui 0.38 no longer bundles fonts by default.
+egui = { workspace = true, features = ["default_fonts"] }
 egui-wgpu.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

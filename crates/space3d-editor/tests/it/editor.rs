@@ -557,7 +557,7 @@ fn standalone_tools_are_compact_and_the_plugin_keeps_a_games_style() {
 /// The editor's viewport: under the menu bar and toolbar, between the side docks, above the
 /// bottom dock.
 fn editor_viewport(ctx: &egui::Context) -> egui::Rect {
-    let panel = |id: &str| egui::containers::panel::PanelState::load(ctx, egui::Id::new(id)).map(|p| p.outer_rect);
+    let panel = |id: &str| egui::containers::panel::PanelState::load(ctx, egui::Id::unique(id)).map(|p| p.outer_rect);
     let screen = ctx.content_rect();
     let top = panel("space3d_editor_toolbar")
         .or(panel("space3d_editor_menu"))
@@ -571,7 +571,7 @@ fn editor_viewport(ctx: &egui::Context) -> egui::Rect {
 /// Width of an egui side panel after the last frame.
 fn panel_width(app: &App, id: &str) -> f32 {
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
-    egui::containers::panel::PanelState::load(&ctx, egui::Id::new(id))
+    egui::containers::panel::PanelState::load(&ctx, egui::Id::unique(id))
         .unwrap_or_else(|| panic!("panel {id} shown"))
         .outer_rect
         .width()
@@ -689,7 +689,7 @@ fn tool_windows_stay_over_the_viewport() {
     app.step_ticks(6);
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
     let panel = |id: &str| {
-        egui::containers::panel::PanelState::load(&ctx, egui::Id::new(id))
+        egui::containers::panel::PanelState::load(&ctx, egui::Id::unique(id))
             .unwrap_or_else(|| panic!("panel {id} shown"))
             .outer_rect
     };
@@ -705,7 +705,7 @@ fn tool_windows_stay_over_the_viewport() {
     let viewport = editor_viewport(&ctx);
     for id in ["space3d_texture_editor", "space3d_model_editor"] {
         let window = ctx
-            .memory(|m| m.area_rect(egui::Id::new(id)))
+            .memory(|m| m.area_rect(egui::Id::unique(id)))
             .unwrap_or_else(|| panic!("{id} shown"));
         // 6 pt clear of the panels (the model editor's 820 pt used to touch both at 1280 x 720).
         assert!(
@@ -740,7 +740,7 @@ fn editor_windows_and_engine_tools_come_to_the_front_when_clicked() {
     app.step_ticks(6);
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
     let rect = |id: &str| {
-        ctx.memory(|m| m.area_rect(egui::Id::new(id)))
+        ctx.memory(|m| m.area_rect(egui::Id::unique(id)))
             .unwrap_or_else(|| panic!("{id} shown"))
     };
     let front = || {
@@ -749,8 +749,8 @@ fn editor_windows_and_engine_tools_come_to_the_front_when_clicked() {
     };
     let at = |p: egui::Pos2| ctx.layer_id_at(p).map(|l| l.id);
     let (texture_editor, profiler) = (
-        egui::Id::new("space3d_texture_editor"),
-        egui::Id::new("space3d_profiler"),
+        egui::Id::unique("space3d_texture_editor"),
+        egui::Id::unique("space3d_profiler"),
     );
 
     // Opened after the tools: in front of all of them.
@@ -801,7 +801,7 @@ fn editor_windows_and_engine_tools_come_to_the_front_when_clicked() {
     app.resources.expect_mut::<TextureEditor>().open = false;
     app.resources.expect_mut::<ModelEditor>().open = true;
     app.step_ticks(4);
-    assert_eq!(front(), Some(egui::Id::new("space3d_model_editor")));
+    assert_eq!(front(), Some(egui::Id::unique("space3d_model_editor")));
 }
 
 /// The engine tools (F3 overlay, F4 profiler, console) dock inside the editor's viewport: never
@@ -832,7 +832,7 @@ fn engine_tools_dock_inside_the_viewport() {
     let tools = |app: &App| {
         let ctx = app.resources.expect::<EguiContext>().ctx().clone();
         ["space3d_debug_overlay", "space3d_profiler", "space3d_console"].map(|id| {
-            ctx.memory(|m| m.area_rect(egui::Id::new(id)))
+            ctx.memory(|m| m.area_rect(egui::Id::unique(id)))
                 .unwrap_or_else(|| panic!("{id} shown"))
         })
     };
@@ -843,7 +843,7 @@ fn engine_tools_dock_inside_the_viewport() {
         app.step_ticks(6);
         let ctx = app.resources.expect::<EguiContext>().ctx().clone();
         let panel = |id: &str| {
-            egui::containers::panel::PanelState::load(&ctx, egui::Id::new(id))
+            egui::containers::panel::PanelState::load(&ctx, egui::Id::unique(id))
                 .unwrap_or_else(|| panic!("panel {id} shown"))
                 .outer_rect
         };

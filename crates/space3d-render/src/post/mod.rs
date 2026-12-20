@@ -25,7 +25,7 @@ mod exposure;
 mod fxaa;
 mod grading;
 mod lut;
-pub(crate) mod raytracing;
+pub(crate) use space3d_rt as raytracing;
 mod readback;
 mod screenfx;
 
@@ -207,7 +207,7 @@ impl OutputKind {
     fn of(format: wgpu::TextureFormat, manual_srgb: bool) -> Self {
         if manual_srgb {
             Self::ManualSrgb
-        } else if format.is_srgb() {
+        } else if format.has_srgb_suffix() {
             Self::Srgb
         } else if matches!(
             format,
@@ -485,6 +485,7 @@ impl PostState {
         });
         let dummy = device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("space3d post dummy"),
                 size: wgpu::Extent3d {
                     width: 1,
@@ -698,7 +699,7 @@ impl PostState {
             return None;
         }
         let tick = self.tick;
-        let srgb = t.format.is_srgb();
+        let srgb = t.format.has_srgb_suffix();
         match self.luts.get_mut(&lut.texture) {
             Some(e) if e.version == t.version => e.last_used = tick,
             _ => {
@@ -1331,6 +1332,7 @@ fn create_distortion_target(
     generation: u64,
 ) -> DistortionTarget {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d distortion buffer"),
         size: wgpu::Extent3d {
             width: w,

@@ -1,7 +1,48 @@
 //! Settings of the hardware ray-traced effects (shadows, reflections, ambient occlusion): plain
-//! `Copy` structs with `Default` (disabled), the `rt` field of [`super::api::PostProcess`].
-//! The scene (BLAS/TLAS) is in `crate::rt`, the passes in `screenfx.rs` / `shaders/post/rt.wgsl`;
+//! `Copy` structs with `Default` (disabled), the `rt` field of `space3d_render::PostProcess`.
+//! The scene (BLAS/TLAS) is in `space3d_render::rt`, the passes in `screenfx.rs` / `rt.wgsl`;
 //! docs/graphics/ray-tracing.md.
+
+use bytemuck::{Pod, Zeroable};
+
+pub const RT_WGSL: &str = include_str!("rt.wgsl");
+
+/// Instance mask of opaque instances (shadow rays use it alone).
+pub const MASK_OPAQUE: u8 = 1;
+/// Instance mask of blended / additive instances (seen by reflection rays only).
+pub const MASK_BLENDED: u8 = 2;
+/// Instance mask of alpha-masked instances (foliage cards, fences): the acceleration structure
+/// has no texture to test, so no ray sees them (they are solid quads to it, which would shade
+/// and occlude as walls).
+pub const MASK_MASKED: u8 = 4;
+
+/// Matches `RtInstance` in rt.wgsl: where the instance's mesh lives in the arena and its material.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuRtInstance {
+    /// Arena vertex index of the mesh's first vertex.
+    pub vertex_base: u32,
+    /// Arena index-buffer position of the mesh's first index.
+    pub first_index: u32,
+    /// Index into the material table.
+    pub material: u32,
+    pub flags: u32,
+}
+
+/// Matches `RtMaterial` in rt.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuRtMaterial {
+    /// Linear base color (rgb) and alpha.
+    pub base: [f32; 4],
+    /// Emissive radiance (rgb), w: 1 for unlit.
+    pub emissive: [f32; 4],
+    /// x metallic, y roughness, z 1 for blended, w 1 for alpha-masked.
+    pub params: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuRtInstance>() == 16);
+const _: () = assert!(std::mem::size_of::<GpuRtMaterial>() == 48);
 
 fn finite(v: f32, default: f32) -> f32 {
     if v.is_finite() { v } else { default }
@@ -151,7 +192,7 @@ impl RtShadows {
 /// Ray-traced reflections: a ray from each smooth opaque pixel in the (GGX-spread) mirror
 /// direction; a hit is shaded with the sun (optionally with a shadow ray), the point lights,
 /// the environment (diffuse and specular) and the emissive colour of the hit surface; a miss
-/// leaves the pixel's image-based specular. Replaces [`super::api::Ssr`] where active.
+/// leaves the pixel's image-based specular. Replaces `space3d_render::Ssr` where active.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RtReflections {
     /// Default false.
@@ -167,7 +208,7 @@ pub struct RtReflections {
     /// Extra gain of reflected radiance above display white (lamps, neon, headlights), up to
     /// `1 + hdr_boost` at 4x white. Default 1.
     pub hdr_boost: f32,
-    /// A shadow ray from the hit point toward the sun. Default true.
+    /// Shadow rays from the hit toward the sun and contributing point lights. Default true.
     pub hit_shadows: bool,
     /// Depth-aware blur taps each side of the reflection, 0..=4. Default 4.
     pub denoise: u32,
@@ -219,7 +260,7 @@ impl RtReflections {
 }
 
 /// Ray-traced ambient occlusion: `rays` cosine-weighted rays of length `radius` per pixel, the
-/// visible fraction (with a distance falloff) multiplies the HDR scene like [`super::api::Ssao`]
+/// visible fraction (with a distance falloff) multiplies the HDR scene like `space3d_render::Ssao`
 /// (same blur and apply pass). Replaces `Ssao` where active.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RtAo {
@@ -277,7 +318,7 @@ impl RtAo {
 
 /// The settings packed for the shader (`rt_*` of `Fx` in screenfx.wgsl): three vec4s.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct RtParams {
+pub struct RtParams {
     /// Shadows: rays, tan(half sun angle), max distance, strength.
     pub shadow: [f32; 4],
     /// Reflections: samples, max distance, max roughness, intensity.

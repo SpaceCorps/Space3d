@@ -183,7 +183,7 @@ fn hud(ctx: &space3d_ui::egui::Context, sys: &mut SystemCtx) {
         .resources
         .get::<space3d_ui::ToolDockArea>()
         .map_or(ctx.content_rect(), |a| a.0);
-    space3d_ui::egui::Area::new("graph_demo_hud".into())
+    space3d_ui::egui::Area::new(space3d_ui::egui::Id::unique("graph_demo_hud"))
         .fixed_pos(area.right_top() + space3d_ui::egui::vec2(-150.0, 10.0))
         .show(ctx, |ui| {
             ui.heading(format!("Score: {score}"));

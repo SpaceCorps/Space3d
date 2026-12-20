@@ -121,6 +121,7 @@ pub(crate) fn create_brdf_lut(device: &wgpu::Device, queue: &wgpu::Queue) -> wgp
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d brdf lut"),
         size,
         mip_level_count: 1,
@@ -292,6 +293,7 @@ impl Target {
         }
         let view_formats = [format];
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::Cube),
             label: Some(label),
             size: wgpu::Extent3d {
                 width: size,

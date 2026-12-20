@@ -136,3 +136,25 @@ scripts/build-speed/measure.sh . "$CARGO_TARGET_DIR" /tmp/build-speed
 cat /tmp/build-speed/results.txt
 # subsets: PHASES="cold render render_test" REPEAT=5 scripts/build-speed/measure.sh ...
 ```
+
+## Local renderer iteration
+
+Use `cargo build --locked --profile iterate -p space3d-render` during development.
+This profile uses incremental unoptimized workspace code without debug symbols
+and inherits dev's optimization for external packages. The first run populates
+a separate Cargo profile in the configured shared target directory. Keep dev
+for debugging and release for frame-time measurements.
+
+For ray settings and GPU table layout changes, run
+`cargo test --profile iterate -p space3d-rt` first. The small crate has no
+wgpu dependency. Verify shader changes with the renderer too:
+
+```sh
+cargo run --profile iterate -p space3d-render --example rt_effects -- captures 960 540
+```
+
+On Windows use `./scripts/bench-rebuild.ps1 -Profile dev` and repeat with
+`-Profile iterate`. The script warms each build, touches lib.rs three times,
+and reports wall time including Cargo startup. Run without other builds using
+the same cache. A lock wait or dependency recompile invalidates a sample.
+Pass `-Package space3d-rt` for the isolated ray settings build.

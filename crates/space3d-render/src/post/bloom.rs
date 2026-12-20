@@ -960,6 +960,7 @@ mod tests {
         let texture = |size: (u32, u32), format, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("bloom gate"),
                     size: wgpu::Extent3d {
                         width: size.0,
@@ -1204,6 +1205,7 @@ mod tests {
         use wgpu::TextureUsages as U;
         let (device, queue) = (r.device(), r.queue());
         let scene_texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("bloom motion scene"),
             size: wgpu::Extent3d {
                 width: size.0,
@@ -1240,6 +1242,7 @@ mod tests {
         let scene = scene_texture.create_view(&Default::default());
         let exposure = device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("bloom motion exposure"),
                 size: wgpu::Extent3d {
                     width: 1,

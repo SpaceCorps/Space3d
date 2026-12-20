@@ -197,7 +197,7 @@ impl OverlayScene<'_> {
 
 impl OverlayTarget {
     /// The shader must encode sRGB itself: only 8-bit non-sRGB unorm formats (false for sRGB
-    /// *and* float formats — `!format.is_srgb()` is wrong for float targets).
+    /// *and* float formats — `!format.has_srgb_suffix()` is wrong for float targets).
     pub fn shader_encodes_srgb(&self) -> bool {
         use wgpu::TextureFormat as F;
         matches!(

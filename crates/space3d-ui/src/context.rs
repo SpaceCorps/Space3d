@@ -301,7 +301,7 @@ impl EguiContext {
             (
                 e.ctx.clone(),
                 e.available_rect,
-                egui::Id::new(("space3d_root_ui", e.root_uis)),
+                egui::Id::unique(("space3d_root_ui", e.root_uis)),
             )
         };
         let mut ui = egui::Ui::new(
@@ -462,7 +462,7 @@ pub(crate) fn begin_frame(
     let ctx = e.ctx.clone();
     let mut top = egui::Ui::new(
         ctx.clone(),
-        egui::Id::new((ctx.viewport_id(), "__top_ui")),
+        egui::Id::unique((ctx.viewport_id(), "__top_ui")),
         egui::UiBuilder::new()
             .layer_id(egui::LayerId::background())
             .max_rect(ctx.viewport_rect()),

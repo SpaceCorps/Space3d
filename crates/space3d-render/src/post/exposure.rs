@@ -785,6 +785,7 @@ fn exposure_texture(
     *generation += 1;
     *created += 1;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d exposure"),
         size: wgpu::Extent3d {
             width: 1,
@@ -893,6 +894,7 @@ mod tests {
         let (device, queue) = (r.device(), r.queue());
         let size = (1920u32, 1080u32);
         let scene_texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("exposure gate scene"),
             size: wgpu::Extent3d {
                 width: size.0,
@@ -962,6 +964,7 @@ mod tests {
         let read = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
         let marker = device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("exposure gate marker"),
                 size: wgpu::Extent3d {
                     width: 1,

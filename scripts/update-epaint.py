@@ -254,7 +254,7 @@ def run_tests():
     )
     if result.returncode != 0:
         fail("the vendored epaint's tests failed or it has warnings (third_party/README.md)")
-    run(["cargo", "test", "-p", "space3d-ui", "--test", "kinsoku", "--test", "line_breaks"])
+    run(["cargo", "test", "-p", "space3d-ui", "--test", "it", "--", "kinsoku::", "line_breaks::"])
 
 
 def update(version, test):

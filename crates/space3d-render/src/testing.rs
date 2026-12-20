@@ -18,6 +18,7 @@ pub fn add_depth_view(
     bias: wgpu::DepthBiasState,
 ) -> (usize, wgpu::TextureView) {
     let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d test depth view"),
         size: wgpu::Extent3d {
             width: size,

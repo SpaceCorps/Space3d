@@ -502,7 +502,7 @@ pub(crate) fn viewport_drop_zones(ctx: &egui::Context, viewport: egui::Rect, lay
     zones.push((DockArea::Floating, viewport.shrink(edge)));
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("space3d_dock_zones"),
+        egui::Id::unique("space3d_dock_zones"),
     ));
     let pointer = ctx.pointer_hover_pos();
     let mut hit = None;

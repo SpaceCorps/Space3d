@@ -30,7 +30,7 @@ pub(crate) struct GroupTextures {
     pub(crate) scene: wgpu::Texture,
     pub(super) scene_view: wgpu::TextureView,
     pub(super) scene_msaa: Option<wgpu::TextureView>,
-    pub(super) depth: wgpu::TextureView,
+    pub(crate) depth: wgpu::TextureView,
     pub(super) display_depth: Option<wgpu::TextureView>,
     /// Unique per creation: bind groups sampling `S` are cached by it.
     pub(super) generation: u64,
@@ -55,6 +55,7 @@ impl GroupTextures {
         use wgpu::TextureUsages as U;
         let texture = |label, format, (width, height): (u32, u32), samples, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width: width.max(1),
@@ -206,6 +207,7 @@ impl FrameState {
         let fresh = self.resolved_depth.get(&target).is_none_or(|d| d.size != size);
         if fresh {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("space3d resolved depth"),
                 size: wgpu::Extent3d {
                     width: size.0.max(1),
@@ -291,6 +293,7 @@ impl FrameState {
                 }
                 entry => {
                     let texture = device.create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
                         label: Some("space3d render target feedback"),
                         size: wgpu::Extent3d {
                             width: size.0,
@@ -398,6 +401,7 @@ impl TexturePool {
             return i;
         }
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("space3d pooled texture"),
             size: wgpu::Extent3d {
                 width: desc.size.0.max(1),

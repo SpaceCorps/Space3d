@@ -162,6 +162,7 @@ fn source_texture(device: &wgpu::Device, src: &TextureSource, mips: u32, layers:
         usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
     }
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: (layers == 6).then_some(wgpu::TextureViewDimension::Cube),
         label: Some("space3d cubemap source"),
         size: wgpu::Extent3d {
             width: src.width,

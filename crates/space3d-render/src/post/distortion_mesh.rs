@@ -151,6 +151,7 @@ impl Gpu {
         });
         let stand_in = device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("space3d distortion mesh stand-in"),
                 size: wgpu::Extent3d {
                     width: 1,
@@ -384,7 +385,7 @@ impl DistortionMeshes {
                     TextureBind {
                         version: t.version,
                         bind_group,
-                        srgb: t.format.is_srgb(),
+                        srgb: t.format.has_srgb_suffix(),
                         used: tick,
                     },
                 );

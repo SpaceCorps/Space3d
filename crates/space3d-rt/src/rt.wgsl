@@ -194,6 +194,17 @@ fn rt_shade(h: RtHit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         let range = light.position_range.w;
         let falloff = clamp(1.0 - pow(d / range, 4.0), 0.0, 1.0);
         let atten = falloff * falloff / (d * d + 1.0);
+        if (atten <= 0.0 || dot(n, to_light) <= 0.0) {
+            continue;
+        }
+        // Trace only to the lamp. Geometry behind it cannot shadow this hit.
+        if (fx.rt_refl2.y > 0.5 && d > 2.0 * eps) {
+            let segment = to_light - n * eps;
+            let len = length(segment);
+            if (rt_occluded(pos + n * eps, segment / len, len - eps)) {
+                continue;
+            }
+        }
         acc += rt_brdf(albedo, metallic, roughness, n, v, to_light / max(d, 1e-4)) * light.color.rgb * atten;
     }
     if (view.env_params.w > 0.5) {

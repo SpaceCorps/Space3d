@@ -372,7 +372,7 @@ pub fn read_texture(renderer: &Renderer, texture: &wgpu::Texture) -> Vec<[f32; 4
                 wgpu::TextureFormat::Rgba16Float => {
                     [0, 2, 4, 6].map(|i| f16_to_f32(u16::from_le_bytes([p[i], p[i + 1]])))
                 }
-                f if f.is_srgb() => {
+                f if f.has_srgb_suffix() => {
                     let c = |i: usize| srgb_to_linear(p[i] as f32 / 255.0);
                     [c(0), c(1), c(2), p[3] as f32 / 255.0]
                 }

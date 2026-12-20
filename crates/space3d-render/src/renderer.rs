@@ -210,6 +210,7 @@ impl Attachments {
         };
         let tex = |label, format, samples, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some(label),
                 size,
                 mip_level_count: 1,
@@ -278,7 +279,7 @@ impl SurfaceState {
     pub(crate) fn drop_srgb_view(&mut self, device: &wgpu::Device) {
         self.config.view_formats.clear();
         self.view_format = self.config.format;
-        self.manual_srgb = !self.view_format.is_srgb();
+        self.manual_srgb = !self.view_format.has_srgb_suffix();
         let a = &self.attachments;
         self.attachments = Attachments::new(
             device,
@@ -314,7 +315,7 @@ pub(crate) fn surface_formats(
     view_formats_supported: bool,
 ) -> Option<(wgpu::TextureFormat, wgpu::TextureFormat)> {
     let first = *formats.first()?;
-    if let Some(srgb) = formats.iter().copied().find(|f| f.is_srgb()) {
+    if let Some(srgb) = formats.iter().copied().find(|f| f.has_srgb_suffix()) {
         return Some((srgb, srgb));
     }
     let view = first.add_srgb_suffix();
@@ -777,7 +778,7 @@ impl Renderer {
         self.surface = Some(SurfaceState {
             surface,
             view_format,
-            manual_srgb: !view_format.is_srgb(),
+            manual_srgb: !view_format.has_srgb_suffix(),
             config,
             attachments,
             presented: false,
@@ -1261,7 +1262,7 @@ impl Renderer {
     ) -> (
         CaptureReadback,
         MapReceiver,
-        wgpu::SubmissionIndex,
+        Option<wgpu::SubmissionIndex>,
         impl Future<Output = Option<String>> + use<>,
     ) {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1335,7 +1336,7 @@ impl Renderer {
                 Err(_) => break Err(()),
             }
             let waited = self.device.poll(wgpu::PollType::Wait {
-                submission_index: Some(submission.clone()),
+                submission_index: submission.clone(),
                 timeout: None,
             });
             if waited.is_err() {
@@ -1423,7 +1424,7 @@ impl Renderer {
             if self
                 .device
                 .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission.clone()),
+                    submission_index: submission.clone(),
                     timeout: None,
                 })
                 .is_err()
@@ -1443,7 +1444,7 @@ impl Renderer {
         (
             SceneReadback,
             MapReceiver,
-            wgpu::SubmissionIndex,
+            Option<wgpu::SubmissionIndex>,
             impl Future<Output = Option<String>> + use<>,
         ),
         RenderError,
@@ -1699,7 +1700,7 @@ pub(crate) fn decode_texel(format: wgpu::TextureFormat, p: &[u8]) -> [f32; 4] {
         wgpu::TextureFormat::Rgba32Float => {
             [0, 4, 8, 12].map(|i| f32::from_le_bytes([p[i], p[i + 1], p[i + 2], p[i + 3]]))
         }
-        f if f.is_srgb() => {
+        f if f.has_srgb_suffix() => {
             let c = |i: usize| crate::components::srgb_to_linear(p[i] as f32 / 255.0);
             [c(0), c(1), c(2), p[3] as f32 / 255.0]
         }
@@ -1905,7 +1906,7 @@ mod tests {
     #[test]
     fn errors_after_device_loss_do_not_panic_in_debug() {
         let Some(r) = renderer() else { return };
-        let (count, _) = install_error_handler(&r.device, true);
+        let (_, lost) = install_error_handler(&r.device, true);
         r.device.destroy();
         // `destroy` loses the device once its in-flight work is done: the callback fires here.
         let _ = r.device.poll(wgpu::PollType::wait_indefinitely());
@@ -1915,10 +1916,13 @@ mod tests {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        assert!(
-            count.load(Ordering::Relaxed) >= 1,
-            "the invalid buffer's error was reported"
-        );
+        assert!(lost.load(Ordering::Acquire), "device loss callback ran");
+        // wgpu 31 reports the failed map directly to its callback.
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+        let _ = r.device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(rx.try_recv().expect("map callback").is_err());
     }
 }

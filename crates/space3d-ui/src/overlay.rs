@@ -133,17 +133,17 @@ impl EguiOverlay {
                     return;
                 };
                 let dst = Arc::make_mut(&mut t.image);
-                let [w, h] = image.size;
-                let dst_w = dst.size[0];
+                let [w, h] = image.resolution();
+                let dst_w = dst.resolution()[0];
                 for row in 0..h {
                     let dy = y + row;
-                    if dy >= dst.size[1] || x >= dst_w {
+                    if dy >= dst.resolution()[1] || x >= dst_w {
                         continue;
                     }
                     let n = w.min(dst_w - x);
                     let s = row * w;
                     let di = dy * dst_w + x;
-                    dst.pixels[di..di + n].copy_from_slice(&image.pixels[s..s + n]);
+                    dst.pixels_mut()[di..di + n].copy_from_slice(&image.pixels()[s..s + n]);
                 }
                 t.options = d.options;
                 t.version = version;
@@ -179,13 +179,14 @@ impl EguiOverlay {
         for n in self.natives.values_mut() {
             let src = n.source.texture();
             let format = src.format();
-            if !format.is_srgb() {
+            if !format.has_srgb_suffix() {
                 continue;
             }
             let size = src.size();
             let stale = n.copy.as_ref().is_none_or(|c| c.texture().size() != size);
             if stale {
                 let copy = device.create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("space3d_ui native texture copy"),
                     size,
                     mip_level_count: 1,
@@ -309,9 +310,9 @@ mod tests {
         o.set_frame(Vec::new(), 1.0, d, Vec::new());
         let t = &o.textures[&id];
         assert!(t.version > v1);
-        assert_eq!(t.image.pixels[2 * 4 + 1], egui::Color32::WHITE);
-        assert_eq!(t.image.pixels[2 * 4 + 3], egui::Color32::BLACK);
-        assert_eq!(t.image.pixels[4 + 1], egui::Color32::BLACK);
+        assert_eq!(t.image.pixels()[2 * 4 + 1], egui::Color32::WHITE);
+        assert_eq!(t.image.pixels()[2 * 4 + 3], egui::Color32::BLACK);
+        assert_eq!(t.image.pixels()[4 + 1], egui::Color32::BLACK);
         // Freed only after the next frame.
         o.set_frame(Vec::new(), 1.0, Default::default(), Vec::new());
         assert!(o.textures.is_empty());

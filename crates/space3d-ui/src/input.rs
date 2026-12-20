@@ -437,7 +437,7 @@ const CANCEL_DETOUR: egui::Pos2 = egui::pos2(-1.0e6, -1.0e6);
 struct PointerCancels([Option<MouseButtonCause>; BUTTONS.len()]);
 
 fn pointer_cancels_id() -> egui::Id {
-    egui::Id::new("space3d_ui::pointer_cancels")
+    egui::Id::unique("space3d_ui::pointer_cancels")
 }
 
 /// Record which releases of the pass that begins now are cancels.
@@ -621,6 +621,7 @@ impl InputTranslator {
         if wheel != Vec2::ZERO {
             out.push(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Line,
+                source: egui::MouseWheelSource::Unknown,
                 delta: egui::vec2(wheel.x, wheel.y),
                 phase: egui::TouchPhase::Move,
                 modifiers: mods,

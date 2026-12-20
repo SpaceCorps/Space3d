@@ -82,3 +82,13 @@ clamped while the camera moves). No temporal accumulation yet for shadows and AO
 
 Textured hit shading (binding arrays), temporal accumulation and a GI bounce, TLAS partial
 updates, BLAS compaction, tracing of `InstancedMesh` buffers.
+
+## Reflected light visibility
+
+With `RtReflections::hit_shadows` enabled, reflected surfaces test visibility to
+the sun and each contributing point light. Local rays stop before the lamp and
+skip lights outside the radius or behind the normal. Disable hit shadows to
+save those secondary queries. The effect settings, GPU table layouts and WGSL
+live in `space3d-rt`. Renderer imports are unchanged.
+
+For optional NVIDIA upscaling see [DLSS Super Resolution](dlss.md).

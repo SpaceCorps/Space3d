@@ -56,6 +56,8 @@ pub(crate) struct LightingPrepare<'a> {
     /// The frame's capabilities (after `FrameSettings::downlevel` masking): without
     /// `hdr_format`, radiance cubes of HDR sources and bakes are `Rgba8UnormSrgb`.
     pub graphics: &'a GraphicsCaps,
+    /// Cubes can also be bound as storage arrays with alternate view formats.
+    pub cube_storage_views: bool,
     /// Headless renderers finish every pending bake in the frame it is requested.
     pub headless: bool,
     pub stats: &'a mut RenderStats,
@@ -156,6 +158,7 @@ impl Lighting {
         let _ = caps;
         let texture = |label, layers, format, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: (layers == 6).then_some(wgpu::TextureViewDimension::Cube),
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width: 1,
@@ -238,7 +241,11 @@ impl Lighting {
         // textures; fragment passes elsewhere (WebGL2, `DownlevelOverride::no_compute`). The
         // compact HDR sky is written by compute where storage takes `Rg11b10Ufloat` (a 1024²
         // sky: 11 dispatches instead of 66 render passes).
-        let compute = cx.graphics.compute && cx.device.limits().max_storage_textures_per_shader_stage > 0;
+        // GL can expose compute without alternate view formats or array storage views
+        // of cube textures. Use the per-face render path on that backend.
+        let compute = cx.graphics.compute
+            && cx.cube_storage_views
+            && cx.device.limits().max_storage_textures_per_shader_stage > 0;
         let writes = Writes::new(compute, cx.graphics.compact_hdr_storage);
         let capacities = (
             self.uploads.capacity(),

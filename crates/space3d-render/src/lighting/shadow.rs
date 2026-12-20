@@ -409,6 +409,7 @@ pub(super) struct ShadowMap {
 impl ShadowMap {
     pub(super) fn new(device: &wgpu::Device, size: u32, id: u64, frame: u64) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("space3d shadow map"),
             size: wgpu::Extent3d {
                 width: size,

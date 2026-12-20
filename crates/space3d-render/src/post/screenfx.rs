@@ -26,7 +26,7 @@ use space3d_core::Entity;
 /// Source of the effects (after VIEW_WGSL, the scene group and FULLSCREEN_WGSL).
 const SCREENFX_WGSL: &str = include_str!("../shaders/post/screenfx.wgsl");
 /// Source of the ray-traced effects (after `SCREENFX_WGSL`, behind `enable wgpu_ray_query;`).
-const RT_WGSL: &str = include_str!("../shaders/post/rt.wgsl");
+use space3d_rt::RT_WGSL;
 
 /// Format of the AO targets.
 pub(crate) const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
@@ -416,6 +416,7 @@ fn texel_texture(
         .create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("space3d screen fx stand-in"),
                 size: wgpu::Extent3d {
                     width: 1,
@@ -576,6 +577,7 @@ impl ScreenFx {
             .filter(|g| g.size == size && (!sun || g.sun.is_some()));
         if g.is_none() {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("space3d ssr g-buffer"),
                 size: wgpu::Extent3d {
                     width: size.0.max(1),
@@ -597,6 +599,7 @@ impl ScreenFx {
                     sun: sun.then(|| {
                         device
                             .create_texture(&wgpu::TextureDescriptor {
+                                texture_binding_view_dimension: None,
                                 label: Some("space3d rt sun g-buffer"),
                                 size: wgpu::Extent3d {
                                     width: size.0.max(1),
@@ -813,6 +816,7 @@ impl ScreenFx {
                 let make = || {
                     cx.device
                         .create_texture(&wgpu::TextureDescriptor {
+                            texture_binding_view_dimension: None,
                             label: Some("space3d rt reflection history"),
                             size: wgpu::Extent3d {
                                 width: size.0.max(1),
