@@ -15,6 +15,8 @@ pub enum Mat {
     LeafA,
     LeafB,
     Fern,
+    FieldFern,
+    Shrub,
     Palm,
     BigLeaf,
     Grass,
@@ -41,6 +43,8 @@ pub struct Painted {
     leaf_a: TextureSource,
     leaf_b: TextureSource,
     fern: TextureSource,
+    field_fern: TextureSource,
+    shrub: TextureSource,
     palm: TextureSource,
     big_leaf: TextureSource,
     grass: TextureSource,
@@ -50,6 +54,16 @@ pub struct Painted {
 /// Paints everything at `size` texels (surfaces) and half that (cut-outs).
 pub fn paint(size: u32) -> Painted {
     let cut = (size / 2).max(256);
+    macro_rules! plant {
+        ($name:literal,$tint:expr) => {
+            textures::botanical(
+                include_bytes!(concat!("../assets/", $name, ".jpg")),
+                Some(include_bytes!(concat!("../assets/", $name, "_alpha.png"))),
+                cut,
+                $tint,
+            )
+        };
+    }
     Painted {
         bark: textures::trunk(size),
         litter: textures::forest_floor(size),
@@ -58,12 +72,19 @@ pub fn paint(size: u32) -> Painted {
         concrete: textures::ruin_concrete(),
         plating: textures::plating(size / 2),
         ripples: textures::ripples(size / 2),
-        leaf_a: textures::leaf_spray(cut, 5),
+        leaf_a: textures::botanical(
+            include_bytes!("../assets/searsia.png"),
+            None,
+            cut,
+            Vec3::new(0.87, 1.23, 0.94),
+        ),
+        field_fern: plant!("fern_02", Vec3::new(0.91, 1.12, 0.97)),
+        shrub: plant!("shrub_02", Vec3::new(0.86, 1.14, 0.95)),
         leaf_b: textures::leaf_spray(cut, 23),
         fern: textures::fern(cut),
         palm: textures::palm(cut),
-        big_leaf: textures::big_leaf(cut),
-        grass: textures::grass(cut / 2),
+        big_leaf: plant!("calathea", Vec3::new(0.84, 1.02, 0.76)),
+        grass: plant!("grass_bermuda_01", Vec3::new(0.9, 1.02, 0.82)),
         vine: textures::vine(cut / 2),
     }
 }
@@ -129,8 +150,9 @@ impl Materials {
         all.insert(Mat::Fern, cut(assets, p.fern, plant, true, Vec3::ONE));
         all.insert(Mat::Palm, cut(assets, p.palm, plant, true, Vec3::ONE));
         all.insert(Mat::BigLeaf, cut(assets, p.big_leaf, plant, true, Vec3::ONE));
-        // Grass carries both windings itself, so it is lit the same from both sides.
-        all.insert(Mat::Grass, cut(assets, p.grass, grass, false, Vec3::ONE));
+        all.insert(Mat::Shrub, cut(assets, p.shrub, plant, true, Vec3::ONE));
+        all.insert(Mat::FieldFern, cut(assets, p.field_fern, plant, true, Vec3::ONE));
+        all.insert(Mat::Grass, cut(assets, p.grass, grass, true, Vec3::ONE));
         all.insert(Mat::Vine, cut(assets, p.vine, hanging, true, Vec3::ONE));
         all.insert(
             Mat::Glow,

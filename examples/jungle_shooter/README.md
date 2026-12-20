@@ -36,7 +36,7 @@ The temple's stair and the outside stairs of the two nearest towers can be climb
 
 ## What it shows off
 
-- **Instanced vegetation**: some sixteen thousand plants at the high tier, in per-square instance
+- **Instanced vegetation**: scanned and modeled ferns, shrubs, calatheas and grass, in per-square instance
   buffers, so each square is culled on its own.
 - **Custom shaders**: wind, leaves lit from behind, mossy ground, flowing water.
 - **Volumetric light shafts**: a render node that marches each pixel's ray against the sun's
