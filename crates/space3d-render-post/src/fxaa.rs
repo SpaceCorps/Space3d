@@ -9,7 +9,7 @@ use crate::handles::FastMap;
 use std::borrow::Cow;
 
 /// Source of the FXAA pass (after the composite source and the quality constants).
-pub(crate) const FXAA_WGSL: &str = include_str!("../shaders/post/fxaa.wgsl");
+pub(crate) const FXAA_WGSL: &str = include_str!("shaders/fxaa.wgsl");
 
 /// Format of the LDR intermediate `L`: sampled as linear (the hardware decodes sRGB), 8 bits per
 /// channel with sRGB precision like the display target.

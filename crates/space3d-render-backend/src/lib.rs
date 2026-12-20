@@ -48,7 +48,7 @@ pub mod lod;
 mod overlay;
 #[cfg(test)]
 mod pipeline_device_tests;
-mod post;
+use space3d_render_post as post;
 mod quality;
 mod readback;
 mod renderer;
