@@ -184,8 +184,8 @@ pub(super) fn visible_indices(mask: &[u64]) -> impl Iterator<Item = usize> + '_ 
 
 #[test]
 fn visibility_iteration_preserves_batch_order_and_empty_words() {
-    for n in [0, 1, 63, 64, 65, 193, 16_385] {
-        let mut mask = vec![0_u64; (n as usize).div_ceil(64)];
+    for n in [0_usize, 1, 63, 64, 65, 193, 16_385] {
+        let mut mask = vec![0_u64; n.div_ceil(64)];
         for i in 0..n {
             if i < 64 || i >= 128 && i % 7 == 0 {
                 mask[i / 64] |= 1 << (i % 64);
