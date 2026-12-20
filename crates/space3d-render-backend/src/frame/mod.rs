@@ -30,8 +30,6 @@ mod targets;
 mod tests;
 mod views;
 
-#[cfg(test)]
-use crate::post::pool::PoolDesc;
 use crate::post::pool::TexturePool;
 use draws::{DrawCmd, DrawKind, VertexSource};
 use extract::{GpuInstances, KeyBuckets, MaterialTable, Source, SourceBuffer};
