@@ -111,16 +111,16 @@ impl UiTextures {
 }
 
 /// Views for this frame (render targets appear once the renderer created them).
-pub(crate) fn resolve_native_views(resources: &Resources) -> Vec<(egui::TextureId, wgpu::TextureView)> {
-    let Some(t) = resources.get::<UiTextures>() else {
-        return Vec::new();
-    };
+pub(crate) fn resolve_native_views(
+    resources: &Resources,
+) -> impl Iterator<Item = (egui::TextureId, wgpu::TextureView)> + '_ {
     let assets = resources.get::<RenderAssets>();
-    t.entries
-        .iter()
-        .filter_map(|e| match &e.source {
+    resources
+        .get::<UiTextures>()
+        .into_iter()
+        .flat_map(|t| &t.entries)
+        .filter_map(move |e| match &e.source {
             Source::RenderTarget(h) => assets?.render_target_view(*h).map(|v| (e.id, v)),
             Source::View(v) => Some((e.id, v.clone())),
         })
-        .collect()
 }

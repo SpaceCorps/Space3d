@@ -478,7 +478,6 @@ pub(crate) fn begin_frame(
 
 /// `Stage::PostUpdate`: end the pass, tessellate and hand the frame to the render overlay.
 pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) {
-    let natives = crate::textures::resolve_native_views(sys.resources);
     // A window with content under its title bar: what its strip is this frame.
     let title_bar = sys.resources.get::<TitleBar>().filter(|bar| bar.active).map(|bar| {
         let buttons = bar.buttons.filter(|_| bar.draw_buttons);
@@ -566,6 +565,7 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
         textures: e.ctx.tex_manager().read().num_allocated(),
         pixels_per_point: ppp,
     };
+    let natives = crate::textures::resolve_native_views(sys.resources);
     crate::overlay::lock(overlay).set_frame(primitives, ppp, output.textures_delta, natives);
     if cursor_changed && let Some(window_cursor) = sys.resources.get_mut::<space3d_platform::WindowCursor>() {
         window_cursor.icon = winit_cursor(new_cursor);
