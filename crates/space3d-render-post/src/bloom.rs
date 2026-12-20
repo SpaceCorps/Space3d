@@ -16,11 +16,11 @@
 
 use super::PostEncode;
 use super::api::Bloom;
-use crate::frame::PoolDesc;
 use crate::gpu::{TrackedBuffer, Uploader};
 use crate::handles::FastMap;
 use crate::node::FULLSCREEN_WGSL;
 use crate::output::OUTPUT_WGSL;
+use crate::pool::PoolDesc;
 use bytemuck::{Pod, Zeroable};
 #[cfg(test)]
 use glam::Vec3;
@@ -28,7 +28,7 @@ use std::borrow::Cow;
 
 /// Source of the bloom passes (`shaders/post/bloom.wgsl`, after the output helpers and the
 /// full-screen triangle).
-pub(crate) const BLOOM_WGSL: &str = include_str!("../shaders/post/bloom.wgsl");
+pub(crate) const BLOOM_WGSL: &str = include_str!("shaders/bloom.wgsl");
 
 pub(crate) fn bloom_source() -> String {
     format!("{OUTPUT_WGSL}\n{FULLSCREEN_WGSL}\n{BLOOM_WGSL}")
@@ -952,11 +952,11 @@ mod tests {
         rounds: u32,
     ) -> Option<f64> {
         use wgpu::TextureUsages as U;
-        let r = pollster::block_on(crate::Renderer::new_headless(64, 64)).ok()?;
-        if !r.graphics_caps().timestamps {
+        let r = pollster::block_on(crate::test_device::request()).ok()?;
+        if !r.graphics.timestamps {
             return None;
         }
-        let (device, queue) = (r.device(), r.queue());
+        let (device, queue) = (&r.device, &r.queue);
         let texture = |size: (u32, u32), format, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -1031,7 +1031,7 @@ mod tests {
         };
         let resolve = buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC);
         let read = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
-        let mut pool = crate::frame::TexturePool::default();
+        let mut pool = crate::pool::TexturePool::default();
         let mut stats = crate::RenderStats::default();
         let mut up = Uploader::new(device);
         // Scene content (the passes have no data-dependent branches) and uniforms.
@@ -1106,7 +1106,7 @@ mod tests {
             .map(|p| p[1].saturating_sub(p[0]) as f64 * period / chains as f64)
             .filter(|ms| *ms > 0.0)
             .fold(f64::MAX, f64::min);
-        assert_eq!(r.gpu_error_count(), 0);
+        assert_eq!(r.errors(), 0);
         Some(best)
     }
 
@@ -1130,9 +1130,9 @@ mod tests {
             ("Low 1440x810", (1440, 810), low),
         ];
         for (name, size, bloom) in cases {
-            let Some(format) = pollster::block_on(crate::Renderer::new_headless(4, 4))
+            let Some(format) = pollster::block_on(crate::test_device::request())
                 .ok()
-                .and_then(|r| r.graphics_caps().bloom_format)
+                .and_then(|r| r.graphics.bloom_format)
             else {
                 eprintln!("skipping: no adapter or no float targets");
                 return;
@@ -1163,7 +1163,7 @@ mod tests {
             .ok()
             .and_then(|s| s.parse::<f64>().ok())
             .unwrap_or(1.0);
-        let caps = pollster::block_on(crate::Renderer::new_headless(4, 4)).map(|r| r.graphics_caps().clone());
+        let caps = pollster::block_on(crate::test_device::request()).map(|r| r.graphics.clone());
         let Some(format) = caps.ok().and_then(|c| c.bloom_format) else {
             eprintln!("skipping GPU test: no adapter or no float targets");
             return;
@@ -1196,14 +1196,14 @@ mod tests {
     /// on the pixels of `lit`, black elsewhere, exposure 1: `(level 0 size, texels)`, read back
     /// in `Rgba16Float`. `None` without an adapter.
     fn level0_of(
-        r: &crate::Renderer,
+        r: &crate::test_device::TestDevice,
         size: (u32, u32),
         lit: &[(u32, u32)],
         radiance: f32,
         bloom: &Bloom,
     ) -> Option<((u32, u32), Vec<f32>)> {
         use wgpu::TextureUsages as U;
-        let (device, queue) = (r.device(), r.queue());
+        let (device, queue) = (&r.device, &r.queue);
         let scene_texture = device.create_texture(&wgpu::TextureDescriptor {
             texture_binding_view_dimension: None,
             label: Some("bloom motion scene"),
@@ -1282,7 +1282,7 @@ mod tests {
             first_slot: 0,
             scatter: bloom.scatter,
         };
-        let mut pool = crate::frame::TexturePool::default();
+        let mut pool = crate::pool::TexturePool::default();
         let mut stats = crate::RenderStats::default();
         let mut up = Uploader::new(device);
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -1339,7 +1339,7 @@ mod tests {
                 ])));
             }
         }
-        assert_eq!(r.gpu_error_count(), 0);
+        assert_eq!(r.errors(), 0);
         Some((chain.size, out))
     }
 
@@ -1383,7 +1383,13 @@ mod tests {
     /// `radiance`, rasterized (whole pixels), moved one pixel at a time over 8 positions of each
     /// axis (every phase of the prefilter's 2 × 2 blocks and of level 0's texels); returns the
     /// spread `(max − min) / mean` of the light bloom adds.
-    fn motion_spread(r: &crate::Renderer, size: (u32, u32), px: u32, radiance: f32, bloom: &Bloom) -> Option<f32> {
+    fn motion_spread(
+        r: &crate::test_device::TestDevice,
+        size: (u32, u32),
+        px: u32,
+        radiance: f32,
+        bloom: &Bloom,
+    ) -> Option<f32> {
         let mut added = Vec::new();
         for step in 0..8u32 {
             let (x0, y0) = (size.0 / 2 + step, size.1 / 2 + step / 2);
@@ -1407,7 +1413,7 @@ mod tests {
     /// composite's B-spline magnification keeps it exact at 2.67× (bilinear left 3 %).
     #[test]
     fn bloom_is_stable_under_motion() {
-        let Ok(r) = pollster::block_on(crate::Renderer::new_headless(8, 8)) else {
+        let Ok(r) = pollster::block_on(crate::test_device::request()) else {
             eprintln!("skipping GPU test: no adapter available");
             return;
         };
@@ -1427,7 +1433,7 @@ mod tests {
     /// pixel of 500 glows like one of about 63.
     #[test]
     fn bloom_energy_is_proportional_and_limited() {
-        let Ok(r) = pollster::block_on(crate::Renderer::new_headless(8, 8)) else {
+        let Ok(r) = pollster::block_on(crate::test_device::request()) else {
             eprintln!("skipping GPU test: no adapter available");
             return;
         };
@@ -1465,7 +1471,7 @@ mod tests {
         });
         assert_eq!(all[0].flags, [0, 0, 0, 1]);
         assert!(all[1..].iter().all(|p| p.flags[3] == 0));
-        let Ok(r) = pollster::block_on(crate::Renderer::new_headless(8, 8)) else {
+        let Ok(r) = pollster::block_on(crate::test_device::request()) else {
             eprintln!("skipping GPU test: no adapter available");
             return;
         };

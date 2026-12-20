@@ -37,7 +37,7 @@ pub(crate) const NAME: &str = "space3d/distortion-meshes";
 static SLOTS: [PhaseSlot; 1] = [PhaseSlot::new(RenderPhase::Distortion, 0)];
 
 /// The writer's own WGSL (after `VIEW_WGSL`, `scene_wgsl`, `DISTORTION_WGSL` and the hashes).
-const MESH_WGSL: &str = include_str!("../shaders/post/distortion_mesh.wgsl");
+const MESH_WGSL: &str = include_str!("shaders/distortion_mesh.wgsl");
 
 /// Mode ids of `GpuInstance::params[1]` (distortion_mesh.wgsl).
 const MODE_NOISE: f32 = 0.0;
