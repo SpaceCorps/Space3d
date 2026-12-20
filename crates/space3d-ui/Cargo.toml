@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
 space3d-core.workspace = true
 space3d-render.workspace = true
 space3d-platform.workspace = true
