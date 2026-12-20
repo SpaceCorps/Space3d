@@ -249,7 +249,7 @@ def run_tests():
     print(f"+ RUSTFLAGS={rustflags!r}", file=sys.stderr)
     result = subprocess.run(
         ["cargo", "test", "--manifest-path", str(VENDORED / "Cargo.toml"),
-         "--target-dir", str(ROOT / "target" / "third_party"), "--lib", "text::"],
+         "--target-dir", str(ROOT / "target" / "third_party"), "--features", "default_fonts", "--lib", "text::"],
         cwd=ROOT, env={**os.environ, "RUSTFLAGS": rustflags}, check=False,
     )
     if result.returncode != 0:

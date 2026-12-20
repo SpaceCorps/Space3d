@@ -209,7 +209,7 @@ so this is paid only when a text or its width changes.
   marks, the shortcut for common pairs against the full rules, and upstream's own
   `test_cjk`/`test_pre_cjk` rows. With the hook removed, 1188 violations and six failing
   tests. Run:
-  `cargo test --manifest-path third_party/epaint/Cargo.toml --target-dir target/third_party --lib text::`
+  `cargo test --manifest-path third_party/epaint/Cargo.toml --target-dir target/third_party --features default_fonts --lib text::`
   (all of epaint's own tests pass too).
 * `crates/space3d-ui/tests/line_breaks.rs`: chat lines "12:04  [T]\u{a0}Name: text" (sections
   as in the SpaceCorps chat) at every width from 140 to 600 pt: the tag's row holds the start of

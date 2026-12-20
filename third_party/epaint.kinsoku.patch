@@ -6,7 +6,7 @@ crate with `git apply -p1` from its root (scripts/update-epaint.py does it); reg
 
 diff --git b/src/text/kinsoku.rs b/src/text/kinsoku.rs
 new file mode 100644
-index 0000000..bcbd16c
+index 0000000..939eb79
 --- /dev/null
 +++ b/src/text/kinsoku.rs
 @@ -0,0 +1,1551 @@
@@ -442,15 +442,13 @@ index 0000000..bcbd16c
 +
 +#[cfg(test)]
 +mod tests {
-+    use std::sync::Arc;
-+
 +    use super::{
 +        Break, Scan, common_pair, is_cjk, is_inseparable, is_line_end_prohibited,
 +        is_line_start_prohibited, line_break,
 +    };
 +    use crate::text::{
-+        FontDefinitions, FontId, FontsImpl, LayoutJob, TextFormat, TextOptions,
-+        font::is_cjk_break_allowed, layout,
++        FontDefinitions, FontId, Fonts, LayoutJob, TextFormat, TextOptions,
++        unicode::is_cjk_break_allowed,
 +    };
 +
 +    /// Asserts `line_break` on each two-character string.
@@ -464,19 +462,19 @@ index 0000000..bcbd16c
 +        }
 +    }
 +
-+    fn fonts() -> FontsImpl {
-+        FontsImpl::new(TextOptions::default(), FontDefinitions::default())
++    fn fonts() -> Fonts {
++        Fonts::new(TextOptions::default(), FontDefinitions::default())
 +    }
 +
 +    /// Rows of `text` wrapped at `width` points. egui's default fonts have no Han characters or
 +    /// kana (they are replacement glyphs), which is fine: the rules only look at characters.
-+    fn rows(fonts: &mut FontsImpl, text: &str, width: f32) -> Vec<String> {
++    fn rows(fonts: &mut Fonts, text: &str, width: f32) -> Vec<String> {
 +        let mut job = LayoutJob::single_section(
 +            text.to_owned(),
 +            TextFormat::simple(FontId::proportional(14.0), crate::Color32::WHITE),
 +        );
 +        job.wrap.max_width = width;
-+        let galley = layout(fonts, 1.0, Arc::new(job));
++        let galley = fonts.layout_uncached(1.0, job.into());
 +        let rows: Vec<String> = galley.rows.iter().map(|row| row.text()).collect();
 +        assert_eq!(rows.concat(), text, "characters lost at {width}");
 +        rows
@@ -933,7 +931,7 @@ index 0000000..bcbd16c
 +
 +    /// Every position of a paragraph (after each of its characters but the last) that its
 +    /// [`Scan`] prohibits a break at, as character indices.
-+    fn prohibited_positions(fonts: &mut FontsImpl, text: &str) -> Vec<usize> {
++    fn prohibited_positions(fonts: &mut Fonts, text: &str) -> Vec<usize> {
 +        let glyphs = glyphs(fonts, text);
 +        assert_eq!(glyphs.len(), text.chars().count(), "{text:?}");
 +        let mut scan = Scan::default();
@@ -970,7 +968,7 @@ index 0000000..bcbd16c
 +    /// Rows of `text` at every whole width from the widest run the rules keep together
 +    /// (`min_width`, plus a point) to `max_width`.
 +    fn rows_at_every_width(
-+        fonts: &mut FontsImpl,
++        fonts: &mut Fonts,
 +        text: &str,
 +        max_width: usize,
 +    ) -> Vec<(usize, Vec<String>)> {
@@ -1153,7 +1151,8 @@ index 0000000..bcbd16c
 +
 +    /// Text without brackets, no-break spaces, ellipses or doubled dashes wraps as upstream:
 +    /// egui's rules prefer a space, then a dash, then a mark, then any character. The rows are
-+    /// those upstream epaint 0.36.2 gives (recorded from it).
++    /// those upstream epaint 0.38.1 gives (recorded from it).
++    #[cfg(feature = "default_fonts")]
 +    #[test]
 +    fn text_without_the_rules_characters_keeps_its_rows() {
 +        let mut fonts = fonts();
@@ -1207,17 +1206,17 @@ index 0000000..bcbd16c
 +
 +    // ---- Layout ----------------------------------------------------------------------------
 +
-+    fn width(fonts: &mut FontsImpl, text: &str) -> f32 {
++    fn width(fonts: &mut Fonts, text: &str) -> f32 {
 +        let job = LayoutJob::single_section(
 +            text.to_owned(),
 +            TextFormat::simple(FontId::proportional(14.0), crate::Color32::WHITE),
 +        );
-+        layout(fonts, 1.0, Arc::new(job)).size().x
++        fonts.layout_uncached(1.0, job.into()).size().x
 +    }
 +
 +    /// The width of the widest run of `text` that kinsoku keeps on one line ("茶？ェェッ！",
 +    /// "m、", "%）、"): narrower rows must break inside such a run, as upstream would.
-+    fn widest_unit(fonts: &mut FontsImpl, text: &str) -> f32 {
++    fn widest_unit(fonts: &mut Fonts, text: &str) -> f32 {
 +        let chars: Vec<char> = text.chars().collect();
 +        let mut widest = 0.0_f32;
 +        let mut start = 0;
@@ -1323,12 +1322,12 @@ index 0000000..bcbd16c
 +    }
 +
 +    /// Glyphs of `text` laid out on one row.
-+    fn glyphs(fonts: &mut FontsImpl, text: &str) -> Vec<crate::text::Glyph> {
++    fn glyphs(fonts: &mut Fonts, text: &str) -> Vec<crate::text::Glyph> {
 +        let job = LayoutJob::single_section(
 +            text.to_owned(),
 +            TextFormat::simple(FontId::proportional(14.0), crate::Color32::WHITE),
 +        );
-+        let galley = layout(fonts, 1.0, Arc::new(job));
++        let galley = fonts.layout_uncached(1.0, job.into());
 +        galley
 +            .rows
 +            .iter()
@@ -1337,7 +1336,7 @@ index 0000000..bcbd16c
 +    }
 +
 +    /// Width of the widest run of `text` that a paragraph's [`Scan`] keeps together.
-+    fn widest_scanned_unit(fonts: &mut FontsImpl, text: &str) -> f32 {
++    fn widest_scanned_unit(fonts: &mut Fonts, text: &str) -> f32 {
 +        let glyphs = glyphs(fonts, text);
 +        let mut scan = Scan::default();
 +        let (mut widest, mut start) = (0.0_f32, 0);
@@ -1425,7 +1424,7 @@ index 0000000..bcbd16c
 +    /// `leading_space` points (as egui gives a label after another widget in a
 +    /// `horizontal_wrapped` layout), with the number of glyphs with a width in each row.
 +    fn row_widths(
-+        fonts: &mut FontsImpl,
++        fonts: &mut Fonts,
 +        text: &str,
 +        width: f32,
 +        leading_space: f32,
@@ -1436,7 +1435,7 @@ index 0000000..bcbd16c
 +        );
 +        job.sections[0].leading_space = leading_space;
 +        job.wrap.max_width = width;
-+        let galley = layout(fonts, 1.0, Arc::new(job));
++        let galley = fonts.layout_uncached(1.0, job.into());
 +        galley
 +            .rows
 +            .iter()
@@ -1527,7 +1526,7 @@ index 0000000..bcbd16c
 +                TextFormat::simple(FontId::proportional(14.0), crate::Color32::WHITE),
 +            );
 +            job.wrap.max_width = width;
-+            let galley = layout(&mut fonts, 1.0, Arc::new(job));
++            let galley = fonts.layout_uncached(1.0, job.into());
 +            for row in galley.rows.iter().skip(1) {
 +                assert!(
 +                    row.glyphs.first().is_some_and(|g| g.advance_width > 0.0),
@@ -1539,6 +1538,7 @@ index 0000000..bcbd16c
 +    }
 +
 +    /// The upstream cases (`text_layout::tests::test_cjk` and `test_pre_cjk`) keep their rows.
++    #[cfg(feature = "default_fonts")]
 +    #[test]
 +    fn upstream_cjk_rows_are_unchanged() {
 +        let mut fonts = fonts();
@@ -1546,17 +1546,17 @@ index 0000000..bcbd16c
 +        let mut rows_at = |width: f32| {
 +            let mut job = LayoutJob::single_section(text.into(), TextFormat::default());
 +            job.wrap.max_width = width;
-+            let galley = layout(&mut fonts, 1.0, Arc::new(job));
++            let galley = fonts.layout_uncached(1.0, job.into());
 +            galley.rows.iter().map(|r| r.text()).collect::<Vec<_>>()
 +        };
 +        assert_eq!(
 +            rows_at(90.0),
-+            ["日本語と", "Englishの混在", "した文章"],
++            ["日本語とEnglishの混", "在した文章"],
 +            "90 pt"
 +        );
 +        assert_eq!(
 +            rows_at(110.0),
-+            ["日本語とEnglish", "の混在した文章"],
++            ["日本語とEnglishの混在した", "文章"],
 +            "110 pt"
 +        );
 +    }
