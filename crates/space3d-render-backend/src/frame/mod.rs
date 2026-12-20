@@ -104,6 +104,12 @@ type MeshScratch = Vec<(
 
 /// All persistent per-frame GPU buffers, caches and reusable scratch memory.
 pub(crate) struct FrameState {
+    #[cfg(all(
+        feature = "dlss",
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ))]
+    temporal: Option<crate::dlss::Sample>,
     pub mesh_scratch: MeshScratch,
     ecs: TrackedBuffer,
     cpu_visible: TrackedBuffer,
@@ -326,6 +332,12 @@ impl FrameState {
             post_groups: Vec::new(),
             post_depths: Vec::new(),
             camera_plans: Vec::new(),
+            #[cfg(all(
+                feature = "dlss",
+                target_arch = "x86_64",
+                any(target_os = "windows", target_os = "linux")
+            ))]
+            temporal: None,
             group_textures: FastMap::default(),
             texture_generation: 0,
             group_encode: Vec::new(),
@@ -804,6 +816,21 @@ impl Renderer {
         let commands = encoder.finish();
         drop(span);
         let span = part("render.submit.queue");
+        #[cfg(all(
+            feature = "dlss",
+            target_arch = "x86_64",
+            any(target_os = "windows", target_os = "linux")
+        ))]
+        let submission = if let Some(dlss) = self.temporal.as_mut() {
+            self.queue.submit(dlss.pending.drain(..).chain([commands]))
+        } else {
+            self.queue.submit([commands])
+        };
+        #[cfg(not(all(
+            feature = "dlss",
+            target_arch = "x86_64",
+            any(target_os = "windows", target_os = "linux")
+        )))]
         let submission = self.queue.submit([commands]);
         self.timer.submitted(&self.queue);
         self.uploader.recall();
@@ -983,6 +1010,33 @@ impl Renderer {
 
         let lights = SceneLights::collect(world, &mut f.point_lights);
         f.collect_cameras(world);
+        #[cfg(all(
+            feature = "dlss",
+            target_arch = "x86_64",
+            any(target_os = "windows", target_os = "linux")
+        ))]
+        {
+            f.temporal = None;
+            if let Some(dlss) = self.temporal.as_mut()
+                && frame_settings.post
+                && frame_graphics.hdr_format == Some(wgpu::TextureFormat::Rgba16Float)
+                && let Some(view) = resources.get::<crate::DlssView>()
+                && let Some(cam) = f.cameras.iter().find(|c| {
+                    c.id == view.0
+                        && c.post.is_some()
+                        && c.camera.target == crate::RenderTarget::Primary
+                        && c.camera.viewport.is_none()
+                })
+                && !f
+                    .cameras
+                    .iter()
+                    .any(|c| c.id != view.0 && c.post.is_some() && c.camera.target == crate::RenderTarget::Primary)
+            {
+                let aspect = primary.size.0 as f32 / primary.size.1 as f32;
+                let vp = cam.camera.projection.matrix(aspect) * cam.transform.inverse();
+                f.temporal = dlss.prepare(device, queue, world, assets, frame_index, view.0, vp, primary.size);
+            }
+        }
         // The frame plan (spec §1.4 step 3): groups, modes, post groups, roles, group textures.
         f.plan_frame(assets, primary, frame_settings, frame_graphics, max_msaa, plan_warnings);
         f.prepare_group_textures(device, frame_index, msaa_depth_binding, stats);

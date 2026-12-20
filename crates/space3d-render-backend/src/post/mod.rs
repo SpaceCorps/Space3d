@@ -148,6 +148,12 @@ pub(crate) struct PostEncode<'a> {
     reason = "graphics contract (spec §2.6): wired by the F4–F8 frame milestones"
 )]
 pub(crate) struct PostGroupInput<'a> {
+    #[cfg(all(
+        feature = "dlss",
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ))]
+    pub resolved: Option<(&'a wgpu::TextureView, u64)>,
     pub camera: Entity,
     pub settings: PostProcess,
     pub mode: FrameMode,
@@ -1110,8 +1116,17 @@ impl PostState {
             // Rgba8Unorm: 4 bytes per texel.
             cx.stats.target_bytes += 4 * t.size.0 as u64 * t.size.1 as u64;
         }
+        // Exposure and bloom sample the original scene. The full-screen composite
+        // samples the reconstructed HDR texture in normalized UVs before UI.
+        let source = (input.scene, input.scene_generation);
+        #[cfg(all(
+            feature = "dlss",
+            target_arch = "x86_64",
+            any(target_os = "windows", target_os = "linux")
+        ))]
+        let source = input.resolved.unwrap_or(source);
         let key = (
-            input.scene_generation,
+            source.1,
             distortion,
             bloom.as_ref().map_or(0, |(_, g)| *g),
             exposure.as_ref().map_or(0, |(_, g)| *g),
@@ -1126,7 +1141,7 @@ impl PostState {
                 label: Some("space3d post inputs"),
                 layout: inputs_bgl,
                 entries: &[
-                    entry(0, input.scene),
+                    entry(0, source.0),
                     entry(1, bloom.as_ref().map_or(dummy, |(view, _)| view)),
                     entry(2, exposure.as_ref().map_or(dummy, |(view, _)| view)),
                     entry(3, lut.as_ref().map_or(dummy, |(view, _)| view)),

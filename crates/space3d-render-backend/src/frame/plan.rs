@@ -357,6 +357,17 @@ impl FrameState {
             }
             group.scene_format = format;
             group.scene_size = scaled_size(group.display_size, scale);
+            #[cfg(all(
+                feature = "dlss",
+                target_arch = "x86_64",
+                any(target_os = "windows", target_os = "linux")
+            ))]
+            if primary_group && let Some(t) = f.temporal {
+                group.scene_size = t.size;
+                group.scene_format = wgpu::TextureFormat::Rgba16Float;
+                group.scale = t.size.0 as f32 / group.display_size.0 as f32;
+                samples = 1;
+            }
             group.samples = samples;
             // Post groups: one per distinct rect with a post camera, its settings camera the
             // rect's highest-order post camera; in settings-camera order.
@@ -394,7 +405,22 @@ impl FrameState {
                     let mut pg = FramePostGroup {
                         group: g,
                         camera: c,
-                        settings: post,
+                        settings: {
+                            #[cfg(all(
+                                feature = "dlss",
+                                target_arch = "x86_64",
+                                any(target_os = "windows", target_os = "linux")
+                            ))]
+                            let post = if primary_group && f.temporal.is_some() {
+                                PostProcess {
+                                    anti_aliasing: crate::AntiAliasing::None,
+                                    ..post
+                                }
+                            } else {
+                                post
+                            };
+                            post
+                        },
                         passthrough: false,
                         display_rect,
                         scene_rect: camera_rect(&f.cameras[c].camera, scene_size),

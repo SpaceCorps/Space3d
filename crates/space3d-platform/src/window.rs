@@ -39,6 +39,26 @@ pub struct WindowPlugin {
     /// platform default. Ignored on macOS (the Dock shows the app bundle's icon), the web and
     /// mobile.
     pub icon: Option<WindowIcon>,
+    /// Desktops (Windows, macOS, Linux): turn the OS input method (IME, for typing Chinese,
+    /// Japanese and Korean) on while a text field has the focus, and pass the composition and
+    /// the caret's place on (`Input::ime_events`, `TextInput`). Default `true`; the environment
+    /// variable `SPACE3D_NO_IME=1` switches it off whatever this says. Off, a desktop window is
+    /// as it was before the engine knew input methods. Phones and the web are not affected.
+    pub ime: bool,
+    /// Content under the title bar: the app's picture fills the whole window, the title bar's
+    /// strip included, and the window buttons sit on top of it. Default `false`.
+    ///
+    /// The [`crate::TitleBar`] resource says what the strip is and what the buttons cover, and
+    /// takes the app's claims on it ([`crate::title_bar`]). **Windows**: the window keeps what
+    /// a system title bar does (dragging, double click, Snap Layouts, Aero Snap, resizing from
+    /// every edge); the three buttons are the app's to draw, which `space3d-ui` does (an app
+    /// without it draws them from [`crate::TitleBar::buttons`]). **macOS**: a full-size content
+    /// view under a transparent title bar without a title; the traffic lights stay. **Linux,
+    /// web, Android, iOS**: nothing changes.
+    ///
+    /// A window whose caption is taken off (fullscreen: winit's, or an app's own) has no title
+    /// bar while it is off.
+    pub content_under_title_bar: bool,
 }
 
 /// An RGBA8 window icon (see [`WindowPlugin::icon`]).
@@ -123,6 +143,8 @@ impl Default for WindowPlugin {
             exit_on_close: true,
             touch_as_mouse: false,
             icon: None,
+            ime: true,
+            content_under_title_bar: false,
         }
     }
 }
@@ -153,6 +175,7 @@ impl Plugin for WindowPlugin {
         });
         app.init_resource::<WindowCursor>();
         app.init_resource::<SafeArea>();
+        app.init_resource::<crate::title_bar::TitleBar>();
         if self.touch_as_mouse {
             app.resources.init::<crate::touch_pointer::TouchMouse>().enabled = true;
         }
@@ -263,11 +286,31 @@ pub(crate) fn lift_is_a_tap(down: glam::Vec2, up: glam::Vec2, slop: f32) -> bool
 
 /// Whether the game wants typed text now (resource). `space3d-ui` sets `wanted` while one of
 /// its text fields has the focus; on Android and iOS the runner shows the on-screen keyboard
-/// while it is set and hides it after. A game with text fields of its own writes it itself.
+/// while it is set and hides it after. On a desktop the runner turns the OS input method (IME,
+/// for Chinese, Japanese and Korean) on while it is set, unless the field is a password field.
+/// A game with text fields of its own writes it itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextInput {
     /// A text field has the focus.
     pub wanted: bool,
+    /// The field with the focus is a password field: a desktop's input method stays off for it
+    /// (what is typed into a password field is never composed or offered candidates). Phones show
+    /// their keyboard all the same. It is what the last UI pass said of the field that was
+    /// focused while the pass drew it, so the input method follows a focus that moves to or from
+    /// a password field one frame later.
+    pub password: bool,
+    /// Where the text caret of that field is, in physical pixels of the window, for a desktop
+    /// input method to open its candidate list next to (`space3d-ui` sets it from egui's
+    /// `PlatformOutput::ime`). `None`: no field has the focus, or it is a password field.
+    pub caret: Option<crate::ime::ImeArea>,
+    /// The last UI pass asked to interrupt an input method composition that is going on
+    /// (egui's `IMEOutput::should_interrupt_composition`: the player clicked into the field, or
+    /// the game moved the focus with `request_focus`). egui then counts the preedit as plain text
+    /// at once, so the OS composition must end too, or the next preedit would be written beside
+    /// the old one. The runner acts on the rising edge of it while a composition is going on
+    /// (`set_ime_allowed(false)`, then `true`): a game that asks for the focus every frame
+    /// interrupts nothing after the first.
+    pub interrupt: bool,
 }
 
 /// Window/application lifecycle events (`Events<PlatformEvent>`).
@@ -341,6 +384,25 @@ mod safe_area_tests {
             bottom: 63,
         };
         assert_eq!(right.turned_for_landscape((2622, 1206)), right);
+    }
+}
+
+#[cfg(test)]
+mod ime_tests {
+    use super::*;
+
+    #[test]
+    fn the_input_method_support_is_on_unless_the_game_says_so() {
+        assert!(WindowPlugin::default().ime);
+        assert!(WindowPlugin::titled("a game").ime);
+        // A game's literal with the rest defaulted keeps it.
+        let plugin = WindowPlugin {
+            width: 640,
+            ..Default::default()
+        };
+        assert!(plugin.ime);
+        assert!(!TextInput::default().wanted && !TextInput::default().password);
+        assert_eq!(TextInput::default().caret, None);
     }
 }
 
