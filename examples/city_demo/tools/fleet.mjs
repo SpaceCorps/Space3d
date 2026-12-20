@@ -37,18 +37,18 @@ function lights(pos, uv, indices, color, [xmin,xmax,y0,slope,rear]) {
       const x=Math.abs(get(0)),y=get(1),z=get(2)
       const i=3*(v*size+u)
       const r=color[i],g=color[i+1],blue=color[i+2]
-      if (z<-.78 && x>.38 && y>.31 && y<.76 && r>g*1.35 && r>blue*1.18) {
+      if (z<-.78 && x>.38 && y>.31 && y<.76 && ((rear===.61 && y>.563 && y<.66 && x<.74 && r>g+4) || (r>g*1.35 && r>blue*1.18))) {
         const d=Math.abs(y-rear)
         dst[i]=Math.round(135+120*clamp(1-d*23))
-        dst[i+1]=Math.round(28+54*clamp(1-d*23))
+        dst[i+1]=Math.round(14+29*clamp(1-d*23))
         dst[i+2]=15
       }
       if (z>.78 && x>xmin && x<xmax) {
         const k=(x-xmin)/(xmax-xmin)
         const d=Math.abs(y-y0-slope*k)
         const bulb=Math.hypot((k-.47)*.33,d)
-        if (d<.011 || bulb<.038 || (d<.047 && blue>r+16)) {
-          const gain = Math.max(clamp((.015-d)*125),clamp((.04-bulb)*70),.42)
+        if (d<.011 || bulb<.025 || (d<.034 && blue>r+16)) {
+          const gain = Math.max(clamp((.015-d)*125),clamp((.029-bulb)*90),.42)
           dst[i]=Math.round(225*gain)
           dst[i+1]=Math.round(243*gain)
           dst[i+2]=Math.round(255*gain)
@@ -61,10 +61,10 @@ function lights(pos, uv, indices, color, [xmin,xmax,y0,slope,rear]) {
 }
 
 for (const [file, name, aspect, lamps] of [
-  ['realistic-modern-car','saloon',1.50,[.45,.85,.39,.066,.54]],
-  ['white-crossover-suv','compact',1.59,[.42,.84,.43,.075,.59]],
-  ['white-sports-car','coupe',1.32,[.51,.83,.33,.083,.50]],
-  ['white-suv','utility',1.79,[.48,.88,.47,.045,.58]]
+  ['realistic-modern-car','saloon',1.50,[.43,.76,.467,.038,.61]],
+  ['white-crossover-suv','compact',1.59,[.47,.73,.488,.018,.59]],
+  ['white-sports-car','coupe',1.32,[.53,.739,.449,.083,.50]],
+  ['white-suv','utility',1.79,[.487,.75,.555,.008,.58]]
 ]) {
   const src=readFileSync(join(input,file+'.glb'))
   const end=20+src.readUInt32LE(12)
