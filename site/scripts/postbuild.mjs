@@ -78,6 +78,8 @@ const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fen
 turndown.use(gfm);
 turndown.remove(["script", "style", "noscript"]);
 turndown.addRule("anchor-hash", { filter: (n) => n.nodeName === "A" && n.classList?.contains("anchor"), replacement: () => "" });
+// <details> (the questions on /pricing/): the question becomes a heading, so the twin reads like the page
+turndown.addRule("summary", { filter: "summary", replacement: (content) => `\n\n### ${content.trim()}\n\n` });
 turndown.addRule("code-lang", {
   filter: (n) => n.nodeName === "PRE" && n.firstChild?.nodeName === "CODE",
   replacement: (_, n) => {

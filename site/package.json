@@ -4,12 +4,13 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "prebuild": "node scripts/sync-chrome.mjs && node scripts/sync.mjs && node scripts/build-docs.mjs && node scripts/build-pages.mjs && node scripts/build-blog.mjs && node scripts/build-api.mjs",
+    "prebuild": "node scripts/sync-chrome.mjs && node scripts/sync.mjs && node scripts/build-docs.mjs && node scripts/build-pages.mjs && node scripts/build-pricing.mjs && node scripts/build-blog.mjs && node scripts/build-api.mjs",
     "dev": "vp dev",
     "build": "vp build && node scripts/postbuild.mjs",
     "preview": "vp preview",
     "check": "vp check",
     "check:links": "node scripts/check-links.mjs",
+    "check:chrome": "node scripts/sync-chrome.mjs --check && node scripts/check-chrome.mjs",
     "sync:tokens": "node scripts/sync-tokens.mjs",
     "new-post": "node scripts/new-post.mjs"
   },

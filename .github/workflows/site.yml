@@ -81,7 +81,7 @@ jobs:
         with: { node-version: 24 }
       - run: corepack enable && corepack install
         working-directory: site
-      - run: pnpm install --frozen-lockfile && pnpm run build && pnpm run check:links
+      - run: pnpm install --frozen-lockfile && pnpm run build && pnpm run check:links && pnpm run check:chrome
         working-directory: site
       - name: Serve dist with site/nginx.conf and crawl the site
         run: |
@@ -91,12 +91,12 @@ jobs:
           fail=0
           bad() { echo "FAIL: $*"; fail=1; }
           # routes that must answer 200 (redirects followed)
-          for p in / /play/editor/ /docs /docs/ /docs.html /docs/getting-started/ /docs/graphics/frame/ /examples.html /claude-code.html                    /cli/ /about/ /contact/ /privacy/ /agents/ /llms.txt /llms-full.txt /robots.txt /sitemap.xml /openapi.json                    /api/examples.json /api/docs.json /api/posts.json /feed.xml /blog/ /api/posts.json /feed.xml /blog/ /.well-known/api-catalog /.well-known/agent-skills/index.json; do
+          for p in / /play/editor/ /docs /docs/ /docs.html /docs/getting-started/ /docs/graphics/frame/ /examples.html /claude-code.html                    /pricing/ /cli/ /about/ /contact/ /privacy/ /agents/ /llms.txt /llms-full.txt /robots.txt /sitemap.xml /openapi.json                    /api/examples.json /api/docs.json /api/posts.json /feed.xml /blog/ /api/posts.json /feed.xml /blog/ /.well-known/api-catalog /.well-known/agent-skills/index.json; do
             code=$(curl -s -o /dev/null -w '%{http_code}' -L "$B$p")
             echo "$code $p"; [ "$code" = 200 ] || bad "$p -> $code"
           done
           # Markdown negotiation: Markdown for Accept: text/markdown, HTML otherwise, Vary: Accept on both
-          for p in / /docs/getting-started/ /cli/ /examples.html /play/editor/ /blog/ /blog/fixing-flaky-tests-at-the-root/; do
+          for p in / /docs/getting-started/ /cli/ /pricing/ /examples.html /play/editor/ /blog/ /blog/fixing-flaky-tests-at-the-root/; do
             h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" )
             echo "$h" | grep -qi '^content-type: text/markdown' || bad "$p: no text/markdown"
             echo "$h" | grep -qi '^vary:.*accept' || bad "$p: no Vary: Accept"
