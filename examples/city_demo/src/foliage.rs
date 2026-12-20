@@ -101,7 +101,7 @@ pub fn jacaranda() -> ImageData {
     else {
         return leaf_texture();
     };
-    for p in img.pixels.chunks_exact_mut(4) {
+    for p in img.pixels.as_chunks_mut::<4>().0 {
         // Keep fine leaf edges green in the lower mip levels.
         if p[3] < 32 {
             p[..3].copy_from_slice(&[50, 76, 39]);

@@ -649,7 +649,7 @@ pub fn botanical(color: &[u8], mask: Option<&[u8]>, limit: u32, tint: Vec3) -> T
     let rgb = load(color);
     let mask = mask.map(load);
     let mut c = Cutout::new(rgb.width);
-    for (i, p) in rgb.pixels.chunks_exact(4).enumerate() {
+    for (i, p) in rgb.pixels.as_chunks::<4>().0.iter().enumerate() {
         let a = mask.as_ref().map_or(p[3], |m| m.pixels[4 * i]);
         let base = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * (tint / 255.0);
         c.pix[i] = base.extend(a as f32 / 255.0).to_array();
