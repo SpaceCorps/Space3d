@@ -166,6 +166,36 @@ pub(super) fn dispatch_dims(n: u32) -> (u32, u32) {
     }
 }
 
+/// Visit set bits in increasing batch order. The culler clears padding
+/// in the final word, including when a shorter batch reuses the mask.
+pub(super) fn visible_indices(mask: &[u64]) -> impl Iterator<Item = usize> + '_ {
+    mask.iter().enumerate().flat_map(|(word, &bits)| {
+        let mut remaining = bits;
+        std::iter::from_fn(move || {
+            if remaining == 0 {
+                return None;
+            }
+            let bit = remaining.trailing_zeros() as usize;
+            remaining &= remaining - 1;
+            Some(word * 64 + bit)
+        })
+    })
+}
+
+#[test]
+fn visibility_iteration_preserves_batch_order_and_empty_words() {
+    for n in [0, 1, 63, 64, 65, 193, 16_385] {
+        let mut mask = vec![0_u64; (n as usize).div_ceil(64)];
+        for i in 0..n {
+            if i < 64 || i >= 128 && i % 7 == 0 {
+                mask[i / 64] |= 1 << (i % 64);
+            }
+        }
+        let expected = (0..n).filter(|i| mask[i / 64] >> (i % 64) & 1 != 0);
+        assert!(visible_indices(&mask).eq(expected));
+    }
+}
+
 /// ECS batches at or above this many instances are frustum-tested on all rayon workers.
 #[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_CULL: usize = 16_384;
@@ -179,7 +209,7 @@ pub(super) fn cull_mask(
     frustum: &Frustum,
     mask: &mut Vec<u64>,
 ) -> usize {
-    mask.clear();
+    // Each word is overwritten, including the last partial word.
     mask.resize(order.len().div_ceil(64), 0);
     // Test the four side planes together. Preserve glam's x86-64 dot product
     // reduction order so a sphere tangent to a plane gets exactly the same bit.
@@ -571,13 +601,8 @@ impl FrameState {
                             f.materials
                                 .sort_back_to_front(order, mask, &f.ecs_matrices, camera_view, cpu_reallocs);
                         let at = f.cpu_visible.len();
-                        let matrices = &f.ecs_matrices;
-                        f.cpu_visible.write_all(
-                            at,
-                            sorted.len(),
-                            sorted.iter().map(|&i| &matrices[i as usize]),
-                            cpu_reallocs,
-                        );
+                        // Use the same parallel dirty gather as opaque ECS batches.
+                        f.cpu_visible.write_gather(at, sorted, &f.ecs_matrices, cpu_reallocs);
                         f.draws.push(DrawCmd {
                             vb: VertexSource::CpuVisible,
                             vb_offset: at as u64,
@@ -599,11 +624,7 @@ impl FrameState {
                         f.cpu_visible.write_all(
                             at,
                             visible as usize,
-                            order
-                                .iter()
-                                .enumerate()
-                                .filter(|(k, _)| mask[k / 64] >> (k % 64) & 1 != 0)
-                                .map(|(_, &i)| &matrices[i as usize]),
+                            visible_indices(mask).map(|k| &matrices[order[k] as usize]),
                             cpu_reallocs,
                         );
                         f.draws.push(DrawCmd {

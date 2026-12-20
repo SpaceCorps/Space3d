@@ -795,16 +795,18 @@ impl MaterialTable {
         let caps = (self.sort_keys.capacity(), self.sort_order.capacity());
         let row = view.row(2);
         self.sort_keys.clear();
-        for (k, &i) in order.iter().enumerate() {
-            if mask.is_some_and(|m| m[k / 64] >> (k % 64) & 1 == 0) {
-                continue;
-            }
+        let add = |k: usize| {
+            let i = order[k];
             let m = &matrices[i as usize];
             let z = row.dot(glam::Vec4::new(m[12], m[13], m[14], 1.0));
             // Order-preserving f32 → u32: ascending view z = far (most negative) first.
             let bits = z.to_bits();
             let key = if bits >> 31 == 1 { !bits } else { bits | 0x8000_0000 };
             self.sort_keys.push((key as u64) << 32 | k as u64);
+        };
+        match mask {
+            Some(bits) => super::views::visible_indices(bits).for_each(add),
+            None => (0..order.len()).for_each(add),
         }
         self.sort_keys.sort_unstable();
         self.sort_order.clear();
