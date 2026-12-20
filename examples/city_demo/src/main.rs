@@ -653,7 +653,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     let mut leaf_mat = Material::color(Vec4::ONE)
         .with_texture(leaf_tex)
         .with_alpha_mask(0.41)
-        .with_metallic_roughness(0.0, 0.76);
+        .with_metallic_roughness(0.0, 0.94);
     leaf_mat.double_sided = true;
     spawn_mesh(ctx.world, assets, city.ground, &road_mat);
     // beyond the city: damp dark earth, rough (no mirror), and the distant skyline in the haze

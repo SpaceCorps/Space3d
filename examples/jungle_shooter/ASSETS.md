@@ -33,7 +33,7 @@ Ground placement, randomized yaw, size and tint come from the game.
 | [Calathea orbifolia](https://polyhaven.com/a/calathea_orbifolia_01) | Rob Tuytel and Rico Cilliers | `calathea.glb`, three broadleaf plants at 529–610 triangles |
 | [Fern 02](https://polyhaven.com/a/fern_02) | Rob Tuytel and Rico Cilliers | `ferns.glb`, three ferns at 230–269 triangles |
 | [Shrub 02](https://polyhaven.com/a/shrub_02) | Rico Cilliers | `shrubs.glb`, three shrubs at 680 triangles |
-| [Bermuda grass](https://polyhaven.com/a/grass_bermuda_01) | Rico Cilliers | `bermuda.glb`, five grass shapes at 14–30 triangles |
+| [Bermuda grass](https://polyhaven.com/a/grass_bermuda_01) | Rico Cilliers | `bermuda.glb`, five grass shapes at 14–30 triangles and a 256 px Cycles seed-head bake in `bermuda_seed.png` |
 | [Searsia lucida](https://polyhaven.com/a/searsia_lucida) | James Ray Cock and Jenelle van Heerden | `searsia.png`, transparent Cycles bake of grouped branches for the upper canopy |
 
 The mesh atlases use JPEG colour (FFmpeg quality 3) and matching grayscale

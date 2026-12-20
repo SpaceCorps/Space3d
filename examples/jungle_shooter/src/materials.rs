@@ -20,6 +20,7 @@ pub enum Mat {
     Palm,
     BigLeaf,
     Grass,
+    SeedHeads,
     Vine,
     Rock,
     Stone,
@@ -48,6 +49,7 @@ pub struct Painted {
     palm: TextureSource,
     big_leaf: TextureSource,
     grass: TextureSource,
+    seed_heads: TextureSource,
     vine: TextureSource,
 }
 
@@ -84,6 +86,12 @@ pub fn paint(size: u32) -> Painted {
         fern: textures::fern(cut),
         palm: textures::palm(cut),
         big_leaf: plant!("calathea", Vec3::new(0.84, 1.02, 0.76)),
+        seed_heads: textures::botanical(
+            include_bytes!("../assets/bermuda_seed.png"),
+            None,
+            256,
+            Vec3::new(1.14, 1.65, 0.99),
+        ),
         grass: plant!("grass_bermuda_01", Vec3::new(0.9, 1.02, 0.82)),
         vine: textures::vine(cut / 2),
     }
@@ -152,6 +160,7 @@ impl Materials {
         all.insert(Mat::BigLeaf, cut(assets, p.big_leaf, plant, true, Vec3::ONE));
         all.insert(Mat::Shrub, cut(assets, p.shrub, plant, true, Vec3::ONE));
         all.insert(Mat::FieldFern, cut(assets, p.field_fern, plant, true, Vec3::ONE));
+        all.insert(Mat::SeedHeads, cut(assets, p.seed_heads, grass, true, Vec3::ONE));
         all.insert(Mat::Grass, cut(assets, p.grass, grass, true, Vec3::ONE));
         all.insert(Mat::Vine, cut(assets, p.vine, hanging, true, Vec3::ONE));
         all.insert(

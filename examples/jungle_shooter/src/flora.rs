@@ -402,7 +402,7 @@ fn tuft(stems: &[MeshData], seed: u64) -> MeshData {
         let stem = &stems[i % stems.len()];
         let yaw = Quat::from_rotation_y(rng.angle());
         let delta = Vec3::new(rng.range(-0.2, 0.2), -0.007, rng.range(-0.2, 0.2));
-        let scale = rng.range(0.8, 1.55);
+        let scale = rng.range(1.2, 1.95);
         let first = m.m.positions.len() as u32;
         for (k, p) in stem.positions.iter().enumerate() {
             let v = Vec3::from_array(*p);
@@ -415,6 +415,39 @@ fn tuft(stems: &[MeshData], seed: u64) -> MeshData {
             );
         }
         m.m.indices.extend(stem.indices.iter().map(|i| i + first));
+    }
+    m.finish()
+}
+
+/// Curved sprays cross at different heights and angles to fill gaps at the
+/// base of the taller plants. All strips share one instanced draw per cell.
+fn sprays(seed: u64, size: f32) -> MeshData {
+    let mut m = Mesh::new();
+    let mut rng = Rng::new(seed);
+    for i in 0..7 {
+        let a = i as f32 * GOLDEN;
+        let dir = Vec3::new(a.sin(), 0., a.cos());
+        let across = dir.cross(Vec3::Y);
+        let width = size * rng.range(0.46, 0.68);
+        let h = size * rng.range(0.8, 1.29);
+        let offset = size * rng.range(0.03, 0.37);
+        let start = m.m.positions.len() as u32;
+        for row in 0..=2 {
+            let t = row as f32 * 0.5;
+            let root = dir * (offset + size * 0.29 * t * t) + Vec3::Y * (h * (t - 0.123));
+            for side in [-1., 1.] {
+                let normal = (dir * 0.5 + across * (0.39 * side) + Vec3::Y).normalize();
+                m.vertex(
+                    root + across * (side * width),
+                    normal,
+                    Vec2::new(0.5 + side * 0.5, 1.0 - t),
+                    Vec3::splat(0.61 + 0.63 * t).extend(1.0),
+                );
+            }
+        }
+        for a in [start, start + 2] {
+            m.quad(a, a + 2, a + 3, a + 1);
+        }
     }
     m.finish()
 }
@@ -796,8 +829,15 @@ impl Flora {
         });
 
         let first_bush = kinds.len();
-        for mesh in botanical::<3>(include_bytes!("../assets/shrubs.glb")) {
-            kind(&mut kinds, "shrubs", vec![(Mat::Shrub, mesh)], true);
+        for (i, mesh) in botanical::<3>(include_bytes!("../assets/shrubs.glb"))
+            .into_iter()
+            .enumerate()
+        {
+            let mut parts = vec![(Mat::Shrub, mesh)];
+            if i == 0 {
+                parts.push((Mat::LeafA, sprays(4501, 1.35)));
+            }
+            kind(&mut kinds, "shrubs", parts, true);
         }
         scatter(&mut rng, 0.0, 150.0, 4.6 * thin, |rng, x, z| {
             let patch = fbm(x * 0.06 + 3.0, z * 0.06, 3, 73);
@@ -843,9 +883,8 @@ impl Flora {
 
         let first_grass = kinds.len();
         let grass = botanical::<5>(include_bytes!("../assets/bermuda.glb"));
-        for s in [5501, 5502] {
-            kind(&mut kinds, "grass", vec![(Mat::Grass, tuft(&grass, s))], false);
-        }
+        kind(&mut kinds, "grass", vec![(Mat::Grass, tuft(&grass, 5501))], false);
+        kind(&mut kinds, "grass", vec![(Mat::SeedHeads, sprays(5502, 0.85))], false);
         scatter(&mut rng, 0.0, 88.0, 1.25 * thin, |rng, x, z| {
             let patch = fbm(x * 0.13 + 11.0, z * 0.13, 3, 83);
             let trail = terrain::trail_distance(x, z);
