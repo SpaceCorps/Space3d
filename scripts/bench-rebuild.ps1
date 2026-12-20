@@ -1,10 +1,11 @@
 # Warm incremental Rust builds. Run in a clean worktree with an idle shared cache.
 param(
     [ValidateSet('dev','iterate')][string]$Profile = 'iterate',
-    [ValidateSet('space3d-render','space3d-rt')][string]$Package = 'space3d-render',
-    [int]$Runs = 3
+    [ValidatePattern('^space3d-[a-z0-9-]+$')][string]$Package = 'space3d-render',
+    [ValidateRange(1,100)][int]$Runs = 3
 )
 $ErrorActionPreference = 'Stop'
+if (-not (Test-Path "crates/$Package/src/lib.rs")) { throw "Run from the workspace root with a library package name" }
 $source = Get-Item "crates/$Package/src/lib.rs"
 $build = @('build', '--locked', '--profile', $Profile, '-p', $Package)
 & cargo @build
