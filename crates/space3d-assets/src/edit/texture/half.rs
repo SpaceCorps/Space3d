@@ -24,7 +24,37 @@ pub(super) fn row(a: &[u8], b: &[u8], dst: &mut [u8]) {
         // SAFETY: the OS and CPU support AVX2. All loads and stores use full chunks.
         return unsafe { avx2(a, b, dst) };
     }
+    #[cfg(target_arch = "aarch64")]
+    if dst.len() >= 16 && std::arch::is_aarch64_feature_detected!("neon") {
+        // SAFETY: NEON is present. The kernel only accesses complete blocks.
+        return unsafe { neon(a, b, dst) };
+    }
     portable(a, b, dst);
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn neon(a: &[u8], b: &[u8], dst: &mut [u8]) {
+    use std::arch::aarch64::*;
+    let (blocks, tail) = dst.as_chunks_mut::<16>();
+    let n = blocks.len() * 32;
+    for ((a, b), out) in a.as_chunks::<32>().0.iter().zip(b.as_chunks::<32>().0).zip(blocks) {
+        // Interleave by whole RGBA pixels. Each pair of bytes widens before addition.
+        // SAFETY: vld2q reads 32 bytes from each full block, with no alignment requirement.
+        let (x, y) = unsafe { (vld2q_u32(a.as_ptr().cast()), vld2q_u32(b.as_ptr().cast())) };
+        let (l, r) = (vreinterpretq_u8_u32(x.0), vreinterpretq_u8_u32(x.1));
+        let (u, v) = (vreinterpretq_u8_u32(y.0), vreinterpretq_u8_u32(y.1));
+        let lo = vaddq_u16(
+            vaddl_u8(vget_low_u8(l), vget_low_u8(r)),
+            vaddl_u8(vget_low_u8(u), vget_low_u8(v)),
+        );
+        let hi = vaddq_u16(vaddl_high_u8(l, r), vaddl_high_u8(u, v));
+        // Round the four-sample sum once, as in the portable path.
+        let avg = vcombine_u8(vrshrn_n_u16::<2>(lo), vrshrn_n_u16::<2>(hi));
+        // SAFETY: out holds 16 bytes.
+        unsafe { vst1q_u8(out.as_mut_ptr(), avg) };
+    }
+    portable(&a[n..], &b[n..], tail);
 }
 
 fn portable(a: &[u8], b: &[u8], dst: &mut [u8]) {
