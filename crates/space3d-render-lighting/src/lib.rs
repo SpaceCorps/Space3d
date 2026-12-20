@@ -23,10 +23,15 @@
 //!   depth view, step 8 gives every camera view the light matrix and binds the map (group 0
 //!   bindings 5–6; a 1×1 far map without a shadow).
 
-pub(crate) use space3d_render_data::lighting as api;
-pub(crate) mod cubemap;
+use space3d_gpu::timing;
 use space3d_ibl as environment;
-pub(crate) mod shadow;
+pub use space3d_render_data::lighting as api;
+use space3d_render_data::{components, handles};
+use space3d_render_math::{culling, unproject};
+use space3d_render_pipeline::pipeline;
+use space3d_render_resources::{assets, caps, cubemap, node, output};
+use space3d_render_settings::stats;
+pub mod shadow;
 mod skybox;
 
 use crate::assets::RenderAssets;
@@ -42,10 +47,10 @@ use glam::{Mat3, Mat4, Quat};
 use space3d_core::{Entity, World};
 
 /// Frames an environment stays cached after its last use.
-pub(crate) const ENV_IDLE_FRAMES: u64 = 600;
+pub const ENV_IDLE_FRAMES: u64 = 600;
 
 /// Inputs of [`Lighting::prepare`] (step 4: cubemap uploads and conversion, IBL bake passes).
-pub(crate) struct LightingPrepare<'a> {
+pub struct LightingPrepare<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub encoder: &'a mut wgpu::CommandEncoder,
@@ -70,7 +75,7 @@ pub(crate) struct LightingPrepare<'a> {
     dead_code,
     reason = "graphics contract (spec §2.6): `light` and `size` describe the view; the frame reads the rest"
 )]
-pub(crate) struct DepthViewRequest {
+pub struct DepthViewRequest {
     pub light: Entity,
     pub view_proj: Mat4,
     pub frustum: Frustum,
@@ -84,7 +89,7 @@ pub(crate) struct DepthViewRequest {
 /// keeps one bind group per key (and views-buffer generation): equal keys must mean identical
 /// resources, and a new resource (a re-created shadow map, a baked environment) a new key. The
 /// resources for `None` (depth views) must not include a shadow map a depth view renders into.
-pub(crate) struct ViewResources<'a> {
+pub struct ViewResources<'a> {
     pub env_specular: &'a wgpu::TextureView,
     pub env_irradiance: &'a wgpu::TextureView,
     pub brdf_lut: &'a wgpu::TextureView,
@@ -104,7 +109,7 @@ struct CubeStatus {
 }
 
 /// Lighting state: cubemaps, the environment cache, the bake queue and the shadow state.
-pub(crate) struct Lighting {
+pub struct Lighting {
     dummy_cube: wgpu::TextureView,
     dummy_depth: wgpu::TextureView,
     brdf_lut: wgpu::TextureView,
@@ -134,7 +139,7 @@ pub(crate) struct Lighting {
     /// Warned that several lights asked to cast.
     warned_casters: bool,
     /// Tests: apply `bake_passes_per_frame` although the renderer is headless.
-    pub(crate) budget_headless: bool,
+    pub budget_headless: bool,
 }
 
 /// A rotation's inverse as `GpuView` matrix columns (world → cubemap).
@@ -575,9 +580,15 @@ impl Lighting {
         }
     }
 
+    /// Cached map, including the idle frames after a light stops casting.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_cached_shadow_map(&self) -> bool {
+        self.shadow_map.is_some()
+    }
+
     /// This frame's shadow map, when a depth view renders it (tests).
-    #[cfg(test)]
-    pub(crate) fn shadow_map_size(&self) -> Option<u32> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shadow_map_size(&self) -> Option<u32> {
         self.shadow.and(self.shadow_map.as_ref()).map(|m| m.size)
     }
 
@@ -587,17 +598,35 @@ impl Lighting {
     }
 
     /// Environments cached (tests).
-    #[cfg(test)]
-    pub(crate) fn environment_count(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn environment_count(&self) -> usize {
         self.envs.len()
     }
 
     /// The textures of cached environment `i`: (specular, irradiance) (tests).
-    #[cfg(test)]
-    pub(crate) fn environment_textures(&self, i: usize) -> (&wgpu::Texture, &wgpu::Texture) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn environment_textures(&self, i: usize) -> (&wgpu::Texture, &wgpu::Texture) {
         (&self.envs[i].textures[0], &self.envs[i].textures[1])
     }
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    #[test]
+    fn rotations_are_inverted() {
+        let q = Quat::from_rotation_y(0.7);
+        let m = rotation_columns(q);
+        let m = Mat3::from_cols(
+            glam::Vec4::from(m[0]).truncate(),
+            glam::Vec4::from(m[1]).truncate(),
+            glam::Vec4::from(m[2]).truncate(),
+        );
+        let v = glam::Vec3::new(0.3, -0.2, 0.9);
+        assert!((m * (q * v) - v).length() < 1e-5);
+        assert_eq!(
+            rotation_columns(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0))[0],
+            [1.0, 0.0, 0.0, 0.0]
+        );
+    }
+}

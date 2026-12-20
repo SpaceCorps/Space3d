@@ -342,7 +342,7 @@ impl FrameState {
             texture_generation: 0,
             group_encode: Vec::new(),
             pool: TexturePool::default(),
-            info: crate::node::FrameInfo {
+            info: crate::node::FrameInfo::from(crate::node::FrameInfoInit {
                 frame: 0,
                 tick: 0,
                 alpha: 0.0,
@@ -351,7 +351,7 @@ impl FrameState {
                 kind: crate::node::FrameKind::Frame,
                 renderer: 0,
                 device_lost: false,
-            },
+            }),
             views: Vec::new(),
             view_infos: Vec::new(),
             gpu_views: Vec::new(),

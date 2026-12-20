@@ -4,7 +4,7 @@ use crate::assets::RenderAssets;
 use crate::frame::FrameState;
 use crate::gpu::{Uploader, align_up};
 use crate::pipeline::{DEPTH_FORMAT, OFFSCREEN_FORMAT, Pipelines};
-use crate::stats::{DrawPath, RenderStats};
+use crate::stats::RenderStats;
 use crate::texture::{SamplerCache, create_gpu_texture, format_supported, white_texture};
 use space3d_core::ImageData;
 use space3d_tasks::Task;
@@ -61,36 +61,7 @@ impl Default for RendererConfig {
     }
 }
 
-/// What the adapter can do and which draw path was selected.
-#[derive(Clone, Debug)]
-pub struct RenderCapabilities {
-    /// Adapter description.
-    pub adapter: wgpu::AdapterInfo,
-    /// Compute shaders + enough storage buffers for GPU culling.
-    pub compute: bool,
-    /// Indirect draws supported.
-    pub indirect: bool,
-    /// `first_instance` honoured by indirect draws.
-    pub indirect_first_instance: bool,
-    /// `multi_draw_indexed_indirect_count` available.
-    pub multi_draw_indirect_count: bool,
-    /// Non-zero `base_vertex` in direct indexed draws (`DownlevelFlags::BASE_VERTEX`). Missing
-    /// on WebGL2 and GLES < 3.2, where wgpu does not validate it and the GL backend calls an
-    /// entry point that does not exist (a panic on the web). Without it, direct draws rebind
-    /// the arena's vertex buffer at each mesh's first vertex and draw with `base_vertex = 0`,
-    /// and GPU-driven paths are not offered.
-    pub base_vertex: bool,
-    /// BC / ASTC / ETC2 compressed textures.
-    pub texture_compression: (bool, bool, bool),
-    /// Best draw path for this device.
-    pub best_draw_path: DrawPath,
-    /// MSAA sample counts usable on the primary target.
-    pub max_msaa: u32,
-    /// Largest storage binding (bounds GPU-culled buffers).
-    pub max_storage_binding: u64,
-    /// Largest buffer the device can create (bounds the mesh arena and instance buffers).
-    pub max_buffer_size: u64,
-}
+pub use crate::caps::RenderCapabilities;
 
 /// The device of a [`Renderer`] held out of the world between frames (resource): the
 /// render-on-demand mode of `space3d_test::TestApp` keeps its renderer aside while the app
@@ -116,61 +87,6 @@ impl RendererDevice {
             graphics: renderer.graphics_caps().clone(),
             size: renderer.size(),
         }
-    }
-}
-
-impl RenderCapabilities {
-    fn detect(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Self {
-        let dl = adapter.get_downlevel_capabilities();
-        let limits = device.limits();
-        let features = device.features();
-        let compute = dl.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
-            && limits.max_storage_buffers_per_shader_stage >= 4
-            && limits.max_compute_workgroup_size_x >= 64
-            && limits.max_compute_invocations_per_workgroup >= 64;
-        let indirect = dl.flags.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
-        let base_vertex = dl.flags.contains(wgpu::DownlevelFlags::BASE_VERTEX);
-        let ifi = features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
-        let mdic = features.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
-        let best_draw_path = best_draw_path(compute && indirect, base_vertex, ifi, mdic);
-        let msaa4 = adapter
-            .get_texture_format_features(OFFSCREEN_FORMAT)
-            .flags
-            .sample_count_supported(4)
-            && adapter
-                .get_texture_format_features(DEPTH_FORMAT)
-                .flags
-                .sample_count_supported(4);
-        Self {
-            adapter: adapter.get_info(),
-            compute,
-            indirect,
-            indirect_first_instance: ifi,
-            multi_draw_indirect_count: mdic,
-            base_vertex,
-            texture_compression: (
-                features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
-                features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
-                features.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2),
-            ),
-            best_draw_path,
-            max_msaa: if msaa4 { 4 } else { 1 },
-            // Storage bindings must be a multiple of 4 bytes and never exceed the buffer.
-            max_storage_binding: limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) & !3,
-            max_buffer_size: limits.max_buffer_size,
-        }
-    }
-}
-
-/// Best draw path for a device. GPU-driven paths need compute + indirect draws, and are only
-/// offered with `BASE_VERTEX`: devices without it (WebGL2, GLES 3.0/3.1) are the downlevel
-/// targets `CpuDirect` exists for, and it is the path whose direct draws emulate `base_vertex`.
-fn best_draw_path(compute_indirect: bool, base_vertex: bool, first_instance: bool, multi_count: bool) -> DrawPath {
-    match (compute_indirect && base_vertex, first_instance, multi_count) {
-        (true, true, true) => DrawPath::GpuMultiDrawCount,
-        (true, true, false) => DrawPath::GpuMultiDraw,
-        (true, false, _) => DrawPath::GpuIndirect,
-        _ => DrawPath::CpuDirect,
     }
 }
 
@@ -1876,12 +1792,28 @@ mod tests {
     /// Without `DownlevelFlags::BASE_VERTEX` (WebGL2, GLES < 3.2) only `CpuDirect` is offered:
     /// it is the path whose direct draws emulate `base_vertex`.
     #[test]
-    fn gpu_paths_require_base_vertex() {
-        assert_eq!(best_draw_path(true, true, true, true), DrawPath::GpuMultiDrawCount);
-        assert_eq!(best_draw_path(true, true, true, false), DrawPath::GpuMultiDraw);
-        assert_eq!(best_draw_path(true, true, false, false), DrawPath::GpuIndirect);
-        assert_eq!(best_draw_path(true, false, true, true), DrawPath::CpuDirect);
-        assert_eq!(best_draw_path(false, true, true, true), DrawPath::CpuDirect);
+    fn detects_the_device() {
+        let Ok(r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
+            eprintln!("skipping GPU test: no adapter available");
+            return;
+        };
+        let caps = r.graphics_caps();
+        eprintln!("{:?}: {caps:?}", r.capabilities().adapter.backend);
+        assert_eq!(caps.compute, r.capabilities().compute && r.capabilities().indirect);
+        assert_eq!(caps.bloom_format, caps.compact_hdr_format.or(caps.hdr_format));
+        assert!(caps.max_texture_2d >= 2048 && caps.max_bind_groups >= 4);
+        if r.capabilities().adapter.backend == wgpu::Backend::Gl {
+            assert!(!caps.read_only_depth, "GL has no read-only depth-stencil");
+        }
+        assert!(!caps.compact_hdr_storage || (caps.compact_hdr_format.is_some() && caps.compute));
+        if r.capabilities().adapter.backend == wgpu::Backend::Metal {
+            assert_eq!(caps.hdr_format, Some(wgpu::TextureFormat::Rgba16Float));
+            assert!(caps.read_only_depth && caps.msaa_depth_resolve);
+            // Apple GPUs write `Rg11b10Ufloat` from compute shaders (wgpu-hal `format_rg11b10_all`).
+            if r.capabilities().adapter.name.contains("Apple") {
+                assert!(caps.compact_hdr_storage, "{caps:?}");
+            }
+        }
     }
 
     fn invalid_buffer(device: &wgpu::Device) {

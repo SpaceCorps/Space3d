@@ -185,9 +185,10 @@ with `./scripts/bench-rebuild.ps1 -Package space3d-render-backend`.
 ### Editing the GPU backend
 
 Applications keep depending on `space3d-render`. For day-to-day work on the
-engine, use the narrowest package for the code being edited. The last three
-packages in this table depend on the first one and can build in parallel.
-None of them depends on `space3d-render-backend`.
+engine, use the narrowest package for the code being edited. None of the
+following packages depends on `space3d-render-backend`. Geometry, IBL and
+pipeline can build in parallel. Resources uses all three. Lighting uses the
+resource types without pulling in the frame driver or post-processing.
 
 | Package | What to edit |
 |---|---|
@@ -195,6 +196,8 @@ None of them depends on `space3d-render-backend`.
 | `space3d-render-geometry` | Mesh arena, CPU culling bounds and instance buffers |
 | `space3d-ibl` | Environment baking, lighting compute shaders and BRDF lookup table |
 | `space3d-render-pipeline` | Pipeline cache, shader generation and validation, forward and depth WGSL |
+| `space3d-render-resources` | GPU assets and textures, cubemap uploads, device capabilities, render-node contracts, output and ray tracing |
+| `space3d-render-lighting` | Lighting, shadows, skybox and environment bindings |
 
 For example, after a shader change run
 `cargo test --locked --profile iterate -p space3d-render-pipeline --lib`.
@@ -204,3 +207,13 @@ that create pipelines on a real device stay in the backend. Run those with
 Run the backend tests when checking the frame, post-processing, or interaction
 between packages. Building a full application after changing a dependency can
 still recompile its consumers and relink the application.
+
+Run `cargo test --locked --profile iterate -p space3d-render-lighting --lib`
+to check shadow fitting in isolation. For an end-to-end edit loop run
+`python scripts/bench-shadow-edit.py` from the root of a clean, disposable
+checkout with an idle build cache. This warms the `headless_capture` example,
+changes the directional shadow fade constant twice and restores the original
+for the third timed build. Each sample includes Cargo startup, compilation
+and the final executable link. Cargo's timing reports separate the example
+from the library builds. For comparisons use the same script and toolchain
+on both revisions. Discard samples with lock waits or unrelated rebuilds.

@@ -19,7 +19,7 @@ use crate::post_common;
 use post_common::{cases, distortion, hardening};
 use space3d_core::prelude::*;
 use space3d_render::*;
-use space3d_test::{CompareOptions, compare_images};
+use space3d_test_image::{CompareOptions, compare_images};
 
 fn gl_app(width: u32, height: u32) -> Option<App> {
     gl_app_with(width, height, 1)

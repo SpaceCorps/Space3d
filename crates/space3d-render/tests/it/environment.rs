@@ -404,7 +404,7 @@ fn ibl_ldr_fallback_close_to_hdr() {
     };
     let Some(hdr) = render(false) else { return };
     let ldr = render(true).unwrap();
-    let stats = space3d_test::compare_images(&hdr, &ldr, &space3d_test::CompareOptions::perceptual());
+    let stats = space3d_test_image::compare_images(&hdr, &ldr, &space3d_test_image::CompareOptions::perceptual());
     assert!(stats.passed, "LDR bake vs HDR bake: {}", stats.summary());
     let worst = hdr
         .pixels
@@ -463,7 +463,8 @@ fn environment_webgl2_parity() {
     };
     let Some(default) = render(false) else { return };
     let webgl2 = render(true).unwrap();
-    let stats = space3d_test::compare_images(&default, &webgl2, &space3d_test::CompareOptions::perceptual());
+    let stats =
+        space3d_test_image::compare_images(&default, &webgl2, &space3d_test_image::CompareOptions::perceptual());
     assert!(stats.passed, "webgl2() vs default: {}", stats.summary());
 }
 

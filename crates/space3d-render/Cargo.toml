@@ -24,7 +24,7 @@ pollster.workspace = true
 criterion.workspace = true
 image.workspace = true
 # Image comparison (`CompareOptions::perceptual`) in the integration tests.
-space3d-test.workspace = true
+space3d-test-image.workspace = true
 
 [[bench]]
 name = "instancing"

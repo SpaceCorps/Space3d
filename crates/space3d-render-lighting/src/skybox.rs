@@ -138,7 +138,7 @@ impl RenderNode for SkyboxNode {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("space3d skybox"),
                 source: wgpu::ShaderSource::Wgsl(
-                    format!("{VIEW_WGSL}\n{OUTPUT_WGSL}\n{}", include_str!("../shaders/sky.wgsl")).into(),
+                    format!("{VIEW_WGSL}\n{OUTPUT_WGSL}\n{}", include_str!("shaders/sky.wgsl")).into(),
                 ),
             });
             let sampler = device.create_sampler(&wgpu::SamplerDescriptor {

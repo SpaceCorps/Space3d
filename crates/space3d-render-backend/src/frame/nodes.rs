@@ -127,6 +127,8 @@ impl NodeCache {
                     RenderPhase::Transparent if slot.reads.contains(SceneReads::DEPTH) => SlotList::Reading,
                     RenderPhase::Transparent => SlotList::Transparent,
                     RenderPhase::Distortion => SlotList::Distortion,
+                    // A future phase has no pass in this frame driver yet.
+                    _ => continue,
                 };
                 bits[list as usize] |= 1 << s;
                 negative |= u32::from(slot.order < 0) << s;
@@ -234,7 +236,7 @@ impl NodeCache {
             rpass.set_viewport(x, y, w, h, 0.0, 1.0);
             let [x, y, w, h] = pass.scissor;
             rpass.set_scissor_rect(x, y, w, h);
-            let ctx = DrawContext {
+            let ctx = DrawContext::from(crate::node::DrawContextInit {
                 device: pass.device,
                 slot,
                 phase: slots[slot].phase,
@@ -245,7 +247,7 @@ impl NodeCache {
                 scene_bind_group: pass.scene_bind_group,
                 scene_depth: pass.scene_depth,
                 frame: pass.frame,
-            };
+            });
             node.draw(rpass, &ctx);
             draws += 1;
         }
@@ -272,19 +274,19 @@ pub(crate) struct NodePass<'a> {
 
 /// Signature of a view's scene pass (depth attached and writable; nothing bound in group 1).
 pub(crate) fn scene_target(color: wgpu::TextureFormat, samples: u32, output: OutputEncoding) -> PassTarget {
-    PassTarget {
+    PassTarget::from(crate::node::PassTargetInit {
         color,
         samples,
         depth: Some(DEPTH_FORMAT),
         depth_read_only: false,
         depth_access: DepthAccess::None,
         output,
-    }
+    })
 }
 
 /// Signature of a single-sample SceneRead pass: depth attached read-only, or not attached.
 pub(crate) fn read_target(color: wgpu::TextureFormat, output: OutputEncoding, attached: bool) -> PassTarget {
-    PassTarget {
+    PassTarget::from(crate::node::PassTargetInit {
         color,
         samples: 1,
         depth: attached.then_some(DEPTH_FORMAT),
@@ -295,13 +297,13 @@ pub(crate) fn read_target(color: wgpu::TextureFormat, output: OutputEncoding, at
             DepthAccess::SampledOnly
         },
         output,
-    }
+    })
 }
 
 /// Signature of a Distortion pass (into the post group's distortion buffer; scene depth
 /// sampled when there is a single-sample one).
 pub(crate) fn distortion_target(depth: bool) -> PassTarget {
-    PassTarget {
+    PassTarget::from(crate::node::PassTargetInit {
         color: DISTORTION_FORMAT,
         samples: 1,
         depth: None,
@@ -312,7 +314,7 @@ pub(crate) fn distortion_target(depth: bool) -> PassTarget {
             DepthAccess::None
         },
         output: OutputEncoding::Linear,
-    }
+    })
 }
 
 /// How a view's depth-reading Transparent slots get scene depth (graphics spec §1.6).
@@ -415,22 +417,24 @@ impl super::FrameState {
         let info = f.info;
         if n > 0 {
             for c in &nodes.nodes {
-                lock_node(&c.node).prepare(&mut crate::node::PrepareContext {
-                    device,
-                    queue,
-                    encoder,
-                    world,
-                    resources,
-                    assets,
-                    frame: info,
-                    views: &f.view_infos,
-                    caps,
-                    graphics,
-                    layouts,
-                    uploader,
-                    stats,
-                    timing,
-                });
+                lock_node(&c.node).prepare(&mut crate::node::PrepareContext::from(
+                    crate::node::PrepareContextInit {
+                        device,
+                        queue,
+                        encoder,
+                        world,
+                        resources,
+                        assets,
+                        frame: info,
+                        views: &f.view_infos,
+                        caps,
+                        graphics,
+                        layouts,
+                        uploader,
+                        stats,
+                        timing,
+                    },
+                ));
             }
         }
         let resolve = graphics.msaa_depth_resolve;
@@ -442,18 +446,20 @@ impl super::FrameState {
                 f.slot_targets.clear();
                 f.slot_targets.extend(c.slots.iter().map(|slot| t.slot(slot)));
                 let valid = t.valid(c);
-                let mask = lock_node(&c.node).prepare_view(&mut crate::node::ViewPrepareContext {
-                    device,
-                    queue,
-                    encoder,
-                    world,
-                    view: &f.view_infos[v],
-                    frame: info,
-                    targets: &f.slot_targets,
-                    graphics,
-                    uploader,
-                    timing,
-                });
+                let mask = lock_node(&c.node).prepare_view(&mut crate::node::ViewPrepareContext::from(
+                    crate::node::ViewPrepareContextInit {
+                        device,
+                        queue,
+                        encoder,
+                        world,
+                        view: &f.view_infos[v],
+                        frame: info,
+                        targets: &f.slot_targets,
+                        graphics,
+                        uploader,
+                        timing,
+                    },
+                ));
                 let mask = mask.0 & valid;
                 f.node_masks[v * n + i] = mask;
                 if mask != 0 {

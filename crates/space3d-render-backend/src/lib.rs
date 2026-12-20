@@ -32,8 +32,6 @@
 //! assert_eq!((image.width, image.height), (256, 256));
 //! ```
 
-mod assets;
-mod caps;
 #[cfg(all(
     feature = "dlss",
     target_arch = "x86_64",
@@ -42,10 +40,11 @@ mod caps;
 pub mod dlss;
 mod dynamic_resolution;
 mod frame;
-mod lighting;
+use space3d_render_lighting as lighting;
+use space3d_render_resources::{assets, caps, node, output, rt, texture};
+#[cfg(test)]
+mod lighting_tests;
 pub mod lod;
-mod node;
-mod output;
 mod overlay;
 #[cfg(test)]
 mod pipeline_device_tests;
@@ -53,10 +52,8 @@ mod post;
 mod quality;
 mod readback;
 mod renderer;
-mod rt;
 #[doc(hidden)]
 pub mod testing;
-mod texture;
 
 use space3d_gpu::{dirty, gpu, gpu_disabled_by_env, timing};
 use space3d_render_data::{components, handles, material, shader};

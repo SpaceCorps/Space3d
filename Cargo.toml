@@ -31,6 +31,8 @@ space3d-render-data = { path = "crates/space3d-render-data" }
 space3d-render-geometry = { path = "crates/space3d-render-geometry" }
 space3d-ibl = { path = "crates/space3d-ibl" }
 space3d-render-pipeline = { path = "crates/space3d-render-pipeline" }
+space3d-render-resources = { path = "crates/space3d-render-resources" }
+space3d-render-lighting = { path = "crates/space3d-render-lighting" }
 space3d-render-backend = { path = "crates/space3d-render-backend" }
 space3d-render = { path = "crates/space3d-render" }
 space3d-assets = { path = "crates/space3d-assets" }
@@ -44,6 +46,7 @@ space3d-platform = { path = "crates/space3d-platform" }
 space3d-ui = { path = "crates/space3d-ui" }
 space3d-editor = { path = "crates/space3d-editor" }
 space3d-stories = { path = "crates/space3d-stories" }
+space3d-test-image = { path = "crates/space3d-test-image" }
 space3d-test = { path = "crates/space3d-test" }
 space3d-replication = { path = "crates/space3d-replication" }
 space3d-server = { path = "crates/space3d-server" }
