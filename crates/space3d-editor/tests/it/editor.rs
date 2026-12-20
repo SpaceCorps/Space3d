@@ -557,7 +557,7 @@ fn standalone_tools_are_compact_and_the_plugin_keeps_a_games_style() {
 /// The editor's viewport: under the menu bar and toolbar, between the side docks, above the
 /// bottom dock.
 fn editor_viewport(ctx: &egui::Context) -> egui::Rect {
-    let panel = |id: &str| egui::containers::panel::PanelState::load(ctx, egui::Id::unique(id)).map(|p| p.outer_rect);
+    let panel = |id: &str| egui::containers::panel::PanelState::load(ctx, editor_panel_id(id)).map(|p| p.outer_rect);
     let screen = ctx.content_rect();
     let top = panel("space3d_editor_toolbar")
         .or(panel("space3d_editor_menu"))
@@ -568,10 +568,16 @@ fn editor_viewport(ctx: &egui::Context) -> egui::Rect {
     egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom))
 }
 
+// These fixtures draw the editor in the first EguiContext::with_root_ui scope.
+// egui 0.38 derives panel IDs from their parent UI and the panel salt.
+fn editor_panel_id(id: &str) -> egui::Id {
+    egui::Id::unique(("space3d_root_ui", 1_u64)).with(id)
+}
+
 /// Width of an egui side panel after the last frame.
 fn panel_width(app: &App, id: &str) -> f32 {
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
-    egui::containers::panel::PanelState::load(&ctx, egui::Id::unique(id))
+    egui::containers::panel::PanelState::load(&ctx, editor_panel_id(id))
         .unwrap_or_else(|| panic!("panel {id} shown"))
         .outer_rect
         .width()
@@ -689,7 +695,7 @@ fn tool_windows_stay_over_the_viewport() {
     app.step_ticks(6);
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
     let panel = |id: &str| {
-        egui::containers::panel::PanelState::load(&ctx, egui::Id::unique(id))
+        egui::containers::panel::PanelState::load(&ctx, editor_panel_id(id))
             .unwrap_or_else(|| panic!("panel {id} shown"))
             .outer_rect
     };
@@ -843,7 +849,7 @@ fn engine_tools_dock_inside_the_viewport() {
         app.step_ticks(6);
         let ctx = app.resources.expect::<EguiContext>().ctx().clone();
         let panel = |id: &str| {
-            egui::containers::panel::PanelState::load(&ctx, egui::Id::unique(id))
+            egui::containers::panel::PanelState::load(&ctx, editor_panel_id(id))
                 .unwrap_or_else(|| panic!("panel {id} shown"))
                 .outer_rect
         };

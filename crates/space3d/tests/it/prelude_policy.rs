@@ -840,19 +840,25 @@ mod both_globs {
 
     #[test]
     fn new_prelude_names_resolve() {
-        let names = [
-            std::any::type_name::<PostProcess>(),
-            std::any::type_name::<Tonemapper>(),
-            std::any::type_name::<Bloom>(),
-            std::any::type_name::<CameraFrame>(),
-            std::any::type_name::<Skybox>(),
-            std::any::type_name::<EnvironmentLight>(),
-            std::any::type_name::<DirectionalShadow>(),
-            std::any::type_name::<CubemapHandle>(),
-        ];
-        for (n, expected) in names.iter().zip(super::NEW_PRELUDE_NAMES) {
-            assert!(n.starts_with("space3d_render::") && n.ends_with(expected), "{n}");
-        }
+        // Check the public renderer exports independently of their implementation crates.
+        use std::any::TypeId;
+        assert_eq!(TypeId::of::<PostProcess>(), TypeId::of::<space3d_render::PostProcess>());
+        assert_eq!(TypeId::of::<Tonemapper>(), TypeId::of::<space3d_render::Tonemapper>());
+        assert_eq!(TypeId::of::<Bloom>(), TypeId::of::<space3d_render::Bloom>());
+        assert_eq!(TypeId::of::<CameraFrame>(), TypeId::of::<space3d_render::CameraFrame>());
+        assert_eq!(TypeId::of::<Skybox>(), TypeId::of::<space3d_render::Skybox>());
+        assert_eq!(
+            TypeId::of::<EnvironmentLight>(),
+            TypeId::of::<space3d_render::EnvironmentLight>()
+        );
+        assert_eq!(
+            TypeId::of::<DirectionalShadow>(),
+            TypeId::of::<space3d_render::DirectionalShadow>()
+        );
+        assert_eq!(
+            TypeId::of::<CubemapHandle>(),
+            TypeId::of::<space3d_render::CubemapHandle>()
+        );
         // The prelude's graphics types are usable as written in the docs.
         let post = PostProcess::default()
             .with_tonemapper(Tonemapper::AgX)
