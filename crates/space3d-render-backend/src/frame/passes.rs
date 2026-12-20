@@ -1107,11 +1107,11 @@ impl Renderer {
         let (scene_bind_group, scene_depth) = match depth {
             Some(view) => {
                 let (bg, generation) = scene_inputs.with_depth(device, layouts, view);
-                let depth = SceneDepthRef {
+                let depth = SceneDepthRef::from(crate::node::SceneDepthRefInit {
                     view,
                     size: extent(view),
                     generation,
-                };
+                });
                 (bg, Some(depth))
             }
             None => (&scene_inputs.none, None),
@@ -1159,11 +1159,11 @@ impl Renderer {
         let (scene_bind_group, scene_depth) = match &hdr.depth {
             Some(view) => {
                 let (bg, generation) = scene_inputs.with_depth(device, layouts, view);
-                let depth = SceneDepthRef {
+                let depth = SceneDepthRef::from(crate::node::SceneDepthRefInit {
                     view,
                     size: extent(view),
                     generation,
-                };
+                });
                 (bg, Some(depth))
             }
             None => (&scene_inputs.none, None),

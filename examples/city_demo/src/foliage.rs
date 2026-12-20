@@ -76,20 +76,29 @@ pub fn leaf_texture() -> ImageData {
 /// geometry, with orientation, scale and tint in its instance buffer.
 pub fn trunk() -> MeshData {
     use space3d::assets::{LoadContext, loaders::load_gltf};
-    if let Some(mut mesh) = asset!("models/jacaranda.glb")
+    if let Some(mesh) = asset!("models/jacaranda.glb")
         .and_then(|b| load_gltf(b, &LoadContext::new("jacaranda.glb"), false).ok())
         .and_then(|m| m.meshes.into_iter().next()?.primitives.into_iter().next())
         .map(|p| p.mesh)
     {
-        mesh.colors = mesh
-            .positions
-            .iter()
-            .map(|p| {
-                let shade = 0.5 + 0.5 * (p[1] * 0.55).clamp(0.0, 1.0);
-                [shade, shade, shade, 1.0]
-            })
-            .collect();
-        return mesh;
+        // The simplified trunk has no UVs. Project each face along its
+        // dominant horizontal axis, keeping the grain vertical on both sides
+        // of a fork. Duplicate UV seams without changing shading normals.
+        let mut trunk = MeshBuilder::new();
+        for tri in mesh.indices.as_chunks::<3>().0 {
+            let at = |i: usize| Vec3::from_array(mesh.positions[tri[i] as usize]);
+            let n = (at(1) - at(0)).cross(at(2) - at(0));
+            for &index in tri {
+                let p = Vec3::from_array(mesh.positions[index as usize]);
+                let normal = Vec3::from_array(mesh.normals[index as usize]);
+                let shade = 0.42 + 0.65 * (p.y * 0.94).clamp(0., 1.);
+                let u = if n.z.abs() > n.x.abs() { p.x } else { p.z };
+                let uv = [(u + p.z * 0.11) * 1.23, -p.y * 0.71];
+                trunk.m.indices.push(trunk.m.positions.len() as u32);
+                trunk.push_vertex(p, normal, uv, Vec4::new(shade, shade, shade, 1.));
+            }
+        }
+        return trunk.finish();
     }
     let mut b = MeshBuilder::new();
     b.cylinder(Vec3::ZERO, Vec3::Y, 0.15, 3.8, 8, cell::RUBBER, Vec4::ONE);
@@ -109,7 +118,7 @@ pub fn jacaranda() -> ImageData {
             p[0] = (p[0] as f32 * 1.08) as u8;
             p[1] = (p[1] as f32 * 1.37) as u8;
             p[2] = (p[2] as f32 * 1.19) as u8;
-            p[3] = p[3].saturating_mul(2);
+            p[3] = (p[3] as f32 * 1.52).min(255.) as u8;
         }
     }
     img
@@ -127,7 +136,7 @@ pub fn crown() -> MeshData {
         let height = 3.28 + 3.46 * t;
         let length = (1.0 - t * t) * rng.range(1.48, 2.52);
         let center = Vec3::Y * height + dir * length;
-        for j in 0..7 {
+        for j in 0..9 {
             let turn = a + rng.range(-1.5, 1.5);
             let across = Vec3::new(turn.cos(), rng.range(-0.15, 0.4), turn.sin()).normalize();
             let up = (Vec3::Y + across.cross(Vec3::Y) * rng.range(-1.35, 1.35)).normalize();
@@ -135,20 +144,24 @@ pub fn crown() -> MeshData {
                 + side * rng.range(-0.69, 0.69)
                 + dir * rng.range(-0.86, 0.48)
                 + Vec3::Y * rng.range(-0.55, 0.44);
-            let size = rng.range(0.98, 1.52);
+            let size = rng.range(0.82, 1.32);
             let k = rng.range(0.74, 1.22) * (0.82 + t * 0.80);
             let tint = Vec4::new(k * rng.range(0.8, 1.2), k, k * 0.84, 1.0);
             let base = leaves.m.positions.len() as u32;
-            for (x, y) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
-                let p = c + size * (across * x + up * y);
-                let normal = (p - center + dir * 0.56 + Vec3::Y * 0.94).normalize_or(Vec3::Y);
-                let u = if j % 2 == 0 { x } else { -x };
-                leaves.push_vertex(p, normal, [0.5 + 0.5 * u, 0.5 - 0.5 * y], tint);
+            // Fold each spray along the stem. The two halves catch light
+            // independently and retain some depth from the side.
+            let bend = across.cross(up) * rng.range(-0.49, 0.49);
+            for x in [-1.0_f32, 0., 1.] {
+                for y in [-1., 1.] {
+                    let p = c + size * (across * x + up * y + bend * x.abs() - Vec3::Y * (0.15 * x.abs()));
+                    let normal = (p - center + dir * 0.56 + Vec3::Y * 0.94).normalize_or(Vec3::Y);
+                    let u = if j % 2 == 0 { x } else { -x };
+                    leaves.push_vertex(p, normal, [0.5 + 0.5 * u, 0.5 - 0.5 * y], tint);
+                }
             }
-            leaves
-                .m
-                .indices
-                .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            for b in [base, base + 2] {
+                leaves.m.indices.extend([b, b + 2, b + 3, b, b + 3, b + 1]);
+            }
         }
     }
     leaves.finish()

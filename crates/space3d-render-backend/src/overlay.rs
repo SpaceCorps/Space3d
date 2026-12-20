@@ -47,8 +47,6 @@
 //! # let _ = hud;
 //! ```
 
-use crate::assets::RenderAssets;
-use crate::handles::TextureHandle;
 use crate::node::{DepthAccess, FrameLayouts, FrameMode, SceneDepthRef, SceneReads, ViewInfo};
 use crate::output::{OutputEncoding, Tonemapper};
 use crate::pipeline::OFFSCREEN_FORMAT;
@@ -57,7 +55,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Color format of the headless/capture target and of textures created with
-/// [`RenderAssets::add_render_target`] (sRGB: sampling returns linear values).
+/// [`crate::RenderAssets::add_render_target`] (sRGB: sampling returns linear values).
 pub const RENDER_TARGET_FORMAT: wgpu::TextureFormat = OFFSCREEN_FORMAT;
 
 /// Which target an overlay pass draws into.
@@ -540,16 +538,6 @@ impl Renderer {
             pass.set_scissor_rect(0, 0, w, h);
             lock_overlay(overlay).render(&mut pass, target);
         }
-    }
-}
-
-impl RenderAssets {
-    /// A sampleable 2D view (format [`RENDER_TARGET_FORMAT`]) of a texture created with
-    /// [`RenderAssets::add_render_target`], once the renderer has created it (the frame after
-    /// registration). Used to show render targets in overlays, e.g. as egui images.
-    pub fn render_target_view(&self, handle: TextureHandle) -> Option<wgpu::TextureView> {
-        let entry = self.textures.get(handle.raw())?;
-        entry.gpu.as_ref()?.target_view.clone()
     }
 }
 

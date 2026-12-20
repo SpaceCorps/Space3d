@@ -158,26 +158,43 @@ pub fn asphalt(low: bool) -> Option<TextureSet> {
         a,
         n,
         low,
-        crate::knob("CITY_ROAD_BASE", 0.29),
-        crate::knob("CITY_ROAD_ROUGH", 0.13),
-        crate::knob("CITY_ROAD_ROUGH_MIN", 0.12),
+        crate::knob("CITY_ROAD_BASE", 0.48),
+        crate::knob("CITY_ROAD_ROUGH", 0.53),
+        crate::knob("CITY_ROAD_ROUGH_MIN", 0.23),
     )?;
-    // The rain film pools in depressions. Exposed aggregate is both
-    // brighter and rougher. Periodic noise keeps the four-metre tile seamless.
-    let width = set.orm.width as usize;
-    let (orm_pixels, _) = set.orm.pixels.as_chunks_mut::<4>();
-    let (base_pixels, _) = set.base.pixels.as_chunks_mut::<4>();
-    for (i, (orm, base)) in orm_pixels.iter_mut().zip(base_pixels).enumerate() {
-        let u = (i % width) as f32 / width as f32;
-        let v = (i / width) as f32 / width as f32;
-        let height = crate::procgen::fbm_t(u * 4.0, v * 4.0, 4, 5, 934) + f32::from(base[0]) * 0.003;
-        let dry = crate::procgen::smooth(0.45, 0.73, height);
-        orm[1] = (f32::from(orm[1]) + dry * 76.0).min(255.0) as u8;
+    // Use the scanned grain for both wetting and reflectance. No painted
+    // black pools repeated once per tile. The gutter water is separate.
+    for (orm, base) in set
+        .orm
+        .pixels
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(set.base.pixels.as_chunks_mut::<4>().0)
+    {
+        let crown = crate::procgen::smooth(23.0, 72.0, base[1] as f32);
+        orm[1] = (orm[1] as f32 * 0.70 + 15. + crown * 47.).clamp(54., 159.) as u8;
+        orm[2] = 0;
         for c in &mut base[..3] {
-            *c = (f32::from(*c) * (0.48 + 0.52 * dry)) as u8;
+            *c = ((*c as f32 - 40.) * 1.35 + 40.).clamp(10., 155.) as u8;
         }
     }
     Some(set)
+}
+
+pub fn bark(low: bool) -> Option<TextureSet> {
+    if low {
+        return None;
+    }
+    surface(
+        asset!("tex/bark_diff.jpg")?,
+        asset!("tex/bark_arm.jpg")?,
+        asset!("tex/bark_nor_gl.jpg")?,
+        false,
+        0.86,
+        1.0,
+        0.55,
+    )
 }
 
 /// Pavement (`concrete_pavement`), damp.
@@ -209,6 +226,7 @@ use space3d::assets::render::{ModelUploadOptions, PreparedModel, prepare_model};
 
 pub struct Models {
     pub cars: Vec<crate::vehicles::Model>,
+    pub paint: [Option<TextureSet>; 4],
     pub hydrant: Option<PreparedModel>,
     pub trash: Option<PreparedModel>,
     pub bench: Option<PreparedModel>,
@@ -224,9 +242,15 @@ fn prepared(bytes: &[u8], name: &str) -> Option<PreparedModel> {
     }
 }
 
-pub fn models() -> Models {
+pub fn models(low: bool) -> Models {
+    let shells = if low {
+        [None, None, None, None]
+    } else {
+        crate::coachwork::shells()
+    };
     Models {
-        cars: crate::vehicles::fleet(),
+        cars: crate::vehicles::fleet(&shells),
+        paint: shells.map(|s| s.map(|car| car.maps)),
         hydrant: asset!("models/polyhaven_fire_hydrant.glb").and_then(|b| prepared(b, "hydrant.glb")),
         trash: asset!("models/polyhaven_metal_trash_can.glb").and_then(|b| prepared(b, "trash.glb")),
         bench: asset!("models/polyhaven_painted_wooden_bench.glb").and_then(|b| prepared(b, "bench.glb")),

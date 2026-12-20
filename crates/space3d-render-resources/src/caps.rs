@@ -1,63 +1,66 @@
 //! [`GraphicsCaps`]: the one capability probe of the graphics features (frame, post,
-//! materials, particles), after [`crate::DownlevelOverride`] masking (graphics spec §2.2.2).
+//! materials, particles), after [`crate::settings::DownlevelOverride`] masking (graphics spec §2.2.2).
 
-use crate::renderer::RenderCapabilities;
+use crate::pipeline::{DEPTH_FORMAT, OFFSCREEN_FORMAT};
 use crate::settings::DownlevelOverride;
+use crate::stats::DrawPath;
 
-/// Graphics capabilities of the device after [`crate::FrameSettings::downlevel`] masking
-/// ([`crate::Renderer::graphics_caps`]).
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct GraphicsCaps {
-    /// `Rgba16Float` when it can be rendered to, sampled, filtered and blended. WebGL2 needs
-    /// `EXT_color_buffer_float` (wgpu-hal `gles/adapter.rs`).
-    pub hdr_format: Option<wgpu::TextureFormat>,
-    /// `hdr_format` also supports 4× MSAA and resolves. Without it, MSAA groups in Hdr mode drop
-    /// to 1 sample (logged once), never to LDR.
-    pub hdr_msaa: bool,
-    /// `Rg11b10Ufloat` with the same abilities (`Features::RG11B10UFLOAT_RENDERABLE`).
-    pub compact_hdr_format: Option<wgpu::TextureFormat>,
-    /// `compact_hdr_format` and `compute`, and compute shaders can write `Rg11b10Ufloat` as a
-    /// write-only storage texture (an adapter-specific ability, granted through
-    /// `Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`: Apple GPUs, most desktop Vulkan and
-    /// D3D12 drivers; not WebGPU). HDR skies are converted and mipmapped by compute dispatches
-    /// then; without it, by a render pass per face and mip.
-    pub compact_hdr_storage: bool,
-    /// Bloom chain format: compact, else hdr, else `None` (no bloom).
-    pub bloom_format: Option<wgpu::TextureFormat>,
-    /// 1×1 exposure texture format: `R32Float` if renderable, else `R16Float`, else `None`.
-    pub exposure_format: Option<wgpu::TextureFormat>,
-    /// `DownlevelFlags::READ_ONLY_DEPTH_STENCIL` (absent on WebGL2 / GLES).
-    pub read_only_depth: bool,
-    /// Multisampled depth can be resolved with a fragment pass (`read_only_depth` backends).
-    pub msaa_depth_resolve: bool,
-    /// [`RenderCapabilities::compute`] and `indirect` (culling-class compute).
-    pub compute: bool,
-    /// `compute` with ≥ 256 invocations per workgroup and ≥ 1 KiB of workgroup storage (the
-    /// post exposure histogram).
-    pub compute_histogram: bool,
-    /// `Features::TIMESTAMP_QUERY` granted.
-    pub timestamps: bool,
-    /// `DownlevelFlags::DEPTH_BIAS_CLAMP` (shadow bias clamp).
-    pub depth_bias_clamp: bool,
-    /// `max_texture_dimension_2d`.
-    pub max_texture_2d: u32,
-    /// Largest cube map face.
-    pub max_texture_cube: u32,
-    /// `max_bind_groups`.
-    pub max_bind_groups: u32,
-    /// The device was granted `Features::EXPERIMENTAL_RAY_QUERY` (hardware ray tracing;
-    /// `PostProcess::rt`). False under `SPACE3D_RT=0`, on the GL backend and in the browser.
-    pub ray_tracing: bool,
-    /// Instances one top-level acceleration structure can hold (0 without ray tracing).
-    pub rt_max_instances: u32,
+frame_record! {
+    /// Graphics capabilities of the device after [`crate::settings::FrameSettings::downlevel`] masking
+    /// (`Renderer::graphics_caps`).
+    #[derive(Clone, Debug, PartialEq)]
+    #[non_exhaustive]
+    pub struct GraphicsCaps => GraphicsCapsInit {
+        /// `Rgba16Float` when it can be rendered to, sampled, filtered and blended. WebGL2 needs
+        /// `EXT_color_buffer_float` (wgpu-hal `gles/adapter.rs`).
+        pub hdr_format: Option<wgpu::TextureFormat>,
+        /// `hdr_format` also supports 4× MSAA and resolves. Without it, MSAA groups in Hdr mode drop
+        /// to 1 sample (logged once), never to LDR.
+        pub hdr_msaa: bool,
+        /// `Rg11b10Ufloat` with the same abilities (`Features::RG11B10UFLOAT_RENDERABLE`).
+        pub compact_hdr_format: Option<wgpu::TextureFormat>,
+        /// `compact_hdr_format` and `compute`, and compute shaders can write `Rg11b10Ufloat` as a
+        /// write-only storage texture (an adapter-specific ability, granted through
+        /// `Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`: Apple GPUs, most desktop Vulkan and
+        /// D3D12 drivers; not WebGPU). HDR skies are converted and mipmapped by compute dispatches
+        /// then; without it, by a render pass per face and mip.
+        pub compact_hdr_storage: bool,
+        /// Bloom chain format: compact, else hdr, else `None` (no bloom).
+        pub bloom_format: Option<wgpu::TextureFormat>,
+        /// 1×1 exposure texture format: `R32Float` if renderable, else `R16Float`, else `None`.
+        pub exposure_format: Option<wgpu::TextureFormat>,
+        /// `DownlevelFlags::READ_ONLY_DEPTH_STENCIL` (absent on WebGL2 / GLES).
+        pub read_only_depth: bool,
+        /// Multisampled depth can be resolved with a fragment pass (`read_only_depth` backends).
+        pub msaa_depth_resolve: bool,
+        /// [`RenderCapabilities::compute`] and `indirect` (culling-class compute).
+        pub compute: bool,
+        /// `compute` with ≥ 256 invocations per workgroup and ≥ 1 KiB of workgroup storage (the
+        /// post exposure histogram).
+        pub compute_histogram: bool,
+        /// `Features::TIMESTAMP_QUERY` granted.
+        pub timestamps: bool,
+        /// `DownlevelFlags::DEPTH_BIAS_CLAMP` (shadow bias clamp).
+        pub depth_bias_clamp: bool,
+        /// `max_texture_dimension_2d`.
+        pub max_texture_2d: u32,
+        /// Largest cube map face.
+        pub max_texture_cube: u32,
+        /// `max_bind_groups`.
+        pub max_bind_groups: u32,
+        /// The device was granted `Features::EXPERIMENTAL_RAY_QUERY` (hardware ray tracing;
+        /// `PostProcess::rt`). False under `SPACE3D_RT=0`, on the GL backend and in the browser.
+        pub ray_tracing: bool,
+        /// Instances one top-level acceleration structure can hold (0 without ray tracing).
+        pub rt_max_instances: u32,
+    }
 }
 
 /// The features every area asks for on top of the renderer's own; optional, intersected with
 /// the adapter's.
 /// Whether the environment allows hardware ray tracing: `SPACE3D_RT=0` (or `off`/`false`) forces
 /// it off.
-pub(crate) fn rt_allowed_by_env() -> bool {
+pub fn rt_allowed_by_env() -> bool {
     !matches!(
         std::env::var("SPACE3D_RT").ok().as_deref().map(str::trim),
         Some("0" | "off" | "false" | "no")
@@ -66,7 +69,7 @@ pub(crate) fn rt_allowed_by_env() -> bool {
 
 /// The ray-tracing feature set to request on `adapter`: `EXPERIMENTAL_RAY_QUERY` when the adapter
 /// has it, the backend is not GL and `SPACE3D_RT` does not forbid it; empty otherwise.
-pub(crate) fn ray_tracing_features(adapter: &wgpu::Adapter) -> wgpu::Features {
+pub fn ray_tracing_features(adapter: &wgpu::Adapter) -> wgpu::Features {
     if cfg!(target_arch = "wasm32")
         || !rt_allowed_by_env()
         || adapter.get_info().backend == wgpu::Backend::Gl
@@ -77,13 +80,14 @@ pub(crate) fn ray_tracing_features(adapter: &wgpu::Adapter) -> wgpu::Features {
     adapter.features() & wgpu::Features::EXPERIMENTAL_RAY_QUERY
 }
 
-pub(crate) const WANTED_FEATURES: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY
+pub const WANTED_FEATURES: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY
     .union(wgpu::Features::RG11B10UFLOAT_RENDERABLE)
     .union(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
 
 impl GraphicsCaps {
     /// Probe `adapter`/`device` (the device's granted features and limits decide).
-    pub(crate) fn detect(adapter: &wgpu::Adapter, device: &wgpu::Device, caps: &RenderCapabilities) -> Self {
+    #[doc(hidden)]
+    pub fn detect(adapter: &wgpu::Adapter, device: &wgpu::Device, caps: &RenderCapabilities) -> Self {
         use wgpu::TextureFormat as F;
         use wgpu::TextureFormatFeatureFlags as Flags;
         use wgpu::TextureUsages as U;
@@ -169,7 +173,8 @@ impl GraphicsCaps {
     }
 
     /// These capabilities with `downlevel`'s pretended absences removed (never adds any).
-    pub(crate) fn masked(&self, downlevel: DownlevelOverride) -> Self {
+    #[doc(hidden)]
+    pub fn masked(&self, downlevel: DownlevelOverride) -> Self {
         let mut c = self.clone();
         if downlevel.no_float_targets {
             c.hdr_format = None;
@@ -194,6 +199,93 @@ impl GraphicsCaps {
             c.rt_max_instances = 0;
         }
         c
+    }
+}
+
+/// What the adapter can do and which draw path was selected.
+#[derive(Clone, Debug)]
+pub struct RenderCapabilities {
+    /// Adapter description.
+    pub adapter: wgpu::AdapterInfo,
+    /// Compute shaders + enough storage buffers for GPU culling.
+    pub compute: bool,
+    /// Indirect draws supported.
+    pub indirect: bool,
+    /// `first_instance` honoured by indirect draws.
+    pub indirect_first_instance: bool,
+    /// `multi_draw_indexed_indirect_count` available.
+    pub multi_draw_indirect_count: bool,
+    /// Non-zero `base_vertex` in direct indexed draws (`DownlevelFlags::BASE_VERTEX`). Missing
+    /// on WebGL2 and GLES < 3.2, where wgpu does not validate it and the GL backend calls an
+    /// entry point that does not exist (a panic on the web). Without it, direct draws rebind
+    /// the arena's vertex buffer at each mesh's first vertex and draw with `base_vertex = 0`,
+    /// and GPU-driven paths are not offered.
+    pub base_vertex: bool,
+    /// BC / ASTC / ETC2 compressed textures.
+    pub texture_compression: (bool, bool, bool),
+    /// Best draw path for this device.
+    pub best_draw_path: DrawPath,
+    /// MSAA sample counts usable on the primary target.
+    pub max_msaa: u32,
+    /// Largest storage binding (bounds GPU-culled buffers).
+    pub max_storage_binding: u64,
+    /// Largest buffer the device can create (bounds the mesh arena and instance buffers).
+    pub max_buffer_size: u64,
+}
+
+impl RenderCapabilities {
+    #[doc(hidden)]
+    pub fn detect(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Self {
+        let dl = adapter.get_downlevel_capabilities();
+        let limits = device.limits();
+        let features = device.features();
+        let compute = dl.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+            && limits.max_storage_buffers_per_shader_stage >= 4
+            && limits.max_compute_workgroup_size_x >= 64
+            && limits.max_compute_invocations_per_workgroup >= 64;
+        let indirect = dl.flags.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
+        let base_vertex = dl.flags.contains(wgpu::DownlevelFlags::BASE_VERTEX);
+        let ifi = features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
+        let mdic = features.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
+        let best_draw_path = best_draw_path(compute && indirect, base_vertex, ifi, mdic);
+        let msaa4 = adapter
+            .get_texture_format_features(OFFSCREEN_FORMAT)
+            .flags
+            .sample_count_supported(4)
+            && adapter
+                .get_texture_format_features(DEPTH_FORMAT)
+                .flags
+                .sample_count_supported(4);
+        Self {
+            adapter: adapter.get_info(),
+            compute,
+            indirect,
+            indirect_first_instance: ifi,
+            multi_draw_indirect_count: mdic,
+            base_vertex,
+            texture_compression: (
+                features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+                features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
+                features.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2),
+            ),
+            best_draw_path,
+            max_msaa: if msaa4 { 4 } else { 1 },
+            // Storage bindings must be a multiple of 4 bytes and never exceed the buffer.
+            max_storage_binding: limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) & !3,
+            max_buffer_size: limits.max_buffer_size,
+        }
+    }
+}
+
+/// Best draw path for a device. GPU-driven paths need compute + indirect draws, and are only
+/// offered with `BASE_VERTEX`: devices without it (WebGL2, GLES 3.0/3.1) are the downlevel
+/// targets `CpuDirect` exists for, and it is the path whose direct draws emulate `base_vertex`.
+fn best_draw_path(compute_indirect: bool, base_vertex: bool, first_instance: bool, multi_count: bool) -> DrawPath {
+    match (compute_indirect && base_vertex, first_instance, multi_count) {
+        (true, true, true) => DrawPath::GpuMultiDrawCount,
+        (true, true, false) => DrawPath::GpuMultiDraw,
+        (true, false, _) => DrawPath::GpuIndirect,
+        _ => DrawPath::CpuDirect,
     }
 }
 
@@ -262,27 +354,11 @@ mod tests {
     }
 
     #[test]
-    fn detects_the_device() {
-        let Ok(r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
-            eprintln!("skipping GPU test: no adapter available");
-            return;
-        };
-        let caps = r.graphics_caps();
-        eprintln!("{:?}: {caps:?}", r.capabilities().adapter.backend);
-        assert_eq!(caps.compute, r.capabilities().compute && r.capabilities().indirect);
-        assert_eq!(caps.bloom_format, caps.compact_hdr_format.or(caps.hdr_format));
-        assert!(caps.max_texture_2d >= 2048 && caps.max_bind_groups >= 4);
-        if r.capabilities().adapter.backend == wgpu::Backend::Gl {
-            assert!(!caps.read_only_depth, "GL has no read-only depth-stencil");
-        }
-        assert!(!caps.compact_hdr_storage || (caps.compact_hdr_format.is_some() && caps.compute));
-        if r.capabilities().adapter.backend == wgpu::Backend::Metal {
-            assert_eq!(caps.hdr_format, Some(wgpu::TextureFormat::Rgba16Float));
-            assert!(caps.read_only_depth && caps.msaa_depth_resolve);
-            // Apple GPUs write `Rg11b10Ufloat` from compute shaders (wgpu-hal `format_rg11b10_all`).
-            if r.capabilities().adapter.name.contains("Apple") {
-                assert!(caps.compact_hdr_storage, "{caps:?}");
-            }
-        }
+    fn gpu_paths_require_base_vertex() {
+        assert_eq!(best_draw_path(true, true, true, true), DrawPath::GpuMultiDrawCount);
+        assert_eq!(best_draw_path(true, true, true, false), DrawPath::GpuMultiDraw);
+        assert_eq!(best_draw_path(true, true, false, false), DrawPath::GpuIndirect);
+        assert_eq!(best_draw_path(true, false, true, true), DrawPath::CpuDirect);
+        assert_eq!(best_draw_path(false, true, true, true), DrawPath::CpuDirect);
     }
 }

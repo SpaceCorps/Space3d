@@ -7,7 +7,7 @@ use crate::pipeline::{DEPTH_FORMAT, OFFSCREEN_FORMAT, Pipelines, sampled_view_di
 
 /// Samplers shared by all textures with equal settings.
 #[derive(Default)]
-pub(crate) struct SamplerCache {
+pub struct SamplerCache {
     map: FastMap<SamplerSettings, wgpu::Sampler>,
 }
 
@@ -43,12 +43,7 @@ impl SamplerCache {
 }
 
 /// Bytes of one mip level of one layer (and its row pitch / row count in blocks).
-pub(crate) fn mip_layout(
-    format: wgpu::TextureFormat,
-    width: u32,
-    height: u32,
-    mip: u32,
-) -> Option<(u32, u32, u32, u32)> {
+pub fn mip_layout(format: wgpu::TextureFormat, width: u32, height: u32, mip: u32) -> Option<(u32, u32, u32, u32)> {
     let (bw, bh) = format.block_dimensions();
     let block_size = format.block_copy_size(None)?;
     let w = (width >> mip).max(1);
@@ -79,7 +74,7 @@ fn format_features(
 /// sampled, and it is filterable float — the material binding is `texture_2d_array<f32>` with a
 /// filtering sampler, so integer, depth and (without `FLOAT32_FILTERABLE`) 32-bit float formats
 /// would fail bind-group validation.
-pub(crate) fn format_supported(adapter: &wgpu::Adapter, device: &wgpu::Device, format: wgpu::TextureFormat) -> bool {
+pub fn format_supported(adapter: &wgpu::Adapter, device: &wgpu::Device, format: wgpu::TextureFormat) -> bool {
     use wgpu::TextureUsages as U;
     if !device.features().contains(format.required_features()) {
         return false;
@@ -106,7 +101,7 @@ fn mip_renderable(adapter: &wgpu::Adapter, device: &wgpu::Device, format: wgpu::
 /// What render targets can be created with on this device (from `GraphicsCaps`, masked by
 /// `FrameSettings::downlevel` as of the last frame).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TargetCaps {
+pub struct TargetCaps {
     /// Format of `RenderTargetFormat::Hdr` targets (LDR without one).
     pub hdr_format: Option<wgpu::TextureFormat>,
     /// `hdr_format` can be multisampled.
@@ -119,7 +114,7 @@ pub(crate) struct TargetCaps {
 
 /// Create the GPU texture for an entry. Returns bytes uploaded.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn create_gpu_texture(
+pub fn create_gpu_texture(
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -243,7 +238,7 @@ pub(crate) fn create_gpu_texture(
 /// A block-compressed texture's mip 0 must be a whole number of blocks (smaller mips may be
 /// partial blocks). wgpu rejects anything else in `create_texture` — a validation error that
 /// the default error handler turns into a panic — so such sources are refused up front.
-pub(crate) fn check_block_alignment(format: wgpu::TextureFormat, width: u32, height: u32) -> Result<(), String> {
+pub fn check_block_alignment(format: wgpu::TextureFormat, width: u32, height: u32) -> Result<(), String> {
     let (bw, bh) = format.block_dimensions();
     if width.is_multiple_of(bw) && height.is_multiple_of(bh) {
         Ok(())
@@ -381,7 +376,7 @@ fn upload_source(
 /// texture's GL target from its descriptor alone and makes every square texture whose layer
 /// count is a multiple of 6 a cube map (array), which the forward shader's `sampler2DArray`
 /// reads as black. There such arrays get one extra, unused layer.
-pub(crate) fn allocated_layers(layers: u32, width: u32, height: u32, gl: bool) -> u32 {
+pub fn allocated_layers(layers: u32, width: u32, height: u32, gl: bool) -> u32 {
     if gl && width == height && layers.is_multiple_of(6) {
         layers + 1
     } else {
@@ -471,7 +466,7 @@ fn generate_mips(
 
 /// 1x1 white texture (single-layer `D2` view) used when a material has no (or a missing)
 /// texture.
-pub(crate) fn white_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+pub fn white_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         texture_binding_view_dimension: None,
         label: Some("space3d white"),

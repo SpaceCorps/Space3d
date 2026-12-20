@@ -54,6 +54,9 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-ui` | egui integration, debug overlay, profiler |
 | `space3d-editor` | scene inspector, texture editor, model editor |
 | `space3d-stories` | storybook: registry + viewer + batch screenshotting |
+| `space3d-render-resources` | GPU assets, node contracts, device capabilities and ray tracing |
+| `space3d-render-lighting` | directional shadow fit, skybox and environment bindings |
+| `space3d-test-image` | image comparisons and PNG I/O without app or renderer dependencies |
 | `space3d-test` | test harness: headless app, input simulation, golden screenshot diffing |
 | `space3d-cli` | `space3d` binary: new/run/build/test/stories/snapshot/publish |
 | `space3d` | facade + prelude |

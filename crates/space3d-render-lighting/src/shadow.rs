@@ -115,7 +115,7 @@ pub(crate) fn casting_light(world: &World) -> (Option<CastingLight>, u32) {
 }
 
 /// The filter of the light that casts in `world` (the forward pipelines' `S3D_SHADOW_TAPS`).
-pub(crate) fn casting_filter(world: &World) -> Option<ShadowFilter> {
+pub fn casting_filter(world: &World) -> Option<ShadowFilter> {
     casting_light(world).0.map(|l| l.shadow.filter)
 }
 
@@ -504,7 +504,7 @@ mod tests {
         let view = glam::camera::rh::view::look_at_mat4(eye, target, up);
         let proj = glam::camera::rh::proj::directx::perspective(fov_deg.to_radians(), aspect, near, far);
         let view_proj = proj * view;
-        ViewInfo {
+        ViewInfo::from(crate::node::ViewInfoInit {
             camera: Entity::DANGLING,
             order: 0,
             target: Default::default(),
@@ -529,7 +529,7 @@ mod tests {
             exposure: 1.0,
             tonemapper: Tonemapper::None,
             view_offset: 0,
-        }
+        })
     }
 
     /// `min_caster_pixels` becomes the camera's eye and a radius ÷ distance: 10 px on a 720-high
@@ -546,10 +546,8 @@ mod tests {
         assert!((small.w - ratio).abs() < 1e-6, "{} vs {ratio}", small.w);
         assert_eq!(small_casters(&DirectionalShadow::new(), &cameras), Vec4::ZERO);
         assert_eq!(small_casters(&shadow, &[]), Vec4::ZERO);
-        let flat = ViewInfo {
-            orthographic: true,
-            ..cameras[0]
-        };
+        let mut flat = cameras[0];
+        flat.orthographic = true;
         assert_eq!(small_casters(&shadow, &[flat]), Vec4::ZERO);
     }
 

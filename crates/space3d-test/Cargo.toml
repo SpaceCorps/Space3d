@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+space3d-test-image.workspace = true
 space3d-core.workspace = true
 space3d-render.workspace = true
 space3d-platform.workspace = true
@@ -19,8 +20,6 @@ ron.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 web-time.workspace = true
-# Same version as [workspace.dependencies]; only the PNG codec is needed (keeps wasm32 builds lean).
-image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 [dev-dependencies]
 tempfile.workspace = true

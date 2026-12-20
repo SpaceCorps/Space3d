@@ -899,7 +899,7 @@ impl FrameState {
             };
             let (near, far) = cam.camera.projection.near_far();
             let orthographic = cam.camera.projection.is_orthographic();
-            f.view_infos.push(ViewInfo {
+            f.view_infos.push(ViewInfo::from(crate::node::ViewInfoInit {
                 camera: cam.id,
                 order: cam.order,
                 target: cam.camera.target,
@@ -924,7 +924,7 @@ impl FrameState {
                 exposure,
                 tonemapper,
                 view_offset: view_offset as u32,
-            });
+            }));
             f.views.push(ViewData {
                 target,
                 camera: ci,

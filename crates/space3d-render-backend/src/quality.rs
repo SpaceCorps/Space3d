@@ -342,7 +342,7 @@ mod tests {
     }
 
     fn graphics(float: bool, compute: bool) -> GraphicsCaps {
-        GraphicsCaps {
+        GraphicsCaps::from(crate::caps::GraphicsCapsInit {
             hdr_format: float.then_some(wgpu::TextureFormat::Rgba16Float),
             hdr_msaa: float,
             compact_hdr_format: None,
@@ -360,7 +360,7 @@ mod tests {
             max_bind_groups: 4,
             ray_tracing: false,
             rt_max_instances: 0,
-        }
+        })
     }
 
     #[test]

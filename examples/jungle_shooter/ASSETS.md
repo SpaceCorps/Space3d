@@ -36,7 +36,9 @@ Ground placement, randomized yaw, size and tint come from the game.
 | [Bermuda grass](https://polyhaven.com/a/grass_bermuda_01) | Rico Cilliers | `bermuda.glb`, five grass shapes at 14–30 triangles and a 256 px Cycles seed-head bake in `bermuda_seed.png` |
 | [Searsia lucida](https://polyhaven.com/a/searsia_lucida) | James Ray Cock and Jenelle van Heerden | `searsia.png`, transparent Cycles bake of grouped branches for the upper canopy |
 
-The mesh atlases use JPEG colour (FFmpeg quality 3) and matching grayscale
-PNG coverage. In memory they share the existing coverage-preserving mip
+The meshes use the original Poly Haven diffuse, OpenGL normal, ARM and
+alpha maps. Colour and normals use 1024 px for calathea, ferns and shrubs
+and 512 px for grass, with JPEG qualities 2 and 5 respectively. ARM maps
+use 512 px at quality 6. The matching grayscale PNGs preserve fine silhouettes. In memory they share the existing coverage-preserving mip
 generator. Palms, hanging vines, large tree skeletons, ruins and audio remain
 procedural.
