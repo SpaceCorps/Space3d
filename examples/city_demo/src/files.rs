@@ -27,19 +27,6 @@ pub const TEXTURE_SETS: [&str; 6] = [
     "brick_wall_10",
     "beige_wall_002",
 ];
-pub const CARS: [&str; 10] = [
-    "sedan",
-    "sedan-sports",
-    "hatchback-sports",
-    "taxi",
-    "suv",
-    "suv-luxury",
-    "van",
-    "delivery",
-    "truck",
-    "police",
-];
-
 /// Every file a tier needs, as (path to fetch, name the loaders ask for). Low and Medium take
 /// the 1k sky and the 512 px textures (`tex512/`, stored under the `tex/` names), Medium and
 /// Low skip the street-prop scans; High takes the 2k sky, the 1k textures and the props.
@@ -61,10 +48,8 @@ pub fn needed(tier: u8) -> Vec<(String, String)> {
             });
         }
     }
-    v.push(same("tex/kenney_car_colormap.png".into()));
-    for car in CARS {
-        v.push(same(format!("models/kenney_{car}.glb")));
-    }
+    v.push(same("models/jacaranda.glb".into()));
+    v.push(same("tex/jacaranda.png".into()));
     if tier == 2 {
         for m in ["fire_hydrant", "metal_trash_can", "painted_wooden_bench"] {
             v.push(same(format!("models/polyhaven_{m}.glb")));

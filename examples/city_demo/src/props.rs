@@ -6,133 +6,164 @@ use space3d::prelude::*;
 
 const WHITE: Vec4 = Vec4::ONE;
 
-/// Paint colors of the sedans (linear).
-pub const PAINTS: [Vec3; 9] = [
-    Vec3::new(0.80, 0.80, 0.78),   // white
-    Vec3::new(0.025, 0.025, 0.03), // black
-    Vec3::new(0.30, 0.31, 0.33),   // silver
-    Vec3::new(0.01, 0.05, 0.20),   // blue
-    Vec3::new(0.35, 0.02, 0.02),   // red
-    Vec3::new(0.02, 0.10, 0.06),   // green
-    Vec3::new(0.10, 0.10, 0.11),   // graphite
-    Vec3::new(0.55, 0.30, 0.04),   // bronze
-    Vec3::new(0.85, 0.55, 0.02),   // taxi yellow
-];
-
-/// A sedan facing +Z at the origin (length 4.4 m).
-pub fn add_sedan(b: &mut MeshBuilder, paint: Vec3, taxi: bool) {
-    let c = paint.extend(1.0);
+/// A city bus facing +Z at the origin (11 m).
+pub fn add_bus(b: &mut MeshBuilder) {
+    let c = Vec4::new(0.05, 0.14, 0.38, 1.0);
     b.loft(
         &[
-            sec(-2.23, 0.36, 0.58, 0.70, 0.64),
-            sec(-2.15, 0.28, 0.80, 0.83, 0.76),
-            sec(-1.98, 0.26, 0.95, 0.89, 0.82),
-            sec(1.40, 0.26, 0.92, 0.89, 0.82),
-            sec(2.00, 0.26, 0.84, 0.88, 0.79),
-            sec(2.15, 0.28, 0.70, 0.84, 0.74),
-            sec(2.23, 0.36, 0.56, 0.72, 0.64),
+            sec(-5.5, 0.43, 3.05, 1.13, 1.12),
+            sec(-5.34, 0.34, 3.26, 1.275, 1.23),
+            sec(5.28, 0.34, 3.26, 1.275, 1.23),
+            sec(5.5, 0.48, 3.05, 1.15, 1.12),
         ],
-        &[cell::CAR_PAINT],
+        &[cell::CAR_PAINT; 3],
         cell::CAR_PAINT,
         cell::RUBBER,
         c,
     );
-    b.loft(
-        &[
-            sec(-1.30, 0.92, 0.96, 0.78, 0.70),
-            sec(-0.95, 0.92, 1.28, 0.78, 0.66),
-            sec(-0.55, 0.92, 1.42, 0.77, 0.60),
-            sec(0.20, 0.92, 1.42, 0.77, 0.60),
-            sec(0.60, 0.92, 1.30, 0.78, 0.65),
-            sec(1.00, 0.92, 0.96, 0.78, 0.70),
-        ],
-        &[cell::GLASS, cell::GLASS, cell::CAR_PAINT, cell::GLASS, cell::GLASS],
+    b.box_cell(
+        Vec3::new(-1.11, 1.36, -5.52),
+        Vec3::new(1.11, 2.88, -5.5),
         cell::GLASS,
-        cell::RUBBER,
-        c,
+        WHITE,
     );
-    for z in [-1.32, 1.38] {
-        for side in [-1.0f32, 1.0] {
-            let x0 = if side > 0.0 { 0.70 } else { -0.94 };
-            b.cylinder(Vec3::new(x0, 0.33, z), Vec3::X, 0.33, 0.24, 12, cell::RUBBER, WHITE);
-            let hub = if side > 0.0 { 0.94 } else { -0.95 };
-            b.cylinder(Vec3::new(hub, 0.33, z), Vec3::X, 0.2, 0.01, 10, cell::STEEL, WHITE);
-        }
-    }
-    for side in [-1.0f32, 1.0] {
-        let (x0, x1) = (0.42 * side, 0.78 * side);
-        let (lo, hi) = (x0.min(x1), x0.max(x1));
+    b.box_cell(
+        Vec3::new(-1.16, 0.4, -5.54),
+        Vec3::new(1.16, 0.57, -5.3),
+        cell::RUBBER,
+        WHITE,
+    );
+    b.box_cell(
+        Vec3::new(-0.88, 3.21, -3.15),
+        Vec3::new(0.88, 3.49, 1.92),
+        cell::STEEL,
+        WHITE,
+    );
+    for i in 0..6 {
+        let y = 0.72 + 0.07 * i as f32;
         b.box_cell(
-            Vec3::new(lo, 0.54, 2.19),
-            Vec3::new(hi, 0.65, 2.25),
+            Vec3::new(-0.72, y, -5.515),
+            Vec3::new(0.72, y + 0.035, -5.5),
+            cell::RUBBER,
+            WHITE,
+        );
+    }
+    // Recessed door glazing, a lit clerestory and rubber surrounds.
+    for side in [-1.0, 1.0] {
+        let mut strip = |y: f32, h: f32, z: f32, w: f32, x: f32, cell| {
+            let x0 = side * x;
+            b.box_cell(
+                Vec3::new(x0 - 0.014, y, z),
+                Vec3::new(x0 + 0.014, y + h, z + w),
+                cell,
+                WHITE,
+            );
+        };
+        strip(1.32, 1.48, -5.22, 10.42, 1.264, cell::RUBBER);
+        strip(1.14, 0.07, -5.18, 10.32, 1.275, cell::STEEL);
+        for i in 0..8 {
+            let z = -5.1 + i as f32 * 1.28;
+            let door = side < 0. && (i == 7 || i == 3);
+            if door {
+                strip(0.39, 1.03, z, 1.2, 1.273, cell::RUBBER);
+            }
+            for j in 0..2 {
+                let start = z + 0.6 * j as f32;
+                strip(
+                    if door { 0.56 } else { 1.42 },
+                    if door { 2.0 } else { 1.14 },
+                    start,
+                    0.568,
+                    1.28,
+                    cell::GLASS,
+                );
+            }
+            strip(2.60, 0.089, z, 1.17, 1.279, cell::BUS_WINDOW);
+        }
+        let x = side * 1.34;
+        b.box_cell(
+            Vec3::new(x - 0.18, 2.52, 5.30),
+            Vec3::new(x + 0.18, 2.57, 5.41),
+            cell::STEEL,
+            WHITE,
+        );
+        b.box_cell(
+            Vec3::new(x - 0.07, 2.10, 5.34),
+            Vec3::new(x + 0.07, 2.56, 5.47),
+            cell::RUBBER,
+            WHITE,
+        );
+    }
+    b.box_cell(
+        Vec3::new(-1.106, 1.18, 5.495),
+        Vec3::new(1.106, 2.99, 5.52),
+        cell::RUBBER,
+        WHITE,
+    );
+    for side in [-1.0, 1.0] {
+        let (lo, hi) = if side > 0.0 { (0.017, 1.08) } else { (-1.08, -0.017) };
+        b.box_cell(
+            Vec3::new(lo, 1.25, 5.519),
+            Vec3::new(hi, 2.69, 5.537),
+            cell::GLASS,
+            WHITE,
+        );
+        let x = side * 0.902;
+        b.box_cell(
+            Vec3::new(x - 0.22, 0.61, 5.50),
+            Vec3::new(x + 0.22, 0.99, 5.53),
+            cell::RUBBER,
+            WHITE,
+        );
+        b.box_cell(
+            Vec3::new(x - 0.18, 0.81, 5.53),
+            Vec3::new(x + 0.18, 0.91, 5.54),
             cell::HEADLIGHT,
             WHITE,
         );
-        b.box_cell(Vec3::new(lo, 0.66, -2.25), Vec3::new(hi, 0.76, -2.19), cell::RED, WHITE);
-    }
-    if taxi {
         b.box_cell(
-            Vec3::new(-0.25, 1.42, -0.2),
-            Vec3::new(0.25, 1.58, 0.2),
-            cell::LAMP_WARM,
+            Vec3::new(x - 0.16, 0.77, -5.53),
+            Vec3::new(x + 0.16, 1.16, -5.5),
+            cell::RED,
             WHITE,
         );
     }
-}
-
-/// A city bus facing +Z at the origin (11 m).
-pub fn add_bus(b: &mut MeshBuilder) {
-    let c = Vec4::new(0.05, 0.14, 0.38, 1.0);
-    b.box_cells(
-        Vec3::new(-1.28, 0.55, -5.5),
-        Vec3::new(1.28, 3.2, 5.5),
-        [
-            cell::CAR_PAINT,
-            cell::CAR_PAINT,
-            cell::CAR_PAINT,
-            cell::RUBBER,
-            cell::CAR_PAINT,
-            cell::CAR_PAINT,
-        ],
-        c,
+    b.box_cell(
+        Vec3::new(-0.54, 0.60, 5.495),
+        Vec3::new(0.54, 0.81, 5.515),
+        cell::RUBBER,
+        WHITE,
     );
-    // lit window bands
-    for side in [-1.0f32, 1.0] {
-        let x = 1.285 * side;
-        for i in 0..6 {
-            let z0 = -4.9 + i as f32 * 1.65;
-            let (lo, hi) = if side > 0.0 { (1.28, 1.30) } else { (-1.30, -1.28) };
-            let _ = x;
+    b.box_cell(
+        Vec3::new(-0.24, 0.65, 5.511),
+        Vec3::new(0.24, 0.76, 5.524),
+        cell::PAINT_WHITE,
+        WHITE,
+    );
+    for i in 0..14 {
+        let x = -0.84 + i as f32 * 0.118;
+        if i != 3 {
             b.box_cell(
-                Vec3::new(lo, 1.45, z0),
-                Vec3::new(hi, 2.65, z0 + 1.4),
-                cell::BUS_WINDOW,
+                Vec3::new(x, 2.80, 5.52),
+                Vec3::new(x + 0.083, 2.90, 5.53),
+                cell::AMBER,
                 WHITE,
             );
         }
     }
-    // windscreen and headlights
-    b.box_cell(Vec3::new(-1.1, 1.6, 5.5), Vec3::new(1.1, 2.9, 5.52), cell::GLASS, WHITE);
-    for side in [-1.0f32, 1.0] {
-        let (lo, hi) = if side > 0.0 { (0.8, 1.15) } else { (-1.15, -0.8) };
-        b.box_cell(
-            Vec3::new(lo, 0.75, 5.5),
-            Vec3::new(hi, 0.95, 5.53),
-            cell::HEADLIGHT,
-            WHITE,
-        );
-        b.box_cell(Vec3::new(lo, 1.0, -5.53), Vec3::new(hi, 1.2, -5.5), cell::RED, WHITE);
-    }
-    b.box_cell(
-        Vec3::new(-0.8, 3.0, 5.5),
-        Vec3::new(0.8, 3.18, 5.52),
-        cell::AMBER,
-        WHITE,
-    );
     for z in [-3.6, 3.6] {
         for side in [-1.0f32, 1.0] {
             let x0 = if side > 0.0 { 1.0 } else { -1.28 };
-            b.cylinder(Vec3::new(x0, 0.5, z), Vec3::X, 0.5, 0.28, 12, cell::RUBBER, WHITE);
+            b.cylinder(Vec3::new(x0, 0.5, z), Vec3::X, 0.5, 0.28, 22, cell::RUBBER, WHITE);
+            b.cylinder(
+                Vec3::new(side * 1.28, 0.5, z),
+                Vec3::X * side,
+                0.31,
+                0.02,
+                20,
+                cell::STEEL,
+                WHITE,
+            );
         }
     }
 }
@@ -199,27 +230,4 @@ pub fn add_signal_head(b: &mut MeshBuilder, p: Vec3, face: Vec3, state: u32) -> 
         b.box_cell(c - r, c + r, cell_id, WHITE);
     }
     Vec3::new(center.x, center.y + 0.36 - 0.36 * state as f32, center.z) + face * 0.3
-}
-
-/// Head and tail lights for a vehicle model (model units, facing +Z): the glowing parts the
-/// glTF's flat-colored faces cannot be.
-pub fn add_car_lights(b: &mut MeshBuilder, lights: [crate::real::LightBox; 2]) {
-    // a thin glowing plate just proud of each painted light (both sides mirrored)
-    for (k, (xc, hw, y0, y1, z)) in lights.into_iter().enumerate() {
-        let (cell, out) = if k == 0 {
-            (cell::HEADLIGHT, 1.0)
-        } else {
-            (cell::RED, -1.0)
-        };
-        let (za, zb) = (z - 0.01 * out, z + 0.025 * out);
-        for side in [-1.0f32, 1.0] {
-            let x = side * xc;
-            b.box_cell(
-                Vec3::new(x - hw, y0, za.min(zb)),
-                Vec3::new(x + hw, y1, za.max(zb)),
-                cell,
-                WHITE,
-            );
-        }
-    }
 }

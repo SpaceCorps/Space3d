@@ -635,57 +635,24 @@ pub fn palm(size: u32) -> TextureSource {
     c.finish()
 }
 
-/// One great banana / elephant-ear leaf with torn edges. Base at the bottom.
-pub fn big_leaf(size: u32) -> TextureSource {
-    let mut c = Cutout::new(size);
-    let s = size as f32;
-    for y in 0..size {
-        for x in 0..size {
-            let u = (x as f32 + 0.5) / s - 0.5;
-            let t = 1.0 - (y as f32 + 0.5) / s;
-            let half = 0.47 * (std::f32::consts::PI * (t * 0.93 + 0.035)).sin().max(0.0).powf(0.55);
-            if u.abs() > half {
-                continue;
-            }
-            let across = u.abs() / half.max(1e-3);
-            // Tears run along the veins, from the edge inward.
-            let vein_t = t - across * 0.14;
-            let cell = (vein_t * 13.0).floor();
-            let tear = hash(cell as i32, i32::from(u > 0.0), 5);
-            if tear > 0.7 && (vein_t * 13.0).fract() < 0.10 * across && across > 0.35 {
-                continue;
-            }
-            let mut col = Vec3::new(0.13, 0.31, 0.05).lerp(
-                Vec3::new(0.30, 0.50, 0.10),
-                noise_p(x as f32 * 0.02, y as f32 * 0.02, 0, 3),
-            );
-            let vein = ((vein_t * 40.0).fract() - 0.5).abs();
-            col *= 1.0 + 0.16 * (1.0 - smoothstep(0.05, 0.35, vein));
-            if u.abs() < 0.012 * (1.2 - t) {
-                col = Vec3::new(0.52, 0.62, 0.2);
-            }
-            col *= if u > 0.0 { 1.06 } else { 0.92 };
-            let yellow = smoothstep(0.8, 1.0, across) * smoothstep(0.4, 0.8, noise_p(t * 30.0, u * 30.0, 0, 8));
-            col = col.lerp(Vec3::new(0.5, 0.4, 0.08), yellow * 0.8);
-            c.pix[(y * size + x) as usize] = [col.x, col.y, col.z, 1.0];
+/// Pack photographic colour and a separate coverage mask (or an RGBA
+/// branch bake) into the same coverage-preserving mip chain as the palms.
+pub fn botanical(color: &[u8], mask: Option<&[u8]>, limit: u32, tint: Vec3) -> TextureSource {
+    let load = |bytes: &[u8]| {
+        let img = decode_image(bytes).expect("embedded foliage image");
+        if img.width > limit {
+            resize(&img, limit, limit, Filter::Bilinear)
+        } else {
+            img
         }
-    }
-    c.finish()
-}
-
-/// A clump of grass blades. Roots at the bottom.
-pub fn grass(size: u32) -> TextureSource {
-    let mut c = Cutout::new(size);
-    let mut rng = crate::math::Rng::new(53);
-    for _ in 0..46 {
-        let root = Vec2::new(rng.range(0.3, 0.7), 1.0);
-        let lean = rng.range(-0.45, 0.45);
-        let h = rng.range(0.45, 0.96);
-        let col = Vec3::new(0.14, 0.30, 0.05).lerp(Vec3::new(0.46, 0.55, 0.14), rng.f());
-        let mid = root + Vec2::new(lean * 0.35, -h * 0.6);
-        let tip = root + Vec2::new(lean, -h);
-        c.leaf(root, mid - root, root.distance(mid) * 1.15, 0.011, col * 0.8, 0.05, 0.0);
-        c.leaf(mid, tip - mid, mid.distance(tip), 0.009, col, 0.05, 0.0);
+    };
+    let rgb = load(color);
+    let mask = mask.map(load);
+    let mut c = Cutout::new(rgb.width);
+    for (i, p) in rgb.pixels.as_chunks::<4>().0.iter().enumerate() {
+        let a = mask.as_ref().map_or(p[3], |m| m.pixels[4 * i]);
+        let base = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * (tint / 255.0);
+        c.pix[i] = base.extend(a as f32 / 255.0).to_array();
     }
     c.finish()
 }

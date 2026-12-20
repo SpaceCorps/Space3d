@@ -53,17 +53,6 @@ pub(crate) fn clump(m: &mut Mesh, rng: &mut Rng, center: Vec3, radii: Vec3, card
     }
 }
 
-/// A card seen from both sides that is lit the same from either (grass blades).
-fn two_faced(m: &mut Mesh, center: Vec3, right: Vec3, up: Vec3, tint: Vec3) {
-    m.card(center, right, up, Vec3::Y, tint);
-    let i = m.m.indices.len() - 6;
-    let mut back: Vec<u32> = m.m.indices[i..].to_vec();
-    for t in back.chunks_mut(3) {
-        t.swap(1, 2);
-    }
-    m.m.indices.extend(back);
-}
-
 /// A vine hanging from `top`, in cards of a few metres each.
 pub(crate) fn hanging_vine(m: &mut Mesh, rng: &mut Rng, top: Vec3, length: f32, width: f32) {
     let seg = 3.0;
@@ -383,77 +372,84 @@ fn palm(seed: u64) -> Vec<(Mat, MeshData)> {
     vec![(Mat::Bark, bark.finish()), (Mat::Palm, fronds.finish())]
 }
 
-fn banana(seed: u64) -> Vec<(Mat, MeshData)> {
-    let mut rng = Rng::new(seed);
-    let stem_h = rng.range(1.1, 2.2);
-    let mut stem = Mesh::new();
-    stem.tube(
-        &[Vec3::Y * -0.3, Vec3::Y * stem_h * 0.5, Vec3::Y * stem_h],
-        &[0.18, 0.13, 0.07],
-        7,
-        1.0,
-        1.5,
-        |_, _| Vec4::new(0.55, 0.9, 0.35, 1.0),
-    );
-    let mut leaves = Mesh::new();
-    for k in 0..10 {
-        let yaw = k as f32 * GOLDEN;
-        let pitch = 0.15 + 1.15 * (k as f32 / 10.0);
-        let dir = Vec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
-        let base = Vec3::Y * (stem_h * (0.55 + 0.45 * k as f32 / 10.0));
-        let tint = jitter(&mut rng, Vec3::splat(0.92), 0.12);
-        leaves.frond(
-            base,
-            dir,
-            rng.range(1.7, 2.9),
-            rng.range(0.75, 1.15),
-            rng.range(1.0, 2.1),
-            0.16,
-            7,
-            tint,
-        );
-    }
-    vec![(Mat::Bark, stem.finish()), (Mat::BigLeaf, leaves.finish())]
+/// GLBs contain only local-space geometry. The three variants share one
+/// material and get instanced in spatial cells just like the tall trees.
+fn botanical<const N: usize>(bytes: &[u8]) -> [MeshData; N] {
+    use space3d::assets::{LoadContext, loaders::load_gltf};
+    let model = load_gltf(bytes, &LoadContext::new("plant.glb"), false).expect("embedded botanical mesh");
+    let mut shapes = model.meshes.into_iter();
+    std::array::from_fn(|_| {
+        let mut mesh = shapes.next().expect("plant variant").primitives.remove(0).mesh;
+        let height = mesh.positions.iter().map(|p| p[1]).fold(0.01_f32, f32::max);
+        mesh.colors = mesh
+            .positions
+            .iter()
+            .map(|p| {
+                let k = 0.46 + 0.64 * smoothstep(0.0, 0.82, p[1] / height);
+                [k, k, k, 1.0]
+            })
+            .collect();
+        mesh
+    })
 }
 
-fn fern(seed: u64) -> Vec<(Mat, MeshData)> {
+/// Assemble short stolons into two tussocks using the original blade shapes
+/// and UVs. Share one texture, shader and instance buffer per patch.
+fn tuft(stems: &[MeshData], seed: u64) -> MeshData {
     let mut rng = Rng::new(seed);
     let mut m = Mesh::new();
-    for k in 0..12 {
-        let yaw = k as f32 * GOLDEN + rng.range(-0.2, 0.2);
-        let pitch = 0.3 + 0.95 * (k as f32 / 12.0);
-        let dir = Vec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
-        let len = rng.range(0.85, 1.45);
-        let tint = jitter(&mut rng, Vec3::splat(0.92), 0.14);
-        m.frond(Vec3::Y * 0.04, dir, len, len * 0.46, rng.range(1.4, 2.4), 0.2, 6, tint);
+    for i in 0..5 {
+        let stem = &stems[i % stems.len()];
+        let yaw = Quat::from_rotation_y(rng.angle());
+        let delta = Vec3::new(rng.range(-0.2, 0.2), -0.007, rng.range(-0.2, 0.2));
+        let scale = rng.range(1.2, 1.95);
+        let first = m.m.positions.len() as u32;
+        for (k, p) in stem.positions.iter().enumerate() {
+            let v = Vec3::from_array(*p);
+            let normal = yaw * Vec3::from_array(stem.normals[k]);
+            m.vertex(
+                delta + yaw * v * scale,
+                (normal + Vec3::Y * 0.68).normalize_or(Vec3::Y),
+                Vec2::from_array(stem.uvs[k]),
+                Vec4::from_array(stem.colors[k]),
+            );
+        }
+        m.m.indices.extend(stem.indices.iter().map(|i| i + first));
     }
-    vec![(Mat::Fern, m.finish())]
+    m.finish()
 }
 
-fn bush(seed: u64) -> Vec<(Mat, MeshData)> {
-    let mut rng = Rng::new(seed);
+/// Curved sprays cross at different heights and angles to fill gaps at the
+/// base of the taller plants. All strips share one instanced draw per cell.
+fn sprays(seed: u64, size: f32) -> MeshData {
     let mut m = Mesh::new();
-    clump(&mut m, &mut rng, Vec3::Y * 0.6, Vec3::new(0.85, 0.65, 0.85), 24, 0.46);
-    for _ in 0..3 {
-        let c = Vec3::new(rng.range(-0.8, 0.8), rng.range(0.4, 1.3), rng.range(-0.8, 0.8));
-        clump(&mut m, &mut rng, c, Vec3::splat(0.4), 7, 0.36);
-    }
-    vec![(Mat::LeafB, m.finish())]
-}
-
-fn tuft(seed: u64) -> Vec<(Mat, MeshData)> {
     let mut rng = Rng::new(seed);
-    let mut m = Mesh::new();
-    for k in 0..5 {
-        let yaw = k as f32 * GOLDEN;
-        let right = Vec3::new(yaw.cos(), 0.0, yaw.sin()) * rng.range(0.34, 0.5);
-        let h = rng.range(0.24, 0.46);
-        let c = Vec3::new(rng.range(-0.22, 0.22), h - 0.04, rng.range(-0.22, 0.22));
-        let lean = Vec3::new(rng.range(-0.12, 0.12), 0.0, rng.range(-0.12, 0.12));
-        let tint = jitter(&mut rng, Vec3::splat(0.9), 0.14);
-        two_faced(&mut m, c, right, Vec3::Y * h + lean, tint);
+    for i in 0..7 {
+        let a = i as f32 * GOLDEN;
+        let dir = Vec3::new(a.sin(), 0., a.cos());
+        let across = dir.cross(Vec3::Y);
+        let width = size * rng.range(0.46, 0.68);
+        let h = size * rng.range(0.8, 1.29);
+        let offset = size * rng.range(0.03, 0.37);
+        let start = m.m.positions.len() as u32;
+        for row in 0..=2 {
+            let t = row as f32 * 0.5;
+            let root = dir * (offset + size * 0.29 * t * t) + Vec3::Y * (h * (t - 0.123));
+            for side in [-1., 1.] {
+                let normal = (dir * 0.5 + across * (0.39 * side) + Vec3::Y).normalize();
+                m.vertex(
+                    root + across * (side * width),
+                    normal,
+                    Vec2::new(0.5 + side * 0.5, 1.0 - t),
+                    Vec3::splat(0.61 + 0.63 * t).extend(1.0),
+                );
+            }
+        }
+        for a in [start, start + 2] {
+            m.quad(a, a + 2, a + 3, a + 1);
+        }
     }
-    vec![(Mat::Grass, m.finish())]
+    m.finish()
 }
 
 fn boulder(seed: u32) -> Vec<(Mat, MeshData)> {
@@ -808,9 +804,9 @@ impl Flora {
 
         // The understory. From here on only what one looks at.
         let thin = 1.0 / density.max(0.1).sqrt();
-        let first_banana = kinds.len();
-        for s in [4001, 4002, 4003] {
-            kind(&mut kinds, "banana", banana(s), true);
+        let first_calathea = kinds.len();
+        for mesh in botanical::<3>(include_bytes!("../assets/calathea.glb")) {
+            kind(&mut kinds, "calathea", vec![(Mat::BigLeaf, mesh)], true);
         }
         scatter(&mut rng, 0.0, 125.0, 6.4 * thin, |rng, x, z| {
             let patch = fbm(x * 0.05, z * 0.05, 3, 71);
@@ -827,14 +823,21 @@ impl Flora {
             let scale = rng.range(0.7, 1.25);
             let rot = yaw(rng);
             let tint = jitter(rng, Vec3::splat(0.9), 0.12);
-            kinds[first_banana + which]
+            kinds[first_calathea + which]
                 .placed
                 .push(place(x, z, 0.05, rot, scale, tint));
         });
 
         let first_bush = kinds.len();
-        for s in [4501, 4502, 4503] {
-            kind(&mut kinds, "bush", bush(s), true);
+        for (i, mesh) in botanical::<3>(include_bytes!("../assets/shrubs.glb"))
+            .into_iter()
+            .enumerate()
+        {
+            let mut parts = vec![(Mat::Shrub, mesh)];
+            if i == 0 {
+                parts.push((Mat::LeafA, sprays(4501, 1.35)));
+            }
+            kind(&mut kinds, "shrubs", parts, true);
         }
         scatter(&mut rng, 0.0, 150.0, 4.6 * thin, |rng, x, z| {
             let patch = fbm(x * 0.06 + 3.0, z * 0.06, 3, 73);
@@ -857,8 +860,8 @@ impl Flora {
         });
 
         let first_fern = kinds.len();
-        for s in [5001, 5002, 5003] {
-            kind(&mut kinds, "fern", fern(s), false);
+        for mesh in botanical::<3>(include_bytes!("../assets/ferns.glb")) {
+            kind(&mut kinds, "ferns", vec![(Mat::FieldFern, mesh)], false);
         }
         scatter(&mut rng, 0.0, 112.0, 2.35 * thin, |rng, x, z| {
             let patch = fbm(x * 0.09, z * 0.09 + 7.0, 3, 79);
@@ -879,9 +882,9 @@ impl Flora {
         });
 
         let first_grass = kinds.len();
-        for s in [5501, 5502] {
-            kind(&mut kinds, "grass", tuft(s), false);
-        }
+        let grass = botanical::<5>(include_bytes!("../assets/bermuda.glb"));
+        kind(&mut kinds, "grass", vec![(Mat::Grass, tuft(&grass, 5501))], false);
+        kind(&mut kinds, "grass", vec![(Mat::SeedHeads, sprays(5502, 0.85))], false);
         scatter(&mut rng, 0.0, 88.0, 1.25 * thin, |rng, x, z| {
             let patch = fbm(x * 0.13 + 11.0, z * 0.13, 3, 83);
             let trail = terrain::trail_distance(x, z);
@@ -1001,6 +1004,24 @@ fn lianas(trunks: &[(Vec3, f32)]) -> Vec<(Mat, MeshData)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn botanical_variants_fit_the_instance_budget() {
+        for (meshes, limit) in [
+            (botanical::<3>(include_bytes!("../assets/ferns.glb")), 280),
+            (botanical::<3>(include_bytes!("../assets/shrubs.glb")), 700),
+            (botanical::<3>(include_bytes!("../assets/calathea.glb")), 640),
+        ] {
+            for m in meshes {
+                assert!(!m.indices.is_empty() && m.indices.len() <= 3 * limit);
+                assert_eq!(m.positions.len(), m.uvs.len());
+                assert!(m.positions.iter().all(|p| Vec3::from_array(*p).is_finite()));
+                assert!(m.uvs.iter().any(|uv| uv[0] > 0.1 && uv[1] > 0.1));
+            }
+        }
+        let grass = botanical::<5>(include_bytes!("../assets/bermuda.glb"));
+        assert!(tuft(&grass, 5501).indices.len() / 3 <= 110);
+    }
 
     #[test]
     fn the_forest_is_dense_and_the_same_every_time() {

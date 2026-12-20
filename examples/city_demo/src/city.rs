@@ -114,8 +114,8 @@ pub struct ChunkMeshes {
     /// level, so the demo fades them out as the camera climbs.
     pub streaks: MeshData,
     pub puddle: MeshData,
-    /// Alpha-masked leaf cards of the street trees.
-    pub leaves: MeshData,
+    /// Rotated and scaled jacarandas in this chunk.
+    pub trees: Vec<space3d::render::InstancePacked>,
     /// Parked cars: position, yaw, seed.
     pub parked: Vec<(Vec3, f32, u32)>,
     /// Street props (0 hydrant, 1 bin, 2 bench): kind, position, yaw.
@@ -141,7 +141,7 @@ struct ChunkBuild {
     signal_glow: [MeshBuilder; 5],
     streaks: MeshBuilder,
     puddle: MeshBuilder,
-    leaves: MeshBuilder,
+    trees: Vec<space3d::render::InstancePacked>,
     parked: Vec<(Vec3, f32, u32)>,
     props: Vec<(u8, Vec3, f32)>,
     walkers: Vec<crate::people::Walker>,
@@ -173,7 +173,7 @@ impl ChunkBuild {
             signal_glow: self.signal_glow.map(MeshBuilder::finish),
             streaks: self.streaks.finish(),
             puddle: self.puddle.finish(),
-            leaves: self.leaves.finish(),
+            trees: self.trees,
             parked: self.parked,
             props: self.props,
             walkers: self.walkers,
@@ -193,8 +193,7 @@ pub struct CityData {
     pub signals: Vec<(Vec3, bool)>,
     /// Places that steam: manholes and roof vents.
     pub steam: Vec<Vec3>,
-    /// Vehicle meshes: nine sedans (the last a taxi) and a bus.
-    pub vehicles: Vec<MeshData>,
+    pub bus: MeshData,
     /// Intersections' centers (for traffic).
     #[allow(dead_code)]
     pub extent: f32,
@@ -238,15 +237,9 @@ pub fn generate() -> CityData {
         }
     }
 
-    let mut vehicles = Vec::new();
-    for (k, p) in props::PAINTS.iter().enumerate() {
-        let mut b = MeshBuilder::new();
-        props::add_sedan(&mut b, *p, k == props::PAINTS.len() - 1);
-        vehicles.push(b.finish());
-    }
     let mut b = MeshBuilder::new();
     props::add_bus(&mut b);
-    vehicles.push(b.finish());
+    let bus = b.finish();
 
     let (ground, far_ground) = ground_mesh();
     CityData {
@@ -257,7 +250,7 @@ pub fn generate() -> CityData {
         lights,
         signals,
         steam,
-        vehicles,
+        bus,
         extent: street(GRID) - street(0),
     }
 }
@@ -1500,7 +1493,15 @@ fn street_furniture(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut 
         for off in [-21.0f32, -4.0, 3.0, 20.0] {
             if rng.chance(0.75) {
                 let p = Vec3::new(c.x, KERB_H, c.y) + dir * (CURB - 1.6) + along * off;
-                crate::foliage::tree(&mut ch.props_cold, &mut ch.leaves, p, rng);
+                let yaw = rng.range(0.0, std::f32::consts::TAU);
+                let tint = Vec4::new(rng.range(0.86, 1.18), rng.range(0.8, 1.14), rng.range(0.74, 1.16), 1.0);
+                ch.trees.push(space3d::render::InstancePacked::new(
+                    p,
+                    Quat::from_rotation_y(yaw),
+                    rng.range(0.79, 1.13),
+                    tint,
+                    0,
+                ));
                 ch.solid(p, 0.3, "tree");
             }
         }
