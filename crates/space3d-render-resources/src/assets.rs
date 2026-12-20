@@ -41,7 +41,6 @@ impl MeshEntry {
     /// Bytes the upload of the waiting CPU data writes: vertices, indices and extension
     /// vertices. Known without converting the mesh, so a frame's uploads are chosen first.
     #[doc(hidden)]
-    #[doc(hidden)]
     pub fn pending_bytes(&self) -> u64 {
         let Some(data) = &self.cpu else { return 0 };
         let vertices = data.positions.len() as u64;
@@ -95,7 +94,6 @@ pub struct TextureEntry {
 impl TextureEntry {
     /// Bytes the upload of the waiting source writes (0 for render targets, which hold none).
     #[doc(hidden)]
-    #[doc(hidden)]
     pub fn pending_bytes(&self) -> u64 {
         self.source.as_ref().map_or(0, |s| s.data.len() as u64)
     }
@@ -109,6 +107,7 @@ pub struct ShaderEntry {
 
 /// Resource holding all meshes, textures and custom shaders (CPU registration + GPU storage).
 #[derive(Default)]
+#[non_exhaustive]
 pub struct RenderAssets {
     #[doc(hidden)]
     pub meshes: SlotMap<MeshEntry>,

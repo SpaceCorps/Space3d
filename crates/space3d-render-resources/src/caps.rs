@@ -232,7 +232,9 @@ pub struct RenderCapabilities {
     /// Largest buffer the device can create (bounds the mesh arena and instance buffers).
     pub max_buffer_size: u64,
 }
+
 impl RenderCapabilities {
+    #[doc(hidden)]
     pub fn detect(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Self {
         let dl = adapter.get_downlevel_capabilities();
         let limits = device.limits();
