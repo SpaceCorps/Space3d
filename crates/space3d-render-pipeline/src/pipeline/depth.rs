@@ -15,7 +15,7 @@ use std::borrow::Cow;
 const DEPTH_TEMPLATE: &str = include_str!("../shaders/depth.wgsl");
 
 /// The depth shader for an instance layout and texture kinds (`PipelineKey::kinds`).
-pub(crate) fn depth_shader(layout: &InstanceLayout, kinds: u8) -> String {
+pub fn depth_shader(layout: &InstanceLayout, kinds: u8) -> String {
     DEPTH_TEMPLATE
         .replace("//#VIEW", VIEW_STRUCTS)
         .replace(
@@ -134,7 +134,7 @@ impl Pipelines {
     }
 
     /// Depth pipelines built so far (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn depth_pipeline_count(&self) -> usize {
         self.depth.len()
     }
@@ -161,60 +161,5 @@ mod tests {
                 let _ = info;
             }
         }
-    }
-
-    #[test]
-    fn depth_pipelines_build_and_are_cached_per_bias() {
-        let Ok(mut r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
-            eprintln!("skipping GPU test: no adapter available");
-            return;
-        };
-        let key = PipelineKey {
-            layout: 0,
-            class: 0,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            samples: 4,
-            output: crate::output::OutputEncoding::Linear,
-            kinds: 0,
-            shader: None,
-            pass: PassKind::Depth,
-            globals: 0,
-        };
-        let bias = wgpu::DepthBiasState {
-            constant: 2,
-            slope_scale: 1.5,
-            clamp: 0.01,
-        };
-        let device = r.device.clone();
-        r.pipelines.depth(&device, key, bias);
-        // Format, samples and output do not select a depth pipeline.
-        r.pipelines.depth(
-            &device,
-            PipelineKey {
-                format: wgpu::TextureFormat::Rgba16Float,
-                samples: 1,
-                ..key
-            },
-            bias,
-        );
-        assert_eq!(r.pipelines.depth_pipeline_count(), 1);
-        r.pipelines.depth(&device, key, Default::default());
-        for (pass, kinds, class) in [
-            (PassKind::DepthMask, 0, 0),
-            (PassKind::DepthMask, KIND_COLOR_LAYERED, CLASS_DOUBLE_SIDED),
-        ] {
-            r.pipelines.depth(
-                &device,
-                PipelineKey {
-                    pass,
-                    kinds,
-                    class,
-                    ..key
-                },
-                bias,
-            );
-        }
-        assert_eq!(r.pipelines.depth_pipeline_count(), 4);
-        assert_eq!(r.gpu_error_count(), 0);
     }
 }

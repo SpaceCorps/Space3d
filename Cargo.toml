@@ -27,6 +27,10 @@ space3d-instance-layout = { path = "crates/space3d-instance-layout" }
 space3d-gpu = { path = "crates/space3d-gpu" }
 space3d-render-settings = { path = "crates/space3d-render-settings" }
 space3d-rt = { path = "crates/space3d-rt" }
+space3d-render-data = { path = "crates/space3d-render-data" }
+space3d-render-geometry = { path = "crates/space3d-render-geometry" }
+space3d-ibl = { path = "crates/space3d-ibl" }
+space3d-render-pipeline = { path = "crates/space3d-render-pipeline" }
 space3d-render-backend = { path = "crates/space3d-render-backend" }
 space3d-render = { path = "crates/space3d-render" }
 space3d-assets = { path = "crates/space3d-assets" }

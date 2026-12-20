@@ -286,7 +286,7 @@ pub(crate) fn small_casters(shadow: &DirectionalShadow, cameras: &[ViewInfo]) ->
     }
     let camera = match shadow.fit {
         ShadowFit::Camera { camera, .. } => camera,
-        ShadowFit::Bounds(_) => None,
+        _ => None,
     };
     let Some(view) = fit_camera(cameras, camera).filter(|v| !v.orthographic) else {
         return Vec4::ZERO;
@@ -340,6 +340,7 @@ pub(crate) fn fit_points(fit: &ShadowFit, cameras: &[ViewInfo], points: &mut Poi
             }
             true
         }
+        _ => false,
     }
 }
 

@@ -9,7 +9,7 @@ use std::hash::BuildHasherDefault;
 use std::marker::PhantomData;
 
 /// Fast, deterministic (fixed-key) hash map used for internal caches.
-pub(crate) type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<ahash::AHasher>>;
+pub type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<ahash::AHasher>>;
 
 macro_rules! define_handle {
     ($(#[$meta:meta])* $name:ident) => {
@@ -29,10 +29,12 @@ macro_rules! define_handle {
             pub fn generation(self) -> u32 {
                 self.generation
             }
-            pub(crate) fn from_raw(raw: RawHandle) -> Self {
+            #[doc(hidden)]
+            pub fn from_raw(raw: RawHandle) -> Self {
                 Self { index: raw.index, generation: raw.generation }
             }
-            pub(crate) fn raw(self) -> RawHandle {
+            #[doc(hidden)]
+            pub fn raw(self) -> RawHandle {
                 RawHandle { index: self.index, generation: self.generation }
             }
         }
@@ -46,14 +48,14 @@ macro_rules! define_handle {
 }
 
 define_handle!(
-    /// Handle to a mesh stored in [`crate::RenderAssets`].
+    /// Handle to a mesh stored in `RenderAssets`.
     MeshHandle
 );
 impl MeshHandle {
-    /// No mesh: a handle no mesh ever has. An entity whose [`crate::Mesh3d`] is this is not
+    /// No mesh: a handle no mesh ever has. An entity whose `Mesh3d` is this is not
     /// drawn, in any view (the extraction skips it as it skips a mesh that is not uploaded), and
-    /// its `Visibility` is left alone. A [`crate::MeshLod`] level holds it to draw nothing at
-    /// that level ([`crate::MeshLod::from_levels`]).
+    /// its `Visibility` is left alone. A `MeshLod` level holds it to draw nothing at
+    /// that level (`MeshLod::from_levels`).
     pub const NONE: Self = Self {
         index: u32::MAX,
         generation: u32::MAX,
@@ -66,25 +68,25 @@ impl MeshHandle {
 }
 
 define_handle!(
-    /// Handle to a texture stored in [`crate::RenderAssets`].
+    /// Handle to a texture stored in `RenderAssets`.
     TextureHandle
 );
 define_handle!(
-    /// Handle to a type-erased instance buffer stored in [`crate::InstanceBuffers`].
+    /// Handle to a type-erased instance buffer stored in `InstanceBuffers`.
     InstanceBufferHandle
 );
 define_handle!(
-    /// Handle to a [`crate::CustomShader`] stored in [`crate::RenderAssets`].
+    /// Handle to a `CustomShader` stored in `RenderAssets`.
     ShaderHandle
 );
 define_handle!(
-    /// Handle to a cubemap stored in [`crate::RenderAssets`] ([`crate::RenderAssets::add_cubemap`]).
+    /// Handle to a cubemap stored in `RenderAssets` (`RenderAssets::add_cubemap`).
     CubemapHandle
 );
 
 /// Untyped generational id used internally by [`SlotMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RawHandle {
+pub struct RawHandle {
     pub index: u32,
     pub generation: u32,
 }
@@ -95,7 +97,7 @@ struct Slot<T> {
 }
 
 /// Dense generational arena with a free list. `O(1)` insert/get/remove.
-pub(crate) struct SlotMap<T> {
+pub struct SlotMap<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
     len: usize,
@@ -160,6 +162,10 @@ impl<T> SlotMap<T> {
 
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     /// Live entries with their handles, in slot order.

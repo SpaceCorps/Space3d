@@ -1863,7 +1863,7 @@ fn explicit_bounds_are_computed_only_for_cpu_culling() {
         app.step_ticks(1);
         assert_eq!(app.resources.expect::<crate::RenderStats>().views, 1);
         let buffers = app.resources.expect::<InstanceBuffers>();
-        buffers.buffers.get(h.raw()).unwrap().bounds_scanned()
+        crate::instance::bounds_scanned(buffers, h).unwrap()
     };
     if best != DrawPath::CpuDirect {
         set_path(&mut app, best);

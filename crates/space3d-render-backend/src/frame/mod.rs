@@ -724,7 +724,7 @@ impl Renderer {
             stats: &mut self.stats,
             timing: &self.timer,
         });
-        for h in buffers.removed.drain(..) {
+        for h in crate::instance::drain_removed(&mut buffers) {
             if let Some(slot) = self.frame.explicit.get_mut(h.index() as usize) {
                 *slot = None;
             }
