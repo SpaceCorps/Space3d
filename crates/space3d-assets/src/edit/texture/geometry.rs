@@ -80,7 +80,17 @@ pub(crate) fn unpremul(c: [f32; 4], out: &mut [u8]) {
     out[3] = (a + 0.5).clamp(0.0, 255.0) as u8;
 }
 
+fn opaque(row: &[u8]) -> bool {
+    // Reject common translucent rows cheaply, then reduce alpha in vectorizable blocks.
+    row[3] == 255 && row.as_chunks::<4>().0.iter().fold(255, |a, p| a & p[3]) == 255
+}
+
 fn resize_bilinear(img: &ImageData, w: u32, h: u32) -> ImageData {
+    // Keep half-integer sample positions exactly representable in taps().
+    let half = img.width <= 1 << 23
+        && img.height <= 1 << 23
+        && img.width == w.saturating_mul(2)
+        && img.height == h.saturating_mul(2);
     let xt = taps(w, img.width);
     let yt = taps(h, img.height);
     let sw = img.width as usize;
@@ -88,6 +98,12 @@ fn resize_bilinear(img: &ImageData, w: u32, h: u32) -> ImageData {
         let (y0, y1, fy) = yt[y];
         let r0 = &img.pixels[y0 * sw * 4..(y0 + 1) * sw * 4];
         let r1 = &img.pixels[y1 * sw * 4..(y1 + 1) * sw * 4];
+        // At exactly half size each tap weighs 1/4. Only opaque rows can
+        // skip premultiplication without changing hidden colors.
+        if half && opaque(r0) && opaque(r1) {
+            super::half::row(r0, r1, row);
+            return;
+        }
         for (x, &(x0, x1, fx)) in xt.iter().enumerate() {
             let a = premul(&r0[x0 * 4..]);
             let b = premul(&r0[x1 * 4..]);
@@ -223,6 +239,18 @@ mod tests {
         let mid = r.get(2, 0);
         assert_eq!(mid[1], 0, "no green bleeding from a fully transparent pixel");
         assert!(mid[3] > 0 && mid[3] < 255);
+    }
+
+    #[test]
+    fn half_size_preserves_alpha_semantics_and_rounding() {
+        let mut img = gradient(22, 4);
+        img.set(21, 3, [255, 255, 255, 0]);
+        let out = resize(&img, 11, 2, Filter::Bilinear);
+        for x in 0..11 {
+            assert_eq!(out.get(x, 0), super::super::half_rgba(&img).get(x, 0));
+        }
+        // Three visible samples (20,2,40), (21,2,42), (20,3,60).
+        assert_eq!(out.get(10, 1), [20, 2, 47, 191]);
     }
 
     #[test]
