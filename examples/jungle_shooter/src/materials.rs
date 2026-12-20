@@ -100,7 +100,7 @@ impl Materials {
             let mut m = Material::color(tint.extend(1.0))
                 .with_texture(h)
                 .with_alpha_mask(0.45)
-                .with_metallic_roughness(0.0, 0.48)
+                .with_metallic_roughness(0.0, if double { 0.61 } else { 0.8 })
                 .with_shader(shader);
             m.double_sided = double;
             m
