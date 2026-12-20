@@ -52,12 +52,19 @@ pub fn sky(low: bool, face: u32) -> Option<Sky> {
     );
     // Split the dusk light by radiance before baking the environment. Cool
     // clouds and warm direct light then match on glass, roofs and asphalt.
-    for p in &mut hdr.pixels {
-        let warm = crate::procgen::smooth(1.6, 6.0, p[0]);
-        let tint = Vec3::new(0.38, 0.66, 1.06).lerp(Vec3::new(1.25, 0.65, 0.26), warm);
-        p[0] *= tint.x;
-        p[1] *= tint.y;
-        p[2] *= tint.z;
+    for (y, row) in hdr.pixels.chunks_mut(w).enumerate() {
+        // Push the photographed skyline into distant haze. Keep the bright
+        // cloud breaks and sun, and leave the lower hemisphere for reflections.
+        let altitude = (0.5 - y as f32 / h as f32) * std::f32::consts::PI;
+        let haze = crate::procgen::smooth(-0.08, 0.01, altitude) * (1.0 - crate::procgen::smooth(0.22, 0.46, altitude));
+        for p in row {
+            let warm = crate::procgen::smooth(1.6, 6.0, p[0]);
+            let tint = Vec3::new(0.46, 0.69, 0.97).lerp(Vec3::new(1.25, 0.65, 0.26), warm);
+            let sky = Vec3::new(p[0], p[1], p[2]) * tint;
+            let mist = Vec3::new(0.78, 1.03, 1.44);
+            let radiance = sky.lerp(mist, haze * 0.86 * (1.0 - warm));
+            p[..3].copy_from_slice(&radiance.to_array());
+        }
     }
     Some(Sky {
         source: CubemapSource::from_equirect_hdr(&hdr).with_face_size(face),
@@ -158,18 +165,14 @@ pub fn asphalt(low: bool) -> Option<TextureSet> {
     // The rain film pools in depressions. Exposed aggregate is both
     // brighter and rougher. Periodic noise keeps the four-metre tile seamless.
     let width = set.orm.width as usize;
-    for (i, (orm, base)) in set
-        .orm
-        .pixels
-        .chunks_exact_mut(4)
-        .zip(set.base.pixels.chunks_exact_mut(4))
-        .enumerate()
-    {
+    let (orm_pixels, _) = set.orm.pixels.as_chunks_mut::<4>();
+    let (base_pixels, _) = set.base.pixels.as_chunks_mut::<4>();
+    for (i, (orm, base)) in orm_pixels.iter_mut().zip(base_pixels).enumerate() {
         let u = (i % width) as f32 / width as f32;
         let v = (i / width) as f32 / width as f32;
         let height = crate::procgen::fbm_t(u * 4.0, v * 4.0, 4, 5, 934) + f32::from(base[0]) * 0.003;
         let dry = crate::procgen::smooth(0.45, 0.73, height);
-        orm[1] = (f32::from(orm[1]) + dry * 107.0).min(255.0) as u8;
+        orm[1] = (f32::from(orm[1]) + dry * 76.0).min(255.0) as u8;
         for c in &mut base[..3] {
             *c = (f32::from(*c) * (0.48 + 0.52 * dry)) as u8;
         }

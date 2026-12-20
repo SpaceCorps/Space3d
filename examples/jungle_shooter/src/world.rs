@@ -31,10 +31,11 @@ pub struct Content {
 }
 
 pub fn generate(density: f32, texture: u32) -> Content {
+    let flora = Flora::grow(density);
     Content {
-        ground: terrain::chunks(),
+        ground: terrain::chunks(&flora.solids),
         water: terrain::water(),
-        flora: Flora::grow(density),
+        flora,
         ruins: ruins::build(),
         painted: materials::paint(texture),
         sky: sky::sky((texture * 2).min(2048)),
@@ -62,7 +63,7 @@ pub fn lights_and_camera(ctx: &mut SystemCtx) -> Entity {
         Transform::IDENTITY.looking_at(-sky::sun_dir(), Vec3::Y),
         DirectionalLight {
             color: Vec3::new(1.0, 0.84, 0.56),
-            intensity: knob("JUNGLE_SUN", 10.5),
+            intensity: knob("JUNGLE_SUN", 9.0),
         },
         DirectionalShadow::new().with_fit(ShadowFit::Camera {
             camera: None,
@@ -88,7 +89,7 @@ pub fn lights_and_camera(ctx: &mut SystemCtx) -> Entity {
     }
     let post = PostProcess::default()
         .with_tonemapper(Tonemapper::AgX)
-        .with_exposure(knob("JUNGLE_EXPOSURE", 0.08))
+        .with_exposure(knob("JUNGLE_EXPOSURE", -0.10))
         .with_bloom(
             Bloom::glow()
                 .with_intensity(knob("JUNGLE_BLOOM", 0.28))

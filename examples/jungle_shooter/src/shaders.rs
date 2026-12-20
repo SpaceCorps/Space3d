@@ -76,7 +76,8 @@ fn my_noise(p: vec2<f32>) -> f32 {
 fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
     let p = in.world_pos.xz;
     let broad = my_noise(p * 0.11) * 0.6 + my_noise(p * 0.47) * 0.4;
-    var c = color.rgb * (0.72 + 0.56 * broad);
+    let patch = my_noise(p * 1.6) * 0.65 + my_noise(p * 5.3) * 0.35;
+    var c = color.rgb * (0.42 + 0.68 * broad + 0.46 * patch);
     c = mix(c, c * vec3<f32>(0.85, 1.12, 0.7), smoothstep(0.55, 0.8, my_noise(p * 0.19 + vec2<f32>(17.0))));
     let wet = 1.0 - smoothstep(-0.6, -0.15, in.world_pos.y);
     c *= 1.0 - 0.45 * wet;

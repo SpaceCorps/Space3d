@@ -285,7 +285,33 @@ fn tree(seed: u64, leaf: Mat) -> (Vec<(Mat, MeshData)>, f32) {
     let radii: Vec<f32> = (0..n)
         .map(|i| radius * (1.0 - 0.7 * i as f32 / (n - 1) as f32) + if i == 0 { radius * 0.6 } else { 0.0 })
         .collect();
-    bark.tube(&points, &radii, 9, 2.0, 2.2, |_, _| Vec4::new(0.92, 0.95, 0.85, 1.0));
+    bark.tube(&points, &radii, 12, 1.0, 2.2, |i, _| {
+        if i == 0 {
+            Vec4::new(0.48, 0.59, 0.32, 1.0)
+        } else {
+            Vec4::new(0.92, 0.95, 0.85, 1.0)
+        }
+    });
+    // The spreading roots use their own seed so the branches keep their layout.
+    let mut roots = Rng::new(seed + 711);
+    for k in 0..5 {
+        let angle = k as f32 * GOLDEN + roots.range(-0.2, 0.2);
+        let dir = Vec3::new(angle.cos(), 0.0, angle.sin());
+        let length = roots.range(0.85, 1.75);
+        bark.tube(
+            &[
+                Vec3::Y * 1.1,
+                dir * radius + Vec3::Y * 0.36,
+                dir * length * 0.64 + Vec3::Y * 0.16,
+                dir * length - Vec3::Y * 0.22,
+            ],
+            &[radius * 0.48, radius * 0.51, 0.105, 0.035],
+            5,
+            1.0,
+            1.3,
+            |_, _| Vec4::new(0.63, 0.72, 0.43, 1.0),
+        );
+    }
     let branches = 5 + rng.int(3);
     for k in 0..branches {
         let t = 0.5 + 0.46 * k as f32 / branches as f32;
@@ -889,6 +915,28 @@ impl Flora {
                 .placed
                 .push(place(x, z, 0.0, rot, scale, Vec3::ONE));
         });
+
+        // Small irregular clusters at the feet of trees. Reuse existing
+        // instance batches and leave collision and the rest of the layout alone.
+        let mut understory = Rng::new(0x5EED);
+        for &(centre, radius) in &taken.0 {
+            if centre.length_squared() > 95.0 * 95.0 {
+                continue;
+            }
+            for _ in 0..(density * 13.0).round() as usize {
+                let a = understory.angle();
+                let p = centre + Vec2::new(a.sin(), a.cos()) * (radius + understory.range(0.1, 1.4));
+                let index = if understory.chance(0.28) {
+                    first_fern + understory.int(3) as usize
+                } else {
+                    first_grass + understory.int(2) as usize
+                };
+                let turn = on_ground(&mut understory, p.x, p.y);
+                let scale = understory.range(0.45, 1.08);
+                let tint = jitter(&mut understory, Vec3::new(0.81, 0.86, 0.68), 0.12);
+                kinds[index].placed.push(place(p.x, p.y, 0.035, turn, scale, tint));
+            }
+        }
 
         // The wall of forest around it all.
         let first_far = kinds.len();

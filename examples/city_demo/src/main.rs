@@ -611,7 +611,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             mat
         });
     }
-    let shop_mat = lit_material(&upload(assets, rest.shop), knob("CITY_SHOPS", 2.2));
+    let shop_mat = lit_material(&upload(assets, rest.shop), knob("CITY_SHOPS", 2.8));
     // the water film on the wet road fills the grain: a full-strength gravel normal map under a
     // near-mirror finish glitters in the low sun like a patch of sparks (`CITY_ROAD_NORMAL`)
     let mut road_mat = lit_material(&upload(assets, rest.asphalt), 0.0);

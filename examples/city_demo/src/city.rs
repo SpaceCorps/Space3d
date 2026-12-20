@@ -270,7 +270,7 @@ fn ground_mesh() -> (MeshData, MeshData) {
     use crate::procgen::ASPHALT_TILE_M;
     let mut b = MeshBuilder::new();
     let half = (street(GRID) + 40.0).max(660.0);
-    let step = 15.0;
+    let step = 7.5;
     let n = (2.0 * half / step) as i32;
     let up = Vec3::Y;
     for j in 0..n {
@@ -286,7 +286,12 @@ fn ground_mesh() -> (MeshData, MeshData) {
                 let v = t(x, z);
                 Vec4::new(v, v, v * 1.02, 1.0)
             };
-            let uv = |x: f32, z: f32| [x / ASPHALT_TILE_M, z / ASPHALT_TILE_M];
+            // Shared vertices must agree. Warp the repeat over several metres
+            // so that pools never line up in a grid down the avenue.
+            let uv = |x: f32, z: f32| {
+                let offset = |seed| crate::procgen::fbm_t(x / 8.0, z / 8.0, 256, 2, seed);
+                [x / ASPHALT_TILE_M + offset(51), z / ASPHALT_TILE_M + offset(87)]
+            };
             let base = b.m.positions.len() as u32;
             for (x, z) in [(x0, z1), (x1, z1), (x1, z0), (x0, z0)] {
                 b.m.positions.push([x, 0.0, z]);
