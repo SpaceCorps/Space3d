@@ -121,6 +121,11 @@ in frame.md, "Choose the look explicitly"). Clear colors pass through exposure
 and the tonemapper like everything else. `FrameSettings::post = false` turns post off globally.
 ([frame.md](graphics/frame.md))
 
+**Show highlights on an HDR monitor.** `app.insert_resource(HdrOutput { mode: HdrOutputMode::Auto,
+..Default::default() })`: where the graphics API offers an extended-range window and the display
+shows HDR, what is brighter than white in the scene is shown brighter than the UI's white, up to
+the display's peak. Off by default. ([post.md](graphics/post.md#hdr-display-output))
+
 **Make things glow.** Bloom is on in `PostProcess::default()` (`Bloom::glow()`: threshold 1, a
 soft knee): anything brighter than 1 after exposure glows — emissive above 1, additive
 particles, stars in an HDR sky. `Bloom::natural()` is a photographic veil. Emissive maps ×
