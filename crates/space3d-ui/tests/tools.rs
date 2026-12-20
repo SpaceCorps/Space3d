@@ -64,14 +64,14 @@ fn tools_app(size: (u32, u32), ppp: f32, roomy: bool) -> App {
 
 fn area(app: &App, id: &str) -> egui::Rect {
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
-    ctx.memory(|m| m.area_rect(egui::Id::new(id)))
+    ctx.memory(|m| m.area_rect(egui::Id::unique(id)))
         .unwrap_or_else(|| panic!("{id} shown"))
 }
 
 fn rects(app: &App) -> (egui::Rect, egui::Rect, egui::Rect) {
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
     let rect = |id: &str| {
-        ctx.memory(|m| m.area_rect(egui::Id::new(id)))
+        ctx.memory(|m| m.area_rect(egui::Id::unique(id)))
             .unwrap_or_else(|| panic!("{id} shown"))
     };
     (ctx.content_rect(), rect("space3d_profiler"), rect("space3d_console"))
@@ -575,7 +575,7 @@ fn tools_stay_above_the_games_windows() {
     let mut app = tools_app((1280, 720), 1.0, false);
     app.add_ui_system(|ctx: &egui::Context, _: &mut SystemCtx| {
         egui::Window::new("Cargo hold")
-            .id(egui::Id::new("cargo_hold"))
+            .id(egui::Id::unique("cargo_hold"))
             .fixed_pos([900.0, 40.0])
             .show(ctx, |ui| {
                 ui.label("Salvage: 12 t");
@@ -586,7 +586,7 @@ fn tools_stay_above_the_games_windows() {
     let (_, profiler, _) = rects(&app);
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
     let game = ctx
-        .memory(|m| m.area_rect(egui::Id::new("cargo_hold")))
+        .memory(|m| m.area_rect(egui::Id::unique("cargo_hold")))
         .expect("game window shown");
     let both = game.intersect(profiler);
     assert!(
@@ -594,7 +594,7 @@ fn tools_stay_above_the_games_windows() {
         "the game window overlaps the profiler: {game:?} {profiler:?}"
     );
     let top = ctx.layer_id_at(both.center()).expect("a layer");
-    assert_eq!(top.id, egui::Id::new("space3d_profiler"), "the profiler is on top");
+    assert_eq!(top.id, egui::Id::unique("space3d_profiler"), "the profiler is on top");
     assert_eq!(top.order, egui::Order::Foreground);
 }
 

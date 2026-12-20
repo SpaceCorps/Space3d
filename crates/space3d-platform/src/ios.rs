@@ -19,7 +19,7 @@ use std::cell::RefCell;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability};
+use objc2::{ClassType, define_class, msg_send};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// The Objective-C name of the scene delegate, for `UISceneDelegateClassName` in `Info.plist`.
@@ -31,19 +31,14 @@ thread_local! {
     static WINDOW: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
 }
 
-declare_class!(
+define_class!(
+    // SAFETY: UIKit creates the delegate as an NSObject subclass without ivars.
+    #[unsafe(super(NSObject))]
+    #[name = "Space3dSceneDelegate"]
     struct SceneDelegate;
 
-    unsafe impl ClassType for SceneDelegate {
-        type Super = NSObject;
-        type Mutability = mutability::InteriorMutable;
-        const NAME: &'static str = "Space3dSceneDelegate";
-    }
-
-    impl DeclaredClass for SceneDelegate {}
-
-    unsafe impl SceneDelegate {
-        #[method(scene:willConnectToSession:options:)]
+    impl SceneDelegate {
+        #[unsafe(method(scene:willConnectToSession:options:))]
         fn scene_will_connect(&self, scene: &AnyObject, _session: &AnyObject, _options: &AnyObject) {
             // SAFETY: `scene` is a live object UIKit passes; retaining it is always allowed.
             let scene = unsafe { Retained::retain(scene as *const AnyObject as *mut AnyObject) };
@@ -51,7 +46,7 @@ declare_class!(
             join();
         }
 
-        #[method(sceneDidDisconnect:)]
+        #[unsafe(method(sceneDidDisconnect:))]
         fn scene_did_disconnect(&self, _scene: &AnyObject) {
             SCENE.with(|s| *s.borrow_mut() = None);
         }
@@ -63,8 +58,8 @@ declare_class!(
 pub(crate) fn register() {
     let class = SceneDelegate::class();
     // UIKit checks that the class conforms to the protocols (it throws otherwise). They are
-    // added by name: objc2 0.5 has no UIKit protocol types without the whole UIKit crate.
-    for name in ["UISceneDelegate", "UIWindowSceneDelegate"] {
+    // added by name: this keeps the delegate independent of the UIKit crate.
+    for name in [c"UISceneDelegate", c"UIWindowSceneDelegate"] {
         match objc2::runtime::AnyProtocol::get(name) {
             // SAFETY: a registered class and a registered protocol; adding one a class has
             // already is a no-op that returns false.
@@ -74,7 +69,7 @@ pub(crate) fn register() {
                     (protocol as *const objc2::runtime::AnyProtocol).cast(),
                 );
             },
-            None => tracing::error!("iOS: the Objective-C protocol {name} is not known"),
+            None => tracing::error!("iOS: the Objective-C protocol {name:?} is not known"),
         }
     }
 }
@@ -90,7 +85,7 @@ pub(crate) fn attach(window: &winit::window::Window) {
     };
     let view = handle.ui_view.as_ptr().cast::<AnyObject>();
     // SAFETY: `ui_view` is winit's live `UIView`; `window` is its `UIWindow` (or nil).
-    let ui_window: Option<Retained<AnyObject>> = unsafe { msg_send_id![view, window] };
+    let ui_window: Option<Retained<AnyObject>> = unsafe { msg_send![view, window] };
     WINDOW.with(|w| *w.borrow_mut() = ui_window);
     join();
 }

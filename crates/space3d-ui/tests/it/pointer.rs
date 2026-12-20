@@ -128,7 +128,7 @@ fn page_app() -> App {
     });
     app.add_ui_system(|ctx: &egui::Context, sys: &mut SystemCtx| {
         let page = sys.resources.expect_mut::<Page>();
-        egui::Area::new(egui::Id::new("corner"))
+        egui::Area::new(egui::Id::unique("corner"))
             .fixed_pos(egui::pos2(0.0, 0.0))
             .show(ctx, |ui| {
                 let r = ui.add(egui::Button::new("Corner").min_size(egui::vec2(80.0, 40.0)));

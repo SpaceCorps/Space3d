@@ -1,32 +1,61 @@
 # space3d-render architecture
 
-A wgpu 30 forward renderer designed around two ideas: **everything is instanced** and **the CPU
+A wgpu 31 forward renderer designed around two ideas: **everything is instanced** and **the CPU
 touches as few bytes as possible per frame**. It runs windowed (surface provided by
 `space3d-platform`) and headless (offscreen target + readback for tests, storybook and CI).
 
+## Rendering crates
+
+Applications can keep importing from `space3d_render`. Internally the renderer
+depends on the following workspace crates. Build or test each with
+`cargo test --profile iterate -p <package> --lib` before rebuilding the renderer.
+
+| Package | Responsibility |
+|---|---|
+| `space3d-render-math` | Frustum tests, bounds and camera unprojection |
+| `space3d-instance-layout` | Instance attributes, validation and packed formats using wgpu-types |
+| `space3d-mesh-lod` | Vertex clustering and edge collapse |
+| `space3d-render-settings` | Frame options, fog, SSAO, SSR, dynamic resolution and statistics |
+| `space3d-gpu` | Staging buffers, dirty ranges, upload tracking and GPU timing |
+| `space3d-rt` | Ray-tracing settings, GPU table layouts and ray-query shader |
+
+The renderer owns the device, frame scheduling, passes and ECS hooks.
+The optional `dlss` module resolves a primary HDR scene on Vulkan.
+See [build measurements](../../docs/build-speed.md#local-renderer-iteration).
+
+The public `space3d-render` crate re-exports `space3d-render-backend` and the
+mesh processors in `space3d-mesh-lod`. Both depend on `space3d_core::data::MeshExtras`.
+The backend owns runtime level selection, while simplifying mesh data can be
+built and tested independently. The integration tests and examples remain
+in `space3d-render`. Run backend unit tests with
+`cargo test --profile iterate -p space3d-render-backend --lib`.
+
 ## Module map
+
+Paths below are relative to `crates/space3d-render-backend/src/` unless
+they start with a package name.
 
 | module | role |
 |---|---|
 | `renderer.rs` | `Renderer`: instance/adapter/device/queue, capability detection, surfaces, offscreen target, asset upload, `capture()` |
 | `frame/` | per-frame work: `mod.rs` (`render_frame` orchestration, `FrameState`, `RenderSettings`, uploads, frame facts), `plan.rs` (cameras, viewport rects, the frame plan: target groups, modes, post groups, view roles), `extract.rs` (ECS/explicit extraction, batching, material interning), `views.rs` (lights, `GpuView`s, draw commands, CPU culling, GPU culling jobs/dispatches), `draws.rs` (material bind groups, `encode_draws`), `passes.rs` (view passes with the node phases, depth resolve, SceneRead and Distortion passes, HdrScene overlays, group finish: composites and display views, capture replay), `nodes.rs` (the render-node snapshot and schedule, node `prepare`/`prepare_view`, pass targets and depth-read modes, scene-input bind groups), `depth.rs` (depth views — shadow maps — and their pass; the views' group-0 bind groups), `targets.rs` (scene textures of intermediate groups, resolved depths, render-target feedback copies, the texture pool), `tests.rs` |
-| `instance.rs` | `InstanceData` trait, `InstanceLayout`/semantics, built-in formats, `InstanceBuffer<T>`, `InstanceBuffers`, `InstancedMesh` |
-| `gpu.rs` | `Uploader` (staging ring), `GrowBuffer`, `TrackedBuffer` (shadow-diffed uploads), parallel staging copies |
+| `space3d-instance-layout`, `instance.rs` | `InstanceData` trait, `InstanceLayout`/semantics, built-in formats, `InstanceBuffer<T>`, `InstanceBuffers`, `InstancedMesh` |
+| `space3d-gpu/src/gpu.rs` | `Uploader` (staging ring), `GrowBuffer`, `TrackedBuffer` (shadow-diffed uploads), parallel staging copies |
 | `arena.rs` | mesh arena: shared vertex/index buffers, first-fit range allocator, GPU-side growth |
 | `assets.rs` | `RenderAssets`: handle allocation without a GPU, pending uploads, textures/render targets |
 | `texture.rs` | `write_texture` uploads (block-aware pitch), GPU mip generation, sampler cache |
 | `pipeline/` | `mod.rs` (pipeline cache, `PipelineKey`, the view layout, culling/blit/clear pipelines, culling uniforms), `view.rs` (`GpuView`, lights), `forward.rs` (forward shader composition, `GpuMaterial`, material layouts, forward pipelines, custom-shader validation), `depth.rs` (depth-only pipelines of depth views), `instance.rs` (instance attributes, generated `InstanceInput` WGSL) |
 | `shader.rs` | `CustomShader`: user WGSL hooks spliced into the forward shader |
-| `settings.rs`, `caps.rs`, `output.rs`, `node.rs`, `timing.rs`, `quality.rs` | graphics API (frame): `FrameSettings`/`CameraFrame`, `GraphicsCaps`, `OutputEncoding`/`Tonemapper`/`OUTPUT_WGSL`, the render-node API, `GpuTimings` and the `GpuTimer` recording them, `GraphicsQuality` (see `docs/graphics/api.md`) |
+| `space3d-render-settings/src/settings.rs`, `caps.rs`, `output.rs`, `node.rs`, `space3d-gpu/src/timing.rs`, `quality.rs` | graphics API (frame): `FrameSettings`/`CameraFrame`, `GraphicsCaps`, `OutputEncoding`/`Tonemapper`/`OUTPUT_WGSL`, the render-node API, `GpuTimings` and the `GpuTimer` recording them, `GraphicsQuality` (see `docs/graphics/api.md`) |
 | `testing.rs` | doc-hidden hooks of the crate's own integration tests (depth views injected without the lighting) |
 | `material.rs` | material API of the materials area: `BlendMode`, `ShadowMode`, `MapMask`, `TextureTransform`, `MeshExtras` (details: `docs/graphics/materials.md`) |
 | `lighting/` | the materials area's lighting behind the `Lighting` frame contract: `api.rs` (cubemaps, `Skybox`, `EnvironmentLight`, `DirectionalShadow`, `LightingSettings`…), `cubemap.rs` (cubemap uploads, panorama → faces on the GPU), `environment.rs` (IBL bake: prefiltered specular + irradiance cubes, compute or per-face render passes, the BRDF LUT), `skybox.rs` (the built-in `space3d/skybox` node), `shadow.rs` (the directional shadow: caster light, texel-snapped fit, the map; one depth view), `tests.rs` (`docs/graphics/materials.md`) |
 | `post/` | the post area behind the `PostState` frame contract: `api.rs` (`PostProcess`, `Bloom`, `AutoExposure`, `ColorGrading`, `ColorLut`, `Distortion`…, `DISTORTION_WGSL`), `mod.rs` (per-group planning and encoding), `chain.rs`, `bloom.rs`, `exposure.rs` + `readback.rs` (auto exposure and its non-blocking readback), `grading.rs`, `lut.rs`, `fxaa.rs`, `distortion_mesh.rs` (the built-in `space3d/distortion-meshes` node) (`docs/graphics/post.md`) |
 | `readback.rs` | non-blocking readback of GPU-culled visible counts for `RenderStats` |
-| `culling.rs` | `Frustum`, `Aabb`, `Sphere` (CPU side; mirrored in `shaders/cull.wgsl`) |
-| `unproject.rs` | camera unprojection without the camera's position, in `f64`: `inverse_proj_rot` (`GpuView::inv_proj_rot`, what `sky.wgsl` unprojects with: the sky depends on the camera's rotation only, `docs/graphics/frame.md` "The sky does not depend on the camera's position"), `unproject_ray` (editor picking); the shadow fit's frustum corners use it too. The `f32` inverse of `proj * view` carries the camera position and is off by pixels far from the origin: never rebuild a direction or ray from it |
-| `dirty.rs` | `DirtyRanges`: sorted, coalescing range set |
-| `stats.rs` | `RenderStats`, `DrawPath` |
+| `space3d-render-math/src/culling.rs` | `Frustum`, `Aabb`, `Sphere` (CPU side; mirrored in `shaders/cull.wgsl`) |
+| `space3d-render-math/src/unproject.rs` | camera unprojection without the camera's position, in `f64`: `inverse_proj_rot` (`GpuView::inv_proj_rot`, what `sky.wgsl` unprojects with: the sky depends on the camera's rotation only, `docs/graphics/frame.md` "The sky does not depend on the camera's position"), `unproject_ray` (editor picking); the shadow fit's frustum corners use it too. The `f32` inverse of `proj * view` carries the camera position and is off by pixels far from the origin: never rebuild a direction or ray from it |
+| `space3d-gpu/src/dirty.rs` | `DirtyRanges`: sorted, coalescing range set |
+| `space3d-render-settings/src/stats.rs` | `RenderStats`, `DrawPath` |
 | `shaders/` | `forward.wgsl` (template), `depth.wgsl` (depth-only template), `cull.wgsl`, `compact.wgsl`, `blit.wgsl`, `clear.wgsl` (viewport clears); `common/` (`view`, `output`, `scene`, `fullscreen`, `hash`: the WGSL modules nodes and overlays compose), `frame/depth_resolve.wgsl` (minimum of a multisampled depth's samples); materials area: `sky.wgsl`, `ibl_bake{,_compute,_fragment}.wgsl`, `brdf_lut.bin` (64² split-sum table); post area: `post/composite.wgsl` (scene texture → display target: exposure, bloom, distortion apply, grading, tonemap), `post/{bloom,exposure,exposure_common,exposure_dl,fxaa,distortion,distortion_mesh}.wgsl` |
 
 ## Frame data flow
@@ -467,7 +496,7 @@ shaders are not applied (vertex hooks do not displace shadows). Depth views are 
 node phases, overlays, post or capture replays. `RenderStats::{depth_views, shadow_casters,
 shadow_draw_calls}`.
 
-**GPU timings** (`timing.rs`, `FrameSettings::gpu_timing`): the `GpuTimer` hands out two query
+**GPU timings** (`space3d-gpu/src/timing.rs`, `FrameSettings::gpu_timing`): the `GpuTimer` hands out two query
 indices per pass (pass-level `timestamp_writes`: cull, shadow, scene, depth_resolve,
 scene_read, distortion, overlays.hdr, post.*, overlays, nodes' passes through
 `PrepareContext::{compute,render}_timestamps`) from one 256-entry query set per timed frame, in

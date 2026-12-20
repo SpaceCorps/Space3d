@@ -31,4 +31,4 @@ web-sys = { workspace = true, features = ["Window", "Storage"] }
 axum.workspace = true
 tokio.workspace = true
 tempfile.workspace = true
-yaml-rust2 = "0.13.0"
+yaml-rust2 = "0.13.2"

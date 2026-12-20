@@ -1145,6 +1145,7 @@ impl ParticlesNode {
             let rows = self.layers.rows.max(1);
             if gpu.lut.as_ref().is_none_or(|l| l.2 != rows) {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("space3d particles LUT"),
                     size: wgpu::Extent3d {
                         width: crate::effect::LUT_WIDTH,
@@ -1658,6 +1659,7 @@ impl ParticlesNode {
         let texture = |format, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("space3d particles timed draws"),
                     size: wgpu::Extent3d {
                         width: size.0,

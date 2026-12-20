@@ -1390,7 +1390,7 @@ fn floating_tabs(
         let mut open = true;
         let mut dock: Option<DockArea> = None;
         egui::Window::new(title)
-            .id(egui::Id::new(("space3d_dock_float", id.as_str())))
+            .id(egui::Id::unique(("space3d_dock_float", id.as_str())))
             .open(&mut open)
             .default_size(egui::vec2(420.0, 300.0))
             .default_pos(viewport.center() - egui::vec2(210.0, 150.0))

@@ -13,6 +13,8 @@ categories = ["game-engines", "graphics", "wasm"]
 
 [features]
 default = ["render", "platform", "assets", "audio", "physics", "scene", "net", "db", "ui"]
+## Native Vulkan DLSS Super Resolution (requires NVIDIA and Vulkan SDKs).
+dlss = ["render", "space3d-render/dlss"]
 ## wgpu renderer (meshes, materials, lights, instancing, headless capture, post, render nodes).
 render = ["dep:space3d-render", "space3d-assets?/render"]
 ## winit window + input runner (desktop, web, Android, iOS). Implies `render`.

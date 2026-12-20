@@ -5,7 +5,7 @@ use crate::error::{DbError, Result};
 use crate::migrate::{Migration, MigrationReport};
 use crate::value::{Row, Rows, Value};
 use futures::channel::oneshot;
-use rusqlite::types::{ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, ToSql, ValueRef};
 use rusqlite::{Connection, params_from_iter};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -148,14 +148,15 @@ fn open(config: &DbConfig) -> Result<Connection> {
 }
 
 impl ToSql for Value {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::Borrowed(match self {
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        match self {
             Value::Null => ValueRef::Null,
             Value::Integer(i) => ValueRef::Integer(*i),
             Value::Real(f) => ValueRef::Real(*f),
             Value::Text(s) => ValueRef::Text(s.as_bytes()),
             Value::Blob(b) => ValueRef::Blob(b),
-        }))
+        }
+        .to_sql(a)
     }
 }
 
@@ -184,7 +185,7 @@ pub(crate) fn query_with<T>(
     mut f: impl FnMut(Row<'_>) -> Result<T>,
 ) -> Result<Vec<T>> {
     let mut stmt = conn.prepare_cached(sql)?;
-    let columns: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+    let columns: Vec<String> = stmt.column_names().map(String::from).collect();
     let mut rows = stmt.query(params_from_iter(params))?;
     let mut out = Vec::new();
     let mut buf = Vec::with_capacity(columns.len());
@@ -201,7 +202,7 @@ pub(crate) fn query_with<T>(
 
 pub(crate) fn query_raw(conn: &Connection, sql: &str, params: &[Value]) -> Result<Rows> {
     let mut stmt = conn.prepare_cached(sql)?;
-    let columns: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+    let columns: Vec<String> = stmt.column_names().map(String::from).collect();
     let n = columns.len();
     let mut rows = stmt.query(params_from_iter(params))?;
     let mut out = Vec::new();

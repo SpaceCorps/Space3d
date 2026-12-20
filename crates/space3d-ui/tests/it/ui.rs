@@ -224,7 +224,7 @@ fn render_target_is_shown_as_egui_image() {
         .expect_mut::<UiTextures>()
         .register_render_target(&ctx, target);
     app.add_ui_system(move |ctx, _| {
-        egui::Area::new(egui::Id::new("rt"))
+        egui::Area::new(egui::Id::unique("rt"))
             .fixed_pos([10.0, 10.0])
             .show(ctx, |ui| ui.image((id, egui::vec2(64.0, 64.0))));
     });

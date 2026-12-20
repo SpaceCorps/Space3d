@@ -1450,7 +1450,7 @@ fn hud(ui: &egui::Context, ctx: &mut SystemCtx) {
         };
         // A fixed-width card: the text never wraps into a narrow column (the area otherwise
         // sizes itself from the first, empty frame).
-        egui::Area::new(egui::Id::new("city_loading"))
+        egui::Area::new(egui::Id::unique("city_loading"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {

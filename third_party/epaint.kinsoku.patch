@@ -1,4 +1,4 @@
-Space3d patch to epaint 0.36.2: kinsoku (禁則処理) line breaking for Chinese and Japanese,
+Space3d patch to epaint 0.38.1: kinsoku (禁則処理) line breaking for Chinese and Japanese,
 and three rules of Unicode line breaking (UAX #14) for every script: no break before a no-break
 space, none after an ASCII opening bracket, none next to a word joiner. See third_party/README.md. Applied to the published
 crate with `git apply -p1` from its root (scripts/update-epaint.py does it); regenerate with
@@ -6,7 +6,7 @@ crate with `git apply -p1` from its root (scripts/update-epaint.py does it); reg
 
 diff --git b/src/text/kinsoku.rs b/src/text/kinsoku.rs
 new file mode 100644
-index 0000000..bcbd16c
+index 0000000..939eb79
 --- /dev/null
 +++ b/src/text/kinsoku.rs
 @@ -0,0 +1,1551 @@
@@ -442,15 +442,13 @@ index 0000000..bcbd16c
 +
 +#[cfg(test)]
 +mod tests {
-+    use std::sync::Arc;
-+
 +    use super::{
 +        Break, Scan, common_pair, is_cjk, is_inseparable, is_line_end_prohibited,
 +        is_line_start_prohibited, line_break,
 +    };
 +    use crate::text::{
-+        FontDefinitions, FontId, FontsImpl, LayoutJob, TextFormat, TextOptions,
-+        font::is_cjk_break_allowed, layout,
++        FontDefinitions, FontId, Fonts, LayoutJob, TextFormat, TextOptions,
++        unicode::is_cjk_break_allowed,
 +    };
 +
 +    /// Asserts `line_break` on each two-character string.
@@ -464,19 +462,19 @@ index 0000000..bcbd16c
 +        }
 +    }
 +
-+    fn fonts() -> FontsImpl {
-+        FontsImpl::new(TextOptions::default(), FontDefinitions::default())
++    fn fonts() -> Fonts {
++        Fonts::new(TextOptions::default(), FontDefinitions::default())
 +    }
 +
 +    /// Rows of `text` wrapped at `width` points. egui's default fonts have no Han characters or
 +    /// kana (they are replacement glyphs), which is fine: the rules only look at characters.
-+    fn rows(fonts: &mut FontsImpl, text: &str, width: f32) -> Vec<String> {
++    fn rows(fonts: &mut Fonts, text: &str, width: f32) -> Vec<String> {
 +        let mut job = LayoutJob::single_section(
 +            text.to_owned(),
 +            TextFormat::simple(FontId::proportional(14.0), crate::Color32::WHITE),
 +        );
 +        job.wrap.max_width = width;
-+        let galley = layout(fonts, 1.0, Arc::new(job));
++        let galley = fonts.layout_uncached(1.0, job.into());
 +        let rows: Vec<String> = galley.rows.iter().map(|row| row.text()).collect();
 +        assert_eq!(rows.concat(), text, "characters lost at {width}");
 +        rows
@@ -933,7 +931,7 @@ index 0000000..bcbd16c
 +
 +    /// Every position of a paragraph (after each of its characters but the last) that its
 +    /// [`Scan`] prohibits a break at, as character indices.
-+    fn prohibited_positions(fonts: &mut FontsImpl, text: &str) -> Vec<usize> {
++    fn prohibited_positions(fonts: &mut Fonts, text: &str) -> Vec<usize> {
 +        let glyphs = glyphs(fonts, text);
 +        assert_eq!(glyphs.len(), text.chars().count(), "{text:?}");
 +        let mut scan = Scan::default();
@@ -970,7 +968,7 @@ index 0000000..bcbd16c
 +    /// Rows of `text` at every whole width from the widest run the rules keep together
 +    /// (`min_width`, plus a point) to `max_width`.
 +    fn rows_at_every_width(
-+        fonts: &mut FontsImpl,
++        fonts: &mut Fonts,
 +        text: &str,
 +        max_width: usize,
 +    ) -> Vec<(usize, Vec<String>)> {
@@ -1153,7 +1151,8 @@ index 0000000..bcbd16c
 +
 +    /// Text without brackets, no-break spaces, ellipses or doubled dashes wraps as upstream:
 +    /// egui's rules prefer a space, then a dash, then a mark, then any character. The rows are
-+    /// those upstream epaint 0.36.2 gives (recorded from it).
++    /// those upstream epaint 0.38.1 gives (recorded from it).
++    #[cfg(feature = "default_fonts")]
 +    #[test]
 +    fn text_without_the_rules_characters_keeps_its_rows() {
 +        let mut fonts = fonts();
@@ -1207,17 +1206,17 @@ index 0000000..bcbd16c
 +
 +    // ---- Layout ----------------------------------------------------------------------------
 +
-+    fn width(fonts: &mut FontsImpl, text: &str) -> f32 {
++    fn width(fonts: &mut Fonts, text: &str) -> f32 {
 +        let job = LayoutJob::single_section(
 +            text.to_owned(),
 +            TextFormat::simple(FontId::proportional(14.0), crate::Color32::WHITE),
 +        );
-+        layout(fonts, 1.0, Arc::new(job)).size().x
++        fonts.layout_uncached(1.0, job.into()).size().x
 +    }
 +
 +    /// The width of the widest run of `text` that kinsoku keeps on one line ("茶？ェェッ！",
 +    /// "m、", "%）、"): narrower rows must break inside such a run, as upstream would.
-+    fn widest_unit(fonts: &mut FontsImpl, text: &str) -> f32 {
++    fn widest_unit(fonts: &mut Fonts, text: &str) -> f32 {
 +        let chars: Vec<char> = text.chars().collect();
 +        let mut widest = 0.0_f32;
 +        let mut start = 0;
@@ -1323,12 +1322,12 @@ index 0000000..bcbd16c
 +    }
 +
 +    /// Glyphs of `text` laid out on one row.
-+    fn glyphs(fonts: &mut FontsImpl, text: &str) -> Vec<crate::text::Glyph> {
++    fn glyphs(fonts: &mut Fonts, text: &str) -> Vec<crate::text::Glyph> {
 +        let job = LayoutJob::single_section(
 +            text.to_owned(),
 +            TextFormat::simple(FontId::proportional(14.0), crate::Color32::WHITE),
 +        );
-+        let galley = layout(fonts, 1.0, Arc::new(job));
++        let galley = fonts.layout_uncached(1.0, job.into());
 +        galley
 +            .rows
 +            .iter()
@@ -1337,7 +1336,7 @@ index 0000000..bcbd16c
 +    }
 +
 +    /// Width of the widest run of `text` that a paragraph's [`Scan`] keeps together.
-+    fn widest_scanned_unit(fonts: &mut FontsImpl, text: &str) -> f32 {
++    fn widest_scanned_unit(fonts: &mut Fonts, text: &str) -> f32 {
 +        let glyphs = glyphs(fonts, text);
 +        let mut scan = Scan::default();
 +        let (mut widest, mut start) = (0.0_f32, 0);
@@ -1425,7 +1424,7 @@ index 0000000..bcbd16c
 +    /// `leading_space` points (as egui gives a label after another widget in a
 +    /// `horizontal_wrapped` layout), with the number of glyphs with a width in each row.
 +    fn row_widths(
-+        fonts: &mut FontsImpl,
++        fonts: &mut Fonts,
 +        text: &str,
 +        width: f32,
 +        leading_space: f32,
@@ -1436,7 +1435,7 @@ index 0000000..bcbd16c
 +        );
 +        job.sections[0].leading_space = leading_space;
 +        job.wrap.max_width = width;
-+        let galley = layout(fonts, 1.0, Arc::new(job));
++        let galley = fonts.layout_uncached(1.0, job.into());
 +        galley
 +            .rows
 +            .iter()
@@ -1527,7 +1526,7 @@ index 0000000..bcbd16c
 +                TextFormat::simple(FontId::proportional(14.0), crate::Color32::WHITE),
 +            );
 +            job.wrap.max_width = width;
-+            let galley = layout(&mut fonts, 1.0, Arc::new(job));
++            let galley = fonts.layout_uncached(1.0, job.into());
 +            for row in galley.rows.iter().skip(1) {
 +                assert!(
 +                    row.glyphs.first().is_some_and(|g| g.advance_width > 0.0),
@@ -1539,6 +1538,7 @@ index 0000000..bcbd16c
 +    }
 +
 +    /// The upstream cases (`text_layout::tests::test_cjk` and `test_pre_cjk`) keep their rows.
++    #[cfg(feature = "default_fonts")]
 +    #[test]
 +    fn upstream_cjk_rows_are_unchanged() {
 +        let mut fonts = fonts();
@@ -1546,54 +1546,54 @@ index 0000000..bcbd16c
 +        let mut rows_at = |width: f32| {
 +            let mut job = LayoutJob::single_section(text.into(), TextFormat::default());
 +            job.wrap.max_width = width;
-+            let galley = layout(&mut fonts, 1.0, Arc::new(job));
++            let galley = fonts.layout_uncached(1.0, job.into());
 +            galley.rows.iter().map(|r| r.text()).collect::<Vec<_>>()
 +        };
 +        assert_eq!(
 +            rows_at(90.0),
-+            ["日本語と", "Englishの混在", "した文章"],
++            ["日本語とEnglishの混", "在した文章"],
 +            "90 pt"
 +        );
 +        assert_eq!(
 +            rows_at(110.0),
-+            ["日本語とEnglish", "の混在した文章"],
++            ["日本語とEnglishの混在した", "文章"],
 +            "110 pt"
 +        );
 +    }
 +}
 diff --git a/src/text/mod.rs b/src/text/mod.rs
-index 9bae95a..9938599 100644
+index 5cc57f4..0b8bd5f 100644
 --- a/src/text/mod.rs
 +++ b/src/text/mod.rs
-@@ -4,6 +4,7 @@ pub mod cursor;
- mod font;
- mod fonts;
+@@ -14,6 +14,7 @@ mod galley_cache;
+ mod glyph_atlas;
+ mod glyph_rasterizer;
  mod index;
-+pub mod kinsoku; // Space3d patch: kinsoku (禁則処理) line breaking for Chinese and Japanese.
++pub mod kinsoku;
+ mod styled_metrics;
  mod text_layout;
  mod text_layout_types;
- 
 diff --git a/src/text/text_layout.rs b/src/text/text_layout.rs
-index 06ddc3b..b586ad2 100644
+index 88157b4..754bcd0 100644
 --- a/src/text/text_layout.rs
 +++ b/src/text/text_layout.rs
-@@ -12,6 +12,7 @@ use crate::{
-         ByteIndex, ByteRange,
-         font::{StyledMetrics, UvRect, is_cjk, is_cjk_break_allowed},
-         fonts::FontFaceKey,
+@@ -11,6 +11,7 @@ use crate::{
+     tessellator::Path,
+     text::{
+         ByteIndex, ByteRange, FontPriority,
 +        kinsoku,
-     },
- };
+         face_store::FontFaceKey,
+         fonts::FontsImpl,
+         styled_metrics::StyledMetrics,
+@@ -755,6 +756,7 @@ fn line_break(
+     let wrap_width = job.effective_wrap_width();
  
-@@ -653,6 +654,7 @@ fn line_break(
+     // Keeps track of good places to insert row break if we exceed `wrap_width`.
++    let mut has_cjk = None;
+     let mut row_break_candidates = RowBreakCandidates::default();
+ 
      let mut first_row_indentation = paragraph.glyphs[0].pos.x;
-     let mut row_start_x = 0.0;
-     let mut row_start_idx = 0;
-+    let mut has_cjk = None; // Space3d patch (kinsoku): see `kinsoku::may_leave_row_empty`.
- 
-     for i in 0..paragraph.glyphs.len() {
-         if job.wrap.max_rows <= out_rows.len() {
-@@ -667,6 +669,15 @@ fn line_break(
+@@ -784,6 +786,15 @@ fn line_break(
  
              if first_row_indentation > 0.0
                  && !row_break_candidates.has_good_candidate(job.wrap.break_anywhere)
@@ -1609,7 +1609,7 @@ index 06ddc3b..b586ad2 100644
              {
                  // Allow the first row to be completely empty, because we know there will be more space on the next row:
                  // TODO(emilk): this records the height of this first row as zero, though that is probably fine since first_row_indentation usually comes with a first_row_min_height.
-@@ -682,7 +693,8 @@ fn line_break(
+@@ -799,7 +810,8 @@ fn line_break(
                  });
                  row_start_x += first_row_indentation;
                  first_row_indentation = 0.0;
@@ -1619,7 +1619,7 @@ index 06ddc3b..b586ad2 100644
              {
                  let glyphs: Vec<Glyph> = paragraph.glyphs[row_start_idx..=last_kept_index]
                      .iter()
-@@ -1276,11 +1288,37 @@ struct RowBreakCandidates {
+@@ -1478,11 +1490,37 @@ struct RowBreakCandidates {
      /// Breaking after just random character is some
      /// times necessary.
      any: Option<usize>,
@@ -1654,10 +1654,10 @@ index 06ddc3b..b586ad2 100644
 +            kinsoku::Break::Upstream => {}
 +        }
 +        self.any_allowed = Some(index);
-         const NON_BREAKING_SPACE: char = '\u{A0}';
-         if chr.is_whitespace() && chr != NON_BREAKING_SPACE {
+         if is_breaking_space(chr) {
              self.space = Some(index);
-@@ -1311,14 +1349,39 @@ impl RowBreakCandidates {
+         } else if is_cjk(chr) && (glyphs.len() == 1 || is_cjk_break_allowed(glyphs[1].chr)) {
+@@ -1512,14 +1550,39 @@ impl RowBreakCandidates {
          }
      }
  
@@ -1701,7 +1701,7 @@ index 06ddc3b..b586ad2 100644
          }
      }
  
-@@ -1330,6 +1393,9 @@ impl RowBreakCandidates {
+@@ -1531,6 +1594,9 @@ impl RowBreakCandidates {
              dash,
              punctuation,
              any,
@@ -1711,7 +1711,7 @@ index 06ddc3b..b586ad2 100644
          } = self;
          if space.is_some_and(|s| s < index) {
              *space = None;
-@@ -1349,6 +1415,12 @@ impl RowBreakCandidates {
+@@ -1550,6 +1616,12 @@ impl RowBreakCandidates {
          if any.is_some_and(|s| s < index) {
              *any = None;
          }

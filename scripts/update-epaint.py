@@ -249,12 +249,12 @@ def run_tests():
     print(f"+ RUSTFLAGS={rustflags!r}", file=sys.stderr)
     result = subprocess.run(
         ["cargo", "test", "--manifest-path", str(VENDORED / "Cargo.toml"),
-         "--target-dir", str(ROOT / "target" / "third_party"), "--lib", "text::"],
+         "--target-dir", str(ROOT / "target" / "third_party"), "--features", "default_fonts", "--lib", "text::"],
         cwd=ROOT, env={**os.environ, "RUSTFLAGS": rustflags}, check=False,
     )
     if result.returncode != 0:
         fail("the vendored epaint's tests failed or it has warnings (third_party/README.md)")
-    run(["cargo", "test", "-p", "space3d-ui", "--test", "kinsoku", "--test", "line_breaks"])
+    run(["cargo", "test", "-p", "space3d-ui", "--test", "it", "--", "kinsoku::", "line_breaks::"])
 
 
 def update(version, test):

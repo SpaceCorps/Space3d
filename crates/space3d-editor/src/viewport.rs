@@ -574,7 +574,7 @@ impl Gizmo {
             let painter = ctx
                 .layer_painter(egui::LayerId::new(
                     egui::Order::Background,
-                    egui::Id::new("space3d_gizmo"),
+                    egui::Id::unique("space3d_gizmo"),
                 ))
                 .with_clip_rect(viewport);
             f.draw(&painter, mode, hot);

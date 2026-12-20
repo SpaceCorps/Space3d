@@ -223,7 +223,7 @@ impl RenderOverlay for FillOverlay {
     ) {
         let (encoding, exposure, op) = match self.scene.take() {
             Some((output, exposure, tonemapper)) => (output.id(), exposure, tonemapper.id()),
-            None => (u32::from(!target.format.is_srgb()), 1.0, 0),
+            None => (u32::from(!target.format.has_srgb_suffix()), 1.0, 0),
         };
         let [r, g, b, a] = self.value;
         let src = format!(

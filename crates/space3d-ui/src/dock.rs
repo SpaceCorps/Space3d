@@ -248,7 +248,7 @@ fn floor_to_pixels(x: f32, pixels_per_point: f32) -> f32 {
 /// The [`arrange`]ment of the tools in the dock area `dock` this frame: computed by the first
 /// tool system that asks in a frame (pass), the same for the others.
 pub(crate) fn plan(resources: &Resources, ctx: &egui::Context, dock: egui::Rect) -> DockPlan {
-    let id = egui::Id::new("space3d_ui::dock_plan");
+    let id = egui::Id::unique("space3d_ui::dock_plan");
     let pass = ctx.cumulative_pass_nr();
     if let Some((p, d, plan)) = ctx.data(|d| d.get_temp::<(u64, egui::Rect, DockPlan)>(id))
         && p == pass
@@ -267,7 +267,7 @@ fn tools(resources: &Resources, ctx: &egui::Context, dock: egui::Rect) -> Tools 
     let overlay = resources
         .get::<crate::DebugOverlay>()
         .filter(|o| o.visible)
-        .and_then(|_| ctx.memory(|m| m.area_rect(egui::Id::new(crate::debug::OVERLAY_ID))))
+        .and_then(|_| ctx.memory(|m| m.area_rect(egui::Id::unique(crate::debug::OVERLAY_ID))))
         .map(|r| {
             // Where it is docked, as egui places an area (its corner rounded to the pixel grid).
             // (Not where egui last put it: on its first frame egui sizes it somewhere else.)

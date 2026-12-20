@@ -48,7 +48,7 @@ impl RenderOverlay for ParticleOverlay {
             self.pipelines.push(target.format);
         }
         // The 249c874 heuristic: shader-side sRGB encoding for non-sRGB formats.
-        self.encode_srgb = !target.format.is_srgb();
+        self.encode_srgb = !target.format.has_srgb_suffix();
         match self.views.iter_mut().find(|v| v.kind == target.kind) {
             Some(v) => v.size = target.size,
             None => self.views.push(KindState {

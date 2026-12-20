@@ -588,7 +588,7 @@ impl AssetBrowser {
         );
         let ctx = ui.ctx().clone();
         if let Some(tex) = self.thumb_for(&ctx, entry) {
-            let size = ctx.tex_manager().read().meta(tex).map(|m| m.size);
+            let size = ctx.tex_manager().read().meta(tex).map(|m| m.resolution);
             let fit = size.map_or(icon_rect, |[tw, th]| {
                 let s = icon / (tw.max(th) as f32).max(1.0);
                 egui::Rect::from_center_size(icon_rect.center(), egui::vec2(tw as f32 * s, th as f32 * s))
@@ -617,7 +617,7 @@ impl AssetBrowser {
             && entry.kind != AssetKind::Folder
             && let Some(p) = ctx.pointer_interact_pos()
         {
-            egui::Area::new(egui::Id::new("space3d_asset_drag_preview"))
+            egui::Area::new(egui::Id::unique("space3d_asset_drag_preview"))
                 .order(egui::Order::Tooltip)
                 .fixed_pos(p + egui::vec2(12.0, 12.0))
                 .interactable(false)
@@ -1217,7 +1217,7 @@ mod tests {
         let mut b = AssetBrowser::new(dir.path());
         run_browser(&ctx, &mut b, |b| b.thumbnail_count() == 1);
         let tex = b.thumbnail(&dir.path().join("brick.png")).expect("thumbnail");
-        let size = ctx.tex_manager().read().meta(tex).map(|m| m.size);
+        let size = ctx.tex_manager().read().meta(tex).map(|m| m.resolution);
         assert_eq!(size, Some([64, 32]), "downscaled, aspect kept");
         assert_eq!(b.entries().len(), 2);
         assert!(

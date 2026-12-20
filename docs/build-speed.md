@@ -136,3 +136,48 @@ scripts/build-speed/measure.sh . "$CARGO_TARGET_DIR" /tmp/build-speed
 cat /tmp/build-speed/results.txt
 # subsets: PHASES="cold render render_test" REPEAT=5 scripts/build-speed/measure.sh ...
 ```
+
+## Local renderer iteration
+
+Use `cargo build --locked --profile iterate -p space3d-render` during development.
+This profile uses incremental unoptimized workspace code without debug symbols
+and inherits dev's optimization for external packages. The first run populates
+a separate Cargo profile in the configured shared target directory. Keep dev
+for debugging and release for frame-time measurements.
+
+For ray settings and GPU table layout changes, run
+`cargo test --profile iterate -p space3d-rt` first. The small crate has no
+wgpu dependency. Verify shader changes with the renderer too:
+
+```sh
+cargo run --profile iterate -p space3d-render --example rt_effects -- captures 1280 720 dusk
+```
+
+On Windows use `./scripts/bench-rebuild.ps1 -Profile dev` and repeat with
+`-Profile iterate`. The script warms each build, touches lib.rs three times,
+and reports wall time including Cargo startup. Run without other builds using
+the same cache. A lock wait or dependency recompile invalidates a sample.
+Pass `-Package space3d-rt` for the isolated ray settings build.
+
+### Measuring a real mesh edit
+
+Run `python scripts/bench-render-edit.py` from a clean disposable checkout.
+The script warms `cargo build --locked --profile iterate -p space3d-render`,
+sets the edge collapse length cost to 2e-4, 3e-4 and the original 1e-4, and
+reports wall time and recompiled targets from Cargo JSON. Pass
+`--package space3d-mesh-lod` to build only that library. To reproduce the
+comparison, run the same script from a separate checkout at 5a3fa48, 97047b0
+and dcde4ec, with the same shared Cargo cache and Rust 1.98.1.
+
+| Revision | Warm edit seconds | Median | Recompiled |
+|---|---|---:|---|
+| 5a3fa48 | 2.208, 3.009, 4.572 | 3.009 | Renderer including GPU code |
+| 97047b0 | 8.993, 14.814, 8.434 | 8.993 | Mesh library and renderer including GPU code |
+| dcde4ec | 1.441, 1.603, 7.062 | 1.603 | Mesh library and public re-exports |
+
+These Windows measurements include Cargo startup. Other jobs were running
+on the same machine and the slowest final sample exceeded every baseline
+sample. The reliable change is that Cargo reused the GPU backend for all
+three final edits. These numbers measure neither clean builds nor game links.
+Changes to the GPU backend itself still compile that package. Measure those
+with `./scripts/bench-rebuild.ps1 -Package space3d-render-backend`.

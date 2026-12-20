@@ -27,7 +27,7 @@ jobs:
       - name: Patched epaint is consistent and used
         run: python3 scripts/update-epaint.py --check
       - name: Patched epaint tests (kinsoku + upstream)
-        run: cargo test --manifest-path third_party/epaint/Cargo.toml --target-dir target/third_party --lib
+        run: cargo test --manifest-path third_party/epaint/Cargo.toml --target-dir target/third_party --features default_fonts --lib
 
   test:
     strategy:

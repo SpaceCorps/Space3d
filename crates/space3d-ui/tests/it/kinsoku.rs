@@ -172,7 +172,7 @@ fn a_label_after_a_widget_wraps_by_kinsoku() {
         for width in (30..=320).step_by(2).map(|w| w as f32) {
             let mut galley = None;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                egui::Area::new(egui::Id::new("kinsoku label"))
+                egui::Area::new(egui::Id::unique("kinsoku label"))
                     .fixed_pos([0.0, 0.0])
                     .show(ui.ctx(), |ui| {
                         ui.set_width(width);
@@ -304,7 +304,7 @@ fn kinsoku_story() -> Story {
         app.add_ui_system(|ctx, _| {
             let mut x = 12.0;
             for (i, width) in COLUMNS.into_iter().enumerate() {
-                egui::Area::new(egui::Id::new(("kinsoku", i)))
+                egui::Area::new(egui::Id::unique(("kinsoku", i)))
                     .fixed_pos([x, 10.0])
                     .show(ctx, |ui| {
                         ui.set_width(width);

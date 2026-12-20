@@ -483,6 +483,8 @@ fn create_vulkan(
             flags,
             Default::default(),
             false,
+            Default::default(),
+            None,
             Some(Box::new(|| {})),
         )
     }
@@ -580,6 +582,7 @@ fn wrap_image(device: &wgpu::Device, image: u64, size: (u32, u32), format: wgpu:
         depth_or_array_layers: 1,
     };
     let hal_desc = hal::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d xr swapchain image"),
         size: extent,
         mip_level_count: 1,
@@ -605,6 +608,7 @@ fn wrap_image(device: &wgpu::Device, image: u64, size: (u32, u32), format: wgpu:
         device.create_texture_from_hal::<hal::api::Vulkan>(
             hal_texture,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("space3d xr swapchain image"),
                 size: extent,
                 mip_level_count: 1,
@@ -615,6 +619,7 @@ fn wrap_image(device: &wgpu::Device, image: u64, size: (u32, u32), format: wgpu:
                 view_formats: &[],
             },
             wgpu::TextureUses::UNINITIALIZED,
+            false,
         )
     }
 }
