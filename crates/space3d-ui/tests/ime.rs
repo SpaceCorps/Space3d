@@ -361,8 +361,7 @@ fn without_the_restart_the_old_preedit_stays_beside_the_new_one() {
 }
 
 #[test]
-fn a_game_that_asks_for_the_focus_every_pass_raises_the_flag_every_pass() {
-    // (the platform acts on the first pass of such a run only: `ImeState::step`)
+fn requesting_the_same_focus_every_pass_preserves_a_composition() {
     let mut app = App::new();
     app.add_plugin(UiPlugin::deterministic());
     app.insert_resource(String::new());
@@ -373,9 +372,14 @@ fn a_game_that_asks_for_the_focus_every_pass_raises_the_flag_every_pass() {
         });
     });
     app.step_ticks(3);
-    assert!(interrupt(&app));
-    app.step_ticks(1);
-    assert!(interrupt(&app));
+    assert!(app.resources.expect::<TextInput>().wanted);
+    assert!(!interrupt(&app));
+    frame(&mut app, [preedit("ni")]);
+    assert!(!interrupt(&app));
+    frame(&mut app, [preedit("nihao")]);
+    assert!(!interrupt(&app));
+    frame(&mut app, [preedit(""), ImeEvent::Commit("你好".into())]);
+    assert_eq!(text(&app), "你好");
 }
 
 /// The field loses the focus (a click on the flight view, the chat closing) in the middle of a

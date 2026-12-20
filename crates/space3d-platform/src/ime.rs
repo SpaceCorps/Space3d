@@ -215,8 +215,7 @@ impl ImeState {
             return step;
         }
         // egui asks for a composition to be interrupted in the pass where the player clicks into
-        // the field, and in every pass where a game calls `request_focus`: only the first of a
-        // run of them counts, or a game that asks every frame would never let a composition live.
+        // the field. Repeated interrupt signals count once until the flag clears.
         let interrupt = text.interrupt && !self.interrupted;
         self.interrupted = text.interrupt;
         if let Some(on) = ime_switch(text.wanted, text.password, self.on) {
@@ -429,7 +428,7 @@ mod tests {
         // A context made new knows no area: the caret is told again in the same step.
         assert_eq!(step.area, Some(area(10)));
         assert!(!state.composing, "the composition ended at the OS");
-        // The pass after still says so (a `request_focus` every frame): nothing happens twice.
+        // The pass after still says so: nothing happens twice.
         state.event(&preedit("ni"));
         let step = state.step(&interrupting(at));
         assert_eq!((step.restart, step.cancel), (false, false), "no edge: not again");

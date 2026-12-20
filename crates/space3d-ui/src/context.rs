@@ -582,7 +582,7 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
     if text_input.caret != caret {
         text_input.caret = caret;
     }
-    // (egui sets it in every pass where the focus is requested, a click into a field included:
+    // (egui sets it on a focus change or click into a field:
     // the platform acts on the first pass of a run of them, and only while a composition is going on)
     if text_input.interrupt != interrupt {
         text_input.interrupt = interrupt;

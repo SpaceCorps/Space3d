@@ -484,8 +484,8 @@ Linux has no CJK font bundled either: the game ships one or loads the system's
    `space3d-ui` passes egui's `IMEOutput::should_interrupt_composition` on (`TextInput::interrupt`)
    and the runner, **while a composition is going on**, turns the IME off and on again
    (`set_ime_allowed(false)`, `true`) and tells the UI with a `Disabled`. Only the first pass of a
-   run of them counts (a game that calls `request_focus` every frame would otherwise never let a
-   composition live), and a request with no composition going on does nothing. What the IME does
+   run of them counts. Requesting the same focus again does not raise this flag in egui 0.38.
+   A request with no composition going on does nothing. What the IME does
    with the letters it was composing when its context goes away (drops them, or commits them) is
    its own: see "Not done".
 
