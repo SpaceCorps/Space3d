@@ -21,11 +21,11 @@ space3d-tasks.workspace = true
 bytemuck.workspace = true
 futures.workspace = true
 glam.workspace = true
+naga.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
 space3d-render-pipeline = { workspace = true, features = ["test-support"] }
-naga.workspace = true
 pollster.workspace = true

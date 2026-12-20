@@ -221,3 +221,5 @@ for the third timed build. Each sample includes Cargo startup, compilation
 and the final executable link. Cargo's timing reports separate the example
 from the library builds. For comparisons use the same script and toolchain
 on both revisions. Discard samples with lock waits or unrelated rebuilds.
+Use `python scripts/bench-shadow-edit.py --bloom` for the same measurement
+with edits to the bloom shader knee (30, 31 and the original 32).
