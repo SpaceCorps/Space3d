@@ -59,23 +59,15 @@ pub struct Parent(pub hecs::Entity);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Name(pub String);
 
-/// A child of the hierarchy: entity, parent, local matrix, and whether the parent is itself a
-/// child (only those can need more than one pass).
-type ChildEntry = (hecs::Entity, hecs::Entity, Mat4, bool);
-
 thread_local! {
-    /// Scratch of [`propagate_transforms`], kept between calls so a steady-state frame with
-    /// parented entities allocates nothing.
-    static CHILDREN: std::cell::Cell<Vec<ChildEntry>> = const { std::cell::Cell::new(Vec::new()) };
-    /// The query behind [`propagate_transforms`]' view of every `GlobalTransform`, kept between calls for the same reason: it is
-    /// made again only when the world's set of archetypes changes.
+    /// Prepared views are rebuilt only when the archetype set changes.
     static GLOBALS: std::cell::Cell<Option<hecs::PreparedQuery<&'static mut GlobalTransform>>> =
         const { std::cell::Cell::new(None) };
 }
 
 /// Propagates `Transform` → `GlobalTransform` (supports one-level-deep and
-/// deeper hierarchies via iterative resolution). Allocates only while entities gain their
-/// `GlobalTransform` or the hierarchy outgrows its largest size so far.
+/// deeper hierarchies via iterative resolution). The prepared view is reused while the
+/// world's archetypes stay the same.
 pub fn propagate_transforms(world: &mut hecs::World) {
     // Roots first.
     let mut missing = Vec::new();
@@ -91,56 +83,32 @@ pub fn propagate_transforms(world: &mut hecs::World) {
     for (e, g) in missing.drain(..) {
         let _ = world.insert_one(e, g);
     }
-    // Children. One pass settles every child of a root (the common case: the parts of a
-    // model under its root), the parent's matrix kept from one sibling to the next. Only children of children are resolved again, until nothing
-    // changes (depth-bounded).
-    let mut children = CHILDREN.take();
-    children.clear();
-    {
-        let mut last: Option<(hecs::Entity, bool)> = None;
-        children.extend(
-            world
-                .query::<(hecs::Entity, &Parent, &Transform)>()
-                .iter()
-                .map(|(e, p, t)| {
-                    let nested = match last {
-                        Some((parent, nested)) if parent == p.0 => nested,
-                        _ => {
-                            let nested = world.get::<&Parent>(p.0).is_ok();
-                            last = Some((p.0, nested));
-                            nested
-                        }
-                    };
-                    (e, p.0, t.matrix(), nested)
-                }),
-        );
-    }
-    let any_nested = children.iter().any(|c| c.3);
+    // Read local transforms and update the disjoint global column in one pass.
+    // Avoid staging a matrix per child. A second pass is only needed for nested parents.
     let mut prepared = GLOBALS.take().unwrap_or_default();
     for depth in 0..32 {
         let mut changed = false;
+        let mut any_nested = false;
         {
-            // Every `GlobalTransform` of the world through one view: a child's and its parent's are found by the entity alone, without
-            // the archetype's column and its borrow being looked up again for each (with the 3,600 parts of a wave of 200 aliens that
-            // lookup was most of this system).
-            let mut globals = prepared.view_mut(world);
-            let mut last: Option<(hecs::Entity, Option<Mat4>)> = None;
-            for &(e, parent, local, nested) in &children {
+            let mut query = prepared.query(world);
+            let mut globals = query.view();
+            let mut last: Option<(hecs::Entity, bool, Option<Mat4>)> = None;
+            for (e, p, t) in world.query::<(hecs::Entity, &Parent, &Transform)>().iter() {
+                let (nested, pg) = match last {
+                    Some((parent, nested, pg)) if parent == p.0 => (nested, pg),
+                    _ => {
+                        let nested = world.get::<&Parent>(p.0).is_ok();
+                        let pg = globals.get_mut(p.0).map(|g| g.0);
+                        last = Some((p.0, nested, pg));
+                        (nested, pg)
+                    }
+                };
+                any_nested |= nested;
                 if depth > 0 && !nested {
                     continue;
                 }
-                let pg = match last {
-                    Some((p, pg)) if p == parent => pg,
-                    _ => {
-                        let pg = globals.get_mut(parent).map(|g| g.0);
-                        last = Some((parent, pg));
-                        pg
-                    }
-                };
-                let Some(pg) = pg else {
-                    continue;
-                };
-                let new = pg * local;
+                let Some(pg) = pg else { continue };
+                let new = pg * t.matrix();
                 match globals.get_mut(e) {
                     Some(g) => {
                         if g.0 != new {
@@ -160,7 +128,6 @@ pub fn propagate_transforms(world: &mut hecs::World) {
             break;
         }
     }
-    CHILDREN.set(children);
     GLOBALS.set(Some(prepared));
 }
 
