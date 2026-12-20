@@ -668,10 +668,8 @@ impl Renderer {
         let frame = FrameState::new(&caps, &device);
         let uploader = Uploader::new(&device);
         let layouts = crate::node::FrameLayouts::new(&device, &pipelines.view_bgl);
-        let gpu_timings = crate::timing::GpuTimings {
-            supported: graphics.timestamps,
-            ..Default::default()
-        };
+        let mut gpu_timings = crate::timing::GpuTimings::default();
+        gpu_timings.supported = graphics.timestamps;
         let post = crate::post::PostState::new(&device, &graphics);
         let scene_inputs = crate::frame::SceneInputs::new(&device, &queue, &layouts);
         let lighting = crate::lighting::Lighting::new(&device, &queue, &graphics);

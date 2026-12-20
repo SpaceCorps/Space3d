@@ -36,8 +36,6 @@ mod arena;
 mod assets;
 mod caps;
 mod components;
-mod culling;
-mod dirty;
 #[cfg(all(
     feature = "dlss",
     target_arch = "x86_64",
@@ -46,7 +44,6 @@ mod dirty;
 pub mod dlss;
 mod dynamic_resolution;
 mod frame;
-mod gpu;
 mod handles;
 mod instance;
 mod lighting;
@@ -61,14 +58,14 @@ mod quality;
 mod readback;
 mod renderer;
 mod rt;
-mod settings;
 mod shader;
-mod stats;
 #[doc(hidden)]
 pub mod testing;
 mod texture;
-mod timing;
-mod unproject;
+
+use space3d_gpu::{dirty, gpu, gpu_disabled_by_env, timing};
+use space3d_render_math::{culling, unproject};
+use space3d_render_settings::{settings, stats};
 
 pub use assets::{AddressMode, FilterMode, RenderAssets, SamplerSettings, TextureSource};
 pub use components::{
@@ -242,19 +239,4 @@ pub mod prelude {
     pub use crate::{
         Bloom, CameraFrame, CubemapHandle, DirectionalShadow, EnvironmentLight, PostProcess, Skybox, Tonemapper,
     };
-}
-
-/// `SPACE3D_NO_GPU=1` makes adapter acquisition fail as if the machine had no GPU: every GPU
-/// test then takes its documented skip path. Used on hosted CI runners, whose software or
-/// paravirtual GPUs (lavapipe, WARP) crash or render differently from real hardware; real GPU
-/// runners and developers leave it unset.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn gpu_disabled_by_env() -> bool {
-    std::env::var_os("SPACE3D_NO_GPU").is_some_and(|v| !v.is_empty() && v != "0")
-}
-
-/// Never set on the web.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn gpu_disabled_by_env() -> bool {
-    false
 }

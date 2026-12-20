@@ -93,7 +93,7 @@ pub fn max_axis_scale(m: &Mat4) -> f32 {
 }
 
 /// [`max_axis_scale`] from the three basis columns.
-pub(crate) fn stretch_bound(c0: Vec3, c1: Vec3, c2: Vec3) -> f32 {
+pub fn stretch_bound(c0: Vec3, c1: Vec3, c2: Vec3) -> f32 {
     let d01 = c0.dot(c1).abs();
     let d02 = c0.dot(c2).abs();
     let d12 = c1.dot(c2).abs();

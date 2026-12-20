@@ -1,8 +1,8 @@
 //! Per-frame profiling counters.
 
 /// How instanced draws are culled and issued. Chosen once at startup from adapter
-/// capabilities (see [`crate::RenderCapabilities`]) and optionally downgraded via
-/// [`crate::RenderSettings::draw_path`].
+/// capabilities (see `space3d_render::RenderCapabilities`) and optionally downgraded via
+/// `space3d_render::RenderSettings::draw_path`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DrawPath {
     /// CPU frustum culling + `draw_indexed` per batch. Works everywhere (WebGL2, downlevel);
@@ -29,7 +29,7 @@ impl DrawPath {
 }
 
 /// Renderer counters for the most recent frame. Inserted as a resource by
-/// [`crate::RenderPlugin`] and overwritten every frame.
+/// `space3d_render::RenderPlugin` and overwritten every frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RenderStats {
     /// Frame counter of the renderer.
@@ -89,13 +89,13 @@ pub struct RenderStats {
     pub meshes_uploaded: u32,
     /// Textures uploaded this frame.
     pub textures_uploaded: u32,
-    /// Meshes still waiting for upload after this frame's uploads (see [`crate::UploadBudget`];
+    /// Meshes still waiting for upload after this frame's uploads (see `space3d_render::UploadBudget`;
     /// 0 without a budget).
     pub pending_meshes: u32,
     /// Textures still waiting for upload after this frame's uploads.
     pub pending_textures: u32,
     /// Bytes of mesh and texture data still waiting for upload after this frame's uploads
-    /// ([`crate::RenderAssets::pending_upload_bytes`]).
+    /// (`space3d_render::RenderAssets::pending_upload_bytes`).
     pub pending_upload_bytes: u64,
     /// Render passes recorded by the graphics features (0 in Direct mode without them).
     pub render_passes: u32,
@@ -154,7 +154,7 @@ pub struct RenderStats {
 }
 
 impl RenderStats {
-    pub(crate) fn reset(&mut self, frame: u64, path: DrawPath) {
+    pub fn reset(&mut self, frame: u64, path: DrawPath) {
         *self = RenderStats {
             frame,
             draw_path: path,

@@ -1,11 +1,11 @@
 //! Edge-collapse simplification with quadric error metrics ([`simplify_edges`]).
 //!
-//! Vertex clustering ([`super::simplify`]) cannot make a thin part simpler: a fin a few cells
+//! Vertex clustering (`space3d_render::lod::simplify`) cannot make a thin part simpler: a fin a few cells
 //! wide falls apart into scattered triangles before it loses many. Collapsing edges one at a
 //! time, the cheapest first by the distance the surface moves (Garland and Heckbert's quadrics),
 //! keeps a surface whole down to a small share of its triangles.
 
-use crate::material::MeshExtras;
+use crate::MeshExtras;
 use glam::{DVec3, Vec2, Vec3};
 use space3d_core::MeshData;
 use std::cmp::Reverse;
@@ -500,7 +500,7 @@ impl Work<'_> {
 /// surface least (by the quadric error metric: the summed squared distance to the planes of
 /// the faces a vertex has stood for) is taken out, one of its ends moving onto the other, until
 /// [`EdgeCollapse::triangles`] are left or no collapse within [`EdgeCollapse::max_error`] is.
-/// Where vertex clustering ([`super::simplify`]) tears a thin part into scattered triangles,
+/// Where vertex clustering (`space3d_render::lod::simplify`) tears a thin part into scattered triangles,
 /// this keeps a fin or a plate whole at a third of its triangles and less.
 ///
 /// - **No new vertices.** An end of an edge moves onto the other end, so every vertex of the
@@ -528,7 +528,7 @@ impl Work<'_> {
 ///
 /// The result's vertices are those still used, in their old order. A stream (normals, UVs,
 /// colours, tangents, second UVs) counts only when it has a value for every position, as in
-/// [`super::simplify`]. Triangles that are a line or a point in the mesh given are dropped. A
+/// `space3d_render::lod::simplify`. Triangles that are a line or a point in the mesh given are dropped. A
 /// mesh at or under the target comes back with its triangles as they are.
 ///
 /// The cost grows a little faster than the triangles (a queue of the edges, and after each

@@ -15,6 +15,11 @@ dlss = ["dep:dlss_wgpu", "dep:uuid"]
 angle = ["wgpu/angle"]
 
 [dependencies]
+space3d-render-math.workspace = true
+space3d-mesh-lod.workspace = true
+space3d-instance-layout.workspace = true
+space3d-gpu.workspace = true
+space3d-render-settings.workspace = true
 space3d-rt.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true

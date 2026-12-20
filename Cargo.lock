@@ -5393,6 +5393,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-gpu"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "pollster",
+ "rayon",
+ "space3d-core",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
 name = "space3d-graph"
 version = "0.1.0"
 dependencies = [
@@ -5404,6 +5416,24 @@ dependencies = [
  "space3d-platform",
  "space3d-scene",
  "tracing",
+]
+
+[[package]]
+name = "space3d-instance-layout"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "space3d-render-math",
+ "wgpu-types",
+]
+
+[[package]]
+name = "space3d-mesh-lod"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "space3d-core",
 ]
 
 [[package]]
@@ -5513,6 +5543,11 @@ dependencies = [
  "pollster",
  "rayon",
  "space3d-core",
+ "space3d-gpu",
+ "space3d-instance-layout",
+ "space3d-mesh-lod",
+ "space3d-render-math",
+ "space3d-render-settings",
  "space3d-rt",
  "space3d-tasks",
  "space3d-test",
@@ -5522,6 +5557,20 @@ dependencies = [
  "uuid",
  "web-time",
  "wgpu",
+]
+
+[[package]]
+name = "space3d-render-math"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+]
+
+[[package]]
+name = "space3d-render-settings"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
 ]
 
 [[package]]

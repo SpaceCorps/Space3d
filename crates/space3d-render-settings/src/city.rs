@@ -1,5 +1,5 @@
 //! Settings of the city effects (fog, SSAO, SSR): plain `Copy` structs with `Default` (disabled),
-//! fields of [`super::api::PostProcess`]. Re-exported from the crate root through `api`.
+//! fields of `space3d_render::PostProcess`. Re-exported from the crate root through `api`.
 //! The passes are in `screenfx.rs`; docs/graphics/post.md, "City effects".
 
 use glam::Vec3;

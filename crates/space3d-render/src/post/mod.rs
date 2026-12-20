@@ -19,7 +19,7 @@
 pub(crate) mod api;
 mod bloom;
 mod chain;
-mod city;
+use space3d_render_settings::city;
 mod distortion_mesh;
 mod exposure;
 mod fxaa;

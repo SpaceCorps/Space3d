@@ -21,6 +21,11 @@ authors = ["SpaceCorps"]
 space3d = { path = "crates/space3d" }
 space3d-core = { path = "crates/space3d-core" }
 space3d-tasks = { path = "crates/space3d-tasks" }
+space3d-render-math = { path = "crates/space3d-render-math" }
+space3d-mesh-lod = { path = "crates/space3d-mesh-lod" }
+space3d-instance-layout = { path = "crates/space3d-instance-layout" }
+space3d-gpu = { path = "crates/space3d-gpu" }
+space3d-render-settings = { path = "crates/space3d-render-settings" }
 space3d-rt = { path = "crates/space3d-rt" }
 space3d-render = { path = "crates/space3d-render" }
 space3d-assets = { path = "crates/space3d-assets" }
@@ -62,6 +67,7 @@ async-channel = "2.5.0"
 
 # rendering / windowing / ui
 wgpu = "31.0.1"
+wgpu-types = "31.0.1"
 dlss_wgpu = "7.0.0"
 naga = "31.0.1"
 winit = "0.30.13"          # latest stable; 0.31 is still beta and egui 0.38 targets 0.30

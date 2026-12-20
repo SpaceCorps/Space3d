@@ -1,4 +1,4 @@
-//! GPU pass timings: [`GpuTimings`] (resource and [`crate::Renderer::gpu_timings`]), filled a
+//! GPU pass timings: [`GpuTimings`] (resource and `space3d_render::Renderer::gpu_timings`), filled a
 //! few frames late from timestamp queries shared by the frame, post, materials and nodes
 //! (graphics spec §2.2.6, §4.4 labels; milestone F8).
 //!
@@ -55,7 +55,7 @@ pub struct GpuScope {
 }
 
 /// Timestamps of one frame (one query set of this many; two per timed pass).
-pub(crate) const MAX_TIMESTAMPS: u32 = 256;
+pub const MAX_TIMESTAMPS: u32 = 256;
 /// Timed frames in the ring: the recording one, those whose GPU work or readback is pending.
 /// With all of them busy a frame is simply not timed.
 const FRAMES: usize = 5;
@@ -99,7 +99,7 @@ struct TimedFrame {
 /// [`GpuTimings`] (see the module docs). Shared by reference with everything that records
 /// passes (the frame, post, lighting and the render nodes' contexts): index allocation uses
 /// interior mutability, so the timestamp writes it returns borrow only the timer.
-pub(crate) struct GpuTimer {
+pub struct GpuTimer {
     /// The device offers `TIMESTAMP_QUERY`.
     supported: bool,
     ring: Vec<TimedFrame>,
@@ -321,7 +321,7 @@ impl GpuTimer {
 /// A part of the frame's CPU work, timed while the returned guard lives: a trace span of the
 /// kind the schedule opens round every system (`"system"`, with a `name`), so the profiler
 /// lists it beside them ("render.prepare"). Costs nothing while no subscriber takes trace spans.
-pub(crate) fn part(name: &'static str) -> tracing::span::EnteredSpan {
+pub fn part(name: &'static str) -> tracing::span::EnteredSpan {
     tracing::trace_span!("system", name = name).entered()
 }
 

@@ -6,20 +6,20 @@
 //! `FrameSettings { post: false, ..Default::default() }`); enums are `#[non_exhaustive]`.
 
 /// How much mesh and texture data the renderer uploads in one frame (resource, inserted by
-/// [`crate::RenderPlugin`]; the default is no limit, so everything queued uploads in the next
+/// `space3d_render::RenderPlugin`; the default is no limit, so everything queued uploads in the next
 /// frame).
 ///
 /// A model that arrives during play is tens of megabytes of vertices and texels, and copying
 /// them all in one frame is a long frame. With a budget the renderer uploads what was queued
-/// first ([`crate::RenderAssets`]: `add_mesh`, `add_texture`, `update_texture`, ...), textures
+/// first (`space3d_render::RenderAssets`: `add_mesh`, `add_texture`, `update_texture`, ...), textures
 /// before meshes, and stops at the first item that no longer fits in the frame's bytes; the
 /// rest waits for the next frames, in the order it was queued. An item is uploaded whole or not
 /// at all, and the first item of a frame is uploaded whatever its size, so one item larger than
 /// the budget takes a frame of its own.
 ///
 /// Until its mesh arrives an entity is not drawn; until a texture arrives its material draws
-/// without that map ([`crate::RenderAssets::is_mesh_uploaded`],
-/// [`crate::RenderAssets::is_texture_uploaded`]). Textures go first so that a new mesh is never
+/// without that map (`space3d_render::RenderAssets::is_mesh_uploaded`,
+/// `space3d_render::RenderAssets::is_texture_uploaded`). Textures go first so that a new mesh is never
 /// uploaded while a texture still waits: a model whose maps were queued no later than the frame
 /// its meshes upload in is first drawn with all of them. Maps queued after that (decoded
 /// later) are drawn without until they arrive, so an app that loads them late spawns the model
@@ -33,8 +33,8 @@
 ///   placeholder, add it as a new mesh and switch to it once it is uploaded.
 /// * Render targets hold no data and are created in the next frame whatever the budget.
 ///
-/// [`crate::Renderer::upload_assets`] uploads everything at once whatever the budget.
-/// [`crate::RenderStats`] reports what is still waiting (`pending_meshes`,
+/// `space3d_render::Renderer::upload_assets` uploads everything at once whatever the budget.
+/// `space3d_render::RenderStats` reports what is still waiting (`pending_meshes`,
 /// `pending_textures`, `pending_upload_bytes`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UploadBudget {
@@ -56,7 +56,7 @@ impl UploadBudget {
     }
 }
 
-/// Global frame options (resource, inserted by [`crate::RenderPlugin`]). Changes apply to the
+/// Global frame options (resource, inserted by `space3d_render::RenderPlugin`). Changes apply to the
 /// next frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameSettings {
@@ -67,14 +67,14 @@ pub struct FrameSettings {
     /// Global post-processing switch (graphics menu, A/B comparisons). `false`: every camera
     /// renders as if it had no `PostProcess`. Default true.
     pub post: bool,
-    /// Record GPU pass timestamps into [`crate::GpuTimings`] (the resource and
+    /// Record GPU pass timestamps into `space3d_render::GpuTimings` (the resource and
     /// `Renderer::gpu_timings`; needs `TIMESTAMP_QUERY`, see `GraphicsCaps::timestamps`): the
     /// start and end of every pass (labels in `docs/graphics/frame.md`, "GPU timings"). A frame's
     /// timings arrive 2–5 frames later: its timestamps are resolved once its GPU work completed.
     /// Scopes of consecutive passes may overlap on tile-based GPUs (Apple, mobile), so
     /// `total_ms` is a sum, not the frame's GPU time. Default false (no cost).
     pub gpu_timing: bool,
-    /// Read back each post camera's exposure ([`crate::Renderer::camera_exposure`]), 1–3 frames
+    /// Read back each post camera's exposure (`space3d_render::Renderer::camera_exposure`), 1–3 frames
     /// late. Default false.
     pub read_exposure: bool,
     /// Force WebGL2-class code paths on any device (tests, parity, debugging). Default: nothing
@@ -117,13 +117,13 @@ impl FrameSettings {
     }
 }
 
-/// Capabilities to pretend are missing: masks [`crate::GraphicsCaps`], never adds any.
+/// Capabilities to pretend are missing: masks `space3d_render::GraphicsCaps`, never adds any.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DownlevelOverride {
     /// No float render targets: post cameras use the Ldr fallback; no bloom; LDR IBL bake.
     pub no_float_targets: bool,
     /// No compute: downlevel auto exposure; the particles' `Auto` backend picks the CPU
-    /// backend. (The draw path is still chosen by [`crate::RenderSettings::draw_path`].)
+    /// backend. (The draw path is still chosen by `space3d_render::RenderSettings::draw_path`.)
     pub no_compute: bool,
     /// No read-only depth-stencil: scene depth is sampled without an attachment (the GL path).
     pub no_read_only_depth: bool,
@@ -140,7 +140,7 @@ impl DownlevelOverride {
     }
 }
 
-/// Per-camera frame options: an optional component next to a [`crate::Camera3d`] (which is
+/// Per-camera frame options: an optional component next to a `space3d_render::Camera3d` (which is
 /// unchanged). Read from the lead camera of the camera's target group (graphics spec §1.3);
 /// differing values of other cameras of the group are ignored with a warning.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -181,7 +181,7 @@ pub enum HdrMode {
     Compact,
 }
 
-/// Render-target options for [`crate::RenderAssets::add_render_target_with`].
+/// Render-target options for `space3d_render::RenderAssets::add_render_target_with`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderTargetDesc {
     /// Color format class.
@@ -218,11 +218,11 @@ impl RenderTargetDesc {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RenderTargetFormat {
-    /// `Rgba8UnormSrgb` (what [`crate::RenderAssets::add_render_target`] creates):
+    /// `Rgba8UnormSrgb` (what `space3d_render::RenderAssets::add_render_target` creates):
     /// display-referred.
     #[default]
     Ldr,
-    /// [`crate::GraphicsCaps::hdr_format`] (LDR without it): linear radiance, rendered in
+    /// `space3d_render::GraphicsCaps::hdr_format` (LDR without it): linear radiance, rendered in
     /// Direct mode; `render_target_view` returns the float view (egui shows it unclamped).
     Hdr,
 }

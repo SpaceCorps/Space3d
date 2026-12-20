@@ -22,7 +22,7 @@ const PARALLEL_COPY_THRESHOLD: usize = 1 << 20;
 /// per-frame upload volume instead of keeping one chunk per record-sized write forever (which
 /// `wgpu::util::StagingBelt` does: it never frees a chunk, and a write larger than every
 /// existing chunk creates a new one of exactly that size).
-pub(crate) const STAGING_CHUNK: u64 = 4 << 20;
+pub const STAGING_CHUNK: u64 = 4 << 20;
 
 /// Frames per window of the peak-usage tracker: idle chunks beyond what the last one to two
 /// windows needed (twice the busiest frame, or the busiest frame for each frame the GPU may
@@ -37,7 +37,7 @@ const TRIM_WINDOW: u32 = 128;
 const DEPTH_WINDOW: u32 = 4 * TRIM_WINDOW;
 
 /// Round `v` up to a multiple of `align` (power of two).
-pub(crate) fn align_up(v: u64, align: u64) -> u64 {
+pub fn align_up(v: u64, align: u64) -> u64 {
     (v + align - 1) & !(align - 1)
 }
 
@@ -62,7 +62,7 @@ struct Chunk {
 /// Chunks move `free` → `active` (mapped, being filled) → `closed` (unmapped at
 /// [`Self::finish`], read by the submitted copies) → `in_flight` (re-mapping after
 /// [`Self::recall`]) → `free` once the GPU finished with them.
-pub(crate) struct Uploader {
+pub struct Uploader {
     device: wgpu::Device,
     active: Vec<Chunk>,
     closed: Vec<Chunk>,
@@ -311,8 +311,9 @@ impl Uploader {
 }
 
 /// memcpy into write-combined staging memory, split across threads for large copies.
-pub(crate) fn copy_to_staging(mut dst: wgpu::WriteOnly<'_, [u8]>, src: &[u8]) {
-    debug_assert_eq!(dst.len(), src.len());
+pub fn copy_to_staging(mut dst: wgpu::WriteOnly<'_, [u8]>, src: &[u8]) {
+    // The parallel path constructs raw subslices, so this must hold in release too.
+    assert_eq!(dst.len(), src.len());
     #[cfg(not(target_arch = "wasm32"))]
     if src.len() >= PARALLEL_COPY_THRESHOLD {
         /// Raw pointer into the mapped range, handed to exactly one worker.
@@ -347,7 +348,7 @@ pub(crate) fn copy_to_staging(mut dst: wgpu::WriteOnly<'_, [u8]>, src: &[u8]) {
 }
 
 /// Persistent GPU buffer with amortized growth.
-pub(crate) struct GrowBuffer {
+pub struct GrowBuffer {
     label: &'static str,
     usage: wgpu::BufferUsages,
     buffer: Option<wgpu::Buffer>,
@@ -407,7 +408,7 @@ impl GrowBuffer {
 }
 
 /// GPU buffer mirrored by a CPU shadow; writes are diffed and only changed ranges uploaded.
-pub(crate) struct TrackedBuffer {
+pub struct TrackedBuffer {
     pub gpu: GrowBuffer,
     shadow: Vec<u8>,
     len: usize,
@@ -475,6 +476,11 @@ impl TrackedBuffer {
     /// Bytes in use.
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    /// Whether there are no bytes in use.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     /// Make room for `len` bytes, counting CPU reallocations.

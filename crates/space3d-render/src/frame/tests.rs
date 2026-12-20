@@ -1133,7 +1133,7 @@ fn partially_visible_ecs_past_max_buffer_size_is_drawn_unculled() {
         assert_eq!(r.gpu_error_count(), 0, "{path:?}");
         let f = &r.frame;
         assert!(f.visible_overflow, "{path:?}");
-        assert!(f.cpu_visible.len() > 0, "{path:?}: the first view still culls");
+        assert!(!f.cpu_visible.is_empty(), "{path:?}: the first view still culls");
         assert!(f.cpu_visible.gpu.capacity() <= MAX, "{path:?}");
         let d = differing_px(&expected, &img);
         assert_eq!(d, 0, "{path:?} differs in {d} px");

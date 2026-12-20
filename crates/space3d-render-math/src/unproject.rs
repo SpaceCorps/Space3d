@@ -26,7 +26,7 @@ fn view_linear(view: Mat4) -> DMat3 {
 /// camera. Multiplying `(ndc.xy, ndc.z, 1)` by it and dividing by `w` gives a world-space
 /// vector from the camera to the point of the pixel at that depth, so
 /// `unproject(ndc, 1) − unproject(ndc, 0)` is the pixel's world direction, with no camera
-/// position in it (`GpuView::inv_proj_rot`, `View::inv_proj_rot` in [`crate::VIEW_WGSL`]).
+/// position in it (`GpuView::inv_proj_rot`, `View::inv_proj_rot` in `space3d_render::VIEW_WGSL`).
 ///
 /// Computed as `R⁻¹ · proj⁻¹` in `f64`, `R` being the view's rotation (its upper-left 3×3), and
 /// rounded to `f32` once: the entries are independent of the camera position.
