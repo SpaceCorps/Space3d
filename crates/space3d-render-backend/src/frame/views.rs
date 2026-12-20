@@ -748,6 +748,15 @@ impl FrameState {
             };
             let camera_view = cam.transform.inverse();
             let proj = fit * cam.camera.projection.matrix(aspect);
+            #[cfg(all(
+                feature = "dlss",
+                target_arch = "x86_64",
+                any(target_os = "windows", target_os = "linux")
+            ))]
+            let proj = match f.temporal {
+                Some(t) if scene && cam.id == t.camera => t.projection(proj),
+                _ => proj,
+            };
             let view_proj = proj * camera_view;
             let frustum = Frustum::from_view_proj(&view_proj);
             let view_offset = f.views.len() * view_stride;

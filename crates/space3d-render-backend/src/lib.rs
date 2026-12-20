@@ -186,10 +186,59 @@ pub fn render_system(ctx: &mut SystemCtx) {
         .scope::<Renderer, _>(|resources, renderer| renderer.render_frame(world, resources));
 }
 
+/// Insert before renderer creation to request Vulkan DLSS Quality using the application's
+/// persistent NGX project UUID. Unsupported adapters fall back to the standard renderer.
+#[derive(Clone, Copy, Debug)]
+pub struct DlssRequest(pub u128);
+
+/// Primary full-screen post camera for DLSS. Remove this resource to suspend upscaling.
+#[derive(Clone, Copy, Debug)]
+pub struct DlssView(pub space3d_core::Entity);
+
+impl Renderer {
+    /// Attempt accelerated initialization. The platform retries normally if this returns None.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn try_dlss(
+        request: DlssRequest,
+        config: RendererConfig,
+        target: Option<wgpu::SurfaceTarget<'static>>,
+    ) -> Option<Self> {
+        #[cfg(all(
+            feature = "dlss",
+            target_arch = "x86_64",
+            any(target_os = "windows", target_os = "linux")
+        ))]
+        match dlss::Temporal::start(request, config, target).await {
+            Ok(renderer) => return Some(renderer),
+            Err(err) => tracing::warn!("DLSS initialization failed, using standard rendering: {err}"),
+        }
+        #[cfg(not(all(
+            feature = "dlss",
+            target_arch = "x86_64",
+            any(target_os = "windows", target_os = "linux")
+        )))]
+        let _ = (request, config, target);
+        None
+    }
+}
+
 /// Create a headless renderer (blocking on adapter/device creation) and insert it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn init_headless(app: &mut App, width: u32, height: u32) -> Result<(), RenderError> {
-    let renderer = futures::executor::block_on(Renderer::new_headless(width, height))?;
+    let renderer = match app.resources.get::<DlssRequest>().copied().and_then(|r| {
+        futures::executor::block_on(Renderer::try_dlss(
+            r,
+            RendererConfig {
+                width,
+                height,
+                ..Default::default()
+            },
+            None,
+        ))
+    }) {
+        Some(renderer) => renderer,
+        None => futures::executor::block_on(Renderer::new_headless(width, height))?,
+    };
     app.insert_resource(renderer);
     Ok(())
 }

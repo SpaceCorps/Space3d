@@ -325,6 +325,12 @@ pub(crate) fn surface_formats(
 /// The GPU renderer. Insert it as a resource (the platform runner does this for windows; use
 /// [`Renderer::new_headless`] for tests/tools). Rendering happens in `Stage::Render`.
 pub struct Renderer {
+    #[cfg(all(
+        feature = "dlss",
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ))]
+    pub(crate) temporal: Option<crate::dlss::Temporal>,
     pub(crate) instance: wgpu::Instance,
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
@@ -624,7 +630,7 @@ impl Renderer {
         Self::from_parts(instance, adapter, device, queue, None, config)
     }
 
-    fn from_parts(
+    pub(crate) fn from_parts(
         instance: wgpu::Instance,
         adapter: wgpu::Adapter,
         device: wgpu::Device,
@@ -675,6 +681,12 @@ impl Renderer {
         let lighting = crate::lighting::Lighting::new(&device, &queue, &graphics);
         let timer = crate::timing::GpuTimer::new(graphics.timestamps, queue.get_timestamp_period());
         let mut renderer = Self {
+            #[cfg(all(
+                feature = "dlss",
+                target_arch = "x86_64",
+                any(target_os = "windows", target_os = "linux")
+            ))]
+            temporal: None,
             instance,
             adapter,
             device,

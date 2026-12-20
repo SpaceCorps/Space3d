@@ -594,7 +594,36 @@ impl Renderer {
                 Some((view, g)) => (view, *g),
                 None => (&scene, generation),
             };
+            #[cfg(all(
+                feature = "dlss",
+                target_arch = "x86_64",
+                any(target_os = "windows", target_os = "linux")
+            ))]
+            let resolved = if let Some(sample) = self.frame.temporal
+                && sample.camera == camera
+                && let Some(dlss) = self.temporal.as_mut()
+                && let Some(t) = self.frame.group_textures.get(&target)
+            {
+                dlss.resolve(
+                    &self.device,
+                    &self.adapter,
+                    encoder,
+                    frame_index,
+                    sample,
+                    scene,
+                    &t.depth,
+                    replay,
+                )
+            } else {
+                None
+            };
             let input = PostGroupInput {
+                #[cfg(all(
+                    feature = "dlss",
+                    target_arch = "x86_64",
+                    any(target_os = "windows", target_os = "linux")
+                ))]
+                resolved: resolved.as_ref().map(|(v, g)| (v, *g)),
                 camera,
                 settings: pg.settings,
                 mode,

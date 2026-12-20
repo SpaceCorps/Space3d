@@ -29,6 +29,24 @@ impl Dlss {
     /// On failure the caller can use Renderer::new_headless instead. The returned
     /// renderer runs at the recommended input size with one sample per pixel.
     pub async fn new(project: Uuid, size: [u32; 2], quality: Quality) -> Result<(Renderer, Self), RenderError> {
+        let config = RendererConfig {
+            width: size[0],
+            height: size[1],
+            ..Default::default()
+        };
+        let (mut renderer, dlss, _) = Self::initialize(project, config, None, quality).await?;
+        let [w, h] = dlss.input_size();
+        renderer.resize(w, h);
+        Ok((renderer, dlss))
+    }
+
+    async fn initialize(
+        project: Uuid,
+        config: RendererConfig,
+        target: Option<wgpu::SurfaceTarget<'static>>,
+        quality: Quality,
+    ) -> Result<(Renderer, Self, Sdk), RenderError> {
+        let size = [config.width, config.height];
         if crate::gpu_disabled_by_env() || size.contains(&0) {
             return Err(error("GPU disabled or empty target"));
         }
@@ -39,9 +57,11 @@ impl Dlss {
             &mut support,
         )
         .map_err(|e| error(format!("instance: {e}")))?;
+        let surface = target.map(|t| instance.create_surface(t)).transpose().map_err(error)?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
+                power_preference: config.power_preference,
+                compatible_surface: surface.as_ref(),
                 ..Default::default()
             })
             .await
@@ -65,13 +85,34 @@ impl Dlss {
             return Err(error("Super Resolution unavailable"));
         }
         let sdk = DlssSdk::new(project, device.clone()).map_err(|e| error(format!("SDK: {e}")))?;
+
+        let renderer = Renderer::from_parts(instance, adapter, device, queue, surface, config)?;
+        let dlss = Self::context(
+            &sdk,
+            renderer.device(),
+            renderer.queue(),
+            renderer.renderer_id(),
+            size,
+            quality,
+        )?;
+        Ok((renderer, dlss, sdk))
+    }
+
+    fn context(
+        sdk: &Sdk,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        owner: u64,
+        size: [u32; 2],
+        quality: Quality,
+    ) -> Result<Self, RenderError> {
         let sr = DlssSuperResolution::new(
             size,
             quality,
             Flags::HighDynamicRange | Flags::LowResolutionMotionVectors | Flags::AutoExposure,
-            sdk,
-            &device,
-            &queue,
+            sdk.clone(),
+            device,
+            queue,
         )
         .map_err(|e| error(format!("context: {e}")))?;
         let [width, height] = sr.render_resolution();
@@ -107,28 +148,13 @@ impl Dlss {
             wgpu::TextureFormat::Rg16Float,
             U::TEXTURE_BINDING | U::RENDER_ATTACHMENT | U::COPY_DST,
         );
-        let renderer = Renderer::from_device(
-            instance,
-            adapter,
-            device,
-            queue,
-            RendererConfig {
-                width,
-                height,
-                ..Default::default()
-            },
-        )?;
-        let owner = renderer.renderer_id();
-        Ok((
-            renderer,
-            Self {
-                sr,
-                owner,
-                output,
-                motion,
-                previous: None,
-            },
-        ))
+        Ok(Self {
+            sr,
+            owner,
+            output,
+            motion,
+            previous: None,
+        })
     }
 
     /// Camera input dimensions. Keep render scale at 1.
@@ -202,3 +228,7 @@ impl Dlss {
         Ok(&self.output)
     }
 }
+
+type Sdk = std::sync::Arc<std::sync::Mutex<DlssSdk>>;
+mod temporal;
+pub(crate) use temporal::{Sample, Temporal};

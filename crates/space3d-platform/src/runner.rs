@@ -370,6 +370,13 @@ impl WinitRunner {
         let config = self.renderer_config(size);
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if let Some(request) = self.app.resources.get::<space3d_render::DlssRequest>().copied()
+                && let Some(renderer) =
+                    pollster::block_on(Renderer::try_dlss(request, config.clone(), Some(window.clone().into())))
+            {
+                self.app.insert_resource(renderer);
+                return;
+            }
             let display: space3d_render::DisplayHandle = Box::new(event_loop.owned_display_handle());
             match pollster::block_on(Renderer::new_with_surface_and_display(
                 window.clone(),
