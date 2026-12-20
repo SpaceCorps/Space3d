@@ -181,11 +181,32 @@ pub(super) fn cull_mask(
 ) -> usize {
     mask.clear();
     mask.resize(order.len().div_ceil(64), 0);
+    // Test the four side planes together. Preserve glam's x86-64 dot product
+    // reduction order so a sphere tangent to a plane gets exactly the same bit.
+    #[cfg(target_arch = "x86_64")]
+    let sides = Mat4::from_cols(
+        frustum.planes[0],
+        frustum.planes[1],
+        frustum.planes[2],
+        frustum.planes[3],
+    )
+    .transpose();
+    let visible = |s: Sphere| {
+        #[cfg(target_arch = "x86_64")]
+        if frustum.small.w <= 0.0 {
+            let p = s.center.extend(1.0);
+            let d = (sides.x_axis * p.x + sides.z_axis * p.z) + (sides.y_axis * p.y + sides.w_axis);
+            return d.cmpge(Vec4::splat(-s.radius)).all()
+                && frustum.planes[4].dot(p) >= -s.radius
+                && frustum.planes[5].dot(p) >= -s.radius;
+        }
+        frustum.intersects_sphere(&s)
+    };
     let word = |w: &mut u64, items: &[u32]| {
         let mut bits = 0u64;
         for (k, &i) in items.iter().enumerate() {
             let m = Mat4::from_cols_array(&matrices[i as usize]);
-            bits |= (frustum.intersects_sphere(&sphere.transformed(&m)) as u64) << k;
+            bits |= (visible(sphere.transformed(&m)) as u64) << k;
         }
         *w = bits;
         bits.count_ones() as usize
@@ -204,6 +225,39 @@ pub(super) fn cull_mask(
         .zip(order.chunks(64))
         .map(|(w, items)| word(w, items))
         .sum()
+}
+
+#[test]
+fn packed_side_planes_match_scalar_visibility() {
+    let sphere = Sphere {
+        center: Vec3::new(0.5, -0.5, 0.0),
+        radius: 0.5,
+    };
+    let matrices: Vec<_> = (0..137)
+        .map(|i| {
+            Mat4::from_translation(Vec3::new(
+                (i % 11) as f32 * 0.5 - 2.5,
+                (i % 7) as f32 - 3.0,
+                (i % 5) as f32 * 0.5,
+            ))
+            .to_cols_array()
+        })
+        .collect();
+    let order: Vec<u32> = (0..137).rev().collect();
+    let mut f = Frustum::from_view_proj(&Mat4::IDENTITY);
+    let mut mask = Vec::new();
+    for ratio in [0.0, 0.6] {
+        f.small.w = ratio;
+        let count = cull_mask(&matrices, &order, sphere, &f, &mut mask);
+        let mut expected = 0;
+        for (i, &id) in order.iter().enumerate() {
+            let m = Mat4::from_cols_array(&matrices[id as usize]);
+            let hit = f.intersects_sphere(&sphere.transformed(&m));
+            expected += usize::from(hit);
+            assert_eq!(mask[i / 64] & (1u64 << (i % 64)) != 0, hit);
+        }
+        assert_eq!(count, expected);
+    }
 }
 
 /// Transform a mesh-local sphere for culling instances of a given kind (mirror of cull.wgsl).
