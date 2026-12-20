@@ -503,6 +503,30 @@ pub(crate) fn modifiers(input: &Input) -> egui::Modifiers {
     }
 }
 
+/// Whether the AltGr layer is held: Ctrl and Alt together, and no Super key. Windows reports AltGr as Ctrl+Alt (a browser on Windows
+/// does too: `ctrlKey` and `altKey`, and winit's web input holds both `ControlLeft` and `AltRight`), and it maps Ctrl+Alt of either Alt
+/// to the AltGr layer, so what the platform delivers as text under it (`$ @ { } [ ] \ ~ €` and the letters of the Estonian, Polish or
+/// Hungarian layouts) is typed text and not a shortcut. A chord with Ctrl alone, or with Cmd or the Windows key, stays one.
+fn altgr_held(input: &Input, mods: egui::Modifiers) -> bool {
+    mods.ctrl && mods.alt && !input.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
+}
+
+/// The modifiers egui gets with a key event. Under AltGr the Ctrl is the fake one that comes with it, so the key event carries Alt and Shift and no Ctrl and no Command: egui's text
+/// fields run Ctrl and Command chords on a key event whatever Alt says (`TextEdit`: Ctrl+A selects all, Ctrl+Z and Ctrl+Y undo and redo, Ctrl+H, +K, +U and +W delete), and the
+/// character AltGr+A, +Z, +H, +K, +U or +W types (the Polish ą and ż, the Maltese ħ, the Nordic å) arrives as an `Event::Text` after the key event in the same pass: with the chord live, "ą" would
+/// replace the whole field and "å" would take the word before the cursor with it. (`ModifiersChanged` still says Ctrl and Alt: that is what is held.)
+fn key_modifiers(mods: egui::Modifiers, altgr: bool) -> egui::Modifiers {
+    if altgr {
+        egui::Modifiers {
+            ctrl: false,
+            command: false,
+            ..mods
+        }
+    } else {
+        mods
+    }
+}
+
 fn printable(c: char) -> bool {
     let private_use = ('\u{e000}'..='\u{f8ff}').contains(&c)
         || ('\u{f0000}'..='\u{ffffd}').contains(&c)
@@ -619,6 +643,8 @@ impl InputTranslator {
     ) -> bool {
         let to_points = |p: Vec2| egui::pos2(p.x / ppp, p.y / ppp);
         let mods = modifiers(input);
+        let altgr = altgr_held(input, mods);
+        let key_mods = key_modifiers(mods, altgr);
         if mods != self.last_modifiers {
             out.push(egui::Event::ModifiersChanged(mods));
             self.last_modifiers = mods;
@@ -717,7 +743,8 @@ impl InputTranslator {
                 held.map(|i| self.held.remove(i).1).or_else(|| press_key(input, code))
             };
             let Some(key) = key else { continue };
-            if down && mods.command {
+            // (Ctrl+Alt is no clipboard shortcut: it is AltGr, and AltGr+C, +X and +V type "&", "#" and "@" on a Hungarian layout.)
+            if down && mods.command && !altgr {
                 match key {
                     egui::Key::C => {
                         out.push(egui::Event::Copy);
@@ -743,17 +770,17 @@ impl InputTranslator {
                         physical_key,
                         pressed,
                         repeat: false,
-                        modifiers: mods,
+                        modifiers: key_mods,
                     });
                 }
             }
         }
 
-        self.key_repeats(input, time, mods, out);
+        self.key_repeats(input, time, key_mods, out);
 
-        // Typed text (not while a command shortcut is held).
+        // Typed text (not while a command shortcut is held; the AltGr layer is typed text, see `altgr_held`).
         let text: String = input.text().chars().filter(|&c| printable(c)).collect();
-        if !text.is_empty() && !(mods.command || (mods.ctrl && !mods.alt)) {
+        if !text.is_empty() && (altgr || !(mods.command || mods.ctrl)) {
             out.push(egui::Event::Text(text));
         }
 
@@ -1242,6 +1269,262 @@ mod tests {
         input.inject_key_tap_logical(KeyCode::KeyX, ch("x"));
         let ev = translate_frame(&mut t, &mut input, "");
         assert!(ev.contains(&egui::Event::Copy) && ev.contains(&egui::Event::Cut));
+    }
+
+    /// The text egui is given in one frame with `held` down and `text` typed (the platform's text of a press).
+    fn typed_under(held: &[KeyCode], text: &str) -> Vec<String> {
+        let mut t = InputTranslator::default();
+        let mut input = Input::default();
+        for key in held {
+            input.inject_key_down(*key);
+        }
+        input.inject_text(text);
+        translate_frame(&mut t, &mut input, "")
+            .into_iter()
+            .filter_map(|e| match e {
+                egui::Event::Text(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// AltGr is typed text. A Windows browser reports it as Ctrl+Alt (the fake Ctrl and the right Alt), and Windows maps Ctrl+Alt of either Alt to the
+    /// AltGr layer, so `$` on an Estonian keyboard (Ctrl+Alt+4) and `@ { } [ ] \ ~ €` reach a text field; a Ctrl chord, a Cmd chord and the Windows
+    /// key with it still type nothing.
+    #[test]
+    fn altgr_characters_are_typed() {
+        use KeyCode as K;
+        let dollar = |held: &[K]| typed_under(held, "$");
+        // the AltGr key: the browser's Ctrl and the right Alt; the owner's literal Ctrl+Alt (the left one)
+        assert_eq!(dollar(&[K::ControlLeft, K::AltRight]), vec!["$"]);
+        assert_eq!(dollar(&[K::ControlLeft, K::AltLeft]), vec!["$"]);
+        assert_eq!(dollar(&[K::ControlRight, K::AltLeft]), vec!["$"]);
+        // with Shift too (a layer's shifted character)
+        assert_eq!(
+            typed_under(&[K::ControlLeft, K::AltRight, K::ShiftLeft], "€"),
+            vec!["€"]
+        );
+        // Alt alone and nothing at all type, as they did
+        assert_eq!(dollar(&[K::AltLeft]), vec!["$"]);
+        assert_eq!(dollar(&[]), vec!["$"]);
+        // Ctrl alone is a shortcut: its letter is no text
+        assert!(dollar(&[K::ControlLeft]).is_empty());
+        assert!(typed_under(&[K::ControlRight], "v").is_empty());
+        // a Super key (Cmd in a browser on a Mac, the Windows key) keeps the chord a chord
+        assert!(dollar(&[K::SuperLeft, K::ControlLeft, K::AltLeft]).is_empty());
+        assert!(dollar(&[K::SuperRight, K::ControlLeft, K::AltRight]).is_empty());
+        if cfg!(any(target_os = "macos", target_os = "ios")) {
+            // (Cmd is the command key there)
+            assert!(dollar(&[K::SuperLeft]).is_empty());
+            assert!(dollar(&[K::SuperLeft, K::AltLeft]).is_empty());
+        }
+        // what is no printable text stays out, under AltGr too
+        assert!(typed_under(&[K::ControlLeft, K::AltRight], "\u{3}").is_empty());
+    }
+
+    /// Ctrl+Alt is not a clipboard shortcut: AltGr+C, +X and +V are "&", "#" and "@" on a Hungarian keyboard and must not copy, cut or paste.
+    /// Ctrl+C, +X and +V (and Cmd's) still do.
+    #[test]
+    fn altgr_letters_are_not_clipboard_shortcuts() {
+        use KeyCode as K;
+        let events = |held: &[K], tap: K, letter: &str| {
+            let mut t = InputTranslator::default();
+            let mut input = Input::default();
+            for key in held {
+                input.inject_key_down(*key);
+            }
+            input.inject_key_tap_logical(tap, ch(letter));
+            translate_frame(&mut t, &mut input, "clip")
+        };
+        let clipboard = |ev: &[egui::Event]| {
+            ev.iter()
+                .any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)))
+        };
+        for (letter, name) in [(K::KeyC, "c"), (K::KeyX, "x"), (K::KeyV, "v")] {
+            let ev = events(&[K::ControlLeft, K::AltRight], letter, name);
+            assert!(!clipboard(&ev), "Ctrl+Alt+{name}: {ev:?}");
+            // the key itself still goes to egui, as Alt: no Ctrl and no Command (egui's fields run chords on those: `altgr_letters_run_no_shortcut_of_a_text_field`)
+            assert!(
+                ev.iter().any(|e| matches!(e, egui::Event::Key { modifiers, pressed: true, .. } if modifiers.alt && !modifiers.ctrl && !modifiers.command)),
+                "Ctrl+Alt+{name}: {ev:?}"
+            );
+        }
+        let cmd = if cfg!(any(target_os = "macos", target_os = "ios")) {
+            K::SuperLeft
+        } else {
+            K::ControlLeft
+        };
+        assert!(clipboard(&events(&[cmd], K::KeyV, "v")), "Ctrl/Cmd+V is still a paste");
+        assert!(clipboard(&events(&[cmd], K::KeyC, "c")), "Ctrl/Cmd+C is still a copy");
+        assert!(clipboard(&events(&[cmd], K::KeyX, "x")), "Ctrl/Cmd+X is still a cut");
+    }
+
+    /// The Key events of an AltGr keystroke as egui sees them: Alt and Shift stay, Ctrl and Command are gone; a Ctrl chord (and a Cmd chord) is as it was. Held keys repeat the same way.
+    #[test]
+    fn altgr_key_events_carry_no_ctrl_and_no_command() {
+        use KeyCode as K;
+        let key_mods = |held: &[K], tap: K, letter: &str| -> Vec<egui::Modifiers> {
+            let mut t = InputTranslator::default();
+            let mut input = Input::default();
+            for key in held {
+                input.inject_key_down(*key);
+            }
+            input.inject_key_tap_logical(tap, ch(letter));
+            translate_frame(&mut t, &mut input, "")
+                .into_iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key { modifiers, .. } => Some(modifiers),
+                    _ => None,
+                })
+                .collect()
+        };
+        for alt in [K::AltRight, K::AltLeft] {
+            let m = key_mods(&[K::ControlLeft, alt], K::KeyA, "a");
+            assert!(!m.is_empty());
+            for m in m {
+                assert!(m.alt && !m.ctrl && !m.command && !m.shift, "AltGr: {m:?}");
+            }
+        }
+        let m = key_mods(&[K::ControlLeft, K::AltRight, K::ShiftLeft], K::KeyA, "A");
+        assert!(
+            m.iter().all(|m| m.alt && m.shift && !m.ctrl && !m.command),
+            "AltGr+Shift: {m:?}"
+        );
+        // a Ctrl chord keeps its Ctrl (and Command: Ctrl is the command key off a Mac)
+        let m = key_mods(&[K::ControlLeft], K::KeyA, "a");
+        assert!(!m.is_empty() && m.iter().all(|m| m.ctrl && !m.alt), "Ctrl+A: {m:?}");
+        if !cfg!(any(target_os = "macos", target_os = "ios")) {
+            assert!(m.iter().all(|m| m.command), "Ctrl+A is the command chord: {m:?}");
+        }
+        // a plain key is a plain key
+        let m = key_mods(&[], K::KeyA, "a");
+        assert!(!m.is_empty() && m.iter().all(|m| m.is_none()), "A: {m:?}");
+
+        // a held key repeats without the Ctrl too
+        let mut t = InputTranslator::default();
+        let mut input = Input::default();
+        input.inject_key_down(K::ControlLeft);
+        input.inject_key_down(K::AltRight);
+        input.inject_key_down(K::Backspace);
+        let mut ev = Vec::new();
+        t.translate(&input, 1.0, 10.0, "", &mut ev);
+        let mut seen = 0;
+        let mut frame_time = 10.0;
+        for _ in 0..60 {
+            input.end_frame();
+            frame_time += 1.0 / 60.0;
+            ev.clear();
+            t.translate(&input, 1.0, frame_time, "", &mut ev);
+            for e in &ev {
+                if let egui::Event::Key {
+                    repeat: true,
+                    modifiers,
+                    ..
+                } = e
+                {
+                    seen += 1;
+                    assert!(
+                        modifiers.alt && !modifiers.ctrl && !modifiers.command,
+                        "repeat: {modifiers:?}"
+                    );
+                }
+            }
+        }
+        assert!(seen > 0, "the key repeated");
+    }
+
+    /// A real egui text field holding `start`, after one keystroke: the keys in `held` are down, `tap` goes down and up and the layout types `letter` with it (the key event and the text
+    /// of one keystroke come in one frame, as a platform delivers them). Returns the field's text.
+    fn field_after(start: &str, held: &[KeyCode], tap: KeyCode, letter: &str) -> String {
+        field_after_as(start, held, tap, letter, false)
+    }
+
+    /// [`field_after`], and with `before_the_fix` the Key events get their Ctrl and Command back, as the translator sent them before `key_modifiers` took them off an AltGr keystroke.
+    fn field_after_as(start: &str, held: &[KeyCode], tap: KeyCode, letter: &str, before_the_fix: bool) -> String {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("altgr-field");
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0));
+        let mut text = start.to_owned();
+        let mut frame = |events: Vec<egui::Event>, focus: bool| {
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(raw, |ui| {
+                let response = ui.add(egui::TextEdit::singleline(&mut text).id(id));
+                if focus {
+                    response.request_focus();
+                }
+            })
+            .drop_without_applying_deltas();
+        };
+        // the field takes the keyboard (and shows itself once more, as egui needs a frame to hold the focus)
+        frame(Vec::new(), true);
+        frame(Vec::new(), false);
+        frame(Vec::new(), false);
+        let mut t = InputTranslator::default();
+        let mut input = Input::default();
+        for key in held {
+            input.inject_key_down(*key);
+        }
+        // (the tap carries the text of the key: `KeyEvent::press`)
+        input.inject_key_tap_logical(tap, ch(letter));
+        let mut events = translate_frame(&mut t, &mut input, "");
+        if before_the_fix {
+            for e in &mut events {
+                if let egui::Event::Key { modifiers, .. } = e {
+                    modifiers.ctrl = true;
+                    modifiers.command = true;
+                }
+            }
+        }
+        frame(events, false);
+        frame(Vec::new(), false);
+        text
+    }
+
+    /// AltGr's letters (the Polish ą and ż, the Maltese ħ, the Nordic å) reach a real egui text field as their character and run none of its Ctrl chords. egui's `TextEdit` acts on a
+    /// key event with Ctrl or Command whatever Alt says (Ctrl+A selects all, Ctrl+Z undoes, Ctrl+H, +K, +U and +W delete), and the text of the keystroke comes after the key event in the
+    /// same pass: before the key events of AltGr lost their Ctrl, "ą" replaced the whole field.
+    #[test]
+    fn altgr_letters_run_no_shortcut_of_a_text_field() {
+        use KeyCode as K;
+        for alt in [K::AltRight, K::AltLeft] {
+            let altgr = [K::ControlLeft, alt];
+            for (tap, letter) in [
+                (K::KeyA, "ą"),
+                (K::KeyW, "å"),
+                (K::KeyH, "ħ"),
+                (K::KeyK, "ĸ"),
+                (K::KeyU, "ŭ"),
+                (K::KeyZ, "ż"),
+                (K::KeyY, "ÿ"),
+            ] {
+                assert_eq!(
+                    field_after("abc", &altgr, tap, letter),
+                    format!("abc{letter}"),
+                    "AltGr+{tap:?} typing {letter:?} into \"abc\" ({alt:?})"
+                );
+            }
+            // a word before the cursor stays where it is
+            assert_eq!(
+                field_after("one two", &altgr, K::KeyW, "å"),
+                "one twoå",
+                "AltGr+W ({alt:?})"
+            );
+        }
+        // negative control: the same keystroke with the Ctrl and the Command back on its Key events (what the translator sent before the fix) makes egui's field run Ctrl+A, and the
+        // character replaces the whole text: the harness sees the defect. If egui ever stops doing that, this fails: `key_modifiers` is then no longer needed.
+        assert_eq!(
+            field_after_as("abc", &[K::ControlLeft, K::AltRight], K::KeyA, "ą", true),
+            "ą",
+            "egui's field acts on Ctrl+A whatever Alt says"
+        );
+        // control: with no AltGr a plain letter types as before (the harness types at all)
+        assert_eq!(field_after("abc", &[], K::KeyA, "a"), "abca");
+        // and Ctrl alone is still a chord: Ctrl+A types no "a" (its text is withheld)
+        assert_eq!(field_after("abc", &[K::ControlLeft], K::KeyA, "a"), "abc");
     }
 
     #[test]

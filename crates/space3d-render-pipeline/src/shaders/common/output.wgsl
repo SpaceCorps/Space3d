@@ -148,6 +148,49 @@ fn s3d_tonemap(op: u32, c_in: vec3<f32>) -> vec3<f32> {
     }
 }
 
+// The roll-off of PBR Neutral from `start` to a display peak `top` (1 = SDR white): unchanged
+// below `start`, approaching `top` above it, desaturating as it compresses. At `top` = 1 it is
+// the SDR roll-off.
+fn s3d_neutral_shoulder(c_in: vec3<f32>, start: f32, top: f32) -> vec3<f32> {
+    let peak = max(c_in.r, max(c_in.g, c_in.b));
+    if (peak < start) {
+        return c_in;
+    }
+    let d = top - start;
+    let new_peak = top - d * d / (peak + d - start);
+    let c = c_in * (new_peak / peak);
+    let g = 1.0 - 1.0 / (0.15 * (peak - new_peak) + 1.0);
+    return mix(c, vec3<f32>(new_peak), g);
+}
+
+// `s3d_tonemap` for an HDR display whose peak is `top` times SDR white: display-linear, 0..top.
+// The Neutral curves roll off at `top` instead of 1; the others keep their SDR look up to scene
+// white and scale what is brighter up toward `top`. At `top` <= 1 it is `s3d_tonemap`.
+// CPU mirror: `Tonemapper::apply_hdr`.
+fn s3d_tonemap_hdr(op: u32, c_in: vec3<f32>, top: f32) -> vec3<f32> {
+    if (top <= 1.0) {
+        return s3d_tonemap(op, c_in);
+    }
+    let c = max(c_in, vec3<f32>(0.0));
+    switch op {
+        case 0u: {
+            return min(c, vec3<f32>(top));
+        }
+        case 4u: {
+            let x = min(c.r, min(c.g, c.b));
+            let offset = select(0.04, x - 6.25 * x * x, x < 0.08);
+            return s3d_neutral_shoulder(c - vec3<f32>(offset), 0.76, top);
+        }
+        case 6u: {
+            return s3d_neutral_shoulder(c, 0.8, top);
+        }
+        default: {
+            let over = max(max(c.r, max(c.g, c.b)) - 1.0, 0.0);
+            return s3d_tonemap(op, c) * (1.0 + (top - 1.0) * over / (over + top));
+        }
+    }
+}
+
 // Encode a linear color for the pass being drawn (`OutputEncoding::id`): `Linear` returns it
 // unclamped, `ManualSrgb` clamps and encodes sRGB (byte-identical to the legacy MANUAL_SRGB
 // tail), `Tonemapped` applies `exposure` (linear multiplier) and the operator.

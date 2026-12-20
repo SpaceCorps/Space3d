@@ -253,6 +253,13 @@ impl GpuPost {
             p.gain_lut[3] = n as f32;
             lut_srgb = u32::from(srgb);
         }
+        // Only the composite into a float target reads it (HDR display output); into an sRGB
+        // one, a capture of the same frame included, the SDR curve applies.
+        p.lens[1] = if hdr && plan.headroom.is_finite() {
+            plan.headroom.max(1.0)
+        } else {
+            1.0
+        };
         p.flags = [flags, tonemapper.id(), u32::from(!fxaa), lut_srgb];
         p
     }
@@ -313,6 +320,7 @@ mod tests {
             transparent: false,
             passthrough,
             distortion: false,
+            headroom: 1.0,
         };
         let grading_bits = bits::GRADE | bits::GRADE_LDR | bits::LUT | bits::AUTO_EXPOSURE;
         let plain = GpuPost::new(
@@ -408,6 +416,7 @@ mod tests {
             transparent: false,
             passthrough,
             distortion: false,
+            headroom: 1.0,
         };
         let c = || CompositePlan {
             bloom: true,
