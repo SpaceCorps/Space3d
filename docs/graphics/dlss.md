@@ -5,6 +5,26 @@ and Linux. Enable `dlss` on `space3d` or `space3d-render`. The default build
 has no NVIDIA SDK dependency. Hardware ray queries are a separate feature
 (see [ray tracing](ray-tracing.md)).
 
+## Window and headless integration
+
+Insert `space3d::render::DlssRequest(project_uuid_as_u128)` before installing the
+renderer plugins. Insert `space3d::render::DlssView(camera_entity)` for the one
+full-screen primary post camera. Removing that resource suspends reconstruction.
+The next active frame starts new history. No SDK or unsupported hardware uses
+the regular renderer. The feature selects a Vulkan device at initialization.
+
+Quality mode chooses the scene dimensions. The primary view uses single-sample
+RGBA16F, projection jitter and RG16F velocity. Depth reprojection supplies camera
+motion. Rigid moving ECS meshes with matching depth add object motion. Transparent
+particles, custom vertex deformation and custom instance buffers have no separate
+object velocity and may trail. Bloom and exposure read the original scene. The
+composite samples the resolved HDR image before tone mapping and UI. Window
+resize rebuilds the context. `Renderer::dlss_input()` reports an actual resolve
+in the most recent frame on supported feature builds.
+
+Run the example below with `-- --integrated` to exercise movement, suspension,
+resumption and a resize. The low-level API below is for custom compositors.
+
 ## Build and smoke test
 
 Follow [dlss_wgpu 7](https://crates.io/crates/dlss_wgpu/7.0.0) and review

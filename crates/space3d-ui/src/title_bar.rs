@@ -82,7 +82,7 @@ pub(crate) fn paint_buttons(
 ) {
     let painter = ctx.layer_painter(LayerId::new(
         egui::Order::Debug,
-        egui::Id::new("space3d_window_buttons"),
+        egui::Id::unique("space3d_window_buttons"),
     ));
     let dark = ctx.global_style().visuals.dark_mode;
     let (ink, paper) = if dark {

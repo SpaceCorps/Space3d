@@ -25,7 +25,7 @@ struct Drawn {
 /// the whole screen behind them all.
 fn page(ctx: &egui::Context, sys: &mut SystemCtx) {
     let drawn = sys.resources.init::<Drawn>();
-    egui::Area::new(egui::Id::new("catcher"))
+    egui::Area::new(egui::Id::unique("catcher"))
         .order(egui::Order::Background)
         .fixed_pos(egui::Pos2::ZERO)
         .show(ctx, |ui| {
@@ -33,15 +33,15 @@ fn page(ctx: &egui::Context, sys: &mut SystemCtx) {
             ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
         });
     if drawn.show_button {
-        egui::Area::new(egui::Id::new("menu"))
+        egui::Area::new(egui::Id::unique("menu"))
             .fixed_pos([100.0, 4.0])
             .show(ctx, |ui| drawn.button = Some(ui.button("Menu").rect));
     }
-    egui::Area::new(egui::Id::new("label"))
+    egui::Area::new(egui::Id::unique("label"))
         .fixed_pos([300.0, 6.0])
         .interactable(false)
         .show(ctx, |ui| ui.add(egui::Label::new("A title").selectable(false)));
-    egui::Area::new(egui::Id::new("low"))
+    egui::Area::new(egui::Id::unique("low"))
         .fixed_pos([100.0, 100.0])
         .show(ctx, |ui| drawn.low_button = Some(ui.button("Below").rect));
     if drawn.show_window {
@@ -51,7 +51,7 @@ fn page(ctx: &egui::Context, sys: &mut SystemCtx) {
             .show(ctx, |ui| ui.label("body"));
     }
     if drawn.show_modal {
-        egui::Modal::new(egui::Id::new("sheet")).show(ctx, |ui| ui.label("A sheet"));
+        egui::Modal::new(egui::Id::unique("sheet")).show(ctx, |ui| ui.label("A sheet"));
     }
 }
 
