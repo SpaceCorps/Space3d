@@ -19,6 +19,9 @@
   --maxw:1200px;
   --gutter:clamp(16px,4vw,32px);
   --ease:cubic-bezier(.2,.7,.2,1);
+  /* press feedback, same recipe as the RioRec/Storybook Button: 1px down + a slight shrink */
+  --ease-out-snap:cubic-bezier(.23,1,.32,1);
+  --motion-instant:80ms;--motion-fast:150ms;--press-scale:.97;
   color-scheme:light;
 }
 :root.dark{--link:var(--sc-green);--accent-text:var(--sc-green);--glow:rgb(0 204 146 / .28);--surface:color-mix(in oklab,var(--foreground) 4%,var(--background));color-scheme:dark}
@@ -45,9 +48,9 @@ code,kbd,pre,.mono{font-family:var(--font-mono)}
 .brand svg{width:28px;height:28px}
 .brand b{font-weight:650;color:var(--accent-text)}
 .nav-links{display:flex;align-items:center;gap:2px}
-.nav-links a{color:var(--muted-foreground);text-decoration:none;font-size:.9rem;font-weight:500;padding:8px 12px;border-radius:8px;transition:color .15s,background .15s}
+.nav-links a{display:inline-block;color:var(--muted-foreground);text-decoration:none;font-size:.9rem;font-weight:500;padding:8px 12px;border-radius:8px}
 .nav-links a:hover,.nav-links a[aria-current]{color:var(--foreground);background:var(--muted)}
-.icon-btn{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--foreground);cursor:pointer;transition:background .15s,border-color .15s;font:inherit}
+.icon-btn{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--foreground);cursor:pointer;font:inherit}
 .icon-btn:hover{background:var(--muted);border-color:var(--line-strong)}
 .icon-btn svg{width:18px;height:18px}
 .theme-btn .moon{display:none}
@@ -63,9 +66,8 @@ code,kbd,pre,.mono{font-family:var(--font-mono)}
 @media(max-width:880px){.nav-links,.nav .cta-sm{display:none}.menu{display:block}}
 
 /* ---------- Buttons, chips ---------- */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border-radius:var(--radius-fields);background:var(--sc-green);color:var(--sc-green-foreground);font-weight:600;font-size:.95rem;text-decoration:none;border:1px solid transparent;transition:transform .2s var(--ease),box-shadow .2s var(--ease),background .15s;cursor:pointer;font-family:inherit}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border-radius:var(--radius-fields);background:var(--sc-green);color:var(--sc-green-foreground);font-weight:600;font-size:.95rem;text-decoration:none;border:1px solid transparent;cursor:pointer;font-family:inherit}
 .btn:hover{box-shadow:0 0 0 4px var(--glow);text-decoration:none}
-.btn:active{transform:translateY(1px)}
 .btn.o{background:transparent;color:var(--foreground);border-color:var(--line-strong)}
 .btn.o:hover{background:var(--muted);box-shadow:none}
 .btn.sm{min-height:36px;padding:0 14px;font-size:.88rem}
@@ -158,7 +160,7 @@ a.card:hover{transform:translateY(-2px)}
 pre{position:relative;background:var(--space);color:#e4e4e7;border:1px solid var(--line-strong);border-radius:var(--radius-boxes);padding:16px;overflow:auto;scrollbar-width:thin;scrollbar-color:#3f3f46 transparent;font:13px/1.65 var(--font-mono);margin:16px 0;tab-size:2}
 :root:not(.dark) pre{border-color:rgb(0 0 0 / .15)}
 pre .c{color:#7d8590}pre .p{color:var(--sc-green);user-select:none}
-.copy{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;border:1px solid rgb(255 255 255 / .18);background:rgb(255 255 255 / .06);color:#d4d4d8;font:500 .72rem/1 var(--font-mono);cursor:pointer;opacity:0;transition:opacity .15s,background .15s}
+.copy{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;border:1px solid rgb(255 255 255 / .18);background:rgb(255 255 255 / .06);color:#d4d4d8;font:500 .72rem/1 var(--font-mono);cursor:pointer;opacity:0}
 pre:hover .copy,.copy:focus-visible,.install .copy{opacity:1}
 .install .copy{position:static;flex:none}
 @media(hover:none){.copy{opacity:1}pre .copy{position:static;display:flex;margin:12px 0 0 auto}}
@@ -222,3 +224,14 @@ a.card:hover .tag.play{background:var(--sc-green);color:var(--sc-green-foregroun
 .doc-list{list-style:none;margin:0 auto;padding:0;max-width:760px;display:grid;gap:12px}
 .doc-list li{padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface);line-height:1.55}
 .doc-list a{font-weight:600}
+
+/* Press feedback for every button-like control (mirrors the RioRec/Storybook `transition-pressable`
+   recipe): the way down is instant (80ms), the way back and hover are 150ms, both on the snap curve.
+   Uses the `translate`/`scale` properties so it never fights a `transform` set elsewhere. */
+.btn,.icon-btn,.copy,.nav-links a,.menu summary,.menu .panel a{
+  transition-property:color,background-color,border-color,box-shadow,opacity,translate,scale;
+  transition-duration:var(--motion-fast);transition-timing-function:var(--ease-out-snap)}
+.btn:active,.icon-btn:active,.copy:active,.nav-links a:active,.menu summary:active,.menu .panel a:active{
+  translate:0 1px;scale:var(--press-scale);transition-duration:var(--motion-instant)}
+@media(prefers-reduced-motion:reduce){
+  .btn:active,.icon-btn:active,.copy:active,.nav-links a:active,.menu summary:active,.menu .panel a:active{translate:none;scale:none}}
