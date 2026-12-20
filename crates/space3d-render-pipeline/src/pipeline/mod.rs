@@ -9,31 +9,35 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 mod depth;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixtures;
+#[cfg(feature = "test-support")]
+pub use forward::{GLOBAL_SHADOW_SHIFT, forward_shader, gles3_translation_error};
 mod forward;
 mod instance;
 mod view;
 
-pub(crate) use forward::{GpuMaterial, SUN_FORMAT, lighting_globals};
-pub(crate) use instance::ext_fits;
-pub(crate) use view::{GpuDirLight, GpuPointLight, GpuView, MAX_DIR_LIGHTS, MAX_POINT_LIGHTS, VIEW_STRUCTS};
+pub use forward::{GpuMaterial, SUN_FORMAT, lighting_globals};
+pub use instance::ext_fits;
+pub use view::{GpuDirLight, GpuPointLight, GpuView, MAX_DIR_LIGHTS, MAX_POINT_LIGHTS, VIEW_STRUCTS};
 
 /// Depth buffer format used by every pass.
-pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Format of the offscreen/capture target and render-target textures.
-pub(crate) const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+pub const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// Views whose frustums one culling dispatch can read: the `frusta` uniform of cull.wgsl
 /// (`CULL_VIEWS * 112` bytes = 7 KiB, a multiple of every allowed uniform offset alignment).
-pub(crate) const CULL_VIEWS: usize = 64;
+pub const CULL_VIEWS: usize = 64;
 
 /// Frustum of one view (`frusta` in cull.wgsl: 7 × `vec4<f32>` per view): the six planes, then
 /// `Frustum::small` (a point and the ratio under which a sphere is too small to draw).
-pub(crate) type GpuFrustum = [[f32; 4]; 7];
+pub type GpuFrustum = [[f32; 4]; 7];
 
 /// Matches `CullParams` in cull.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
-pub(crate) struct GpuCullParams {
+pub struct GpuCullParams {
     pub job_start: u32,
     pub job_count: u32,
     pub total_workgroups: u32,
@@ -46,7 +50,7 @@ pub(crate) struct GpuCullParams {
 /// Matches `Job` in cull.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
-pub(crate) struct GpuCullJob {
+pub struct GpuCullJob {
     pub sphere: [f32; 4],
     pub src_word: u32,
     pub count: u32,
@@ -66,7 +70,7 @@ pub(crate) struct GpuCullJob {
 /// Matches `CompactParams` in compact.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
-pub(crate) struct GpuCompactParams {
+pub struct GpuCompactParams {
     pub run_start: u32,
     pub run_count: u32,
     pub workgroups_x: u32,
@@ -74,12 +78,12 @@ pub(crate) struct GpuCompactParams {
 }
 
 /// Pipeline "class" bits that come from the material.
-pub(crate) const CLASS_DOUBLE_SIDED: u8 = 1;
-pub(crate) const CLASS_BLEND: u8 = 2;
+pub const CLASS_DOUBLE_SIDED: u8 = 1;
+pub use crate::material::CLASS_BLEND;
 
 /// Kind of pass a mesh pipeline draws in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum PassKind {
+pub enum PassKind {
     /// Color pass (the forward shader).
     #[default]
     Forward,
@@ -97,14 +101,14 @@ pub(crate) enum PassKind {
 
 /// `PipelineKey::kinds` bit: the color maps (base color, emissive) are multi-layer arrays
 /// (`texture_2d_array`; see [`Pipelines::material_bgl`]).
-pub(crate) const KIND_COLOR_LAYERED: u8 = 1;
+pub const KIND_COLOR_LAYERED: u8 = 1;
 /// `PipelineKey::kinds` bit: the data maps (normal, metallic-roughness, occlusion) are arrays.
-pub(crate) const KIND_DATA_LAYERED: u8 = 2;
+pub const KIND_DATA_LAYERED: u8 = 2;
 
 /// Everything that selects a forward (or depth) pipeline. Frozen after graphics milestone F3
 /// (spec §3.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PipelineKey {
+pub struct PipelineKey {
     pub layout: u16,
     /// Material class bits: [`CLASS_DOUBLE_SIDED`], [`CLASS_BLEND`]; the materials area defines
     /// bits 2..=5.
@@ -141,7 +145,7 @@ impl PipelineKey {
 
 /// The forward overrides selecting an output encoding (`S3D_OUTPUT`, and `MANUAL_SRGB` for
 /// custom shaders), those differing from their defaults: `(constants, count)`.
-pub(crate) fn output_constants(output: OutputEncoding) -> ([(&'static str, f64); 2], usize) {
+pub fn output_constants(output: OutputEncoding) -> ([(&'static str, f64); 2], usize) {
     let mut c = [("", 0.0); 2];
     let mut n = 0;
     if output != OutputEncoding::Linear {
@@ -157,7 +161,7 @@ pub(crate) fn output_constants(output: OutputEncoding) -> ([(&'static str, f64);
 
 /// Shader module cache key: (layout, texture kinds, extension vertex stream, pass kind,
 /// custom shader). The output encoding and the other overrides are specialized per pipeline.
-pub(crate) type ModuleKey = (u16, u8, bool, PassKind, Option<(ShaderHandle, u32)>);
+pub type ModuleKey = (u16, u8, bool, PassKind, Option<(ShaderHandle, u32)>);
 
 const CULL_SHADER: &str = include_str!("../shaders/cull.wgsl");
 const COMPACT_SHADER: &str = include_str!("../shaders/compact.wgsl");
@@ -167,14 +171,14 @@ const DEPTH_RESOLVE_SHADER: &str = include_str!("../shaders/frame/depth_resolve.
 
 /// Source of the depth resolve pass (`shaders/frame/depth_resolve.wgsl` after the full-screen
 /// triangle).
-pub(crate) fn depth_resolve_source() -> String {
-    format!("{}\n{DEPTH_RESOLVE_SHADER}", crate::node::FULLSCREEN_WGSL)
+pub fn depth_resolve_source() -> String {
+    format!("{}\n{DEPTH_RESOLVE_SHADER}", space3d_render_data::FULLSCREEN_WGSL)
 }
 
 /// The depth resolve (graphics spec §1.6): layout (one multisampled depth texture), module and
 /// a pipeline per sample count. Created on first use: only read-only-depth backends with
 /// multisampled groups resolve depth (GLES cannot sample multisampled textures).
-pub(crate) struct DepthResolve {
+pub struct DepthResolve {
     pub bgl: wgpu::BindGroupLayout,
     layout: wgpu::PipelineLayout,
     module: wgpu::ShaderModule,
@@ -182,7 +186,7 @@ pub(crate) struct DepthResolve {
 }
 
 /// Mip-generation blit shader sampling a `texture_2d` or a `texture_2d_array` source.
-pub(crate) fn blit_shader(layered: bool) -> String {
+pub fn blit_shader(layered: bool) -> String {
     let source = if layered {
         "@group(0) @binding(0) var src_tex: texture_2d_array<f32>;\n\
          @group(0) @binding(1) var src_sampler: sampler;\n\n\
@@ -201,12 +205,12 @@ pub(crate) fn blit_shader(layered: bool) -> String {
 
 /// Parse and validate WGSL with naga (the portable subset: no optional capabilities), with a
 /// readable error message.
-#[cfg(test)]
-pub(crate) fn validate_wgsl(src: &str) -> Result<(), String> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn validate_wgsl(src: &str) -> Result<(), String> {
     parse_and_validate(src).map(drop)
 }
 
-pub(super) fn parse_and_validate(src: &str) -> Result<(naga::Module, naga::valid::ModuleInfo), String> {
+pub fn parse_and_validate(src: &str) -> Result<(naga::Module, naga::valid::ModuleInfo), String> {
     let module = naga::front::wgsl::parse_str(src).map_err(|e| e.emit_to_string(src))?;
     let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
         .validate(&module)
@@ -214,7 +218,7 @@ pub(super) fn parse_and_validate(src: &str) -> Result<(naga::Module, naga::valid
     Ok((module, info))
 }
 
-pub(super) fn uniform_entry(
+pub fn uniform_entry(
     binding: u32,
     visibility: wgpu::ShaderStages,
     dynamic: bool,
@@ -247,7 +251,7 @@ fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
 
 /// Compute pipelines for GPU culling (only built when compute is available). The three cull
 /// passes share `bgl`; see `shaders/cull.wgsl`.
-pub(crate) struct CullPipelines {
+pub struct CullPipelines {
     pub bgl: wgpu::BindGroupLayout,
     pub mark: wgpu::ComputePipeline,
     pub scan: wgpu::ComputePipeline,
@@ -272,7 +276,7 @@ struct Blit {
 }
 
 /// Bind group layouts, shaders and cached pipelines.
-pub(crate) struct Pipelines {
+pub struct Pipelines {
     pub view_bgl: wgpu::BindGroupLayout,
     /// Material layouts by texture kinds (`PipelineKey::kinds`: color maps and data maps
     /// `texture_2d` or `texture_2d_array`).
@@ -359,7 +363,7 @@ fn view_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 }
 
 /// Bind group layout entry of a filterable float texture of the given view dimension.
-pub(super) fn texture_entry(binding: u32, view_dimension: wgpu::TextureViewDimension) -> wgpu::BindGroupLayoutEntry {
+pub fn texture_entry(binding: u32, view_dimension: wgpu::TextureViewDimension) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -375,7 +379,7 @@ pub(super) fn texture_entry(binding: u32, view_dimension: wgpu::TextureViewDimen
 /// View dimension of a sampled 2D texture: single-layer textures are `D2`, arrays `D2Array`.
 /// GL binds a texture with a target chosen from its layer count alone, so the view (and the
 /// shader's texture type) must match that count.
-pub(crate) fn sampled_view_dimension(layered: bool) -> wgpu::TextureViewDimension {
+pub fn sampled_view_dimension(layered: bool) -> wgpu::TextureViewDimension {
     if layered {
         wgpu::TextureViewDimension::D2Array
     } else {
@@ -617,7 +621,7 @@ impl Pipelines {
     }
 
     /// Custom shaders with cached state, and forward pipelines built for custom shaders.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn custom_counts(&self) -> (usize, usize) {
         (
             self.custom.len(),
@@ -729,7 +733,7 @@ impl Pipelines {
     }
 
     /// Resolve `key`'s pending validation with `error` (tests: native backends never pend).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn defer_validation(&mut self, key: PipelineKey, error: Option<String>) {
         let module_key = key.module_key();
         let error = space3d_tasks::spawn(async move { error });
@@ -737,13 +741,13 @@ impl Pipelines {
     }
 
     /// Keys of the cached forward pipelines of custom shaders (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn custom_keys(&self) -> Vec<PipelineKey> {
         self.forward.keys().filter(|k| k.shader.is_some()).copied().collect()
     }
 
     /// Validation of pipelines still pending (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn pending_count(&self) -> usize {
         self.pending.len()
     }
@@ -931,32 +935,7 @@ mod tests {
         validate_wgsl(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     }
 
-    /// Atlas + texture layer + custom data: every semantic the built-in layouts leave out.
-    const ATLAS: &InstanceLayout = &InstanceLayout {
-        name: "Atlas",
-        stride: 64,
-        attributes: &[
-            InstanceAttribute::new(InstanceSemantic::Translation, F::Float32x3, 0),
-            InstanceAttribute::new(InstanceSemantic::UniformScale, F::Float32, 12),
-            InstanceAttribute::new(InstanceSemantic::UvRect, F::Float32x4, 16),
-            InstanceAttribute::new(InstanceSemantic::Custom(0), F::Float32x4, 32),
-            InstanceAttribute::new(InstanceSemantic::TextureLayer, F::Uint32, 48),
-            InstanceAttribute::new(InstanceSemantic::Custom(7), F::Uint32x2, 52),
-            InstanceAttribute::new(InstanceSemantic::Scale, F::Float16x2, 60),
-        ],
-    };
-
-    /// f16 position with a separate f16 uniform scale in the upper half of a word.
-    const HALF_SPLIT: &InstanceLayout = &InstanceLayout {
-        name: "HalfSplit",
-        stride: 16,
-        attributes: &[
-            InstanceAttribute::new(InstanceSemantic::Translation, F::Float16x4, 0),
-            InstanceAttribute::new(InstanceSemantic::UniformScale, F::Float16, 6),
-            InstanceAttribute::new(InstanceSemantic::Rotation, F::Snorm16x4, 8),
-        ],
-    };
-
+    use super::fixtures::*;
     #[test]
     fn generated_shaders_validate() {
         let custom = CustomShader::new(
@@ -1331,124 +1310,6 @@ mod tests {
         }
         // `VIEW_WGSL` (render nodes, overlays) declares the same struct.
         assert!(crate::VIEW_WGSL.starts_with(VIEW_STRUCTS));
-    }
-
-    /// Custom shaders the tests use (their fixtures), plus ones reading the pipeline overrides
-    /// and the view fields added for the graphics upgrade.
-    const PERMUTATION_FIXTURES: [&str; 6] = [
-        // tests/custom_shader.rs `TINT`
-        "fn vertex_hook(v: VertexInput, inst: InstanceInput, out: VsOut) -> VsOut {
-            var o = out;
-            o.custom = instance_custom0(inst);
-            o.color = vec4<f32>(o.color.rgb + instance_custom3(inst).rgb, o.color.a);
-            return o;
-        }
-        fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
-            return vec4<f32>(color.rgb * in.custom.rgb, color.a);
-        }",
-        "fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> { return c.bgra; }",
-        "var<private> k: vec4<f32> = vec4<f32>(0.5);
-         fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> {
-             return c * k * material.base_color * sample_base(in.uv, in.layer) + view.ambient;
-         }",
-        "override strength: f32 = 0.5;
-         fn vertex_hook(v: VertexInput, inst: InstanceInput, out: VsOut) -> VsOut {
-             var o = out;
-             o.clip = view.proj * view.view * vec4<f32>(o.world_pos, 1.0);
-             return o;
-         }
-         fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> { return c * strength; }",
-        // The legacy `MANUAL_SRGB` flag (an override now) and the output helpers.
-        "fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> {
-             if (MANUAL_SRGB || S3D_OUTPUT == S3D_OUTPUT_TONEMAPPED) { return c * 0.5; }
-             return vec4<f32>(s3d_tonemap(view.output.y, c.rgb * view.exposure.x), c.a);
-         }",
-        "fn my_luma(c: vec3<f32>) -> f32 { return s3d_luma(c) + f32(view.counts.y); }
-         fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> {
-             let uv = (in.clip.xy - view.viewport.xy) * view.target_size.zw;
-             return vec4<f32>(c.rgb * my_luma(c.rgb) + vec3<f32>(uv, view.depth.x), c.a);
-         }",
-    ];
-
-    /// Every custom-shader fixture builds against every forward permutation — instance
-    /// layouts, texture kinds and every value of the output override — on the device (inside
-    /// the custom-shader error scopes) and through the GLSL ES 3.00 translation (graphics spec
-    /// §3.2).
-    #[test]
-    fn custom_shaders_compile_against_every_permutation() {
-        let Ok(mut r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
-            eprintln!("skipping GPU test: no adapter available");
-            return;
-        };
-        let mut assets = crate::RenderAssets::default();
-        let fixtures: Vec<(ShaderHandle, Arc<CustomShader>)> = PERMUTATION_FIXTURES
-            .iter()
-            .enumerate()
-            .map(|(i, wgsl)| {
-                let shader = CustomShader::new(format!("fixture {i}"), *wgsl);
-                (assets.add_shader(shader.clone()), Arc::new(shader))
-            })
-            .collect();
-        let layouts: Vec<u16> = [
-            InstanceTransform::LAYOUT,
-            InstanceTransformColor::LAYOUT,
-            InstanceCompact::LAYOUT,
-            InstancePacked::LAYOUT,
-            InstanceHalf::LAYOUT,
-            ATLAS,
-            HALF_SPLIT,
-        ]
-        .into_iter()
-        .map(|l| r.pipelines.layout_id(l))
-        .collect();
-        let mut built = 0;
-        for (handle, shader) in &fixtures {
-            r.pipelines.sync_custom(*handle, 0, shader);
-            for &layout in &layouts {
-                for kinds in [0, KIND_COLOR_LAYERED] {
-                    let (module, info) = parse_and_validate(&forward_shader(
-                        r.pipelines.layouts[layout as usize],
-                        kinds,
-                        false,
-                        Some(shader),
-                    ))
-                    .unwrap();
-                    assert_eq!(
-                        forward::gles3_translation_error(&module, &info),
-                        None,
-                        "{}",
-                        shader.name
-                    );
-                    for output in [
-                        OutputEncoding::Linear,
-                        OutputEncoding::ManualSrgb,
-                        OutputEncoding::Tonemapped,
-                    ] {
-                        for (format, samples) in [
-                            (wgpu::TextureFormat::Rgba8UnormSrgb, 1),
-                            (wgpu::TextureFormat::Rgba16Float, 4),
-                        ] {
-                            let key = PipelineKey {
-                                layout,
-                                class: CLASS_BLEND,
-                                format,
-                                samples,
-                                output,
-                                kinds,
-                                shader: Some((*handle, 0)),
-                                pass: PassKind::Forward,
-                                globals: 0,
-                            };
-                            r.pipelines.forward(&r.device, key);
-                            assert_eq!(r.pipelines.custom_error(*handle), None, "{} × {key:?}", shader.name);
-                            built += 1;
-                        }
-                    }
-                }
-            }
-        }
-        assert_eq!(built, fixtures.len() * layouts.len() * 2 * 3 * 2);
-        assert_eq!(r.gpu_error_count(), 0);
     }
 
     /// Regression: `Unorm8x4Bgra` reached wgpu's GL backend, which cannot express it (WebGL2 /

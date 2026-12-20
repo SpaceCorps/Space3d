@@ -4,13 +4,14 @@
 //! Types are frozen at F2; the renderer consumes them with the materials milestones (PM3
 //! skybox, PM4 image-based lighting, PM5 shadows). Until then they are plain data.
 
-use crate::assets::TextureSource;
-use crate::culling::Aabb;
+use crate::texture::TextureSource;
+use culling::Aabb;
 use space3d_core::{HdrImageData, ImageData};
+use space3d_render_math::culling;
 
 pub use crate::handles::CubemapHandle;
 
-/// Pixel data of a cubemap for [`crate::RenderAssets::add_cubemap`].
+/// Pixel data of a cubemap for `RenderAssets::add_cubemap`.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum CubemapSource {
@@ -92,6 +93,13 @@ impl CubemapSource {
         }
     }
 
+    /// Texture format supplied by the source image, before baking.
+    pub fn source_format(&self) -> wgpu::TextureFormat {
+        match self {
+            Self::Faces(t) | Self::Equirect { texture: t, .. } => t.format,
+        }
+    }
+
     /// Edge of the cubemap's faces in texels.
     pub fn face_size(&self) -> u32 {
         match self {
@@ -148,7 +156,7 @@ impl Skybox {
 
 /// Camera component: image-based lighting — diffuse irradiance and GGX prefiltered specular
 /// from `cubemap` — on top of `AmbientLight`. Until the bake is done
-/// ([`crate::Renderer::environment_state`]) the camera renders without it.
+/// (`Renderer::environment_state`) the camera renders without it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EnvironmentLight {
     /// The environment.
@@ -326,7 +334,7 @@ pub enum ShadowFilter {
     Pcf16,
 }
 
-/// Global lighting options (resource, inserted by [`crate::RenderPlugin`]).
+/// Global lighting options (resource, inserted by `RenderPlugin`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LightingSettings {
     /// Shading model of lit materials. Default `Classic` (pixel-identical to the legacy

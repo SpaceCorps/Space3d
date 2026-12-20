@@ -45,7 +45,7 @@ pub(super) const CUSTOM_ACCESSORS: u8 = 4;
 /// Generate the `InstanceInput` struct + accessor functions for a layout. Instance attributes
 /// start at shader location 4 (0..3 are the mesh vertex), in attribute order (see
 /// [`instance_attributes`]).
-pub(crate) fn instance_wgsl(layout: &InstanceLayout) -> String {
+pub fn instance_wgsl(layout: &InstanceLayout) -> String {
     let mut s = String::from("struct InstanceInput {\n");
     let mut loc = 4;
     let mut model = None;
@@ -159,7 +159,7 @@ pub(crate) fn instance_wgsl(layout: &InstanceLayout) -> String {
 /// backend passes `GL_BGRA` as the component count, which WebGL2/GLES reject (the attribute
 /// then reads garbage, or the draw crashes the driver), and browsers' WebGPU may not offer it.
 /// The swizzle is free, so every backend takes the same path.
-pub(crate) fn attribute_format(format: wgpu::VertexFormat) -> (wgpu::VertexFormat, &'static str) {
+pub fn attribute_format(format: wgpu::VertexFormat) -> (wgpu::VertexFormat, &'static str) {
     match format {
         wgpu::VertexFormat::Unorm8x4Bgra => (wgpu::VertexFormat::Unorm8x4, ".zyxw"),
         f => (f, ""),
@@ -168,7 +168,7 @@ pub(crate) fn attribute_format(format: wgpu::VertexFormat) -> (wgpu::VertexForma
 
 /// Instance vertex attributes (shader locations from 4, in attribute order; `Custom` ones
 /// included so custom shaders can read them).
-pub(crate) fn instance_attributes(layout: &InstanceLayout) -> Vec<wgpu::VertexAttribute> {
+pub fn instance_attributes(layout: &InstanceLayout) -> Vec<wgpu::VertexAttribute> {
     let mut out = Vec::new();
     let mut loc = 4;
     for a in layout.attributes {
@@ -205,7 +205,7 @@ pub(crate) fn instance_attributes(layout: &InstanceLayout) -> Vec<wgpu::VertexAt
 
 /// Shader locations the instance attributes of `layout` take (from location 4; a model matrix
 /// takes 4, a degenerate layout its placeholder).
-pub(crate) fn instance_locations(layout: &InstanceLayout) -> u32 {
+pub fn instance_locations(layout: &InstanceLayout) -> u32 {
     let n: u32 = layout
         .attributes
         .iter()
@@ -219,11 +219,11 @@ pub(crate) fn instance_locations(layout: &InstanceLayout) -> u32 {
 
 /// Most instance locations that leave room for the extension stream's two attributes: WebGPU
 /// and WebGL2 guarantee 16 vertex attributes, and the mesh vertex takes 4.
-pub(crate) const EXT_MAX_INSTANCE_LOCATIONS: u32 = 10;
+pub const EXT_MAX_INSTANCE_LOCATIONS: u32 = 10;
 
 /// Whether pipelines of `layout` can read the extension vertex stream (tangents, second UV set)
 /// after its instance attributes. Larger layouts draw ext-less: per-pixel tangent frames, and
 /// UV0 for the second UV set's maps.
-pub(crate) fn ext_fits(layout: &InstanceLayout) -> bool {
+pub fn ext_fits(layout: &InstanceLayout) -> bool {
     instance_locations(layout) <= EXT_MAX_INSTANCE_LOCATIONS
 }

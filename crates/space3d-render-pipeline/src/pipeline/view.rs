@@ -3,23 +3,23 @@
 
 use bytemuck::{Pod, Zeroable};
 
-pub(crate) const MAX_DIR_LIGHTS: usize = 4;
+pub const MAX_DIR_LIGHTS: usize = 4;
 
-pub(crate) const MAX_POINT_LIGHTS: usize = 16;
+pub const MAX_POINT_LIGHTS: usize = 16;
 
 /// The `View` struct declarations shared by the forward shader (`//#VIEW`) and `VIEW_WGSL`.
-pub(crate) const VIEW_STRUCTS: &str = include_str!("../shaders/common/view.wgsl");
+pub const VIEW_STRUCTS: &str = include_str!("../shaders/common/view.wgsl");
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
-pub(crate) struct GpuDirLight {
+pub struct GpuDirLight {
     pub direction: [f32; 4],
     pub color: [f32; 4],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
-pub(crate) struct GpuPointLight {
+pub struct GpuPointLight {
     pub position_range: [f32; 4],
     pub color: [f32; 4],
 }
@@ -31,7 +31,7 @@ pub(crate) struct GpuPointLight {
 /// a still camera with static lights uploads nothing unless the game changes `ShaderGlobals`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-pub(crate) struct GpuView {
+pub struct GpuView {
     pub view_proj: [[f32; 4]; 4],
     pub camera_pos: [f32; 4],
     pub ambient: [f32; 4],
@@ -68,7 +68,7 @@ pub(crate) struct GpuView {
     /// Intensity, enabled, 0, 0.
     pub sky_params: [f32; 4],
     /// `(proj · view rotation)⁻¹`, clip → the world-space offset from the camera, computed in
-    /// `f64` without the camera's translation (see [`crate::inverse_proj_rot`]). Unlike
+    /// `f64` without the camera's translation (see `inverse_proj_rot`). Unlike
     /// `inv_view_proj` (the `f32` inverse of `view_proj`, kept for compatibility) it is exact
     /// at any distance from the origin; the sky derives every pixel's direction from it.
     pub inv_proj_rot: [[f32; 4]; 4],

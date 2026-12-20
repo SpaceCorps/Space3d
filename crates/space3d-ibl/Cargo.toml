@@ -1,0 +1,15 @@
+[package]
+name = "space3d-ibl"
+description = "Space3d image-based lighting bake pipelines, environment cache and BRDF lookup table"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-render-data.workspace = true
+space3d-instance-layout.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+glam.workspace = true

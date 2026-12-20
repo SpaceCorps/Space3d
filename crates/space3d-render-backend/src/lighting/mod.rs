@@ -23,9 +23,9 @@
 //!   depth view, step 8 gives every camera view the light matrix and binds the map (group 0
 //!   bindings 5–6; a 1×1 far map without a shadow).
 
-pub(crate) mod api;
+pub(crate) use space3d_render_data::lighting as api;
 pub(crate) mod cubemap;
-mod environment;
+use space3d_ibl as environment;
 pub(crate) mod shadow;
 mod skybox;
 
@@ -267,9 +267,7 @@ impl Lighting {
             let baker = self.baker.get_or_insert_with(|| Baker::new(cx.device));
             match cubemap::plan_upload(baker, cx.device, cx.queue, &source, (hdr, compact), writes, id) {
                 Ok(upload) => {
-                    let format = match &source {
-                        api::CubemapSource::Faces(t) | api::CubemapSource::Equirect { texture: t, .. } => t.format,
-                    };
+                    let format = source.source_format();
                     if !hdr && !self.warned_ldr && cubemap::is_hdr(format) {
                         self.warned_ldr = true;
                         tracing::warn!(

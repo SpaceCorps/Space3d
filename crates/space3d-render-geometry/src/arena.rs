@@ -13,59 +13,10 @@
 //! memory and back. Staging only the written meshes costs a fraction of that.
 
 use crate::gpu::Uploader;
-use bytemuck::{Pod, Zeroable};
 use space3d_core::MeshData;
 use std::ops::Range;
 
-/// Interleaved vertex stored in the arena (36 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub(crate) struct Vertex {
-    pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub uv: [f32; 2],
-    /// sRGB-encoded RGBA8 vertex color (decoded to linear in the vertex shader).
-    pub color: [u8; 4],
-}
-
-pub(crate) const VERTEX_SIZE: u64 = std::mem::size_of::<Vertex>() as u64;
-pub(crate) const INDEX_SIZE: u64 = 4;
-
-/// Extension vertex (vertex buffer slot 2, 16 bytes): the tangent and second UV set of the
-/// arena vertex with the same index. The stream is allocated in lockstep with the arena's
-/// vertex buffer (same element indices), so draws address it with the same `base_vertex`
-/// (indirect args apply it to every per-vertex buffer).
-///
-/// Markers: `tangent.w = ±1` (±32767) means the mesh has extension data; `0` (never written,
-/// or cleared) means none — the shader then samples the second UV set's maps with UV0 and
-/// derives the tangent frame per pixel. A mesh with a second UV set but no tangents stores the
-/// tangent `(0, 0, 0, 1)`; one with tangents but no second UV set stores UV0 as UV1.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub(crate) struct ExtVertex {
-    /// `Snorm16x4`: unit tangent xyz, bitangent sign w (or the markers above).
-    pub tangent: [i16; 4],
-    /// `Float32x2`: second UV set.
-    pub uv1: [f32; 2],
-}
-
-pub(crate) const EXT_VERTEX_SIZE: u64 = std::mem::size_of::<ExtVertex>() as u64;
-
-/// Vertex attributes of the extension stream: tangent at `first`, UV1 at `first + 1`.
-pub(crate) fn ext_attributes(first: u32) -> [wgpu::VertexAttribute; 2] {
-    [
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Snorm16x4,
-            offset: 0,
-            shader_location: first,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
-            offset: 8,
-            shader_location: first + 1,
-        },
-    ]
-}
+pub use space3d_render_data::vertex::*;
 
 /// Encode a signed unit value as `Snorm16`.
 fn snorm16(v: f32) -> i16 {
@@ -74,7 +25,7 @@ fn snorm16(v: f32) -> i16 {
 
 /// The extension vertices of a mesh with `extras` (empty when it has neither tangents nor a
 /// second UV set matching its vertex count; see [`ExtVertex`] for the markers).
-pub(crate) fn build_ext_vertices(mesh: &MeshData, extras: &crate::material::MeshExtras) -> Vec<ExtVertex> {
+pub fn build_ext_vertices(mesh: &MeshData, extras: &crate::material::MeshExtras) -> Vec<ExtVertex> {
     let n = mesh.positions.len();
     let tangents = (extras.tangents.len() == n).then_some(&extras.tangents);
     let uvs1 = (extras.uvs1.len() == n).then_some(&extras.uvs1);
@@ -101,15 +52,8 @@ pub(crate) fn build_ext_vertices(mesh: &MeshData, extras: &crate::material::Mesh
         .collect()
 }
 
-pub(crate) const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
-    0 => Float32x3,
-    1 => Float32x3,
-    2 => Float32x2,
-    3 => Unorm8x4,
-];
-
 /// Convert CPU mesh data into arena vertices + indices.
-pub(crate) fn build_vertices(mesh: &MeshData, out_v: &mut Vec<Vertex>, out_i: &mut Vec<u32>) {
+pub fn build_vertices(mesh: &MeshData, out_v: &mut Vec<Vertex>, out_i: &mut Vec<u32>) {
     out_v.clear();
     out_i.clear();
     out_v.reserve(mesh.positions.len());
@@ -138,7 +82,7 @@ pub(crate) fn build_vertices(mesh: &MeshData, out_v: &mut Vec<Vertex>, out_i: &m
 
 /// First-fit range allocator over `0..capacity` (element units).
 #[derive(Default, Debug)]
-pub(crate) struct RangeAllocator {
+pub struct RangeAllocator {
     free: Vec<Range<u32>>,
     capacity: u32,
 }
@@ -194,7 +138,7 @@ impl RangeAllocator {
 
 /// Where a mesh lives inside the arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ArenaAlloc {
+pub struct ArenaAlloc {
     pub base_vertex: u32,
     pub vertex_count: u32,
     pub first_index: u32,
@@ -202,7 +146,7 @@ pub(crate) struct ArenaAlloc {
 }
 
 /// A pending write into the arena.
-pub(crate) struct ArenaWrite<'a> {
+pub struct ArenaWrite<'a> {
     pub alloc: ArenaAlloc,
     pub vertices: &'a [Vertex],
     pub indices: &'a [u32],
@@ -210,7 +154,7 @@ pub(crate) struct ArenaWrite<'a> {
 
 /// Shared vertex + index buffers.
 #[derive(Default)]
-pub(crate) struct MeshArena {
+pub struct MeshArena {
     pub vertex: Option<wgpu::Buffer>,
     pub index: Option<wgpu::Buffer>,
     pub vertices: RangeAllocator,
@@ -224,7 +168,7 @@ pub(crate) struct MeshArena {
 
 /// Which buffers of the arena lacked space for an allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Short {
+pub struct Short {
     pub vertices: bool,
     pub indices: bool,
 }

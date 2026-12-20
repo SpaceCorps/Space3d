@@ -1,7 +1,7 @@
 //! Custom shaders: user WGSL hooks spliced into the built-in forward shader.
 
 /// User WGSL spliced into the built-in forward shader, selected per material with
-/// [`crate::Material::with_shader`] (register it with [`crate::RenderAssets::add_shader`]).
+/// `Material::with_shader` (register it with `RenderAssets::add_shader`).
 ///
 /// The source defines one or both hooks (a missing one is the identity):
 ///
@@ -15,7 +15,7 @@
 /// Everything the built-in shader declares is in scope: `VertexInput` (`position`, `normal`,
 /// `uv`, `color`), the generated `InstanceInput` with its accessors (`instance_model`,
 /// `instance_color`, …, and `instance_customN(inst) -> vec4<f32>` for every
-/// [`crate::InstanceSemantic::Custom`] attribute `N` of the instance layout, zero-padded — slots
+/// `InstanceSemantic::Custom` attribute `N` of the instance layout, zero-padded — slots
 /// 0–3 always exist and return zero when the layout lacks them, and `Unorm8x4Bgra` is
 /// swizzled to RGBA — plus the raw field `inst.customN` in the attribute's own type, as fetched
 /// (memory order, B G R A, for `Unorm8x4Bgra`)), `VsOut`
@@ -26,15 +26,15 @@
 /// Prefix your own helper functions (e.g. `my_`) to avoid clashes with the template; every name
 /// the engine adds is prefixed `s3d_` / `S3D_`.
 ///
-/// The `view` uniform is the shared `View` of [`crate::VIEW_WGSL`]: besides `view_proj`,
+/// The `view` uniform is the shared `View` of `VIEW_WGSL`: besides `view_proj`,
 /// `camera_pos`, `ambient` and the lights it has `view`, `proj`, `inv_view_proj`, `inv_proj`,
 /// `inv_proj_rot` (the inverse of `proj` times the view's rotation only, computed in `f64`:
 /// unproject `(ndc.xy, 1, 1)` and `(ndc.xy, 0, 1)` with it, divide each by `w` and subtract to
 /// get a pixel's world direction exactly at any distance from the origin, where
 /// `inv_view_proj`, the `f32` inverse of `view_proj`, jitters by pixels), `viewport` (pixels of
 /// the target), `target_size` (w, h, 1/w, 1/h), `depth` (near, far, orthographic), `output`
-/// `exposure` and `globals` (the game's [`crate::ShaderGlobals`] resource: a clock, wind or
-/// any other per-frame value). The output helpers of [`crate::OUTPUT_WGSL`]
+/// `exposure` and `globals` (the game's `ShaderGlobals` resource: a clock, wind or
+/// any other per-frame value). The output helpers of `OUTPUT_WGSL`
 /// (`s3d_tonemap`, `s3d_luma`, `s3d_linear_to_srgb`, …) are in scope too. The color returned by
 /// `fragment_hook` is linear: the template encodes it for the pass (`s3d_output` with the
 /// pipeline override `S3D_OUTPUT`). `MANUAL_SRGB` — true when the target needs sRGB encoded in
@@ -46,7 +46,7 @@
 /// beyond the mesh bounds can be culled while (partly) visible.
 ///
 /// A shader that fails to compile for a layout is reported once through `tracing` and by
-/// [`crate::Renderer::shader_error`]; its draws fall back to the built-in shader instead of
+/// `Renderer::shader_error`; its draws fall back to the built-in shader instead of
 /// failing the frame.
 ///
 /// **Portability.** Checked before any GPU work, with a message naming the construct.
@@ -59,9 +59,9 @@
 /// | `override` without a default | pipeline creation fails |
 ///
 /// What GLSL ES 3.00 (WebGL2, GLES 3.0) lacks is rejected **only on such devices** (a
-/// [`crate::Renderer::shader_error`] there, drawn with the built-in shader). Everywhere else —
+/// `Renderer::shader_error` there, drawn with the built-in shader). Everywhere else —
 /// Metal, Vulkan, DX12, WebGPU, GLES 3.1+ — the shader builds and draws as written, and
-/// [`crate::Renderer::shader_warning`] (plus one `tracing` warning) says it will not run on
+/// `Renderer::shader_warning` (plus one `tracing` warning) says it will not run on
 /// WebGL2, so the problem shows up on the machine the shader is written on:
 ///
 /// | construct | Metal / Vulkan / DX12 / WebGPU / GLES 3.1+ | WebGL2, GLES 3.0 (GLSL ES 3.00) |
@@ -92,12 +92,12 @@ impl CustomShader {
     }
 
     /// Declares `vertex_hook`.
-    pub(crate) fn has_vertex_hook(&self) -> bool {
+    pub fn has_vertex_hook(&self) -> bool {
         declares(&self.wgsl, "vertex_hook")
     }
 
     /// Declares `fragment_hook`.
-    pub(crate) fn has_fragment_hook(&self) -> bool {
+    pub fn has_fragment_hook(&self) -> bool {
         declares(&self.wgsl, "fragment_hook")
     }
 }
@@ -116,14 +116,14 @@ fn declares(src: &str, name: &str) -> bool {
     })
 }
 
-pub(crate) const DEFAULT_VERTEX_HOOK: &str =
+pub const DEFAULT_VERTEX_HOOK: &str =
     "fn vertex_hook(v: VertexInput, inst: InstanceInput, out: VsOut) -> VsOut {\n    return out;\n}\n";
-pub(crate) const DEFAULT_FRAGMENT_HOOK: &str =
+pub const DEFAULT_FRAGMENT_HOOK: &str =
     "fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {\n    return color;\n}\n";
 
 /// WGSL replacing the template's HOOKS marker: the custom source (if any) plus identity
 /// functions for the hooks it does not declare.
-pub(crate) fn hooks_wgsl(shader: Option<&CustomShader>) -> String {
+pub fn hooks_wgsl(shader: Option<&CustomShader>) -> String {
     let mut s = String::new();
     if let Some(c) = shader {
         s += &c.wgsl;

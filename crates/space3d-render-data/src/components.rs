@@ -46,7 +46,7 @@ pub struct Material {
     /// Linear RGBA multiplier (and alpha when `alpha_blend`).
     pub base_color: Vec4,
     /// Optional sRGB color texture. Texture arrays pick their layer per instance
-    /// ([`crate::InstanceSemantic::TextureLayer`]); single-layer textures ignore it.
+    /// (`InstanceSemantic::TextureLayer`); single-layer textures ignore it.
     pub base_color_texture: Option<TextureHandle>,
     /// 0 = dielectric, 1 = metal.
     pub metallic: f32,
@@ -60,8 +60,8 @@ pub struct Material {
     pub double_sided: bool,
     /// Alpha blending (drawn after opaque geometry, no depth writes).
     pub alpha_blend: bool,
-    /// Custom WGSL hooks ([`crate::CustomShader`], registered with
-    /// [`crate::RenderAssets::add_shader`]); `None` uses the built-in shader only.
+    /// Custom WGSL hooks (`CustomShader`, registered with
+    /// `RenderAssets::add_shader`); `None` uses the built-in shader only.
     pub shader: Option<ShaderHandle>,
     /// Tangent-space normal map (linear; +Y green up). Default `None`.
     pub normal_texture: Option<TextureHandle>,
@@ -157,7 +157,7 @@ impl Material {
         self.emissive = emissive;
         self
     }
-    /// Draw with a [`crate::CustomShader`] (its hooks run inside the built-in shader).
+    /// Draw with a `CustomShader` (its hooks run inside the built-in shader).
     pub fn with_shader(mut self, shader: ShaderHandle) -> Self {
         self.shader = Some(shader);
         self
@@ -378,7 +378,7 @@ pub enum RenderTarget {
     /// The window surface, or the offscreen capture target when headless.
     #[default]
     Primary,
-    /// A texture created with [`crate::RenderAssets::add_render_target`].
+    /// A texture created with `RenderAssets::add_render_target`.
     Texture(TextureHandle),
 }
 
@@ -476,7 +476,7 @@ impl Default for PointLight {
     }
 }
 
-/// Four floats of the game's own for [`crate::CustomShader`]s and render nodes (resource,
+/// Four floats of the game's own for `CustomShader`s and render nodes (resource,
 /// optional): every view sees them as `view.globals`. Custom shaders cannot declare bindings,
 /// so this is how they get a clock, a wind direction or any other per-frame value (a foliage
 /// `vertex_hook` swaying with `view.globals.x` = seconds, say). The engine never reads them.

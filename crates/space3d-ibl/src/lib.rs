@@ -20,25 +20,37 @@
 //!   by [`brdf_lut_bytes`] (1024 samples of visible normals per texel) into `shaders/brdf_lut.bin` and uploaded
 //!   once per renderer.
 
-use super::api::{EnvironmentState, IblSettings};
-use super::cubemap::GpuCubemap;
-use crate::handles::{CubemapHandle, FastMap};
+use space3d_render_data::lighting::{EnvironmentState, IblSettings};
+/// A cubemap on the GPU.
+pub struct GpuCubemap {
+    /// `Cube` view of every mip.
+    pub view: wgpu::TextureView,
+    /// Face edge of mip 0.
+    pub size: u32,
+    pub mips: u32,
+    /// Unique per upload (a re-upload is a new id): environments and bind groups key on it.
+    pub id: u64,
+    /// GPU bytes of the cube (every mip; `RenderStats::lighting_bytes`).
+    pub bytes: u64,
+}
+
 use bytemuck::{Pod, Zeroable};
+use space3d_render_data::handles::{CubemapHandle, FastMap};
 
 /// Edge of the BRDF LUT in texels.
-pub(crate) const BRDF_LUT_SIZE: u32 = 64;
+pub const BRDF_LUT_SIZE: u32 = 64;
 /// Format of the BRDF LUT (filterable everywhere, WebGL2 included).
-pub(crate) const BRDF_LUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+pub const BRDF_LUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 #[cfg(test)]
 /// Hammersley samples per texel of the offline LUT.
-pub(crate) const BRDF_LUT_SAMPLES: u32 = 1024;
+pub const BRDF_LUT_SAMPLES: u32 = 1024;
 /// The LUT: `BRDF_LUT_SIZE`² texels of two little-endian f16 (scale, bias); row `y` is roughness
 /// `(y + 0.5) / 64`, column `x` is n·v `(x + 0.5) / 64`.
-static BRDF_LUT_BIN: &[u8] = include_bytes!("../shaders/brdf_lut.bin");
+static BRDF_LUT_BIN: &[u8] = include_bytes!("shaders/brdf_lut.bin");
 
 #[cfg(test)]
 /// Van der Corput radical inverse in base 2 (`s3d_radical_inverse` in `ibl_bake.wgsl`).
-pub(crate) fn radical_inverse(i: u32) -> f32 {
+pub fn radical_inverse(i: u32) -> f32 {
     i.reverse_bits() as f32 * 2.328_306_4e-10
 }
 
@@ -49,7 +61,7 @@ pub(crate) fn radical_inverse(i: u32) -> f32 {
 /// `samples` Hammersley points of the distribution of visible normals (Heitz 2018): every
 /// sample is above the horizon of the view, so grazing angles converge as fast as the others;
 /// each weighs G2(l, v) / G1(v) (× the Fresnel split `1 − Fc` / `Fc`).
-pub(crate) fn brdf_integrate(ndv: f32, roughness: f32, samples: u32) -> [f32; 2] {
+pub fn brdf_integrate(ndv: f32, roughness: f32, samples: u32) -> [f32; 2] {
     let ndv = (ndv as f64).clamp(1e-4, 1.0);
     let a = (roughness as f64 * roughness as f64).max(1e-6);
     let a2 = a * a;
@@ -94,19 +106,19 @@ pub(crate) fn brdf_integrate(ndv: f32, roughness: f32, samples: u32) -> [f32; 2]
 
 #[cfg(test)]
 /// The LUT texel `(x, y)` computed with `samples` samples.
-pub(crate) fn brdf_lut_texel(x: u32, y: u32, samples: u32) -> [f32; 2] {
+pub fn brdf_lut_texel(x: u32, y: u32, samples: u32) -> [f32; 2] {
     let at = |i: u32| (i as f32 + 0.5) / BRDF_LUT_SIZE as f32;
     brdf_integrate(at(x), at(y), samples)
 }
 
 #[cfg(test)]
 /// The LUT's bytes (`shaders/brdf_lut.bin`): row-major, two f16 per texel.
-pub(crate) fn brdf_lut_bytes(samples: u32) -> Vec<u8> {
+pub fn brdf_lut_bytes(samples: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((BRDF_LUT_SIZE * BRDF_LUT_SIZE * 4) as usize);
     for y in 0..BRDF_LUT_SIZE {
         for x in 0..BRDF_LUT_SIZE {
             for c in brdf_lut_texel(x, y, samples) {
-                out.extend_from_slice(&crate::instance::f32_to_f16(c).to_le_bytes());
+                out.extend_from_slice(&space3d_instance_layout::f32_to_f16(c).to_le_bytes());
             }
         }
     }
@@ -114,7 +126,7 @@ pub(crate) fn brdf_lut_bytes(samples: u32) -> Vec<u8> {
 }
 
 /// The embedded LUT as a texture (created and uploaded once per renderer).
-pub(crate) fn create_brdf_lut(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+pub fn create_brdf_lut(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     let size = wgpu::Extent3d {
         width: BRDF_LUT_SIZE,
         height: BRDF_LUT_SIZE,
@@ -152,7 +164,7 @@ pub(crate) fn create_brdf_lut(device: &wgpu::Device, queue: &wgpu::Queue) -> wgp
 /// `BakeParams` of `ibl_bake.wgsl` (32 bytes, one per step at the uniform offset alignment).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-pub(super) struct BakeParams {
+pub struct BakeParams {
     pub face: u32,
     pub samples: u32,
     /// Bit 0: a compute step encodes sRGB (the output is an sRGB texture's linear view).
@@ -166,7 +178,7 @@ pub(super) struct BakeParams {
 
 /// What a step computes (the `fs_*` / `cs_*` entry points of `ibl_bake.wgsl`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Entry {
+pub enum Entry {
     /// Cube face from a cube at an explicit LOD (face conversion, radiance mips).
     CubeCopy,
     /// 2D mip from the previous one (panorama mips; fragment only).
@@ -208,7 +220,7 @@ impl Entry {
 
 /// How bake steps may write their targets (from the frame's capabilities).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Writes {
+pub struct Writes {
     /// Compute dispatches write storage textures (else every step is a render pass).
     pub compute: bool,
     /// `Rg11b10Ufloat` is a write-only storage format (`GraphicsCaps::compact_hdr_storage`).
@@ -230,7 +242,7 @@ impl Writes {
 /// `Rg11b10Ufloat` directly, `Rgba8UnormSrgb` through its `Rgba8Unorm` view (sRGB formats
 /// cannot be storage textures). `None`: rendered only (no compute, or the format cannot be
 /// written by it).
-pub(super) fn storage_format(format: wgpu::TextureFormat, writes: Writes) -> Option<(wgpu::TextureFormat, bool)> {
+pub fn storage_format(format: wgpu::TextureFormat, writes: Writes) -> Option<(wgpu::TextureFormat, bool)> {
     use wgpu::TextureFormat as F;
     if !writes.compute {
         return None;
@@ -244,7 +256,7 @@ pub(super) fn storage_format(format: wgpu::TextureFormat, writes: Writes) -> Opt
 }
 
 /// A cube (6 square layers: `TEXTURE_CUBE_MAP` on GL) that bake steps write.
-pub(super) struct Target {
+pub struct Target {
     pub texture: wgpu::Texture,
     /// The format it is sampled and rendered as.
     pub format: wgpu::TextureFormat,
@@ -256,7 +268,7 @@ pub(super) struct Target {
 }
 
 /// Bytes of a texture of `format`, mip 0 `w` × `h` × `layers`, with `mips` levels.
-pub(super) fn texture_bytes(format: wgpu::TextureFormat, (w, h): (u32, u32), layers: u32, mips: u32) -> u64 {
+pub fn texture_bytes(format: wgpu::TextureFormat, (w, h): (u32, u32), layers: u32, mips: u32) -> u64 {
     let texel = format.block_copy_size(None).unwrap_or(4) as u64;
     (0..mips)
         .map(|m| ((w >> m).max(1) as u64) * ((h >> m).max(1) as u64))
@@ -381,7 +393,7 @@ struct Step {
 /// Steps recorded in order, all at once or a few per frame; consecutive compute steps share one
 /// compute pass.
 #[derive(Default)]
-pub(super) struct Job {
+pub struct Job {
     steps: Vec<Step>,
     next: usize,
 }
@@ -432,7 +444,7 @@ struct StepPlan {
 
 /// Steps being planned: the distinct source views and the steps reading them.
 #[derive(Default)]
-pub(super) struct Plan {
+pub struct Plan {
     sources: Vec<wgpu::TextureView>,
     steps: Vec<StepPlan>,
 }
@@ -488,7 +500,7 @@ impl Plan {
 
 /// Timestamps of the passes of one frame's lighting work (one `"ibl.bake"` scope: the start of
 /// the first pass to the end of the last), and the passes recorded by kind.
-pub(super) struct PassTimer<'t> {
+pub struct PassTimer<'t> {
     span: Option<(&'t wgpu::QuerySet, u32, u32)>,
     index: u32,
     total: u32,
@@ -538,7 +550,7 @@ impl<'t> PassTimer<'t> {
 
 /// Pipelines, layouts and samplers of the bake steps (created with the first cubemap; compute
 /// ones with the first compute step).
-pub(super) struct Baker {
+pub struct Baker {
     fragment: wgpu::ShaderModule,
     cube_bgl: wgpu::BindGroupLayout,
     flat_bgl: wgpu::BindGroupLayout,
@@ -647,9 +659,9 @@ impl Baker {
             source: wgpu::ShaderSource::Wgsl(
                 format!(
                     "{}\n{}\n{}",
-                    crate::node::FULLSCREEN_WGSL,
-                    include_str!("../shaders/ibl_bake.wgsl"),
-                    include_str!("../shaders/ibl_bake_fragment.wgsl")
+                    space3d_render_data::FULLSCREEN_WGSL,
+                    include_str!("shaders/ibl_bake.wgsl"),
+                    include_str!("shaders/ibl_bake_fragment.wgsl")
                 )
                 .into(),
             ),
@@ -689,9 +701,8 @@ impl Baker {
                 source: wgpu::ShaderSource::Wgsl(
                     format!(
                         "{}\n{}",
-                        include_str!("../shaders/ibl_bake.wgsl"),
-                        include_str!("../shaders/ibl_bake_compute.wgsl")
-                            .replace("S3D_BAKE_FORMAT", storage_wgsl(format))
+                        include_str!("shaders/ibl_bake.wgsl"),
+                        include_str!("shaders/ibl_bake_compute.wgsl").replace("S3D_BAKE_FORMAT", storage_wgsl(format))
                     )
                     .into(),
                 ),
@@ -902,19 +913,19 @@ impl Baker {
 }
 
 /// Mips of a full chain down to 1×1.
-pub(super) fn full_mips(size: u32) -> u32 {
+pub fn full_mips(size: u32) -> u32 {
     32 - size.max(1).leading_zeros()
 }
 
 /// Mips of a prefiltered specular cube of edge `size`: down to 8² (one below 16).
-pub(super) fn specular_mips(size: u32) -> u32 {
+pub fn specular_mips(size: u32) -> u32 {
     if size >= 16 { full_mips(size) - 3 } else { 1 }
 }
 
 /// What an environment bake depends on besides its cubemap: the bake settings and the output
 /// format (from the frame's capabilities).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct EnvKey {
+pub struct EnvKey {
     pub specular_size: u32,
     pub irradiance_size: u32,
     pub specular_samples: u32,
@@ -952,7 +963,7 @@ impl EnvKey {
 }
 
 /// A cubemap's environment: the baked cubes, the bake job and the cache bookkeeping.
-pub(super) struct Env {
+pub struct Env {
     pub cubemap: CubemapHandle,
     /// `GpuCubemap::id` of the radiance cube it is baked from.
     pub source: u64,
@@ -1079,7 +1090,7 @@ mod tests {
     use super::*;
 
     /// Regenerate `shaders/brdf_lut.bin` (run on purpose:
-    /// `cargo test -p space3d-render --lib regenerate_brdf_lut -- --ignored`).
+    /// `cargo test -p space3d-ibl --lib regenerate_brdf_lut -- --ignored`).
     #[test]
     #[ignore = "writes src/shaders/brdf_lut.bin"]
     fn regenerate_brdf_lut() {
@@ -1090,7 +1101,7 @@ mod tests {
     fn stored(x: usize, y: usize) -> [f32; 2] {
         let at = (y * BRDF_LUT_SIZE as usize + x) * 4;
         let h = |i: usize| {
-            crate::instance::f16_to_f32(u16::from_le_bytes([BRDF_LUT_BIN[at + i], BRDF_LUT_BIN[at + i + 1]]))
+            space3d_instance_layout::f16_to_f32(u16::from_le_bytes([BRDF_LUT_BIN[at + i], BRDF_LUT_BIN[at + i + 1]]))
         };
         [h(0), h(2)]
     }
@@ -1119,8 +1130,8 @@ mod tests {
                     reference[c]
                 );
                 assert_eq!(
-                    crate::instance::f32_to_f16(current[c]),
-                    crate::instance::f32_to_f16(lut[c]),
+                    space3d_instance_layout::f32_to_f16(current[c]),
+                    space3d_instance_layout::f32_to_f16(lut[c]),
                     "texel ({x}, {y}) channel {c}: regenerate brdf_lut.bin"
                 );
             }
