@@ -915,6 +915,46 @@
     "docs/graphics/particles.md",
     "docs/graphics.md"
    ]
+  },
+  {
+   "id": "engine-exhaust-throttle",
+   "title": "Engine exhaust and throttle in a Rust particle system",
+   "tags": [
+    "particles",
+    "effects",
+    "throttle",
+    "examples"
+   ],
+   "blurb": "ParticleEmitter::rate_scale and ThrottleResponse in engine_exhaust.pfx.ron: one flame that gets shorter and dimmer at partial throttle, never puffs; the afterburner in the particles example.",
+   "capture": "particles at frames 130 (hero), 55 and 205 for the extra images",
+   "example": "particles",
+   "frame": 130,
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "crates/space3d-particles/assets/particles/engine_exhaust.pfx.ron",
+    "docs/graphics/particles.md"
+   ]
+  },
+  {
+   "id": "particle-effects-ron-authoring",
+   "title": "Author particle effects as RON data in Rust",
+   "tags": [
+    "particles",
+    "ron",
+    "hot-reload",
+    "examples"
+   ],
+   "blurb": "ParticleEffect as data: layers, shapes, curves, from_ron, .pfx.ron assets with hot reload, and the Rust builder, from docs/graphics/particles.md and the built-in effect files.",
+   "capture": "particles at frames 75 (hero), 160 and 230 for the extra images",
+   "example": "particles",
+   "frame": 75,
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "crates/space3d-particles/assets/particles/hit_spark.pfx.ron",
+    "docs/graphics/particles.md"
+   ]
   }
  ]
 }
