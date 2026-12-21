@@ -77,8 +77,8 @@ impl Shell {
         let (offsets, ry, rz, clearance) = FIT[kind];
         let radius = ry * size.y;
         let inside = if kind == 2 { 0.583 } else { 0.60 };
-        let mut parts = [MeshData::default(), MeshData::default(), MeshData::default()];
-        let mut remap = vec![[u32::MAX; 3]; self.mesh.vertex_count()];
+        let mut parts: [MeshData; 5] = std::array::from_fn(|_| MeshData::default());
+        let mut remap = vec![[u32::MAX; 5]; self.mesh.vertex_count()];
         // Split once on the loading task. Keep triangles intact, including seams
         // where a wheel and the inner arch share vertices.
         for tri in self.mesh.indices.as_chunks::<3>().0 {
@@ -88,7 +88,8 @@ impl Shell {
                 let p = self.mesh.positions[i as usize];
                 p[0].abs() > inside && radial(p).length_squared() <= clearance * clearance
             });
-            let id = if wheel { axle + 1 } else { 0 };
+            let right = self.mesh.positions[tri[0] as usize][0] > 0.;
+            let id = if wheel { 2 * axle + 1 + usize::from(right) } else { 0 };
             let part = &mut parts[id];
             for &i in tri {
                 let i = i as usize;
@@ -100,7 +101,10 @@ impl Shell {
                         // Undo the body's nonuniform scaling. The tread stays
                         // round and the baked sill gradient must not turn with it.
                         let v = radial(p).clamp_length_max(1.) * radius;
-                        (Vec3::new(p[0] * size.x, v.x, v.y), Vec3::splat(0.82))
+                        (
+                            Vec3::new((p[0] - 0.76 * p[0].signum()) * size.x, v.x, v.y),
+                            Vec3::splat(0.82),
+                        )
                     } else {
                         let pos = Vec3::from_array(p) * size;
                         let shade = 0.36 + 0.64 * smooth(0.03, 0.54, pos.y);
@@ -115,10 +119,10 @@ impl Shell {
                 part.indices.push(*dst);
             }
         }
-        let [body, rear, front] = parts;
+        let [body, rl, rr, fl, fr] = parts;
         Rolling {
             body,
-            wheels: [rear, front],
+            wheels: [rl, rr, fl, fr],
             z: offsets.map(|z| z * size.z),
             track_half: 0.76 * size.x,
             radius,

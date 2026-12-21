@@ -266,7 +266,7 @@ fn ground_mesh() -> (MeshData, MeshData) {
     use crate::procgen::ASPHALT_TILE_M;
     let mut b = MeshBuilder::new();
     let half = (street(GRID) + 40.0).max(660.0);
-    let step = 7.5;
+    let step = crate::road::TILE;
     let n = (2.0 * half / step) as i32;
     let up = Vec3::Y;
     for j in 0..n {
@@ -291,14 +291,29 @@ fn ground_mesh() -> (MeshData, MeshData) {
                 ]
             };
             let base = b.m.positions.len() as u32;
-            for (x, z) in [(x0, z1), (x1, z1), (x1, z0), (x0, z0)] {
-                b.m.positions.push([x, 0.0, z]);
-                b.m.normals.push(up.to_array());
-                b.m.uvs.push(uv(x, z));
-                b.m.colors.push(col(x, z).to_array());
+            let tile = crate::road::Tile::at((x0 + x1) * 0.5, (z0 + z1) * 0.5);
+            let count = if tile.is_some() { crate::road::N } else { 1 };
+            let stride = count as u32 + 1;
+            // Interpolate the scan warp from the original four corners.
+            // Refining the surface must not introduce UV seams at tile edges.
+            let corners = [(x0, z0), (x1, z0), (x0, z1), (x1, z1)].map(|(x, z)| (Vec2::from(uv(x, z)), col(x, z)));
+            for j in 0..=count {
+                for i in 0..=count {
+                    let (u, v) = (i as f32 / count as f32, j as f32 / count as f32);
+                    let x = x0 + step * u;
+                    let z = z0 + step * v;
+                    let (y, normal) = tile.as_ref().map_or((0., up), |t| (t.h(i, j), t.normal(i, j)));
+                    let [a, c, d, e] = corners;
+                    let tex = a.0.lerp(c.0, u).lerp(d.0.lerp(e.0, u), v);
+                    let color = a.1.lerp(c.1, u).lerp(d.1.lerp(e.1, u), v);
+                    b.push_vertex(Vec3::new(x, y, z), normal, tex.to_array(), color);
+                    if i < count && j < count {
+                        let k = base + j as u32 * stride + i as u32;
+                        b.m.indices
+                            .extend_from_slice(&[k, k + stride, k + stride + 1, k, k + stride + 1, k + 1]);
+                    }
+                }
             }
-            b.m.indices
-                .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         }
     }
     // far ground out to the horizon (its own rough mesh: a mirror out there reads as a lake)
@@ -1431,19 +1446,33 @@ fn paving(b: &mut MeshBuilder, c: Vec2) {
         (Vec3::new(x1, 0.0, z1), Vec3::NEG_Z, Vec3::X, z1 - z0),
     ];
     for (bl, right, n, len) in sides {
-        let br = bl + right * len;
-        let up = Vec3::Y * y;
-        b.quad(
-            [bl, br, br + up, bl + up],
-            n,
-            [
-                [0.0, 0.2],
-                [len / PAVING_TILE_M, 0.2],
-                [len / PAVING_TILE_M, 0.0],
-                [0.0, 0.0],
-            ],
-            Vec4::new(0.8, 0.8, 0.8, 1.0),
+        // A stone nosing with a sloping bevel, a stained riser and a
+        // narrow channel of two courses of granite setts. Mitre the ends.
+        let point = |end: bool, out: f32, height: f32| {
+            bl + right * (if end { len + out } else { -out }) + n * out + Vec3::Y * height
+        };
+        let mut strip = |a: f32, ya: f32, b_out: f32, yb: f32, normal: Vec3, shades: [f32; 2]| {
+            let ps = [
+                point(false, a, ya),
+                point(true, a, ya),
+                point(true, b_out, yb),
+                point(false, b_out, yb),
+            ];
+            let tex = ps.map(|p| [p.dot(right) / PAVING_TILE_M, (p.dot(n) - p.y) / PAVING_TILE_M]);
+            let [lo, hi] = shades.map(|v| Vec4::new(v, v * 0.98, v * 0.93, 1.));
+            b.quad_colors(ps, normal, tex, [lo, lo, hi, hi]);
+        };
+        strip(0.43, 0.002, 0.045, 0.012, Vec3::Y, [0.65, 0.28]);
+        strip(0.045, 0.012, 0.045, y - 0.02, n, [0.17, 0.88]);
+        strip(
+            0.045,
+            y - 0.02,
+            0.023,
+            y + 0.006,
+            (n + Vec3::Y).normalize(),
+            [0.96, 1.26],
         );
+        strip(0.023, y + 0.006, -0.19, y + 0.006, Vec3::Y, [1.17, 0.82]);
     }
 }
 
@@ -1459,6 +1488,29 @@ fn street_furniture(ch: &mut ChunkBuild, lights: &mut Vec<LightSpot>, rng: &mut 
     .into_iter()
     .enumerate()
     {
+        // Cast-iron grates sit proud of the gutter, batched with the
+        // existing cold metal props. Leave the far city to its stone strips.
+        if c.abs().max_element() < 300. {
+            for at in [-22.0, 12.0] {
+                let centre = Vec3::new(c.x, 0., c.y) + dir * (CURB + 0.25) + along * at;
+                let mut plate = |offset: f32, w: f32, depth: f32, y: f32, shade: f32| {
+                    let p = centre + along * offset + Vec3::Y * y;
+                    let a = along * w;
+                    let b = along.cross(Vec3::Y) * depth;
+                    ch.props_cold.quad_cell(
+                        [p - a + b, p + a + b, p + a - b, p - a - b],
+                        Vec3::Y,
+                        cell::STEEL,
+                        Vec4::new(shade, shade * 0.88, shade * 0.73, 1.),
+                    );
+                };
+                plate(0., 0.38, 0.2, 0.014, 0.62);
+                plate(0., 0.34, 0.165, 0.016, 0.028);
+                for k in -6..=6 {
+                    plate(k as f32 * 0.051, 0.011, 0.166, 0.019, 0.77);
+                }
+            }
+        }
         for (k, off) in [-13.0f32, 12.0].into_iter().enumerate() {
             let off = off + if (si + k) % 2 == 0 { 2.0 } else { -2.0 };
             let p = Vec3::new(c.x, 0.0, c.y) + dir * inset + along * off + Vec3::Y * KERB_H;

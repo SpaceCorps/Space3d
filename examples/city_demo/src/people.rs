@@ -24,6 +24,12 @@ pub struct Walker {
     pub gate: Option<f32>,
 }
 
+impl Walker {
+    pub fn walk_delay(&self) -> f32 {
+        0.3 + self.phase.rem_euclid(1.7)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Outfit {
     pub skin: Vec3,
@@ -280,7 +286,7 @@ pub fn pose(w: &Walker, time: f32, cycle: f32) -> (Vec3, f32, Option<f32>) {
             let since = time - open;
             let window = (since / SIGNAL_CYCLE).floor();
             let n = window as i64 + (w.phase * 7.0) as i64;
-            let delay = 0.3 + w.phase.rem_euclid(1.7);
+            let delay = w.walk_delay();
             let d = ((since.rem_euclid(SIGNAL_CYCLE) - delay) * w.speed).clamp(0.0, w.len);
             let walked = window * w.len + d;
             let (u, sign) = if n.rem_euclid(2) == 0 {

@@ -20,5 +20,13 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
     let runoff = smoothstep(5.2,7.45,lane);
     let detail = 1.0-smoothstep(14.0,65.0,dist);
     let gain = 0.82 + patches + relief*detail - 0.19*tyre - 0.28*runoff;
-    return vec4<f32>(color.rgb*clamp(gain,0.18,1.52),color.a);
+    // Distort a second, much larger wear layer in metres. Break up both
+    // periodicity and intensity with the stone scan. Mips handle grazing views.
+    let warp = vec2<f32>(sin(p.y*0.37+p.x*0.16),cos(p.x*0.32-p.y*0.13));
+    let scars = s3d_sample_emissive((p+warp*0.23)/14.7,in.layer).rgb;
+    let wear_gain = 1.0 + detail*(0.39*scars.g - 0.40*scars.b);
+    let fissure = detail*scars.r*(0.90+patches*0.5);
+    let depression = smoothstep(0.006,0.032,-in.world_pos.y);
+    let road = color.rgb*clamp(gain,0.18,1.52)*wear_gain*(1.0-fissure);
+    return vec4<f32>(road*(1.0-depression*0.48),color.a);
 }

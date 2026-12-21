@@ -152,18 +152,17 @@ pub fn add_bus(b: &mut MeshBuilder) {
         }
     }
 }
-pub fn bus_axle() -> MeshData {
+pub fn bus_wheel(side: f32) -> MeshData {
     let mut b = MeshBuilder::new();
-    for side in [-1.0f32, 1.0] {
-        let out = Vec3::X * side;
-        b.cylinder(out, out, 0.5, 0.28, 28, cell::RUBBER, WHITE);
-        b.cylinder(out * 1.28, out, 0.31, 0.02, 24, cell::STEEL, WHITE);
-        b.cylinder(out * 1.30, out, 0.115, 0.04, 12, cell::STEEL, WHITE);
-        for i in 0..8 {
-            let a = i as f32 * std::f32::consts::TAU / 8.;
-            let hub = out * 1.301 + Vec3::new(0., a.cos(), a.sin()) * 0.215;
-            b.cylinder(hub, out, 0.042, 0.003, 6, cell::RUBBER, WHITE);
-        }
+    b.xform = Mat4::from_translation(Vec3::X * (-side * 1.14));
+    let out = Vec3::X * side;
+    b.cylinder(out, out, 0.5, 0.28, 28, cell::RUBBER, WHITE);
+    b.cylinder(out * 1.28, out, 0.31, 0.02, 24, cell::STEEL, WHITE);
+    b.cylinder(out * 1.30, out, 0.115, 0.04, 12, cell::STEEL, WHITE);
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.;
+        let hub = out * 1.301 + Vec3::new(0., a.cos(), a.sin()) * 0.215;
+        b.cylinder(hub, out, 0.042, 0.003, 6, cell::RUBBER, WHITE);
     }
     b.finish()
 }
