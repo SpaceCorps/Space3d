@@ -10,7 +10,7 @@ pub struct Model {
     pub far: MeshData,
     pub near: Rolling<MeshData>,
     pub half: f32,
-    pub close: Option<(usize, Rolling<MeshData>)>,
+    pub mid: Option<(usize, MeshData)>,
 }
 
 /// Hub-local meshes, ordered rear −X, rear +X, front −X, front +X.
@@ -126,10 +126,17 @@ pub fn fleet(shells: &[Option<crate::coachwork::Shell>; 4]) -> Vec<Model> {
             };
             let body = [0, 1, 2, 1, 3, 0, 1, 3, 0, 2, 1, 3, 0, 1][index];
             let size = Vec3::new(width + 0.065, height, length);
+            if let Some(shell) = &shells[body] {
+                let (near, [mid, far]) = shell.painted(body, size, Vec3::from_array(rgb));
+                return Model {
+                    near,
+                    mid: Some((body, mid)),
+                    far,
+                    half: length,
+                };
+            }
             Model {
-                close: shells[body]
-                    .as_ref()
-                    .map(|shell| (body, shell.painted(body, size, Vec3::from_array(rgb)))),
+                mid: None,
                 far: car.build(false),
                 near: {
                     let [left, right] = [-1., 1.].map(|side| {
@@ -610,7 +617,10 @@ mod tests {
 
     #[test]
     fn wheels_touch_the_ground_at_every_phase() {
-        for car in fleet(&crate::coachwork::shells()) {
+        for car in fleet(&crate::coachwork::shells())
+            .into_iter()
+            .chain(fleet(&[None, None, None, None]))
+        {
             let check = |model: &Rolling<MeshData>| {
                 let basis = Transform::IDENTITY.with_rotation(Quat::from_rotation_y(1.1));
                 for (i, pair) in model.wheels.iter().enumerate() {
@@ -636,7 +646,6 @@ mod tests {
                 }
             };
             check(&car.near);
-            check(&car.close.unwrap().1);
         }
     }
 

@@ -242,12 +242,8 @@ fn prepared(bytes: &[u8], name: &str) -> Option<PreparedModel> {
     }
 }
 
-pub fn models(low: bool) -> Models {
-    let shells = if low {
-        [None, None, None, None]
-    } else {
-        crate::coachwork::shells()
-    };
+pub fn models() -> Models {
+    let shells = crate::coachwork::shells();
     Models {
         cars: crate::vehicles::fleet(&shells),
         paint: shells.map(|s| s.map(|car| car.maps)),

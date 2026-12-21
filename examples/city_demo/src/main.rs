@@ -120,7 +120,7 @@ struct Car {
 struct VehicleLod {
     far: MeshHandle,
     near: Rolling<MeshHandle>,
-    close: Option<(Rolling<MeshHandle>, usize)>,
+    mid: Option<(MeshHandle, usize)>,
     driver: Option<usize>,
     shadow: usize,
 }
@@ -129,6 +129,15 @@ struct TrafficMaterials {
     amber: Material,
     palette: [Material; 2],
     paint: [Option<[Material; 2]>; 4],
+}
+
+impl TrafficMaterials {
+    fn finish(&self, mid: Option<(MeshHandle, usize)>, moving: bool) -> &Material {
+        let set = mid
+            .and_then(|(_, kind)| self.paint[kind].as_ref())
+            .unwrap_or(&self.palette);
+        &set[usize::from(moving)]
+    }
 }
 
 struct Slot {
@@ -507,7 +516,7 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
         tex_b: Some(space3d::tasks::spawn_compute(move || {
             facades([Facade::Glass, Facade::Stone])
         })),
-        models: Some(space3d::tasks::spawn_compute(move || real::models(low))),
+        models: Some(space3d::tasks::spawn_compute(real::models)),
         rest: Some(space3d::tasks::spawn_compute(move || Rest {
             shop: procgen::shop_textures(5),
             paint: procgen::lane_paint(),
@@ -799,7 +808,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
                 m.near.upload(assets),
                 m.half,
                 assets.add_mesh(sb.finish()),
-                m.close.map(|(body, mesh)| (mesh.upload(assets), body)),
+                m.mid.map(|(body, mesh)| (assets.add_mesh(mesh), body)),
             )
         })
         .collect();
@@ -815,13 +824,13 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         bus: coach,
     } in lane_cars
     {
-        let (far, near, half_len, reflection, close) = if coach {
+        let (far, near, half_len, reflection, mid) = if coach {
             (bus_mesh, bus, 5.5, None, None)
         } else {
-            let (far, near, len, reflection, close) = fleet[rng.int(fleet.len() as u32) as usize];
-            (far, near, len, Some(reflection), close)
+            let (far, near, len, reflection, mid) = fleet[rng.int(fleet.len() as u32) as usize];
+            (far, near, len, Some(reflection), mid)
         };
-        let gear = close.map_or(near, |(m, _)| m);
+        let gear = near;
         let id = sim.add(
             lane,
             along,
@@ -834,11 +843,11 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         let entity = ctx.world.spawn((
             Transform::IDENTITY,
             Mesh3d(far),
-            hot.clone(),
+            materials.finish(mid, true).clone(),
             VehicleLod {
                 far,
                 near,
-                close,
+                mid,
                 driver: Some(id),
                 shadow: footprints.len(),
             },
@@ -854,16 +863,16 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     // Parked cars (no lights on).
     for (pos, yaw, seed) in parked.into_iter().take(1500) {
         let rot = Quat::from_rotation_y(yaw);
-        let (far, near, _, _, close) = fleet[seed as usize % fleet.len()];
+        let (far, near, _, _, mid) = fleet[seed as usize % fleet.len()];
         let t = Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(rot);
         ctx.world.spawn((
             t,
             Mesh3d(far),
-            cold.clone(),
+            materials.finish(mid, false).clone(),
             VehicleLod {
                 far,
                 near,
-                close,
+                mid,
                 driver: None,
                 shadow: footprints.len(),
             },
@@ -1127,33 +1136,29 @@ fn traffic(ctx: &mut SystemCtx) {
     let mut draws = Vec::with_capacity(d.vehicle_parts.len());
     let low = d.quality == Some(GraphicsQuality::Low);
     let radius = if low { 24.0 } else { 48.0 };
-    for (t, mesh, mat, lod) in ctx
-        .world
-        .query_mut::<(&mut Transform, &mut Mesh3d, &mut Material, &VehicleLod)>()
-    {
+    for (t, mesh, lod) in ctx.world.query_mut::<(&mut Transform, &mut Mesh3d, &VehicleLod)>() {
         let d2 = t.translation.distance_squared(cam_pos);
-        let state = usize::from(lod.driver.is_some());
-        // Hysteresis keeps a car on the same model near a distance boundary.
-        let close = lod.close.filter(|(car, _)| {
-            let limit = if mesh.0 == car.body { 32.0 } else { 27.0 };
-            !low && d2 < limit * limit
-        });
-        let (model, material) = if let Some((car, body)) = close {
-            (car, &materials.paint[body].as_ref().unwrap()[state])
+        let model = lod.near;
+        let material = materials.finish(lod.mid, lod.driver.is_some());
+        // Hysteresis only affects geometry. Paint, shading, indicators and
+        // chassis are invariant across distances, including on parked cars.
+        let limit = if mesh.0 == model.body { radius + 6. } else { radius };
+        let rolling = lod.far == model.body || d2 < limit * limit;
+        let mid_limit = if mesh.0 == lod.far {
+            radius * 2.
         } else {
-            (lod.near, &materials.palette[state])
+            radius * 2. + 10.
         };
-        let limit = if mesh.0 == lod.near.body { radius + 6. } else { radius };
-        // Distant cars keep all four tyres on the body mesh. Buses use their
-        // lightweight axle mesh at all distances.
-        let rolling = lod.far == lod.near.body || d2 < limit * limit || close.is_some();
-        let body = if rolling { model.body } else { lod.far };
-        let changed = mesh.0 != body;
-        if changed {
-            mesh.0 = body;
-            *mat = material.clone();
-        }
-        if changed || lod.driver.is_some() {
+        mesh.0 = if rolling {
+            model.body
+        } else if let Some((mid, _)) = lod.mid
+            && d2 < mid_limit * mid_limit
+        {
+            mid
+        } else {
+            lod.far
+        };
+        if lod.driver.is_some() {
             shadows.push((lod.shadow, model.footprint(t)));
         }
         if rolling {
