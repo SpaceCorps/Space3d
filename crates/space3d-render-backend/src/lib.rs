@@ -32,6 +32,7 @@
 //! assert_eq!((image.width, image.height), (256, 256));
 //! ```
 
+mod display;
 #[cfg(all(
     feature = "dlss",
     target_arch = "x86_64",
@@ -89,6 +90,10 @@ pub use stats::{DrawPath, RenderStats};
 
 // Graphics API hubs (graphics spec §2.1): each area adds items to its hub, never to this file.
 pub use caps::GraphicsCaps;
+pub use display::{
+    AUTO_PEAK_RANGE_NITS, DEFAULT_PAPER_WHITE_NITS, DEFAULT_PEAK_NITS, HDR_IN_NITS, HdrCalibration, HdrOutput,
+    HdrOutputMode, HdrPatch, HdrStatus, MAX_CALIBRATION_PATCHES, MAX_PEAK_NITS, PAPER_WHITE_RANGE_NITS,
+};
 pub use lighting::api::*;
 pub use lod::{LodSettings, MeshLod};
 pub use material::{BlendMode, MapMask, MeshExtras, ShadowMode, TextureTransform};

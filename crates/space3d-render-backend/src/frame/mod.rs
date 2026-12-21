@@ -30,6 +30,8 @@ mod targets;
 mod tests;
 mod views;
 
+use crate::display::{HDR_FORMAT, PresentParams};
+use crate::overlay::OverlayTargetKind;
 use crate::post::pool::TexturePool;
 use draws::{DrawCmd, DrawKind, VertexSource};
 use extract::{ExtractState, SourceBuffer};
@@ -203,7 +205,7 @@ pub(crate) struct FrameState {
     /// Workgroup records of all culling jobs this frame.
     wg_total: u32,
     /// Primary target size the current `views` were prepared for (windowed capture).
-    last_primary_size: (u32, u32),
+    pub(crate) last_primary_size: (u32, u32),
     path: DrawPath,
     uniform_align: usize,
     /// The device's `max_texture_dimension_2d` (bounds valid viewports).
@@ -575,6 +577,8 @@ impl Renderer {
     pub fn render_frame(&mut self, world: &World, resources: &mut Resources) {
         use crate::timing::part;
         self.frame_index += 1;
+        let output = resources.get::<crate::HdrOutput>().copied().unwrap_or_default();
+        self.update_display(output, resources.get_mut::<crate::HdrCalibration>());
         self.ensure_offscreen();
         // GPU-culling counts of earlier frames whose copies the GPU has finished.
         self.frame.readback.collect();
@@ -708,6 +712,18 @@ impl Renderer {
                     surface_tex = Some(t);
                 }
                 SurfaceAcquire::Reconfigure => s.surface.configure(&self.device, &s.config),
+                // The browser refused the canvas in an extended-range color space.
+                SurfaceAcquire::Recreate if cfg!(target_arch = "wasm32") && s.hdr.is_some() && !s.presented => {
+                    tracing::warn!("the canvas rejected HDR output; staying in SDR");
+                    s.set_hdr(
+                        &self.device,
+                        &self.adapter,
+                        None,
+                        self.config.msaa_samples,
+                        self.graphics.msaa_depth_resolve,
+                    );
+                    self.hdr.reject();
+                }
                 SurfaceAcquire::Recreate
                     if crate::renderer::retry_without_view_formats(
                         cfg!(target_arch = "wasm32"),
@@ -735,13 +751,37 @@ impl Renderer {
                 ..Default::default()
             })
         });
+        // In HDR the frame renders into a float target and its overlays into a layer of their
+        // own; the present pass puts both onto the surface.
+        let hdr = match (&self.surface, &surface_view) {
+            (Some(s), Some(_)) => s.hdr.map(|h| (h, (s.config.width, s.config.height))),
+            _ => None,
+        }
+        .map(|(h, size)| {
+            let t = self.hdr.targets(&self.device, size);
+            (h, size, t.scene.clone(), t.ui.clone())
+        });
         {
             let _part = part("render.views");
-            self.encode_views(&mut encoder, surface_view.as_ref(), false);
+            let target = hdr.as_ref().map(|h| &h.2).or(surface_view.as_ref());
+            self.encode_views(&mut encoder, target, false);
         }
         {
             let _part = part("render.overlays");
-            self.encode_frame_overlays(&mut encoder, surface_view.as_ref());
+            match (&hdr, &surface_view) {
+                (Some((format, size, scene, layer)), Some(surface)) => {
+                    let ui = self.encode_overlay_layer(&mut encoder, layer, *size, OverlayTargetKind::Surface);
+                    let params = PresentParams {
+                        scale: self.hdr.plan.scale,
+                        headroom: self.hdr.plan.headroom,
+                        encoded: format.encoded,
+                        ui,
+                        patches: self.hdr.patch_list(),
+                    };
+                    self.encode_present(&mut encoder, (scene, layer), surface, HDR_FORMAT, params);
+                }
+                _ => self.encode_frame_overlays(&mut encoder, surface_view.as_ref()),
+            }
         }
         self.timer.end_frame(&mut encoder);
 
@@ -912,6 +952,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let primary = self.primary_display();
+        let headroom = self.hdr.plan.headroom;
         self.frame.last_primary_size = primary.size;
         let frame_index = self.frame_index;
         let max_msaa = self.caps.max_msaa;
@@ -1072,6 +1113,11 @@ impl Renderer {
                 transparent: g.transparent,
                 passthrough: pg.passthrough,
                 distortion: pg.distortion,
+                headroom: if g.target == GroupTarget::Primary {
+                    headroom
+                } else {
+                    1.0
+                },
             };
             post.plan_group(world, assets, &plan, &mut cpu_reallocs);
             if pg.distortion {

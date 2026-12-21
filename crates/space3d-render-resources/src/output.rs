@@ -58,6 +58,30 @@ impl Tonemapper {
         }
     }
 
+    /// CPU mirror of `s3d_tonemap_hdr`: the mapping onto a display whose peak is `peak` times
+    /// SDR white ([`crate::HdrOutput`]), 0..`peak` out. The Neutral curves roll off at `peak`
+    /// instead of 1; the others keep their SDR look up to scene white and scale what is brighter
+    /// up toward `peak`. At `peak` ≤ 1 (and for a NaN or infinite one) it is [`Self::apply`].
+    pub fn apply_hdr(self, linear: Vec3, peak: f32) -> Vec3 {
+        if !(peak.is_finite() && peak > 1.0) {
+            return self.apply(linear);
+        }
+        let c = linear.max(Vec3::ZERO);
+        match self {
+            Self::None => c.min(Vec3::splat(peak)),
+            Self::KhronosPbrNeutral => {
+                let x = c.min_element();
+                let offset = if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
+                neutral_shoulder(c - offset, 0.76, peak)
+            }
+            Self::KhronosPbrNeutralNoToe => neutral_shoulder(c, 0.8, peak),
+            _ => {
+                let over = (c.max_element() - 1.0).max(0.0);
+                self.apply(c) * (1.0 + (peak - 1.0) * over / (over + peak))
+            }
+        }
+    }
+
     /// CPU mirror of `s3d_tonemap` (linear in → display-linear 0..1 out). Used by tests, by the
     /// Ldr clear-color path and by UI previews.
     pub fn apply(self, linear: Vec3) -> Vec3 {
@@ -72,6 +96,19 @@ impl Tonemapper {
             Self::KhronosPbrNeutralNoToe => pbr_neutral_no_toe(c),
         }
     }
+}
+
+/// `s3d_neutral_shoulder`.
+fn neutral_shoulder(c: Vec3, start: f32, top: f32) -> Vec3 {
+    let peak = c.max_element();
+    if peak < start {
+        return c;
+    }
+    let d = top - start;
+    let new_peak = top - d * d / (peak + d - start);
+    let c = c * (new_peak / peak);
+    let g = 1.0 - 1.0 / (0.15 * (peak - new_peak) + 1.0);
+    c.lerp(Vec3::splat(new_peak), g)
 }
 
 fn luma(c: Vec3) -> f32 {
@@ -292,6 +329,42 @@ mod tests {
         assert!(hot.max_element() <= 1.0 && hot.min_element() > 0.5, "{hot}");
         let grey = |t: Tonemapper| t.apply(Vec3::splat(0.18)).x;
         assert!((grey(Tonemapper::AgX) - 0.21).abs() < 0.01 && (grey(Tonemapper::AgXPunchy) - 0.125).abs() < 0.01);
+    }
+
+    /// The HDR forms: the SDR curve at a peak of 1, the SDR look in the dark and middle tones,
+    /// highlights above SDR white and never above the peak, brighter in never darker out.
+    #[test]
+    fn hdr_tonemapping_keeps_the_sdr_look_and_adds_highlights() {
+        for t in ALL {
+            for x in [0.0f32, 0.05, 0.18, 0.5, 0.75, 1.0, 2.0, 8.0, 64.0] {
+                let c = Vec3::new(x, 0.5 * x, 0.25 * x);
+                assert_eq!(t.apply_hdr(c, 1.0), t.apply(c), "{t:?}({x}) at a peak of 1");
+                assert_eq!(t.apply_hdr(c, f32::NAN), t.apply(c), "{t:?}({x})");
+                let y = t.apply_hdr(c, 4.0);
+                assert!(
+                    y.min_element() >= 0.0 && y.max_element() <= 4.0 + 1e-4,
+                    "{t:?}({x}) = {y}"
+                );
+            }
+            // Below scene white the SDR picture, except where the Neutral curves start to
+            // compress (0.76, 0.8): they compress less with more room.
+            let mid = Vec3::new(0.4, 0.3, 0.2);
+            assert!(
+                (t.apply_hdr(mid, 4.0) - t.apply(mid)).abs().max_element() < 1e-6,
+                "{t:?}"
+            );
+            // Monotonic in the light, and a strong one is well above SDR white.
+            let mut last = 0.0;
+            for i in 0..=640 {
+                let y = t.apply_hdr(Vec3::splat(i as f32 * 0.1), 4.0).x;
+                assert!(y >= last - 1e-4, "{t:?} at {}: {y} < {last}", i as f32 * 0.1);
+                last = y;
+            }
+            assert!(last > 2.5, "{t:?}: 64 maps to {last}");
+        }
+        // The game-art curve passes SDR white through unchanged when there is room above it.
+        let y = Tonemapper::KhronosPbrNeutralNoToe.apply_hdr(Vec3::splat(0.8), 4.0);
+        assert!((y.x - 0.8).abs() < 1e-6, "{y}");
     }
 
     /// The display gamma's golden values: the encoded value to the power 1 / gamma. 0 and 1 are
