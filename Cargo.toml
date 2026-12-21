@@ -163,6 +163,9 @@ criterion = "0.8.2"
 proptest = "1.12.0"
 
 [profile.dev]
+# Line tables keep file and line numbers in backtraces; full debug info filled the
+# shared cargo target with hundreds of GiB of .pdb files.
+debug = "line-tables-only"
 opt-level = 1
 
 [profile.dev.package."*"]
