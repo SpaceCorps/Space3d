@@ -187,8 +187,8 @@ with `./scripts/bench-rebuild.ps1 -Package space3d-render-backend`.
 Applications keep depending on `space3d-render`. For day-to-day work on the
 engine, use the narrowest package for the code being edited. None of the
 following packages depends on `space3d-render-backend`. Geometry, IBL and
-pipeline can build in parallel. Resources uses all three. Lighting and
-post-processing can build in parallel on top of resources. Neither depends
+pipeline can build in parallel. Resources uses all three. Lighting, extraction and
+post-processing can build in parallel on top of resources. None depends
 on the frame driver.
 
 | Package | What to edit |
@@ -198,6 +198,7 @@ on the frame driver.
 | `space3d-ibl` | Environment baking, lighting compute shaders and BRDF lookup table |
 | `space3d-render-pipeline` | Pipeline cache, shader generation and validation, forward and depth WGSL |
 | `space3d-render-resources` | GPU assets and textures, cubemap uploads, device capabilities, render-node contracts, output and ray tracing |
+| `space3d-render-extract` | Instance uploads, ECS sorting and batching, material caching |
 | `space3d-render-post` | Bloom, exposure, grading, distortion, FXAA, screen effects and pooled textures |
 | `space3d-render-lighting` | Lighting, shadows, skybox and environment bindings |
 
@@ -223,3 +224,9 @@ from the library builds. For comparisons use the same script and toolchain
 on both revisions. Discard samples with lock waits or unrelated rebuilds.
 Use `python scripts/bench-shadow-edit.py --bloom` for the same measurement
 with edits to the bloom shader knee (30, 31 and the original 32).
+
+Run `cargo test --locked --profile iterate -p space3d-render-extract --lib`
+to check batch ordering, material interning and mask iteration without the
+backend or a GPU. To time an executable rebuild after changing the parallel
+matrix gather threshold (31,744, 33,792 and the original 32,768 instances),
+run `python scripts/bench-shadow-edit.py --gather`.

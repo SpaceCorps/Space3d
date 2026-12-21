@@ -2,77 +2,115 @@
 //! interning (one uniform slot per distinct material, one bind group per texture set), the
 //! per-instance transparent sort and the materials' shadow participation.
 
-use super::FrameState;
+use space3d_gpu::gpu;
+use space3d_render_data::{components, handles, material};
+use space3d_render_geometry::{arena, instance};
+#[cfg(test)]
+use space3d_render_math::culling;
+use space3d_render_pipeline::pipeline;
+use space3d_render_resources::assets;
+use space3d_render_settings::stats;
+
+#[cfg(test)]
+mod tests;
 use crate::assets::{GpuMesh, RenderAssets};
 use crate::components::{Material, Mesh3d, Visibility};
 use crate::gpu::{GrowBuffer, TrackedBuffer, Uploader};
 use crate::handles::FastMap;
 use crate::handles::{MeshHandle, ShaderHandle, TextureHandle};
 use crate::instance::{BufferUsage, CullSource, ErasedInstanceBuffer, InstanceBuffers, InstancedMesh};
-use crate::lighting::api::{LightingSettings, TransparentSort};
 use crate::material::{
     BlendMode, CLASS_EXT, FLAG_EMISSIVE, FLAG_FIXUP_SHIFT, FLAG_MAPS, FLAG_METALLIC_ROUGHNESS, FLAG_NO_SHADOW,
     FLAG_NORMAL, FLAG_OCCLUSION, FLAG_ORM_PACKED, FLAG_UV_TRANSFORM, MapMask, ShadowMode,
 };
-use crate::pipeline::{
-    CLASS_BLEND, CLASS_DOUBLE_SIDED, GpuMaterial, KIND_COLOR_LAYERED, KIND_DATA_LAYERED, Pipelines, lighting_globals,
-};
+use crate::pipeline::{CLASS_BLEND, CLASS_DOUBLE_SIDED, GpuMaterial, KIND_COLOR_LAYERED, KIND_DATA_LAYERED, Pipelines};
 use crate::stats::RenderStats;
 use space3d_core::{GlobalTransform, World};
+use space3d_render_data::lighting::TransparentSort;
+
+/// Visit set bits in increasing batch order. The culler clears padding
+/// in the final word, including when a shorter batch reuses the mask.
+pub fn visible_indices(mask: &[u64]) -> impl Iterator<Item = usize> + '_ {
+    mask.iter().enumerate().flat_map(|(word, &bits)| {
+        let mut remaining = bits;
+        std::iter::from_fn(move || {
+            if remaining == 0 {
+                return None;
+            }
+            let bit = remaining.trailing_zeros() as usize;
+            remaining &= remaining - 1;
+            Some(word * 64 + bit)
+        })
+    })
+}
+
+#[test]
+fn visibility_iteration_preserves_batch_order_and_empty_words() {
+    for n in [0_usize, 1, 63, 64, 65, 193, 16_385] {
+        let mut mask = vec![0_u64; n.div_ceil(64)];
+        for i in 0..n {
+            if i < 64 || i >= 128 && i % 7 == 0 {
+                mask[i / 64] |= 1 << (i % 64);
+            }
+        }
+        let expected = (0..n).filter(|i| mask[i / 64] >> (i % 64) & 1 != 0);
+        assert!(visible_indices(&mask).eq(expected));
+    }
+}
 
 /// Which GPU buffer a batch reads instances from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum SourceBuffer {
+pub enum SourceBuffer {
     Ecs,
     Explicit(u32),
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Source {
-    pub(super) blend: bool,
-    pub(super) class: u8,
-    pub(super) layout: u16,
+pub struct Source {
+    pub blend: bool,
+    pub class: u8,
+    pub layout: u16,
     /// Rest of the pipeline key besides class and layout: custom shader and texture kind of
     /// the material (see [`pipeline_rank`]).
-    pub(super) pipeline: u64,
-    pub(super) material: u32,
-    pub(super) mesh: GpuMesh,
-    pub(super) triangles: u32,
-    pub(super) buffer: SourceBuffer,
-    pub(super) first: u32,
-    pub(super) count: u32,
-    pub(super) stride: u32,
-    pub(super) cull: CullSource,
+    pub pipeline: u64,
+    pub material: u32,
+    pub mesh: GpuMesh,
+    pub triangles: u32,
+    pub buffer: SourceBuffer,
+    pub first: u32,
+    pub count: u32,
+    pub stride: u32,
+    pub cull: CullSource,
 }
 
-pub(crate) struct GpuInstances {
-    pub(super) generation: u32,
-    pub(super) buf: GrowBuffer,
-    pub(super) synced: u64,
-    pub(super) len: u32,
+pub struct GpuInstances {
+    pub generation: u32,
+    pub buf: GrowBuffer,
+    synced: u64,
+    len: u32,
     /// The buffer exceeds the device's `max_buffer_size` (logged once, not drawn).
-    pub(super) too_large: bool,
+    too_large: bool,
 }
 
 /// Scratch of [`order_by_key`].
 #[derive(Default)]
-pub(super) struct KeyBuckets {
-    pub(super) map: FastMap<u64, u32>,
+struct KeyBuckets {
+    map: FastMap<u64, u32>,
     /// Direct-mapped `(key, bucket)` cache in front of `map` (`u32::MAX` = empty).
-    pub(super) cache: Vec<(u64, u32)>,
+    cache: Vec<(u64, u32)>,
     /// Per bucket: its key, then its item count, then its write cursor.
-    pub(super) keys: Vec<u64>,
-    pub(super) counts: Vec<u32>,
+    keys: Vec<u64>,
+    counts: Vec<u32>,
     /// Bucket of each item.
-    pub(super) of: Vec<u32>,
+    of: Vec<u32>,
     /// Buckets sorted by key.
-    pub(super) sorted: Vec<u32>,
+    sorted: Vec<u32>,
 }
 
 /// Group item indices by key: `order` lists the items by ascending key and, within a key, in
 /// their original order — exactly a sort by `(key, index)`, but a counting sort: O(items +
 /// keys · log keys), no element moves. `runs` gets `(key, start, count)` per key.
-pub(super) fn order_by_key(keys: &[u64], order: &mut Vec<u32>, runs: &mut Vec<(u64, u32, u32)>, s: &mut KeyBuckets) {
+fn order_by_key(keys: &[u64], order: &mut Vec<u32>, runs: &mut Vec<(u64, u32, u32)>, s: &mut KeyBuckets) {
     const CACHE: usize = 256;
     s.map.clear();
     s.keys.clear();
@@ -133,7 +171,7 @@ pub(super) fn order_by_key(keys: &[u64], order: &mut Vec<u32>, runs: &mut Vec<(u
 const PARALLEL_GATHER: usize = 32_768;
 
 /// `dst[k] = transforms[rows[k]]` as column arrays (a strided 64-byte copy per entity).
-pub(super) fn gather_matrices(transforms: &[GlobalTransform], rows: &[u32], dst: &mut [[f32; 16]]) {
+fn gather_matrices(transforms: &[GlobalTransform], rows: &[u32], dst: &mut [[f32; 16]]) {
     debug_assert_eq!(rows.len(), dst.len());
     let copy = |(d, &r): (&mut [f32; 16], &u32)| *d = transforms[r as usize].0.to_cols_array();
     #[cfg(not(target_arch = "wasm32"))]
@@ -150,18 +188,18 @@ pub(super) fn gather_matrices(transforms: &[GlobalTransform], rows: &[u32], dst:
 
 /// The texture maps of a material, by slot: base color, normal, metallic-roughness, occlusion,
 /// emissive (the bindings 1, 3, 5, 7, 9 of the material bind group).
-pub(super) type TextureSet = [Option<TextureHandle>; 5];
+type TextureSet = [Option<TextureHandle>; 5];
 
 /// Slot of the base color map in a [`TextureSet`].
-pub(super) const SLOT_BASE: usize = 0;
+const SLOT_BASE: usize = 0;
 /// Slot of the emissive map.
-pub(super) const SLOT_EMISSIVE: usize = 4;
+const SLOT_EMISSIVE: usize = 4;
 /// Slots of the data maps (normal, metallic-roughness, occlusion): linear textures sharing one
 /// texture kind.
 const DATA_SLOTS: std::ops::RangeInclusive<usize> = 1..=3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct MaterialKey {
+struct MaterialKey {
     /// Base color, metallic, roughness, emissive, normal scale, occlusion strength, alpha cutoff,
     /// UV transform (offset, rotation, scale), as bits.
     words: [u32; 17],
@@ -176,7 +214,7 @@ pub(super) struct MaterialKey {
 }
 
 impl MaterialKey {
-    pub(super) fn new(m: &Material) -> Self {
+    fn new(m: &Material) -> Self {
         let b = m.base_color;
         let e = m.emissive;
         let t = m.uv_transform;
@@ -218,51 +256,51 @@ impl MaterialKey {
     }
 }
 
-pub(super) struct MatEntry {
-    pub(super) key: MaterialKey,
-    pub(super) class: u8,
-    pub(super) last_used: u64,
-    pub(super) live: bool,
+struct MatEntry {
+    key: MaterialKey,
+    class: u8,
+    last_used: u64,
+    live: bool,
     /// Texture set (index in [`MaterialTable::sets`]).
-    pub(super) set: u32,
+    set: u32,
     /// `FLAG_*` bits the material asks for; the uniform gets those its set can honour
     /// ([`TextureSetEntry::flags`]).
-    pub(super) wanted: u32,
+    wanted: u32,
     /// The uniform as written into its slot.
-    pub(super) gpu: GpuMaterial,
+    gpu: GpuMaterial,
 }
 
 /// A texture set in use: its maps, what the GPU textures behind them are (resolved in
 /// `extract`, once per frame of use) and its material bind group (built in
 /// `prepare_material_bind_groups`, after the frame's uploads).
-pub(crate) struct TextureSetEntry {
-    pub(super) maps: TextureSet,
-    pub(super) live: bool,
+pub struct TextureSetEntry {
+    pub maps: TextureSet,
+    live: bool,
     /// Last frame the set was resolved against the uploaded textures.
-    pub(super) checked: u64,
+    checked: u64,
     /// `TextureEntry::version` of every map it was resolved for (`u32::MAX`: no GPU texture).
-    pub(super) versions: [u32; 5],
+    pub versions: [u32; 5],
     /// Resolved once at least.
-    pub(super) resolved: bool,
+    resolved: bool,
     /// `PipelineKey::kinds`: color maps (base, emissive) and data maps are arrays.
-    pub(super) kinds: u8,
+    pub kinds: u8,
     /// Slots bound to their texture (bit `slot`); the others get the default of their kind.
-    pub(super) available: u8,
+    pub available: u8,
     /// Data slots whose texture is sRGB-encoded (bit `slot`): the shader re-encodes them.
-    pub(super) srgb: u8,
+    srgb: u8,
     /// A map of the other texture kind than its group was reported.
-    pub(super) warned: bool,
+    warned: bool,
     /// The bind group, with the materials buffer generation and texture versions it binds.
-    pub(super) bind_group: Option<(wgpu::BindGroup, u32, [u32; 5])>,
+    pub bind_group: Option<(wgpu::BindGroup, u32, [u32; 5])>,
     /// Variant for views drawing into a render target the set samples: that render target is
     /// replaced by its copy (`feedback`) or the default.
-    pub(super) own_target: Option<OwnTargetBindGroup>,
+    pub own_target: Option<OwnTargetBindGroup>,
 }
 
 /// A texture set's bind group for views drawing into one of its maps: (that render target, the
 /// copy bound in its place (`None`: the default), materials buffer generation, texture versions,
 /// bind group).
-pub(super) type OwnTargetBindGroup = (TextureHandle, Option<wgpu::TextureView>, u32, [u32; 5], wgpu::BindGroup);
+type OwnTargetBindGroup = (TextureHandle, Option<wgpu::TextureView>, u32, [u32; 5], wgpu::BindGroup);
 
 impl TextureSetEntry {
     fn new(maps: TextureSet) -> Self {
@@ -284,7 +322,7 @@ impl TextureSetEntry {
     /// The uniform flags (`MaterialParams::flags.x`) of a material asking for `wanted` with this
     /// set: maps the set cannot bind are dropped (the shader then keeps the factors), ORM
     /// packing needs both slots, and sRGB data maps get their fixup bits.
-    pub(super) fn flags(&self, wanted: u32) -> u32 {
+    fn flags(&self, wanted: u32) -> u32 {
         let available = self.available as u32;
         let mut f = wanted & !(FLAG_MAPS | FLAG_ORM_PACKED) | wanted & FLAG_MAPS & available;
         let orm = FLAG_METALLIC_ROUGHNESS | FLAG_OCCLUSION;
@@ -304,12 +342,12 @@ impl TextureSetEntry {
 const MATERIAL_CACHE: usize = 64;
 
 #[derive(Clone)]
-pub(super) struct CachedMaterial {
-    pub(super) material: Material,
-    pub(super) id: u32,
-    pub(super) class: u8,
+struct CachedMaterial {
+    material: Material,
+    id: u32,
+    class: u8,
     /// Frame whose `last_used` this entry already refreshed.
-    pub(super) frame: u64,
+    frame: u64,
 }
 
 /// Interns equal materials to one id / uniform slot so they batch together, and their texture
@@ -321,35 +359,35 @@ pub(super) struct CachedMaterial {
 /// materials, addressed by a cheap hash of their fields, answers almost all the others (a
 /// scene rarely uses more materials at once than the cache has slots); only misses build a
 /// [`MaterialKey`] and probe the map.
-pub(crate) struct MaterialTable {
-    pub(super) map: FastMap<MaterialKey, u32>,
-    pub(super) entries: Vec<MatEntry>,
-    pub(super) free: Vec<u32>,
-    pub(super) cache: [Option<CachedMaterial>; MATERIAL_CACHE],
+pub struct MaterialTable {
+    map: FastMap<MaterialKey, u32>,
+    entries: Vec<MatEntry>,
+    free: Vec<u32>,
+    cache: [Option<CachedMaterial>; MATERIAL_CACHE],
     /// The cache slot of the last material interned (the per-entity fast path compares it).
-    pub(super) last: Option<usize>,
+    last: Option<usize>,
     /// Interns that missed the cache (tests).
-    pub(super) misses: u64,
+    pub misses: u64,
     /// Texture sets by maps, and the sets.
-    pub(super) set_map: FastMap<TextureSet, u32>,
-    pub(super) sets: Vec<TextureSetEntry>,
-    pub(super) free_sets: Vec<u32>,
+    set_map: FastMap<TextureSet, u32>,
+    pub sets: Vec<TextureSetEntry>,
+    free_sets: Vec<u32>,
     /// Scratch of the set garbage collection: sets referenced by live materials.
     set_refs: Vec<bool>,
     /// Frame-wide override bits of the lighting settings (`PipelineKey::globals`).
-    pub(super) globals: u8,
+    pub globals: u8,
     /// Transparent sorting of the lighting settings.
-    pub(super) transparent_sort: TransparentSort,
+    transparent_sort: TransparentSort,
     /// Scratch of [`Self::sort_back_to_front`]: keys, then the sorted instances.
     sort_keys: Vec<u64>,
     sort_order: Vec<u32>,
     /// The default of array-kind maps: a 2-layer white `D2Array` (a 1-layer array would be a
     /// plain 2D texture on GL, which a `sampler2DArray` reads as black). Single-layer maps
     /// default to the renderer's 1×1 white texture.
-    pub(super) white_array: Option<wgpu::TextureView>,
+    pub white_array: Option<wgpu::TextureView>,
     /// The extension stream bound to slot 2 this frame: the arena's, or a zero-filled stand-in
     /// (capacity in vertices) while no mesh has extension data.
-    pub(super) ext_buffer: Option<wgpu::Buffer>,
+    pub ext_buffer: Option<wgpu::Buffer>,
     zero_ext: Option<(wgpu::Buffer, u32)>,
     /// Instance layouts (ids) whose ext-less pipelines were reported.
     ext_warned: Vec<u16>,
@@ -507,7 +545,7 @@ fn gpu_material(m: &Material, flags: u32) -> GpuMaterial {
 impl MaterialTable {
     /// Material id and pipeline class of `m`, allocating a uniform slot for new materials.
     #[inline(always)]
-    pub(super) fn intern(
+    fn intern(
         &mut self,
         m: &Material,
         frame: u64,
@@ -624,7 +662,7 @@ impl MaterialTable {
 
     /// Drop materials unused for a while so the table does not grow without bound, and the
     /// texture sets no live material uses (with their bind groups).
-    pub(super) fn gc(&mut self, frame: u64) {
+    fn gc(&mut self, frame: u64) {
         const MAX_IDLE: u64 = 600;
         if !frame.is_multiple_of(256) {
             return;
@@ -660,28 +698,28 @@ impl MaterialTable {
     }
 
     /// The base color texture of a material.
-    pub(super) fn texture(&self, id: u32) -> Option<TextureHandle> {
+    pub fn texture(&self, id: u32) -> Option<TextureHandle> {
         self.entries.get(id as usize).and_then(|e| e.key.maps[SLOT_BASE])
     }
 
-    pub(super) fn shader(&self, id: u32) -> Option<ShaderHandle> {
+    pub fn shader(&self, id: u32) -> Option<ShaderHandle> {
         self.entries.get(id as usize).and_then(|e| e.key.shader)
     }
 
     /// Texture set of a material.
-    pub(super) fn set_of(&self, id: u32) -> u32 {
+    pub fn set_of(&self, id: u32) -> u32 {
         self.entries.get(id as usize).map_or(0, |e| e.set)
     }
 
     /// Transparent draw order of a material (`Material::render_order`).
-    pub(super) fn render_order(&self, id: u32) -> i16 {
+    fn render_order(&self, id: u32) -> i16 {
         self.entries.get(id as usize).map_or(0, |e| e.key.render_order)
     }
 
     /// Resolve the texture set of `material` against the uploaded textures (once per frame):
     /// texture kinds, which maps can be bound, which data maps are sRGB. When that changes, the
     /// uniforms of the set's materials are rewritten (their map flags).
-    pub(super) fn resolve_set(
+    fn resolve_set(
         &mut self,
         material: u32,
         assets: &RenderAssets,
@@ -766,7 +804,7 @@ impl MaterialTable {
 
     /// Whether views draw the instances of `s` back to front (`TransparentSort::PerInstance`:
     /// ECS batches of alpha-blended or premultiplied materials up to the size limit).
-    pub(super) fn sorts(&self, s: &Source) -> bool {
+    pub fn sorts(&self, s: &Source) -> bool {
         match self.transparent_sort {
             TransparentSort::PerInstance { max_instances } => {
                 s.blend
@@ -784,7 +822,7 @@ impl MaterialTable {
     /// The instances of an ECS batch (`order`, those with their `mask` bit when given) sorted
     /// far to near by the view-space depth of their translation (`view`: world → view);
     /// equal depths keep batch order. Indices into the ECS matrices.
-    pub(super) fn sort_back_to_front(
+    pub fn sort_back_to_front(
         &mut self,
         order: &[u32],
         mask: Option<&[u64]>,
@@ -805,7 +843,7 @@ impl MaterialTable {
             self.sort_keys.push((key as u64) << 32 | k as u64);
         };
         match mask {
-            Some(bits) => super::views::visible_indices(bits).for_each(add),
+            Some(bits) => visible_indices(bits).for_each(add),
             None => (0..order.len()).for_each(add),
         }
         self.sort_keys.sort_unstable();
@@ -936,7 +974,7 @@ fn white_array(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) -> wgp
 /// the largest `t` that fits, and what remains below `cap` goes one instance each to the first
 /// batches (in batch order) that are still cut. A small batch is never dropped because a large
 /// one sorts before it. Deterministic; only runs when the ECS data outgrows `max_buffer_size`.
-pub(super) fn fair_share(counts: impl Iterator<Item = u32> + Clone, cap: u64, kept: &mut Vec<u32>) {
+fn fair_share(counts: impl Iterator<Item = u32> + Clone, cap: u64, kept: &mut Vec<u32>) {
     let total = |t: u32| counts.clone().map(|c| c.min(t) as u64).sum::<u64>();
     let (mut lo, mut hi) = (0u32, counts.clone().max().unwrap_or(0));
     while lo < hi {
@@ -960,7 +998,7 @@ pub(super) fn fair_share(counts: impl Iterator<Item = u32> + Clone, cap: u64, ke
 /// transparent batches (bits 48..63, `Material::render_order` + 32768), the custom shader
 /// (slot + 1, 0 for none; bits 2..) and the texture kinds of the material's maps (bits 0..1,
 /// the texture-array pipeline variants).
-pub(super) fn pipeline_rank(materials: &MaterialTable, class: u8, material: u32) -> u64 {
+fn pipeline_rank(materials: &MaterialTable, class: u8, material: u32) -> u64 {
     let shader = materials.shader(material).map_or(0, |h| h.index() as u64 + 1);
     let kinds = materials
         .sets
@@ -977,7 +1015,7 @@ pub(super) fn pipeline_rank(materials: &MaterialTable, class: u8, material: u32)
 /// Pipeline class bits of a material (`PipelineKey::class`): double-sided, transparent, the
 /// blend mode (`BlendMode::class_bits`) and the extension vertex stream (a normal map, for
 /// vertex tangents, or maps on the second UV set).
-pub(crate) fn material_class(m: &Material) -> u8 {
+pub fn material_class(m: &Material) -> u8 {
     let blend = m.effective_blend();
     let mut class = blend.class_bits();
     if m.double_sided {
@@ -1000,7 +1038,7 @@ pub(crate) fn material_class(m: &Material) -> u8 {
 /// spawn order. Buffer and first instance make the order total. With every render order 0 and
 /// no masks or additive materials, this is the order before blend modes existed.
 #[allow(clippy::type_complexity)]
-pub(super) fn source_sort_key(s: &Source) -> (u8, u16, bool, u8, u16, u64, u32, u32, SourceBuffer, u32) {
+fn source_sort_key(s: &Source) -> (u8, u16, bool, u8, u16, u64, u32, u32, SourceBuffer, u32) {
     let mode = BlendMode::from_class(s.class);
     let phase = if s.blend {
         2
@@ -1025,7 +1063,7 @@ pub(super) fn source_sort_key(s: &Source) -> (u8, u16, bool, u8, u16, u64, u32, 
 
 /// Upload an explicit instance buffer's dirty ranges (or all of it after reallocation / when
 /// more than half changed / for `Stream` buffers).
-pub(super) fn sync_instances(
+fn sync_instances(
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
     up: &mut crate::gpu::Uploader,
@@ -1060,12 +1098,99 @@ pub(super) fn sync_instances(
     ib.clear_dirty();
 }
 
-impl FrameState {
+/// Persistent scene extraction state. Buffers, caches and scratch space are reused across frames.
+pub struct ExtractState {
+    pub ecs: TrackedBuffer,
+    pub materials_buf: TrackedBuffer,
+    pub explicit: Vec<Option<GpuInstances>>,
+    pub materials: MaterialTable,
+    /// Culling bind group per (source buffer, window of frustums).
+    pub cull_bgs: FastMap<(SourceBuffer, u32), (wgpu::BindGroup, [u32; 5])>,
+    /// Visible ECS entities in query order: batch key (class | material | mesh), matrix, mesh.
+    ecs_keys: Vec<u64>,
+    pub ecs_matrices: Vec<[f32; 16]>,
+    ecs_meshes: Vec<MeshHandle>,
+    /// Row of each extracted entity in its archetype (gather source of `ecs_matrices`).
+    ecs_rows: Vec<u32>,
+    /// Last frame's `ecs_keys`: while the key sequence is unchanged, so is the batch order.
+    ecs_prev_keys: Vec<u64>,
+    /// Batch order (indices into the `ecs_*` vectors) and `(key, start, count)` per batch.
+    pub ecs_order: Vec<u32>,
+    ecs_runs: Vec<(u64, u32, u32)>,
+    ecs_buckets: KeyBuckets,
+    /// The ECS matrices exceed `max_buffer_size` (this frame once batched; logged once).
+    pub ecs_overflow: bool,
+    /// On overflow: instances kept per batch of `ecs_runs`, and the kept entries of
+    /// `ecs_order` (what `ecs` holds and ECS sources index instead of `ecs_order`).
+    pub ecs_kept: Vec<u32>,
+    pub ecs_cut: Vec<u32>,
+    pub sources: Vec<Source>,
+    storage: bool,
+    /// Largest storage binding, a multiple of 4 and at most `max_buffer_size`.
+    pub max_storage_binding: u64,
+    pub max_buffer_size: u64,
+    /// Times the ECS batch order was rebuilt.
+    #[cfg(feature = "test-support")]
+    pub ecs_reorders: u64,
+}
+
+impl ExtractState {
+    pub fn new(storage: bool, max_storage_binding: u64, max_buffer_size: u64) -> Self {
+        use wgpu::BufferUsages as U;
+        let s = if storage { U::STORAGE } else { U::empty() };
+        Self {
+            ecs: TrackedBuffer::new("space3d ecs instances", U::VERTEX | s),
+            materials_buf: TrackedBuffer::new("space3d materials", U::UNIFORM),
+            explicit: Vec::new(),
+            materials: MaterialTable::default(),
+            cull_bgs: FastMap::default(),
+            ecs_keys: Vec::new(),
+            ecs_matrices: Vec::new(),
+            ecs_meshes: Vec::new(),
+            ecs_rows: Vec::new(),
+            ecs_prev_keys: Vec::new(),
+            ecs_order: Vec::new(),
+            ecs_runs: Vec::new(),
+            ecs_buckets: KeyBuckets::default(),
+            ecs_overflow: false,
+            ecs_kept: Vec::new(),
+            ecs_cut: Vec::new(),
+            sources: Vec::new(),
+            storage,
+            max_storage_binding,
+            max_buffer_size,
+            #[cfg(feature = "test-support")]
+            ecs_reorders: 0,
+        }
+    }
+
+    fn capacities(&self) -> [usize; 12] {
+        [
+            self.ecs_keys.capacity(),
+            self.ecs_rows.capacity(),
+            self.ecs_prev_keys.capacity(),
+            self.ecs_matrices.capacity(),
+            self.ecs_meshes.capacity(),
+            self.ecs_buckets.of.capacity(),
+            self.ecs_buckets.sorted.capacity(),
+            self.ecs_order.capacity(),
+            self.ecs_runs.capacity(),
+            self.ecs_kept.capacity(),
+            self.ecs_cut.capacity(),
+            self.sources.capacity(),
+        ]
+    }
+}
+
+impl ExtractState {
     /// ECS extraction and batching, then explicit instance buffers: this frame's sources, in
     /// draw order (see [`source_sort_key`]).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn extract(
+    pub fn extract(
         &mut self,
+        material_stride: usize,
+        globals: u8,
+        transparent_sort: TransparentSort,
         world: &World,
         assets: &RenderAssets,
         buffers: &mut InstanceBuffers,
@@ -1073,16 +1198,15 @@ impl FrameState {
         encoder: &mut wgpu::CommandEncoder,
         up: &mut Uploader,
         pipelines: &mut Pipelines,
-        lighting: &LightingSettings,
         frame_index: u64,
         stats: &mut RenderStats,
         reallocs: &mut u32,
     ) {
         let f = self;
         let mut cpu_reallocs = 0u32;
-        let material_stride = f.material_stride();
-        f.materials.globals = lighting_globals(lighting, crate::lighting::shadow::casting_filter(world));
-        f.materials.transparent_sort = lighting.transparent_sort;
+        let before = f.capacities();
+        f.materials.globals = globals;
+        f.materials.transparent_sort = transparent_sort;
         // ---- ECS batching ------------------------------------------------------------
         // (Unused texture sets go with their materials, and with them their bind groups, which
         // keep GPU textures alive.)
@@ -1158,7 +1282,7 @@ impl FrameState {
         if f.ecs_keys != f.ecs_prev_keys || f.ecs_order.len() != f.ecs_keys.len() {
             order_by_key(&f.ecs_keys, &mut f.ecs_order, &mut f.ecs_runs, &mut f.ecs_buckets);
             f.ecs_prev_keys.clone_from(&f.ecs_keys);
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             {
                 f.ecs_reorders += 1;
             }
@@ -1333,13 +1457,14 @@ impl FrameState {
         }
         f.sources.sort_unstable_by_key(source_sort_key);
         stats.batches = f.sources.len() as u32;
+        cpu_reallocs += before.into_iter().zip(f.capacities()).filter(|(a, b)| a != b).count() as u32;
         *reallocs += cpu_reallocs;
     }
 }
 
 /// Whether a material casts shadows (`ShadowMode` with `Auto`: lit opaque and alpha-masked
 /// materials).
-fn material_casts(m: &Material) -> bool {
+pub fn material_casts(m: &Material) -> bool {
     match m.shadows {
         ShadowMode::CastAndReceive | ShadowMode::CastOnly => !m.effective_blend().is_transparent(),
         ShadowMode::ReceiveOnly | ShadowMode::None => false,
@@ -1350,7 +1475,7 @@ fn material_casts(m: &Material) -> bool {
 impl MaterialTable {
     /// The texture kinds (`PipelineKey::kinds`) of `m`'s maps, as its texture set was last
     /// resolved (0, single-layer maps, for a set no frame has drawn yet).
-    fn known_kinds(&self, m: &Material) -> u8 {
+    pub fn known_kinds(&self, m: &Material) -> u8 {
         let maps: TextureSet = [
             m.base_color_texture,
             m.normal_texture,
@@ -1366,60 +1491,9 @@ impl MaterialTable {
     }
 }
 
-impl FrameState {
-    /// `Renderer::prewarm` for one requested material (graphics spec §3.5): its forward pipeline
-    /// for instance layout `layout` and a pass signature (`format`, `samples`, `output`), with
-    /// the class bits the batch would get on that layout (the extension stream only where it
-    /// fits), its maps' texture kinds and the last frame's frame-wide globals (shading model,
-    /// normal maps, the casting light's filter); and, when the last frame drew depth views,
-    /// its depth pipeline as a caster (per depth bias).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prewarm_material(
-        &self,
-        device: &wgpu::Device,
-        pipelines: &mut Pipelines,
-        m: &Material,
-        shader: Option<(ShaderHandle, u32)>,
-        layout: u16,
-        (format, samples, output): (wgpu::TextureFormat, u32, crate::output::OutputEncoding),
-    ) {
-        let mut class = material_class(m);
-        if !crate::pipeline::ext_fits(pipelines.layouts[layout as usize]) {
-            class &= !CLASS_EXT;
-        }
-        let kinds = self.materials.known_kinds(m);
-        let key = crate::pipeline::PipelineKey {
-            layout,
-            class,
-            format,
-            samples,
-            output,
-            kinds,
-            shader,
-            pass: crate::pipeline::PassKind::Forward,
-            globals: self.materials.globals,
-        };
-        pipelines.forward(device, key);
-        if material_casts(m) {
-            let pass = caster_pass(class);
-            for d in &self.depth_views {
-                pipelines.depth(
-                    device,
-                    crate::pipeline::PipelineKey {
-                        pass,
-                        shader: None,
-                        ..key
-                    },
-                    d.bias,
-                );
-            }
-        }
-    }
-}
-
 /// Whether the batches of `material` cast shadows (the depth views' draw filter; blended
 /// batches never reach it).
-pub(crate) fn source_casts(materials: &MaterialTable, material: u32) -> bool {
+pub fn source_casts(materials: &MaterialTable, material: u32) -> bool {
     let Some(e) = materials.entries.get(material as usize) else {
         return false;
     };
@@ -1434,7 +1508,7 @@ pub(crate) fn source_casts(materials: &MaterialTable, material: u32) -> bool {
 /// The depth pipeline a caster of pipeline class `class` draws with in depth views:
 /// `PassKind::Depth` (vertex only), or `PassKind::DepthMask` for alpha-masked materials (the
 /// depth pass then binds the material's group 1 and discards masked texels).
-pub(crate) fn caster_pass(class: u8) -> crate::pipeline::PassKind {
+pub fn caster_pass(class: u8) -> crate::pipeline::PassKind {
     if BlendMode::from_class(class) == BlendMode::AlphaMask {
         crate::pipeline::PassKind::DepthMask
     } else {
@@ -1627,74 +1701,5 @@ mod material_tests {
             order,
             ["opaque", "mask", "early additive", "alpha", "additive", "late alpha"]
         );
-    }
-
-    /// `Renderer::prewarm` builds the pipelines a requested material draws with after one
-    /// frame of the scene: the class bits on each layout, its maps' texture kinds (a texture
-    /// array here), the frame-wide globals (Standard shading, the shadow filter) and the caster
-    /// depth pipeline; spawning entities with the materials afterwards builds nothing.
-    #[test]
-    fn prewarm_builds_what_materials_draw_with() {
-        use crate::assets::{RenderAssets, TextureSource};
-        use crate::components::{Camera3d, DirectionalLight, Mesh3d};
-        use crate::lighting::api::{DirectionalShadow, ShadingModel};
-        use space3d_core::{App, ImageData, MeshData, Transform};
-        let mut app = App::new();
-        app.add_plugin(crate::RenderPlugin::default());
-        let Ok(r) = pollster::block_on(crate::Renderer::new_headless(32, 32)) else {
-            eprintln!("skipping GPU test: no adapter available");
-            return;
-        };
-        app.insert_resource(r);
-        app.resources.expect_mut::<LightingSettings>().shading = ShadingModel::Standard;
-        let a = app.resources.expect_mut::<RenderAssets>();
-        let cube = a.add_mesh(MeshData::cube(1.0));
-        let layers = [
-            ImageData::filled(4, 4, [255; 4]),
-            ImageData::filled(4, 4, [200, 90, 40, 255]),
-        ];
-        let skin = a.add_texture(TextureSource::from_layers(&layers).unwrap());
-        let normal = a.add_image_linear(ImageData::filled(4, 4, [128, 128, 255, 255]));
-        let orm = a.add_image_linear(ImageData::filled(4, 4, [255, 200, 30, 255]));
-        let hull = Material::srgb(0.8, 0.8, 0.8)
-            .with_texture(skin)
-            .with_normal_map(normal, 1.0)
-            .with_orm_map(orm);
-        app.world.spawn((Transform::IDENTITY, Mesh3d(cube), hull.clone()));
-        app.world.spawn((
-            Transform::from_xyz(0.0, 3.0, 6.0).looking_at(glam::Vec3::ZERO, glam::Vec3::Y),
-            Camera3d::default(),
-        ));
-        app.world.spawn((
-            Transform::IDENTITY.looking_at(glam::Vec3::new(-0.3, -1.0, -0.4), glam::Vec3::Y),
-            DirectionalLight::default(),
-            DirectionalShadow::new(),
-        ));
-        crate::render_to_image(&mut app).unwrap();
-        let variants = [
-            Material {
-                double_sided: true,
-                ..hull.clone().with_alpha_mask(0.5)
-            },
-            hull.clone().with_blend(BlendMode::AlphaBlend),
-            Material::additive(Vec4::new(1.0, 0.5, 0.1, 1.0)),
-        ];
-        let request = crate::renderer::PrewarmRequest {
-            materials: variants.to_vec(),
-            ..Default::default()
-        };
-        app.resources.expect_mut::<crate::Renderer>().prewarm(&request);
-        let counts = app.resources.expect::<crate::Renderer>().pipelines.pipeline_counts();
-        for (i, m) in variants.into_iter().enumerate() {
-            app.world
-                .spawn((Transform::from_xyz(i as f32 * 1.5 - 1.5, 0.0, 1.0), Mesh3d(cube), m));
-        }
-        crate::render_to_image(&mut app).unwrap();
-        let r = app.resources.expect::<crate::Renderer>();
-        assert_eq!(r.pipelines.pipeline_counts(), counts, "the frame built no pipeline");
-        // Within the pipeline budget of spec §3.5 (forward ≤ 30, depth/shadow ≤ 6) with four
-        // blend classes, maps, a texture array and a shadow.
-        assert!(counts.0 <= 30 && counts.1 <= 6, "{counts:?}");
-        assert_eq!(r.gpu_error_count(), 0);
     }
 }

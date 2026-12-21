@@ -5573,6 +5573,7 @@ dependencies = [
  "space3d-gpu",
  "space3d-ibl",
  "space3d-render-data",
+ "space3d-render-extract",
  "space3d-render-geometry",
  "space3d-render-lighting",
  "space3d-render-math",
@@ -5599,6 +5600,25 @@ dependencies = [
  "space3d-core",
  "space3d-instance-layout",
  "space3d-render-math",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-render-extract"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "rayon",
+ "space3d-core",
+ "space3d-gpu",
+ "space3d-render-data",
+ "space3d-render-geometry",
+ "space3d-render-math",
+ "space3d-render-pipeline",
+ "space3d-render-resources",
+ "space3d-render-settings",
+ "tracing",
  "wgpu",
 ]
 
