@@ -1442,7 +1442,7 @@ mod tests {
     /// [`field_after`], and with `before_the_fix` the Key events get their Ctrl and Command back, as the translator sent them before `key_modifiers` took them off an AltGr keystroke.
     fn field_after_as(start: &str, held: &[KeyCode], tap: KeyCode, letter: &str, before_the_fix: bool) -> String {
         let ctx = egui::Context::default();
-        let id = egui::Id::new("altgr-field");
+        let id = egui::Id::unique("altgr-field");
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0));
         let mut text = start.to_owned();
         let mut frame = |events: Vec<egui::Event>, focus: bool| {
