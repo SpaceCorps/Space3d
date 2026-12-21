@@ -46,8 +46,8 @@ pub const WAYPOINTS: &[Waypoint] = &[
     // Drift toward the median to see both lanes. Keep the low pass
     // above the 3.49 m bus roof unit and below the signal wires.
     wp(1.7, 6.5, 380.0, 3.0, 6.0),
-    wp(0.3, 4.0, 300.0, 3.5, 7.0),
-    wp(0.0, 3.95, 200.0, 4.0, 7.0),
+    wp(0.3, 4.1, 300.0, 3.5, 7.0),
+    wp(0.0, 4.1, 200.0, 4.0, 7.0),
     wp(0.1, 4.0, 100.0, 5.0, 8.0),
     wp(0.3, 4.0, -10.0, 7.0, 7.5),
     wp(1.0, 4.0, -100.0, 10.0, 5.0),
