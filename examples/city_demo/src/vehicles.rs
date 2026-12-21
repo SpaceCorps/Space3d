@@ -18,6 +18,7 @@ pub struct Model {
 pub struct Rolling<T> {
     pub body: T,
     pub wheels: [T; 4],
+    pub indicators: [T; 2],
     pub z: [f32; 2],
     pub track_half: f32,
     pub radius: f32,
@@ -27,6 +28,7 @@ impl Rolling<MeshData> {
     pub fn upload(self, assets: &mut RenderAssets) -> Rolling<MeshHandle> {
         Rolling {
             body: assets.add_mesh(self.body),
+            indicators: self.indicators.map(|m| assets.add_mesh(m)),
             wheels: self.wheels.map(|m| assets.add_mesh(m)),
             z: self.z,
             track_half: self.track_half,
@@ -139,6 +141,7 @@ pub fn fleet(shells: &[Option<crate::coachwork::Shell>; 4]) -> Vec<Model> {
                     Rolling {
                         body: car.build(true),
                         wheels: [left.clone(), right.clone(), left, right],
+                        indicators: [-1., 1.].map(|side| car.indicator(side)),
                         z: [-length * 0.603, length * 0.603],
                         track_half: width - 0.109,
                         radius: wheel,
@@ -418,6 +421,22 @@ impl Shape {
         b.cylinder(hub + out * 0.021, out, r * 0.18, 0.008, 12, STEEL, Vec4::ONE);
     }
 
+    fn indicator(self, side: f32) -> MeshData {
+        let mut b = MeshBuilder::new();
+        for end in [-1., 1.] {
+            let z = end * self.length;
+            let x = self.span(z) - 0.073;
+            block(
+                &mut b,
+                Vec3::new(side * x, self.shoulder(z) - 0.165, z + end * 0.018),
+                Vec3::new(0.144, 0.06, 0.012),
+                AMBER,
+                Vec4::ONE,
+            );
+        }
+        b.finish()
+    }
+
     fn ends(self, b: &mut MeshBuilder, detail: bool) {
         for end in [-1., 1.] {
             let z = end * self.length;
@@ -490,7 +509,7 @@ impl Shape {
                         b,
                         point(0.68, -0.015, 0.012),
                         Vec3::new(0.05, 0.031, 0.012),
-                        AMBER,
+                        GLASS,
                         Vec4::ONE,
                     );
                     block(

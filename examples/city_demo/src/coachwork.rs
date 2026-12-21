@@ -73,6 +73,44 @@ const FIT: [([f32; 2], f32, f32, f32); 4] = [
 ];
 
 impl Shell {
+    // Conform the light guide to the curved lens once on the model loading
+    // task. Sample the outermost skin in Z, using the lamp heights in fleet.mjs.
+    fn indicator(&self, kind: usize, size: Vec3, side: f32) -> MeshData {
+        let (front, rear) = [(0.49, 0.61), (0.50, 0.59), (0.51, 0.50), (0.56, 0.58)][kind];
+        let mut b = crate::mesh::MeshBuilder::new();
+        for (end, y) in [(-1., rear), (1., front)] {
+            let base = b.m.vertex_count() as u32;
+            for k in 0..=6 {
+                let x = side * (0.634 + k as f32 * 0.027);
+                let mut depth = 0f32;
+                for tri in self.mesh.indices.as_chunks::<3>().0 {
+                    let [a, b, c] = tri.map(|i| Vec3::from_array(self.mesh.positions[i as usize]));
+                    if a.z * end < 0.7 {
+                        continue;
+                    }
+                    let (u, v, p) = ((b - a).truncate(), (c - a).truncate(), Vec2::new(x, y) - a.truncate());
+                    let det = u.perp_dot(v);
+                    if det.abs() < 1e-8 {
+                        continue;
+                    }
+                    let (s, t) = (p.perp_dot(v) / det, u.perp_dot(p) / det);
+                    if s >= 0. && t >= 0. && s + t <= 1. {
+                        depth = depth.max(end * (a.z + (b.z - a.z) * s + (c.z - a.z) * t));
+                    }
+                }
+                let center = Vec3::new(x, y, depth * end) * size + Vec3::Z * end * 0.012;
+                for h in [-0.032, 0.032] {
+                    b.push_vertex(center + Vec3::Y * h, Vec3::Z * end, [0., 0.], Vec4::ONE);
+                }
+                if k > 0 {
+                    let i = base + (k - 1) * 2;
+                    b.m.indices.extend_from_slice(&[i, i + 2, i + 1, i + 1, i + 2, i + 3]);
+                }
+            }
+        }
+        b.finish()
+    }
+
     pub fn painted(&self, kind: usize, size: Vec3, paint: Vec3) -> Rolling<MeshData> {
         let (offsets, ry, rz, clearance) = FIT[kind];
         let radius = ry * size.y;
@@ -123,6 +161,7 @@ impl Shell {
         Rolling {
             body,
             wheels: [rl, rr, fl, fr],
+            indicators: [-1., 1.].map(|side| self.indicator(kind, size, side)),
             z: offsets.map(|z| z * size.z),
             track_half: 0.76 * size.x,
             radius,
@@ -169,6 +208,12 @@ mod tests {
         for (kind, car) in shells().into_iter().enumerate() {
             let car = car.expect("load packed car");
             let model = car.painted(kind, Vec3::new(0.95, 1.5, 2.4), Vec3::X);
+            for light in &model.indicators {
+                assert!(
+                    light.positions.iter().all(|p| p[2].abs() > 1.65 && p[2].abs() < 2.43),
+                    "lamp off shell {kind}"
+                );
+            }
             let mesh = &model.body;
             assert_eq!(
                 mesh.triangle_count() + model.wheels.iter().map(MeshData::triangle_count).sum::<usize>(),

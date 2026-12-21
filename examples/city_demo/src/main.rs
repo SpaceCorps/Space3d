@@ -126,6 +126,7 @@ struct VehicleLod {
 }
 
 struct TrafficMaterials {
+    amber: Material,
     palette: [Material; 2],
     paint: [Option<[Material; 2]>; 4],
 }
@@ -161,7 +162,7 @@ struct Demo {
     pos: Vec3,
     spots: Vec<LightSpot>,
     cars: Vec<Car>,
-    axles: Vec<Entity>,
+    vehicle_parts: Vec<Entity>,
     traffic: Option<traffic::Traffic>,
     materials: Option<TrafficMaterials>,
     contact: Option<InstanceBufferHandle>,
@@ -249,7 +250,7 @@ fn add_game(app: &mut App, headless: bool) {
         pos: Vec3::ZERO,
         spots: Vec::new(),
         cars: Vec::new(),
-        axles: Vec::new(),
+        vehicle_parts: Vec::new(),
         traffic: None,
         materials: None,
         contact: None,
@@ -748,6 +749,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     let bus = Rolling {
         body: bus_mesh,
         wheels: [left, right, left, right],
+        indicators: [-1., 1.].map(|side| assets.add_mesh(props::bus_indicator(side))),
         z: [-3.6, 3.6],
         track_half: 1.14,
         radius: 0.5,
@@ -762,7 +764,10 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             })
         })
     });
+    let mut amber = Material::unlit(Vec4::new(11., 2.05, 0.024, 1.));
+    amber.double_sided = true;
     let materials = TrafficMaterials {
+        amber,
         palette: [cold.clone(), hot.clone()],
         paint,
     };
@@ -798,49 +803,19 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             )
         })
         .collect();
-    // Traffic on the streets around the center: a lane loop each way, two lanes a side.
+    // Through traffic, passing streets and turning circuits share the same signal clock.
     let mut cars = Vec::new();
     let mut rng = city::Rng::new(4242);
-    let mut lanes = Vec::new();
-    let mut lane_cars = Vec::new();
-    for s in 6..=10 {
-        for along_z in [true, false] {
-            for dir in [1.0f32, -1.0] {
-                let n = if s == 8 { 7 } else { 4 };
-                for k in 0..n {
-                    let along = -traffic::SPAN * 0.5 + traffic::SPAN / n as f32 * k as f32 + rng.range(-12.0, 12.0);
-                    lane_cars.push((lanes.len(), along));
-                }
-                lanes.push(traffic::Route::Through(traffic::Lane {
-                    along_z,
-                    dir,
-                    line: city::street(s),
-                    offset: city::LANES[0],
-                    v0: rng.range(9., 14.),
-                }));
-            }
-        }
-    }
-    let through = lanes.len();
-    // Reserve the outer lanes for turns. Long buses stay on the through routes.
-    for x in 5..11 {
-        for z in 4..12 {
-            let start = rng.range(0., 120.);
-            for offset in [0., rng.range(86., 155.)] {
-                lane_cars.push((lanes.len(), start + offset));
-            }
-            lanes.push(traffic::Route::Block {
-                center: city::block_center(x, z),
-                speed: rng.range(7.5, 11.5),
-                walk_until: [0.; 4],
-            });
-        }
-    }
-    let mut sim = traffic::Traffic::new(lanes);
+    let (mut sim, lane_cars) = traffic::routes(&mut rng);
     let (contact_mesh, contact_mat) = coachwork::footprint(assets);
     let mut footprints = Vec::new();
-    for (lane, along) in lane_cars {
-        let (far, near, half_len, reflection, close) = if lane < through && rng.chance(0.12) {
+    for traffic::Spawn {
+        lane,
+        along,
+        bus: coach,
+    } in lane_cars
+    {
+        let (far, near, half_len, reflection, close) = if coach {
             (bus_mesh, bus, 5.5, None, None)
         } else {
             let (far, near, len, reflection, close) = fleet[rng.int(fleet.len() as u32) as usize];
@@ -1149,7 +1124,7 @@ fn traffic(ctx: &mut SystemCtx) {
     };
     let Some(materials) = &d.materials else { return };
     let mut shadows = Vec::with_capacity(d.cars.len());
-    let mut draws = Vec::with_capacity(d.axles.len());
+    let mut draws = Vec::with_capacity(d.vehicle_parts.len());
     let low = d.quality == Some(GraphicsQuality::Low);
     let radius = if low { 24.0 } else { 48.0 };
     for (t, mesh, mat, lod) in ctx
@@ -1194,14 +1169,19 @@ fn traffic(ctx: &mut SystemCtx) {
                 t.rotation *= Quat::from_rotation_x(r.body.y) * Quat::from_rotation_z(r.body.z);
             }
         }
+        if d2 < 95. * 95.
+            && let Some(side) = lod.driver.and_then(|id| sim.indicator(id, time))
+        {
+            draws.push((*t, Mesh3d(model.indicators[side]), &materials.amber));
+        }
     }
     // Reuse a small pool as the camera moves. Wheels and bodies are submitted
     // in the same update so transforms and shadows never lag a frame.
-    for e in d.axles.drain(draws.len().min(d.axles.len())..) {
+    for e in d.vehicle_parts.drain(draws.len().min(d.vehicle_parts.len())..) {
         let _ = ctx.world.despawn(e);
     }
     for (i, (pose, wheel, material)) in draws.into_iter().enumerate() {
-        if let Some(&e) = d.axles.get(i) {
+        if let Some(&e) = d.vehicle_parts.get(i) {
             if let Ok((t, m, mat)) = ctx
                 .world
                 .query_one_mut::<(&mut Transform, &mut Mesh3d, &mut Material)>(e)
@@ -1213,7 +1193,7 @@ fn traffic(ctx: &mut SystemCtx) {
                 }
             }
         } else {
-            d.axles.push(ctx.world.spawn((pose, wheel, material.clone())));
+            d.vehicle_parts.push(ctx.world.spawn((pose, wheel, material.clone())));
         }
     }
     if let Some(handle) = d.contact

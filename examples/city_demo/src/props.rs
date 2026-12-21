@@ -152,6 +152,21 @@ pub fn add_bus(b: &mut MeshBuilder) {
         }
     }
 }
+pub fn bus_indicator(side: f32) -> MeshData {
+    let mut b = MeshBuilder::new();
+    for (x, y, z, w, h, d) in [
+        (1.016, 0.727, 5.538, 0.19, 0.086, 0.017),
+        (0.902, 1.095, -5.538, 0.27, 0.102, 0.017),
+        (1.294, 1.14, 4.78, 0.025, 0.072, 0.16),
+        (1.294, 1.14, -4.78, 0.025, 0.072, 0.16),
+    ] {
+        let p = Vec3::new(x * side, y, z);
+        let half = Vec3::new(w, h, d) * 0.5;
+        b.box_cell(p - half, p + half, cell::AMBER, WHITE);
+    }
+    b.finish()
+}
+
 pub fn bus_wheel(side: f32) -> MeshData {
     let mut b = MeshBuilder::new();
     b.xform = Mat4::from_translation(Vec3::X * (-side * 1.14));
