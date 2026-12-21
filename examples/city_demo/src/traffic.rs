@@ -1,5 +1,5 @@
-//! Paired avenues allow overtaking. The other streets carry through traffic,
-//! short right-turn loops and longer left-turn circuits with shared junctions.
+//! Two lanes per direction on the street grid. Through routes and three-block
+//! circuits share the same signal clock and reserve space for lane changes.
 //! All distances are metres along the route, including the eased corners.
 //! The simulation steps at a fixed rate from a fixed start, so a given time always shows the
 //! same traffic (the screenshot runs jump in time); going back in time starts it over.
@@ -10,7 +10,8 @@ use std::f32::consts::FRAC_PI_2;
 use std::sync::LazyLock;
 
 /// Length of one lane loop, centered on the city.
-pub const SPAN: f32 = 600.0;
+const SPAN: f32 = crate::city::GRID as f32 * PITCH;
+const HALF: f32 = 1.5 * PITCH; // half the side of a three-block circuit
 const DT: f32 = 1.0 / 60.0;
 /// Seconds simulated before time zero, so the traffic has settled into queues and platoons.
 const WARMUP: f32 = 45.0;
@@ -30,10 +31,8 @@ pub struct Lane {
     pub along_z: bool,
     /// +1 drives toward +Z (or +X), −1 the other way.
     pub dir: f32,
-    /// The street's center line coordinate and the lane's offset from it.
+    /// Street centre line. Each direction has both driving lanes.
     pub line: f32,
-    pub offset: f32,
-    pub paired: bool,
     /// Desired speed (m/s).
     pub v0: f32,
 }
@@ -52,12 +51,37 @@ impl Turn {
     fn bend(self) -> &'static Bend {
         // A left turn crosses the junction. The 12.7 m centre radius also
         // leaves room for the bus's long front overhang and inside rear wheel.
-        static RIGHT: LazyLock<Bend> = LazyLock::new(|| Bend::new(12., 2.4, PITCH * 0.5, -LANES[1], 4.4));
-        static LEFT: LazyLock<Bend> = LazyLock::new(|| Bend::new(23.8, 3.8, PITCH, LANES[0], 5.5));
+        static RIGHT: LazyLock<Bend> = LazyLock::new(|| Bend::new(12., 2.4, HALF, -LANES[1], 4.4));
+        static LEFT: LazyLock<Bend> = LazyLock::new(|| Bend::new(23.8, 3.8, HALF, LANES[0], 5.5));
         match self {
             Self::Right => &RIGHT,
             Self::Left => &LEFT,
         }
+    }
+
+    fn vehicle_bend(self, rear: f32) -> &'static Bend {
+        // Keep the car and coach odometers synchronised on shared straights.
+        // The extra arc length comes equally from each tangent. That places
+        // the coach rear axle ~1 m farther from the kerb during the turn.
+        static COACH: LazyLock<Bend> = LazyLock::new(|| {
+            let mut b = Bend::new(20.8, 4.16, HALF, -LANES[1], 3.9);
+            let extra = Turn::Right.bend().leg() - b.leg();
+            b.straight += extra;
+            b.side += extra * 0.5;
+            b
+        });
+        if self == Turn::Right && rear > 3. {
+            &COACH
+        } else {
+            self.bend()
+        }
+    }
+
+    // Align both profiles at the middle of the straight. The wider
+    // curve has shorter tangents, so its local zero is farther ahead.
+    fn profile(self, s: f32, rear: f32) -> (&'static Bend, f32) {
+        let b = self.vehicle_bend(rear);
+        (b, s + 0.5 * (b.straight - self.bend().straight))
     }
 
     fn sign(self) -> f32 {
@@ -173,8 +197,7 @@ impl Route {
         }
     }
 
-    // Stop bar, signal and optional corner. Larger circuits have a through
-    // intersection halfway along each side, controlled by the same axis.
+    // Two intermediate through crossings on each side before the turn.
     fn signal(&self, front: f32, (sz, sx): (u32, u32), time: f32) -> (f32, u32, Option<usize>) {
         match self {
             Self::Through(l) => (
@@ -188,8 +211,10 @@ impl Route {
                 let bar = b.bar() + k * b.leg();
                 let side = (k as i32).rem_euclid(4) as usize;
                 let signal = if side & 1 == 0 { sz } else { sx };
-                if *turn == Turn::Left && front <= bar - PITCH {
-                    return (bar - PITCH, signal, None);
+                for back in [2. * PITCH, PITCH] {
+                    if front <= bar - back {
+                        return (bar - back, signal, None);
+                    }
                 }
                 let elapsed = time.rem_euclid(SIGNAL_CYCLE * 0.5);
                 // Even at turn speed a left turn takes over four seconds
@@ -202,9 +227,12 @@ impl Route {
     }
 
     fn sample(&self, s: f32, rear: f32, shift: Shift) -> (Vec3, f32, f32) {
+        // Shift the rear contact point, then rotate the chassis around it.
+        let fwd = |yaw: f32| Vec3::new(yaw.sin(), 0., yaw.cos());
+        let steer = |p: Vec3, a: f32, angle: f32, k: f32| (p + (fwd(a + angle) - fwd(a)) * rear, a + angle, k);
         match self {
             Self::Through(l) => {
-                let (offset, angle, k) = if l.paired { shift.path(s) } else { (l.offset, 0., 0.) };
+                let (offset, angle, k) = shift.path(s);
                 let along = (l.dir * s + SPAN * 0.5).rem_euclid(SPAN) - SPAN * 0.5;
                 let (p, a) = if l.along_z {
                     (
@@ -214,12 +242,32 @@ impl Route {
                 } else {
                     (Vec3::new(along, 0., l.line + l.dir * offset), l.dir * FRAC_PI_2)
                 };
-                // The path is defined at the rear axle. Rotate the body
-                // about that point when it steers across a dashed line.
-                let fwd = |yaw: f32| Vec3::new(yaw.sin(), 0., yaw.cos());
-                (p + (fwd(a + angle) - fwd(a)) * rear, a + angle, k)
+                steer(p, a, angle, k)
             }
-            Self::Block { center, turn, .. } => turn.bend().sample(s, rear, turn.sign(), *center),
+            Self::Block { center, turn, .. } => {
+                let (b, local) = turn.profile(s, rear);
+                let (p, a, k) = b.sample(local, rear, turn.sign(), *center);
+                let u = (local - rear).rem_euclid(b.leg());
+                if u >= b.straight {
+                    return (p, a, k);
+                }
+                let nominal = if *turn == Turn::Left { LANES[0] } else { LANES[1] };
+                let (offset, angle, curve) = if rear > 3. && *turn == Turn::Right {
+                    // Start opening the turn upstream of the bar. Keep the
+                    // right signal on through the countersteer and recovery.
+                    let wide = b.half - b.side;
+                    if u < b.straight * 0.5 {
+                        transition(u, wide, nominal)
+                    } else {
+                        transition(u - b.straight + CHANGE, nominal, wide)
+                    }
+                } else {
+                    shift.path(s)
+                };
+                let base = (b.side - b.half) * turn.sign();
+                let right = Vec3::new(-a.cos(), 0., a.sin());
+                steer(p + right * (offset - base), a, angle, curve)
+            }
         }
     }
 }
@@ -242,23 +290,23 @@ impl Shift {
     fn path(self, s: f32) -> (f32, f32, f32) {
         let from = LANES[usize::from(self.outer)];
         let Some(start) = self.start else { return (from, 0., 0.) };
-        let t = ((s - start) / CHANGE).clamp(0., 1.);
-        let delta = -self.direction() * (LANES[1] - LANES[0]);
-        // Quintic interpolation gives zero lateral speed and curvature
-        // at both ends. The steering changes sign halfway through the move.
-        let u = t * (1. - t);
-        let x = from + delta * t * t * t * (10. + t * (-15. + 6. * t));
-        let slope = -delta * 30. * u * u / CHANGE;
-        let second = -delta * 60. * u * (1. - 2. * t) / (CHANGE * CHANGE);
-        let scale = (1. + slope * slope).sqrt();
-        (x, slope.atan(), second / (scale * scale * scale))
+        transition(s - start, from, LANES[usize::from(!self.outer)])
     }
 }
 
-// Keep the main avenue and a cross street open for passing. Other inner
-// lanes alternate straight streets and two-block left-turn circuits. Every
-// approach at a left-turn junction is turn-only, so there is no opposing
-// straight movement to cut across. One-block loops own the remaining kerb lanes.
+fn transition(distance: f32, from: f32, to: f32) -> (f32, f32, f32) {
+    let t = (distance / CHANGE).clamp(0., 1.);
+    let delta = to - from;
+    // Quintic interpolation gives zero lateral speed and curvature
+    // at both ends. The steering changes sign halfway through the move.
+    let u = t * (1. - t);
+    let x = from + delta * t * t * t * (10. + t * (-15. + 6. * t));
+    let slope = -delta * 30. * u * u / CHANGE;
+    let second = -delta * 60. * u * (1. - 2. * t) / (CHANGE * CHANGE);
+    let scale = (1. + slope * slope).sqrt();
+    (x, slope.atan(), second / (scale * scale * scale))
+}
+
 pub struct Spawn {
     pub lane: usize,
     pub along: f32,
@@ -268,62 +316,53 @@ pub struct Spawn {
 pub fn routes(rng: &mut crate::city::Rng) -> (Traffic, Vec<Spawn>) {
     let mut lanes = Vec::new();
     let mut cars = Vec::new();
-    for (along_z, lines, avenue) in [(true, [6, 8, 10], 8), (false, [5, 7, 9], 7)] {
-        for line in lines {
+    // Interleave the three networks. A directed street belongs to
+    // one route, so the gap check sees *all* traffic in either lane.
+    // Neighbouring circuits run opposite ways along their shared edge.
+    for along_z in [true, false] {
+        for line in (2..crate::city::GRID).step_by(3) {
             for dir in [1., -1.] {
-                let paired = line == avenue;
-                let n = if paired { 12 } else { 5 };
+                let n = if line == 8 { 22 } else { 8 };
                 for k in 0..n {
-                    let along = -SPAN * 0.5 + SPAN / n as f32 * k as f32 + rng.range(-12., 12.);
+                    // Spawn small platoons on quiet streets. Uniform spacing
+                    // leaves drivers hundreds of metres from a passing gap.
+                    let spacing = SPAN / n as f32;
+                    let along = if line == 8 {
+                        spacing * k as f32
+                    } else {
+                        spacing * (k / 4 * 4) as f32 + 43. * (k % 4) as f32
+                    };
                     cars.push(Spawn {
                         lane: lanes.len(),
-                        along,
-                        bus: rng.chance(0.10),
+                        along: -SPAN * 0.5 + along + rng.range(-12., 12.),
+                        bus: rng.chance(0.08),
                     });
                 }
                 lanes.push(Route::Through(Lane {
                     along_z,
                     dir,
                     line: crate::city::street(line),
-                    offset: LANES[0],
-                    paired,
                     v0: rng.range(10., 14.),
                 }));
             }
         }
     }
-    for x in [6, 8, 10] {
-        for z in [5, 7, 9, 11] {
-            let start = rng.range(0., 100.);
-            for k in 0..4 {
-                cars.push(Spawn {
-                    lane: lanes.len(),
-                    along: start + 145. * k as f32 + rng.range(-12., 12.),
-                    bus: k == 0,
-                });
+    for (first, turn) in [(0, Turn::Right), (1, Turn::Left)] {
+        for x in (first..=crate::city::GRID - 3).step_by(3) {
+            for z in (first..=crate::city::GRID - 3).step_by(3) {
+                let center = crate::city::block_center(x + 1, z + 1);
+                let n = if center.abs().max_element() < 320. { 6 } else { 3 };
+                let pitch = 4. * turn.bend().leg() / n as f32;
+                let start = rng.range(0., pitch);
+                for k in 0..n {
+                    cars.push(Spawn {
+                        lane: lanes.len(),
+                        along: start + pitch * k as f32 + rng.range(-10., 10.),
+                        bus: k == 0 && (n == 6 || (x + z) % 2 == 0),
+                    });
+                }
+                lanes.push(Route::circuit(center, rng.range(9., 12.), turn));
             }
-            lanes.push(Route::circuit(
-                Vec2::new(crate::city::street(x), crate::city::street(z)),
-                rng.range(9., 12.),
-                Turn::Left,
-            ));
-        }
-    }
-    for x in 5..11 {
-        for z in 4..12 {
-            if [7, 8].contains(&x) || [6, 7].contains(&z) {
-                continue;
-            }
-            cars.push(Spawn {
-                lane: lanes.len(),
-                along: rng.range(0., 4. * Turn::Right.bend().leg()),
-                bus: false,
-            });
-            lanes.push(Route::circuit(
-                crate::city::block_center(x, z),
-                rng.range(7.5, 11.5),
-                Turn::Right,
-            ));
         }
     }
     (Traffic::new(lanes), cars)
@@ -467,7 +506,8 @@ impl Traffic {
             .rem_euclid(l.span()),
             v: l.speed() * 0.7,
             shift: Shift {
-                outer: matches!(l, Route::Through(Lane { paired: true, .. })) && self.order[lane].len() % 2 == 1,
+                outer: matches!(l, Route::Block { turn: Turn::Right, .. })
+                    || (matches!(l, Route::Through(_)) && (car.half > 4. || self.order[lane].len() % 2 == 1)),
                 ..Shift::default()
             },
             ..State::default()
@@ -538,32 +578,38 @@ impl Traffic {
     pub fn indicator(&self, i: usize, time: f32) -> Option<usize> {
         let (lane, car) = self.cars[i];
         let s = self.distance(i, time);
-        let direction = match &self.lanes[lane] {
-            Route::Through(_) => {
-                let shift = self.prev[i].shift;
-                shift.start?;
-                shift.direction()
+        let shift = self.prev[i].shift;
+        let direction = if shift.start.is_some() {
+            shift.direction()
+        } else if let Route::Block { turn, .. } = self.lanes[lane] {
+            let (b, s) = turn.profile(s, -car.z[0]);
+            let u = (s + car.z[0]).rem_euclid(b.leg());
+            let wide = turn == Turn::Right && car.half > 4.;
+            let signal_at = if wide {
+                b.straight - CHANGE - 8.
+            } else {
+                b.bar() - car.half + car.z[0] - 19.
+            };
+            if u < signal_at && !(wide && u < CHANGE) {
+                return None;
             }
-            Route::Block { turn, .. } => {
-                let b = turn.bend();
-                let u = (s + car.z[0]).rem_euclid(b.leg());
-                if u < b.bar() - car.half + car.z[0] - 19. {
-                    return None;
-                }
-                turn.sign()
-            }
+            turn.sign()
+        } else {
+            return None;
         };
         // 84 flashes per minute, with a stable independent phase per driver.
         ((time * 1.4 + i as f32 * 0.38197).rem_euclid(1.) < 0.53).then_some(usize::from(direction > 0.))
     }
 
-    // Only the two paired avenues need a neighbour search. Account for
-    // both lanes from the first blink until the rear wheels have crossed.
+    // Only scan the driver's own route. Reserve both lanes from
+    // the first blink until the rear wheels have crossed.
     fn passing(&self, i: usize, order: &[usize]) -> (Shift, Option<(f32, f32)>) {
         let me = self.prev[i];
         let mut shift = me.shift;
         let half = self.cars[i].1.half;
-        let mut gap = [SPAN; 2];
+        let route = &self.lanes[self.cars[i].0];
+        let span = route.span();
+        let mut gap = [span; 2];
         let mut speed = [0.; 2];
         let mut rear_clear = true;
         for &j in order {
@@ -571,7 +617,7 @@ impl Traffic {
                 continue;
             }
             let other = self.prev[j];
-            let ds = (other.s - me.s).rem_euclid(SPAN);
+            let ds = (other.s - me.s).rem_euclid(span);
             let space = half + self.cars[j].1.half;
             let same = other.shift.outer == shift.outer;
             // Earlier drivers may have claimed this gap on this tick.
@@ -585,20 +631,53 @@ impl Traffic {
                     speed[lane] = other.v;
                 }
             }
-            if (!same || both) && SPAN - ds - space < 4. + 1.15 * other.v + 3. * (other.v - me.v).max(0.) {
+            if (!same || both) && span - ds - space < 4. + 1.15 * other.v + 3. * (other.v - me.v).max(0.) {
                 rear_clear = false;
             }
         }
-        let u = me.s.rem_euclid(PITCH);
-        if shift.start.is_none() && half < 3. && me.s >= shift.next && (4.0..14.).contains(&u) && me.v > 3. {
+        let circuit = matches!(route, Route::Block { .. });
+        // On a circuit all drivers must eventually file into the turn
+        // lane. Preserve the longitudinal gap even on the adjacent lane,
+        // including throughout a coach's wide sweep. This guarantees a
+        // slot for the final merge without a cut-in at a stop line.
+        if shift.start.is_none() && half < 3. {
             let pass = shift.outer && gap[0] < 85. && gap[1] > gap[0] + 8.;
             let keep_right = !shift.outer && gap[1] > 42.;
-            if (pass || keep_right) && rear_clear && gap[1] > 7. + 1.3 * me.v + 1.5 * (me.v - speed[1]).max(0.) {
-                shift.start = Some(me.s + me.v.max(15. - u));
+            let clear = rear_clear && gap[1] > 7. + 1.3 * me.v + 1.5 * (me.v - speed[1]).max(0.);
+            let (u, after_bend, want) = match route {
+                Route::Through(_) => (
+                    me.s.rem_euclid(PITCH),
+                    false,
+                    me.s >= shift.next && (pass || keep_right) && clear,
+                ),
+                Route::Block { turn, .. } => {
+                    let bend = turn.bend();
+                    let along = (me.s - bend.straight * 0.5 + HALF).rem_euclid(bend.leg());
+                    let turn_lane = *turn == Turn::Right;
+                    if along < PITCH {
+                        // Some drivers favour the inside lane alongside parking.
+                        let inside = shift.outer && i.is_multiple_of(3);
+                        (
+                            along,
+                            true,
+                            shift.outer == turn_lane && (pass || inside || keep_right) && clear,
+                        )
+                    } else {
+                        // Use the reserved gap on the middle block. Leave the
+                        // final block for the indicator and approach braking.
+                        (along - PITCH, false, shift.outer != turn_lane)
+                    }
+                }
+            };
+            // Signal before steering. Allow an extra ten metres after a
+            // bend and finish before the next crosswalk even at top speed.
+            let (window, start) = if after_bend { (17.0..20., 25.) } else { (4.0..14., 15.) };
+            if want && window.contains(&u) {
+                shift.start = Some(me.s + me.v.max(start - u).min(55. - CHANGE - u));
             }
         }
-        let lane = usize::from(shift.start.is_some() && gap[1] < gap[0]);
-        let leader = (gap[lane] < SPAN).then_some((me.s + half + gap[lane], speed[lane]));
+        let lane = usize::from((circuit || shift.start.is_some()) && gap[1] < gap[0]);
+        let leader = (gap[lane] < span).then_some((me.s + half + gap[lane], speed[lane]));
         (shift, leader)
     }
 
@@ -644,36 +723,15 @@ impl Traffic {
 
         for (li, order) in self.order.iter().enumerate() {
             let l = &self.lanes[li];
-            let span = l.span();
-            let n = order.len();
-            for k in 0..n {
-                let i = order[k];
+            for &i in order {
                 let me = self.prev[i];
                 let car = self.cars[i].1;
                 let half = car.half;
                 let front = me.s + half;
-                // The car ahead (the loop closes on the first car).
-                let (mut shift, leader) = if matches!(l, Route::Through(Lane { paired: true, .. })) {
-                    self.passing(i, order)
-                } else {
-                    (
-                        me.shift,
-                        (n > 1).then(|| {
-                            let j = order[(k + 1) % n];
-                            let mut ls = self.prev[j].s;
-                            while ls <= me.s {
-                                ls += span;
-                            }
-                            while ls - me.s > span {
-                                ls -= span;
-                            }
-                            (ls - self.cars[j].1.half, self.prev[j].v)
-                        }),
-                    )
-                };
+                let (mut shift, leader) = self.passing(i, order);
                 // Vary cruising speeds on the passing streets. The buses are
                 // slower than cars and keep to their assigned lanes.
-                let desired = if matches!(l, Route::Through(Lane { paired: true, .. })) {
+                let desired = if matches!(l, Route::Through(_)) {
                     if half > 4. { 8. } else { 10. + (i % 6) as f32 }
                 } else {
                     l.speed()
@@ -701,7 +759,7 @@ impl Traffic {
                         } else if state == 2 && bar - front < 10. {
                             permit = Some(Permit {
                                 junction,
-                                clear: bar + b.leg() - b.bar() + half,
+                                clear: bar + b.leg() - b.bar() + half + 2.,
                             });
                         }
                     }
@@ -718,9 +776,9 @@ impl Traffic {
                 // Brake before turn-in. The limit rises again as the rear axle
                 // leaves the bend. Through traffic runs under the usual IDM.
                 if let Route::Block { turn, .. } = l {
-                    let bend = turn.bend();
-                    let leg = span * 0.25;
-                    let to_bend = (bend.straight - me.s - car.z[0]).rem_euclid(leg);
+                    let (bend, local) = turn.profile(me.s, -car.z[0]);
+                    let leg = bend.leg();
+                    let to_bend = (bend.straight - local - car.z[0]).rem_euclid(leg);
                     let room = if to_bend > bend.straight { 0. } else { to_bend };
                     let limit = (bend.speed.powi(2) + 2. * 2.2 * room).sqrt();
                     a = a.min((limit - me.v) / 0.28);
@@ -755,6 +813,16 @@ impl Traffic {
                 }
                 let (p, yaw, kappa) = l.sample(s, -car.z[0], shift);
                 let mut travel = s - me.s;
+                if let Route::Block { turn: Turn::Right, .. } = l
+                    && half > 4.
+                {
+                    let (b, s) = Turn::Right.profile(s, -car.z[0]);
+                    let u = (s + car.z[0]).rem_euclid(b.leg());
+                    if u < b.straight {
+                        travel /= transition(u.min(b.straight - u), b.half - b.side, LANES[1]).1.cos();
+                        shift.extra += travel - (s - me.s);
+                    }
+                }
                 if let Some(start) = shift.start {
                     let (_, angle, _) = shift.path(s);
                     travel /= angle.cos();
@@ -829,22 +897,18 @@ mod tests {
         for line in [-75.0f32, 0.0, 75.0] {
             for along_z in [true, false] {
                 for dir in [1.0f32, -1.0] {
-                    for offset in crate::city::LANES {
-                        lanes.push(Route::Through(Lane {
-                            along_z,
-                            dir,
-                            line,
-                            paired: false,
-                            offset,
-                            v0: 12.0,
-                        }));
-                    }
+                    lanes.push(Route::Through(Lane {
+                        along_z,
+                        dir,
+                        line,
+                        v0: 12.,
+                    }));
                 }
             }
         }
         let mut t = Traffic::new(lanes);
         for lane in 0..t.lanes.len() {
-            for k in 0..8 {
+            for k in 0..16 {
                 t.add(lane, -300.0 + 75.0 * k as f32 + 11.0 * lane as f32 % 40.0, CAR);
             }
         }
@@ -891,8 +955,6 @@ mod tests {
             along_z: true,
             dir: -1.,
             line: 0.,
-            paired: false,
-            offset: 1.6,
             v0: 12.,
         })]);
         sim.add(0, 0., CAR);
@@ -921,7 +983,7 @@ mod tests {
 
     fn circuit() -> Route {
         Route::Block {
-            center: Vec2::splat(-PITCH * 0.5),
+            center: Vec2::splat(-HALF),
             speed: 11.,
             turn: Turn::Right,
             walk_until: [0.; 4],
@@ -932,19 +994,27 @@ mod tests {
     fn bends_join_at_speed_and_the_rear_axle_does_not_slide() {
         let route = circuit();
         let sample = |s| {
-            let (p, a, k) = route.sample(s, 1.4, Shift::default());
+            let (p, a, k) = route.sample(
+                s,
+                1.4,
+                Shift {
+                    outer: true,
+                    ..Shift::default()
+                },
+            );
             let fwd = Vec3::new(a.sin(), 0., a.cos());
             (p - fwd * 1.4, fwd, k)
         };
         let mut last = sample(0.);
-        for i in 1..=27000 {
+        for i in 1..=(route.span() * 100.) as usize {
             let (hub, dir, k) = sample(i as f32 * 0.01);
             let step = hub - last.0;
             assert!((step.length() - 0.01).abs() < 0.0001);
             assert!(step.normalize().dot(dir) > 0.9998);
             assert!((k - last.2).abs() < 0.0008);
             let inner = hub + Vec3::new(-dir.z, 0., dir.x) * 1.0;
-            assert!((inner.x + 37.5).abs().max((inner.z + 37.5).abs()) > crate::city::CURB);
+            let block = |x: f32| ((x + PITCH * 0.5).rem_euclid(PITCH) - PITCH * 0.5).abs();
+            assert!(block(inner.x).min(block(inner.z)) < PITCH * 0.5 - crate::city::CURB);
             last = (hub, dir, k);
         }
     }
@@ -993,9 +1063,9 @@ mod tests {
             gate: Some(0.),
         });
         let lane = &t.lanes[0];
-        assert_eq!(lane.signal(40., (2, 0), 3.).1, 0);
-        assert_eq!(lane.signal(40., (2, 0), 10.).1, 2);
-        assert_eq!(lane.signal(40., (0, 2), 18.).1, 0);
+        assert_eq!(lane.signal(Turn::Right.bend().bar() - 4., (2, 0), 3.).1, 0);
+        assert_eq!(lane.signal(Turn::Right.bend().bar() - 4., (2, 0), 10.).1, 2);
+        assert_eq!(lane.signal(Turn::Right.bend().bar() - 4., (0, 2), 18.).1, 0);
     }
 
     #[test]
@@ -1004,8 +1074,6 @@ mod tests {
             along_z: true,
             dir: 1.,
             line: 0.,
-            offset: LANES[0],
-            paired: true,
             v0: 12.,
         })]);
         sim.add(0, 8., CAR);
@@ -1025,6 +1093,59 @@ mod tests {
         assert!(shift.path(s + CHANGE * 0.75).2 > 0.);
         let (x, a, k) = shift.path(s + CHANGE);
         assert!((x - LANES[1]).abs() < 1e-5 && a.abs() + k.abs() < 1e-5);
+    }
+
+    #[test]
+    fn coach_sweeps_clear_of_the_kerb_and_returns_to_lane() {
+        let route = circuit();
+        let b = Turn::Right.bend();
+        let rear = 3.6;
+        let sample = |s| {
+            route.sample(
+                s,
+                rear,
+                Shift {
+                    outer: true,
+                    ..Shift::default()
+                },
+            )
+        };
+        let mut last = None;
+        let mut min_clearance = f32::MAX;
+        let mut swing = 0f32;
+        // First corner at the origin. Include the whole 11 m body and
+        // mirrors, not just wheel contact points, at 2 cm intervals.
+        for step in -3000..=3000 {
+            let (pos, a, k) = sample(b.leg() + step as f32 * 0.02);
+            let fwd = Vec2::new(a.sin(), a.cos());
+            let side = Vec2::new(a.cos(), -a.sin());
+            let centre = Vec2::new(pos.x, pos.z);
+            let axle = centre - fwd * rear;
+            if let Some(prev) = last {
+                let d: Vec2 = axle - prev;
+                assert!((d.length() - 0.02).abs() < 0.00015 && d.normalize().dot(fwd) > 0.9998);
+            }
+            last = Some(axle);
+            if axle.y < -15. {
+                swing = swing.max(axle.x + LANES[1]);
+            }
+            assert!(k.abs() < 0.096);
+            let curb = Vec2::splat(-PITCH * 0.5);
+            let separation = [Vec2::X, Vec2::Y, fwd, side]
+                .into_iter()
+                .map(|axis| {
+                    (centre - curb).dot(axis).abs()
+                        - axis.abs().element_sum() * crate::city::CURB
+                        - 5.54 * axis.dot(fwd).abs()
+                        - 1.52 * axis.dot(side).abs()
+                })
+                .fold(f32::NEG_INFINITY, f32::max);
+            min_clearance = min_clearance.min(separation);
+        }
+        assert!(min_clearance > 0.1, "kerb clearance {min_clearance}");
+        assert!(swing > 0.9 && swing < 1.2, "swing {swing}");
+        let (p, a, k) = sample(b.leg() + 60.);
+        assert!((p.z + LANES[1]).abs() < 0.001 && (a + FRAC_PI_2).abs() < 0.001 && k == 0.);
     }
 
     #[test]
@@ -1056,7 +1177,8 @@ mod tests {
             };
             sim.add(spawn.lane, spawn.along, car);
         }
-        let (mut left, mut right, mut shift, mut bus) = (false, false, false, false);
+        let (mut left, mut right, mut bus, mut bus_right) = (false, false, false, false);
+        let mut changed = [[false; crate::city::GRID as usize + 1]; 2];
         sim.advance_to(0.);
         let start = sim.now.clone();
         let mut poses = Vec::new();
@@ -1077,7 +1199,14 @@ mod tests {
                     bus |= is_bus && side == 1 && k > 0.06;
                     left |= !is_bus && side == 1 && k > 0.06;
                     right |= side == 0 && k < -0.1;
-                    shift |= sim.now[i].shift.start.is_some() && k.abs() > 0.01;
+                    bus_right |= is_bus && side == 0 && k < -0.08;
+                    if sim.now[i].shift.start.is_some() && k.abs() > 0.01 {
+                        assert!(!is_bus);
+                        let along_z = cs.abs() > sn.abs();
+                        let line = if along_z { p.x } else { p.y };
+                        let street = ((line - crate::city::street(0)) / PITCH).round() as usize;
+                        changed[usize::from(along_z)][street] = true;
+                    }
                 }
                 poses.push((p, axes, extent));
             }
@@ -1099,7 +1228,8 @@ mod tests {
                 }
             }
         }
-        assert!(left && right && bus && shift, "{left} {right} {bus} {shift}");
+        assert!(left && right && bus && bus_right, "{left} {right} {bus} {bus_right}");
+        assert!(changed.iter().flatten().all(|&b| b), "{changed:?}");
         for (i, car) in sim.now.iter().enumerate() {
             assert!(car.s - start[i].s > PITCH, "stuck driver {i}");
         }
