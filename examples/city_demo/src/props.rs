@@ -151,21 +151,21 @@ pub fn add_bus(b: &mut MeshBuilder) {
             );
         }
     }
-    for z in [-3.6, 3.6] {
-        for side in [-1.0f32, 1.0] {
-            let x0 = if side > 0.0 { 1.0 } else { -1.28 };
-            b.cylinder(Vec3::new(x0, 0.5, z), Vec3::X, 0.5, 0.28, 22, cell::RUBBER, WHITE);
-            b.cylinder(
-                Vec3::new(side * 1.28, 0.5, z),
-                Vec3::X * side,
-                0.31,
-                0.02,
-                20,
-                cell::STEEL,
-                WHITE,
-            );
+}
+pub fn bus_axle() -> MeshData {
+    let mut b = MeshBuilder::new();
+    for side in [-1.0f32, 1.0] {
+        let out = Vec3::X * side;
+        b.cylinder(out, out, 0.5, 0.28, 28, cell::RUBBER, WHITE);
+        b.cylinder(out * 1.28, out, 0.31, 0.02, 24, cell::STEEL, WHITE);
+        b.cylinder(out * 1.30, out, 0.115, 0.04, 12, cell::STEEL, WHITE);
+        for i in 0..8 {
+            let a = i as f32 * std::f32::consts::TAU / 8.;
+            let hub = out * 1.301 + Vec3::new(0., a.cos(), a.sin()) * 0.215;
+            b.cylinder(hub, out, 0.042, 0.003, 6, cell::RUBBER, WHITE);
         }
     }
+    b.finish()
 }
 
 /// A street lamp on a sidewalk: pole at `p` (ground), the arm reaching `out` (a unit axis

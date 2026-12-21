@@ -42,12 +42,14 @@ use procgen::{Facade, TextureSet};
 use space3d::assets::render::spawn_model;
 use space3d::particles::prelude::*;
 use space3d::prelude::*;
+use space3d::render::InstanceTransform;
 use space3d::render::{
     Bloom, ColorGrading, CubemapHandle, DirectionalShadow, EnvironmentLight, FilmGrain, Fog, FrameSettings,
     FxaaQuality, GpuTimings, GraphicsQuality, IblSettings, LightingSettings, RayTracing, RenderStats, Renderer,
     RtReflections, ShadingModel, ShadowFit, Ssao, Ssr, Vignette,
 };
 use space3d::tasks::Task;
+use vehicles::Rolling;
 
 /// A tunable number: the environment variable `name` (native only) or `default`.
 fn knob(name: &str, default: f32) -> f32 {
@@ -114,9 +116,11 @@ struct Car {
 
 /// Meshes and material handles shared across all traffic with the same paint.
 struct VehicleLod {
-    meshes: [MeshHandle; 2],
-    close: Option<(MeshHandle, usize)>,
-    moving: bool,
+    far: MeshHandle,
+    near: Rolling<MeshHandle>,
+    close: Option<(Rolling<MeshHandle>, usize)>,
+    driver: Option<usize>,
+    shadow: usize,
 }
 
 struct TrafficMaterials {
@@ -155,6 +159,7 @@ struct Demo {
     pos: Vec3,
     spots: Vec<LightSpot>,
     cars: Vec<Car>,
+    axles: Vec<Entity>,
     traffic: Option<traffic::Traffic>,
     materials: Option<TrafficMaterials>,
     contact: Option<InstanceBufferHandle>,
@@ -242,6 +247,7 @@ fn add_game(app: &mut App, headless: bool) {
         pos: Vec3::ZERO,
         spots: Vec::new(),
         cars: Vec::new(),
+        axles: Vec::new(),
         traffic: None,
         materials: None,
         contact: None,
@@ -735,6 +741,14 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         }
     }
     let bus_mesh = assets.add_mesh(city.bus);
+    let bus_axle = assets.add_mesh(props::bus_axle());
+    let bus = Rolling {
+        body: bus_mesh,
+        wheels: [bus_axle; 2],
+        z: [-3.6, 3.6],
+        track_half: 1.14,
+        radius: 0.5,
+    };
     let paint = models.paint.map(|set| {
         set.map(|set| {
             let maps = upload(assets, set);
@@ -773,10 +787,11 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
                 );
             }
             (
-                m.meshes.map(|mesh| assets.add_mesh(mesh)),
+                assets.add_mesh(m.far),
+                m.near.upload(assets),
                 m.half,
                 assets.add_mesh(sb.finish()),
-                m.close.map(|(body, mesh)| (assets.add_mesh(mesh), body)),
+                m.close.map(|(body, mesh)| (mesh.upload(assets), body)),
             )
         })
         .collect();
@@ -807,57 +822,57 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         }
     }
     let mut sim = traffic::Traffic::new(lanes);
-    for (lane, along) in lane_cars {
-        let bus = rng.chance(0.07);
-        let (entity, half_len) = if bus {
-            (
-                ctx.world.spawn((Transform::IDENTITY, Mesh3d(bus_mesh), hot.clone())),
-                5.5,
-            )
-        } else {
-            let (meshes, len, reflection, close) = fleet[rng.int(fleet.len() as u32) as usize];
-            let e = ctx.world.spawn((
-                Transform::IDENTITY,
-                Mesh3d(meshes[0]),
-                hot.clone(),
-                VehicleLod {
-                    meshes,
-                    close,
-                    moving: true,
-                },
-            ));
-            streaks.push(
-                ctx.world
-                    .spawn((Transform::IDENTITY, Mesh3d(reflection), glow_mat.clone(), Parent(e))),
-            );
-            (e, len)
-        };
-        let id = sim.add(lane, along, half_len);
-        cars.push(Car { entity, id });
-    }
     let (contact_mesh, contact_mat) = coachwork::footprint(assets);
     let mut footprints = Vec::new();
-    // A changing prefix for moving cars, then the static curbside rows.
-    for (_, lod) in ctx.world.query_mut::<(&Transform, &VehicleLod)>() {
-        if lod.moving {
-            footprints.push(InstancePacked::new(Vec3::ZERO, Quat::IDENTITY, 1., Vec4::ONE, 0));
+    for (lane, along) in lane_cars {
+        let (far, near, half_len, reflection, close) = if rng.chance(0.07) {
+            (bus_mesh, bus, 5.5, None, None)
+        } else {
+            let (far, near, len, reflection, close) = fleet[rng.int(fleet.len() as u32) as usize];
+            (far, near, len, Some(reflection), close)
+        };
+        let id = sim.add(lane, along, half_len);
+        let entity = ctx.world.spawn((
+            Transform::IDENTITY,
+            Mesh3d(far),
+            hot.clone(),
+            VehicleLod {
+                far,
+                near,
+                close,
+                driver: Some(id),
+                shadow: footprints.len(),
+            },
+        ));
+        footprints.push(near.footprint(&Transform::IDENTITY));
+        if let Some(reflection) = reflection {
+            streaks.push(ctx.world.spawn((
+                Transform::IDENTITY,
+                Mesh3d(reflection),
+                glow_mat.clone(),
+                Parent(entity),
+            )));
         }
+        cars.push(Car { entity, id });
     }
     // Parked cars (no lights on).
     for (pos, yaw, seed) in parked.into_iter().take(1500) {
         let rot = Quat::from_rotation_y(yaw);
-        let (meshes, length, _, close) = fleet[seed as usize % fleet.len()];
-        footprints.push(InstancePacked::new(pos, rot, length / 2.34, Vec4::ONE, 0));
+        let (far, near, _, _, close) = fleet[seed as usize % fleet.len()];
+        let t = Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(rot);
         ctx.world.spawn((
-            Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(rot),
-            Mesh3d(meshes[0]),
+            t,
+            Mesh3d(far),
             cold.clone(),
             VehicleLod {
-                meshes,
+                far,
+                near,
                 close,
-                moving: false,
+                driver: None,
+                shadow: footprints.len(),
             },
         ));
+        footprints.push(near.footprint(&t));
     }
     // Hydrants, bins and benches (high-detail scans: only near the flythrough).
     let path: Vec<Vec3> = (0..flight::duration() as i32)
@@ -1101,20 +1116,87 @@ fn traffic(ctx: &mut SystemCtx) {
             t.rotation = Quat::from_rotation_y(yaw);
         }
     }
+    let Some(cam_pos) = d
+        .camera
+        .and_then(|e| ctx.world.get::<&Transform>(e).ok().map(|t| t.translation))
+    else {
+        return;
+    };
+    let Some(materials) = &d.materials else { return };
+    let mut shadows = Vec::with_capacity(d.cars.len());
+    let mut draws = Vec::with_capacity(d.axles.len());
+    let low = d.quality == Some(GraphicsQuality::Low);
+    let radius = if low { 24.0 } else { 48.0 };
+    for (t, mesh, mat, lod) in ctx
+        .world
+        .query_mut::<(&mut Transform, &mut Mesh3d, &mut Material, &VehicleLod)>()
+    {
+        let d2 = t.translation.distance_squared(cam_pos);
+        let state = usize::from(lod.driver.is_some());
+        // Hysteresis keeps a car on the same model near a distance boundary.
+        let close = lod.close.filter(|(car, _)| {
+            let limit = if mesh.0 == car.body { 32.0 } else { 27.0 };
+            !low && d2 < limit * limit
+        });
+        let (model, material) = if let Some((car, body)) = close {
+            (car, &materials.paint[body].as_ref().unwrap()[state])
+        } else {
+            (lod.near, &materials.palette[state])
+        };
+        let limit = if mesh.0 == lod.near.body { radius + 6. } else { radius };
+        // Distant cars keep all four tyres on the body mesh. Buses use their
+        // lightweight axle mesh at all distances.
+        let rolling = lod.far == lod.near.body || d2 < limit * limit || close.is_some();
+        let body = if rolling { model.body } else { lod.far };
+        let changed = mesh.0 != body;
+        if changed {
+            mesh.0 = body;
+            *mat = material.clone();
+        }
+        if changed || lod.driver.is_some() {
+            shadows.push((lod.shadow, model.footprint(t)));
+        }
+        if rolling {
+            let distance = lod.driver.map_or(0., |i| sim.distance(i, time));
+            for (i, wheel) in model.wheels.into_iter().enumerate() {
+                draws.push((model.axle(t, i, distance), Mesh3d(wheel), material));
+            }
+            // The body pitches independently of its axles and ground shadow.
+            if let Some(i) = lod.driver {
+                let pitch = sim.pitch(i, time) / (model.z[1] - model.z[0]) * 2.8;
+                t.rotation *= Quat::from_rotation_x(pitch);
+            }
+        }
+    }
+    // Reuse a small pool as the camera moves. Wheels and bodies are submitted
+    // in the same update so transforms and shadows never lag a frame.
+    for e in d.axles.drain(draws.len().min(d.axles.len())..) {
+        let _ = ctx.world.despawn(e);
+    }
+    for (i, (pose, wheel, material)) in draws.into_iter().enumerate() {
+        if let Some(&e) = d.axles.get(i) {
+            if let Ok((t, m, mat)) = ctx
+                .world
+                .query_one_mut::<(&mut Transform, &mut Mesh3d, &mut Material)>(e)
+            {
+                *t = pose;
+                if m.0 != wheel.0 || *mat != *material {
+                    *m = wheel;
+                    *mat = material.clone();
+                }
+            }
+        } else {
+            d.axles.push(ctx.world.spawn((pose, wheel, material.clone())));
+        }
+    }
     if let Some(handle) = d.contact
         && let Some(buf) = ctx
             .resources
             .expect_mut::<InstanceBuffers>()
-            .get_mut::<InstancePacked>(handle)
+            .get_mut::<InstanceTransform>(handle)
     {
-        for (i, (t, _)) in ctx
-            .world
-            .query_mut::<(&Transform, &VehicleLod)>()
-            .into_iter()
-            .filter(|(_, lod)| lod.moving)
-            .enumerate()
-        {
-            buf.set(i, InstancePacked::new(t.translation, t.rotation, 1., Vec4::ONE, 0));
+        for (index, shadow) in shadows {
+            buf.set(index, shadow);
         }
     }
 }
@@ -1130,36 +1212,6 @@ fn street_lights(ctx: &mut SystemCtx) {
     let Ok(cam_pos) = ctx.world.get::<&Transform>(cam).map(|t| t.translation) else {
         return;
     };
-    // Camera-relative selection also covers parked vehicles and free flight.
-    // Hysteresis keeps cars near the boundary from switching back and forth.
-    let radius = if d.quality == Some(GraphicsQuality::Low) {
-        24.0
-    } else {
-        48.0
-    };
-    let Some(materials) = &d.materials else { return };
-    for (t, mesh, mat, lod) in ctx
-        .world
-        .query_mut::<(&Transform, &mut Mesh3d, &mut Material, &VehicleLod)>()
-    {
-        let d2 = t.translation.distance_squared(cam_pos);
-        let state = usize::from(lod.moving);
-        if let Some((close, body)) = lod.close {
-            let limit = if mesh.0 == close { 32.0 } else { 27.0 };
-            if radius > 24. && d2 < limit * limit {
-                if mesh.0 != close {
-                    mesh.0 = close;
-                    *mat = materials.paint[body].as_ref().unwrap()[state].clone();
-                }
-                continue;
-            }
-            if mesh.0 == close {
-                *mat = materials.palette[state].clone();
-            }
-        }
-        let limit = if mesh.0 == lod.meshes[1] { radius + 6.0 } else { radius };
-        mesh.0 = lod.meshes[usize::from(d2 < limit * limit)];
-    }
     let lamp_scale = knob("CITY_LAMPS", 1.0);
     // candidates: (id, distance², spot)
     let mut cands: Vec<(u32, f32, LightSpot)> = Vec::new();

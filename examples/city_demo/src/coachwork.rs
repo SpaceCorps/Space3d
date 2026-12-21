@@ -1,6 +1,7 @@
 //! Near-field vehicles. Each GLB contains one shell and four maps in a fixed
 //! order (see tools/fleet.mjs). Both lines of traffic share the GPU textures.
 use crate::procgen::{TextureSet, smooth};
+use crate::vehicles::Rolling;
 use space3d::assets::{LoadContext, loaders::load_gltf};
 use space3d::prelude::*;
 
@@ -62,17 +63,66 @@ pub fn shells() -> [Option<Shell>; 4] {
     .map(|b| b.and_then(load))
 }
 
+// Axle offsets, vertical and longitudinal radii in the normalized fleet.mjs
+// coordinate system. The coupe has fused wheel wells with less clearance.
+const FIT: [([f32; 2], f32, f32, f32); 4] = [
+    ([-0.571, 0.640], 0.238, 0.152, 1.04),
+    ([-0.625, 0.590], 0.227, 0.166, 1.04),
+    ([-0.648, 0.548], 0.290, 0.160, 1.03),
+    ([-0.580, 0.617], 0.227, 0.187, 1.04),
+];
+
 impl Shell {
-    pub fn painted(&self, size: Vec3, paint: Vec3) -> MeshData {
-        let mut mesh = self.mesh.clone();
-        for ((pos, normal), color) in mesh.positions.iter_mut().zip(&mut mesh.normals).zip(&mut mesh.colors) {
-            *pos = (Vec3::from_array(*pos) * size).to_array();
-            // The offline normals already include the nominal body aspect ratio.
-            *normal = Vec3::from_array(*normal).normalize_or(Vec3::Y).to_array();
-            let shade = 0.36 + 0.64 * smooth(0.03, 0.54, pos[1]);
-            *color = (Vec3::ONE.lerp(paint * 1.25, color[0]) * shade).extend(1.).to_array();
+    pub fn painted(&self, kind: usize, size: Vec3, paint: Vec3) -> Rolling<MeshData> {
+        let (offsets, ry, rz, clearance) = FIT[kind];
+        let radius = ry * size.y;
+        let inside = if kind == 2 { 0.583 } else { 0.60 };
+        let mut parts = [MeshData::default(), MeshData::default(), MeshData::default()];
+        let mut remap = vec![[u32::MAX; 3]; self.mesh.vertex_count()];
+        // Split once on the loading task. Keep triangles intact, including seams
+        // where a wheel and the inner arch share vertices.
+        for tri in self.mesh.indices.as_chunks::<3>().0 {
+            let axle = usize::from(self.mesh.positions[tri[0] as usize][2] > 0.);
+            let radial = |[_, y, z]: [f32; 3]| Vec2::new(y / ry - 1., (z - offsets[axle]) / rz);
+            let wheel = tri.iter().all(|&i| {
+                let p = self.mesh.positions[i as usize];
+                p[0].abs() > inside && radial(p).length_squared() <= clearance * clearance
+            });
+            let id = if wheel { axle + 1 } else { 0 };
+            let part = &mut parts[id];
+            for &i in tri {
+                let i = i as usize;
+                let dst = &mut remap[i][id];
+                if *dst == u32::MAX {
+                    *dst = part.vertex_count() as u32;
+                    let p = self.mesh.positions[i];
+                    let (pos, color) = if wheel {
+                        // Undo the body's nonuniform scaling. The tread stays
+                        // round and the baked sill gradient must not turn with it.
+                        let v = radial(p).clamp_length_max(1.) * radius;
+                        (Vec3::new(p[0] * size.x, v.x, v.y), Vec3::splat(0.82))
+                    } else {
+                        let pos = Vec3::from_array(p) * size;
+                        let shade = 0.36 + 0.64 * smooth(0.03, 0.54, pos.y);
+                        (pos, Vec3::ONE.lerp(paint * 1.25, self.mesh.colors[i][0]) * shade)
+                    };
+                    part.positions.push(pos.to_array());
+                    part.normals
+                        .push(Vec3::from(self.mesh.normals[i]).normalize_or(Vec3::Y).to_array());
+                    part.uvs.push(self.mesh.uvs[i]);
+                    part.colors.push(color.extend(1.).to_array());
+                }
+                part.indices.push(*dst);
+            }
         }
-        mesh
+        let [body, rear, front] = parts;
+        Rolling {
+            body,
+            wheels: [rear, front],
+            z: offsets.map(|z| z * size.z),
+            track_half: 0.76 * size.x,
+            radius,
+        }
     }
 }
 
@@ -80,22 +130,22 @@ impl Shell {
 /// shadows come from the sun, but its texels cover several tyres at street
 /// level. One instanced quad per car also works in the unshadowed tiers.
 pub fn footprint(assets: &mut RenderAssets) -> (MeshHandle, Material) {
-    let mut image = ImageData::new(64, 128);
-    for y in 0..128 {
-        for x in 0..64 {
-            let u = ((x as f32 + 0.5) / 32. - 1.).abs();
-            let v = ((y as f32 + 0.5) / 64. - 1.).abs();
-            let wheel = Vec2::new((u - 0.60) * 4.6, (v - 0.51) * 7.0).length();
-            let contact = 1. - smooth(0.23, 1., wheel);
-            let body = (1. - smooth(0.37, 0.96, u)) * (1. - smooth(0.58, 0.99, v));
-            let alpha = 0.82 * body + (1. - 0.82 * body) * contact;
+    let mut image = ImageData::new(128, 256);
+    for y in 0..256 {
+        for x in 0..128 {
+            let u = ((x as f32 + 0.5) / 64. - 1.).abs();
+            let v = ((y as f32 + 0.5) / 128. - 1.).abs();
+            let wheel = Vec2::new((u - 0.60) * 3.65, (v - 0.51) * 6.7).length();
+            let contact = 1. - smooth(0.38, 1., wheel);
+            let body = (1. - smooth(0.47, 1.0, u)) * (1. - smooth(0.58, 0.99, v));
+            let alpha = 0.90 * body + (1. - 0.90 * body) * contact;
             image.set(x, y, [0, 0, 0, (alpha * 246.) as u8]);
         }
     }
     let mut mesh = crate::mesh::MeshBuilder::new();
     let at = |x, z| Vec3::new(x, 0.024, z);
     mesh.quad(
-        [at(-1.4, 2.8), at(1.4, 2.8), at(1.4, -2.8), at(-1.4, -2.8)],
+        [at(-1., 1.), at(1., 1.), at(1., -1.), at(-1., -1.)],
         Vec3::Y,
         [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
         Vec4::ONE,
@@ -112,10 +162,15 @@ mod tests {
     use super::*;
     #[test]
     fn close_cars_have_lights_and_stay_on_the_road() {
-        for car in shells() {
+        for (kind, car) in shells().into_iter().enumerate() {
             let car = car.expect("load packed car");
-            let mesh = car.painted(Vec3::new(0.95, 1.5, 2.4), Vec3::X);
-            assert!((17000..=20000).contains(&(mesh.indices.len() / 3)));
+            let model = car.painted(kind, Vec3::new(0.95, 1.5, 2.4), Vec3::X);
+            let mesh = &model.body;
+            assert_eq!(
+                mesh.triangle_count() + model.wheels.iter().map(MeshData::triangle_count).sum::<usize>(),
+                car.mesh.triangle_count()
+            );
+            assert!(mesh.aabb().0.y > 0.08, "body contains tread on {kind}");
             assert!(
                 mesh.positions
                     .iter()
