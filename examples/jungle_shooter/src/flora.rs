@@ -669,7 +669,7 @@ fn windrows(density: f32) -> Vec<(Mat, MeshData)> {
         flowers(&mut leaves, &mut bloom, soil(x, z));
     }
     let mut rng = Rng::new(0x71A1);
-    scatter(&mut rng, 0.0, 106.0, 1.35, |rng, x, z| {
+    scatter(&mut rng, 0.0, 106.0, 1.56, |rng, x, z| {
         let d = terrain::trail_distance(x, z);
         if (d > 5.0 && near_stream(x, z) > 10.0)
             || near_stream(x, z) < 4.0
@@ -678,7 +678,7 @@ fn windrows(density: f32) -> Vec<(Mat, MeshData)> {
         {
             return;
         }
-        if d > 2.2 && bloom.chance(0.045) {
+        if d > 2.2 && bloom.chance(0.026) {
             flowers(&mut leaves, &mut bloom, soil(x, z));
         }
         if rng.chance(0.32) {
@@ -690,7 +690,15 @@ fn windrows(density: f32) -> Vec<(Mat, MeshData)> {
                 Vec4::new(0.57, 0.39, 0.26, 1.0)
             });
         }
-        let count = if d < 0.8 { 2 } else { 5 + rng.int(8) };
+        // Most litter sits just outside the worn centre. Beyond the
+        // verge the fern cover hides small details almost completely.
+        let count = if d < 0.8 {
+            2
+        } else if d < 2.8 {
+            4 + rng.int(6)
+        } else {
+            2 + rng.int(4)
+        };
         for _ in 0..count {
             let c = Vec2::new(x + rng.range(-0.65, 0.65), z + rng.range(-0.65, 0.65));
             let a = rng.angle();
@@ -704,8 +712,8 @@ fn windrows(density: f32) -> Vec<(Mat, MeshData)> {
             } else {
                 base
             };
-            for (k, w) in [0.03, 0.88, 1.0, 0.66, 0.02].into_iter().enumerate() {
-                let t = k as f32 * 0.5 - 1.0;
+            for (k, w) in [0.03, 1.0, 0.8, 0.02].into_iter().enumerate() {
+                let t = k as f32 * (2.0 / 3.0) - 1.0;
                 for s in [-1.0_f32, 0.0, 1.0] {
                     let p = c + axis * (length * t) + side * (width * (w * s + 0.19 * t * t));
                     let h = 0.005 + width * (0.39 * t * t + s.abs() * rng.range(0.05, 0.45));
@@ -1207,7 +1215,8 @@ mod tests {
     #[test]
     fn trail_details_fit_the_budget_and_keep_ground_contact() {
         let detail = windrows(1.15);
-        assert!(detail.iter().map(|(_, m)| m.triangle_count()).sum::<usize>() < 240_000);
+        let triangles = detail.iter().map(|(_, m)| m.triangle_count()).sum::<usize>();
+        assert!(triangles < 240_000, "{triangles} triangles");
         for (_, m) in detail {
             assert!(m.positions.len() > 100 && m.positions.iter().all(|p| Vec3::from_array(*p).is_finite()));
         }
