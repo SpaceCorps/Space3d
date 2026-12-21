@@ -309,11 +309,11 @@ fn title(ui: &egui::Context, time: f32) {
     let rect = ui.content_rect();
     let p = ui.layer_painter(egui::LayerId::background());
     let c = rect.center();
-    let big = (rect.width() * 0.095).min(rect.height() * 0.17);
-    p.rect_filled(rect, 0.0, shade(45));
+    let big = (rect.width() * 0.085).min(rect.height() * 0.145);
+    p.rect_filled(rect, 0.0, shade(23));
     text(
         &p,
-        c - egui::vec2(0.0, big * 0.9),
+        c - egui::vec2(0.0, big * 1.38),
         egui::Align2::CENTER_CENTER,
         "OVERGROWTH",
         big,
@@ -321,20 +321,22 @@ fn title(ui: &egui::Context, time: f32) {
     );
     text(
         &p,
-        c - egui::vec2(0.0, big * 0.25),
+        c - egui::vec2(0.0, big * 0.72),
         egui::Align2::CENTER_CENTER,
         "the jungle took the city. the machines never left.",
         big * 0.17,
         faded(INK, 0.8),
     );
-    let pulse = 0.65 + 0.35 * (time * 2.6).sin();
-    text(
-        &p,
-        c + egui::vec2(0.0, big * 0.55),
+    let prompt = c + egui::vec2(0.0, big * 0.68);
+    let font = (big * 0.19).clamp(13.0, 23.0);
+    let plate = egui::Rect::from_center_size(prompt, egui::vec2(font * 12.0, font * 2.45));
+    p.rect_filled(plate, 3.0, faded(ACCENT, 0.94 + 0.06 * (time * 2.6).sin()));
+    p.text(
+        prompt,
         egui::Align2::CENTER_CENTER,
         "CLICK TO DEPLOY",
-        big * 0.24,
-        faded(ACCENT, pulse),
+        egui::FontId::proportional(font),
+        egui::Color32::from_rgb(6, 29, 25),
     );
     let keys = [
         "WASD move    SHIFT sprint    C crouch    SPACE jump",
@@ -344,8 +346,8 @@ fn title(ui: &egui::Context, time: f32) {
     let bottom = rect.bottom() - PAGE_EDGE;
     p.rect_filled(
         egui::Rect::from_center_size(egui::pos2(c.x, bottom - 60.0), egui::vec2(470.0, 74.0)),
-        12.0,
-        shade(110),
+        4.0,
+        shade(155),
     );
     // Line by line, so that each is centred.
     for (row, line) in keys.into_iter().enumerate() {

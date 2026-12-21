@@ -98,7 +98,7 @@ fn ground_color(x: f32, z: f32, h: f32) -> Vec4 {
     let mut c = earth.lerp(lush, smoothstep(0.38, 0.62, patch));
     // Trodden earth along the trails.
     let trail = 1.0 - smoothstep(0.6, 2.6, trail_distance(x, z));
-    c = c.lerp(Vec3::new(0.72, 0.55, 0.38), trail * 0.8);
+    c = c.lerp(Vec3::new(0.45, 0.32, 0.215), trail * 0.8);
     // Dark wet mud by the water.
     let wet = 1.0 - smoothstep(WATER + 0.05, WATER + 0.55, h);
     c = c.lerp(Vec3::new(0.25, 0.20, 0.14), wet * 0.85);
@@ -154,7 +154,7 @@ pub fn chunks(forest: &[Solid]) -> Vec<MeshData> {
                     m.vertex(
                         Vec3::new(x, h - sag, z),
                         normal(x, z),
-                        pos / 3.2,
+                        pos / 4.1,
                         ground_color(x, z, h) * Vec4::new(shade, shade, shade, 1.0),
                     );
                 }

@@ -55,15 +55,24 @@ pub(crate) fn clump(m: &mut Mesh, rng: &mut Rng, center: Vec3, radii: Vec3, card
 
 /// A vine hanging from `top`, in cards of a few metres each.
 pub(crate) fn hanging_vine(m: &mut Mesh, rng: &mut Rng, top: Vec3, length: f32, width: f32) {
-    let seg = 3.0;
-    let n = (length / seg).ceil().max(1.0) as u32;
+    let n = (length / 3.0).ceil().max(1.0) as u32;
+    let seg = length / n as f32;
     let a = rng.angle();
     let right = Vec3::new(a.cos(), 0.0, a.sin()) * width * 0.5;
     let normal = right.cross(Vec3::Y).normalize_or(Vec3::Z);
     for k in 0..n {
         let c = top - Vec3::Y * (seg * (k as f32 + 0.5) * 0.97);
         let tint = jitter(rng, Vec3::splat(0.85), 0.12);
-        m.card(c, right, Vec3::Y * seg * 0.5, normal, tint);
+        let taper = 1.0 - 0.5 * (k as f32 / n as f32);
+        m.card(c, right * taper, Vec3::Y * seg * 0.5, normal, tint);
+        // A second spray remains visible when looking along the first.
+        m.card(
+            c + right * 0.15,
+            normal * width * 0.36 * taper,
+            Vec3::Y * seg * 0.43,
+            -right.normalize_or(Vec3::X),
+            tint * 0.8,
+        );
     }
 }
 
@@ -592,6 +601,139 @@ fn on_ground(rng: &mut Rng, x: f32, z: f32) -> Quat {
     Quat::from_rotation_arc(Vec3::Y, n) * yaw(rng)
 }
 
+/// Match the two triangles of each metre of walkable terrain. Sampling
+/// the continuous height field instead leaves small debris in mid-air.
+fn soil(x: f32, z: f32) -> Vec3 {
+    let (a, b) = (x.floor(), z.floor());
+    let (u, v) = (x - a, z - b);
+    let mid = if u > v {
+        terrain::height(a + 1.0, b)
+    } else {
+        terrain::height(a, b + 1.0)
+    };
+    let y =
+        terrain::height(a, b) * (1.0 - u.max(v)) + mid * (u - v).abs() + terrain::height(a + 1.0, b + 1.0) * u.min(v);
+    Vec3::new(x, y, z)
+}
+
+/// Heliconia bracts on alternating sides of an arched stem, in the same
+/// opaque batch as the fallen leaves.
+fn flowers(m: &mut Mesh, rng: &mut Rng, root: Vec3) {
+    for _ in 0..3 {
+        let a = rng.angle();
+        let outward = Vec3::new(a.sin(), 0.0, a.cos());
+        let h = rng.range(0.65, 1.28);
+        let at = |t: f32| root + Vec3::Y * h * t + outward * 0.36 * t * t;
+        m.tube(
+            &[at(0.0), at(0.35), at(0.7), at(1.0)],
+            &[0.014, 0.011, 0.009, 0.004],
+            5,
+            1.0,
+            1.0,
+            |_, _| Vec4::new(0.15, 0.26, 0.04, 1.0),
+        );
+        for j in 0..6 {
+            let t = j as f32 / 6.0;
+            let base = at(0.66 + 0.34 * t);
+            let dir = outward.cross(Vec3::Y) * if j % 2 == 0 { 1.0 } else { -1.0 };
+            let size = 1.0 - 0.42 * t;
+            let end = base + (dir * 0.15 + Vec3::Y * (0.1 + 0.12 * t)) * size;
+            let points = [
+                base,
+                base.lerp(end, 0.31) - Vec3::Y * 0.015,
+                base.lerp(end, 0.72) - Vec3::Y * 0.022,
+                end,
+            ];
+            m.tube(
+                &points,
+                &[0.012, 0.035 * size, 0.021 * size, 0.001],
+                6,
+                1.0,
+                1.0,
+                |i, _| {
+                    let k = i as f32 / 3.0;
+                    Vec4::new(0.97, 0.028 + 0.53 * k * k, 0.004, 1.0)
+                },
+            );
+        }
+    }
+}
+
+/// Windrows of folded leaves and twigs on the margins of the trails.
+/// The midrib rests on the soil, with raised tips and torn, curling edges.
+fn windrows(density: f32) -> Vec<(Mat, MeshData)> {
+    let mut leaves = Mesh::new();
+    let mut wood = Mesh::new();
+    let mut bloom = Rng::new(0xACED);
+    for (x, z) in [(-2.6, 48.2), (3.1, 46.6), (-3.3, 40.5)] {
+        flowers(&mut leaves, &mut bloom, soil(x, z));
+    }
+    let mut rng = Rng::new(0x71A1);
+    scatter(&mut rng, 0.0, 106.0, 1.56, |rng, x, z| {
+        let d = terrain::trail_distance(x, z);
+        if (d > 5.0 && near_stream(x, z) > 10.0)
+            || near_stream(x, z) < 4.0
+            || ruins::occupied(x, z, 0.75)
+            || !rng.chance(0.25 + density * 0.55)
+        {
+            return;
+        }
+        if d > 2.2 && bloom.chance(0.026) {
+            flowers(&mut leaves, &mut bloom, soil(x, z));
+        }
+        if rng.chance(0.32) {
+            let a = rng.angle();
+            let dir = Vec2::new(a.sin(), a.cos()) * rng.range(0.10, 0.32);
+            let spine =
+                [-1.0, 0.0, 1.0].map(|s| soil(x + s * dir.x + rng.range(-0.04, 0.04), z + s * dir.y) + Vec3::Y * 0.009);
+            wood.tube(&spine, &[0.021, 0.016, 0.005], 5, 0.2, 0.55, |_, _| {
+                Vec4::new(0.57, 0.39, 0.26, 1.0)
+            });
+        }
+        // Most litter sits just outside the worn centre. Beyond the
+        // verge the fern cover hides small details almost completely.
+        let count = if d < 0.8 {
+            2
+        } else if d < 2.8 {
+            4 + rng.int(6)
+        } else {
+            2 + rng.int(4)
+        };
+        for _ in 0..count {
+            let c = Vec2::new(x + rng.range(-0.65, 0.65), z + rng.range(-0.65, 0.65));
+            let a = rng.angle();
+            let axis = Vec2::new(a.cos(), a.sin());
+            let side = Vec2::new(-axis.y, axis.x);
+            let length = rng.range(0.06, 0.21);
+            let width = length * rng.range(0.26, 0.53);
+            let base = Vec3::new(0.14, 0.046, 0.013).lerp(Vec3::new(0.56, 0.28, 0.046), rng.f().powi(2));
+            let tint = if rng.chance(0.24) {
+                Vec3::new(0.14, 0.18, 0.039)
+            } else {
+                base
+            };
+            for (k, w) in [0.03, 1.0, 0.8, 0.02].into_iter().enumerate() {
+                let t = k as f32 * (2.0 / 3.0) - 1.0;
+                for s in [-1.0_f32, 0.0, 1.0] {
+                    let p = c + axis * (length * t) + side * (width * (w * s + 0.19 * t * t));
+                    let h = 0.005 + width * (0.39 * t * t + s.abs() * rng.range(0.05, 0.45));
+                    let n = (Vec3::Y - Vec3::new(side.x, 0.0, side.y) * s * 0.57).normalize();
+                    let i = leaves.vertex(
+                        soil(p.x, p.y) + Vec3::Y * h,
+                        n,
+                        Vec2::new(s, t),
+                        (tint * (1.12 - 0.48 * s.abs())).extend(1.0),
+                    );
+                    if k > 0 && s > -1.0 {
+                        leaves.quad(i - 4, i - 3, i, i - 1);
+                    }
+                }
+            }
+        }
+    });
+    vec![(Mat::FallenLeaf, leaves.finish()), (Mat::Bark, wood.finish())]
+}
+
 impl Flora {
     /// Grows the forest. `density` thins or thickens the small plants; the trees (and so the
     /// collisions) are the same at every setting.
@@ -942,6 +1084,43 @@ impl Flora {
             }
         }
 
+        // Dense, irregular banks at the trail edges and waterline. The
+        // landing pad is intentionally kept clear of solids, so dress it
+        // with soft vegetation too. Reuse the scanned plant batches.
+        let mut verge = Rng::new(0xDA71);
+        scatter(&mut verge, 0.0, 106.0, 0.76, |rng, x, z| {
+            let trail = terrain::trail_distance(x, z);
+            let bank = near_stream(x, z);
+            let landing = (z - 52.0).abs() < 9.0 && x.abs() < 8.0;
+            if (trail > 5.5 && bank > 9.5 && !landing) || bank < 3.65 || ruins::occupied(x, z, 0.35) {
+                return;
+            }
+            let edge = if landing { x.abs().min(trail + 0.8) } else { trail };
+            if edge < 1.05 || (landing && x.abs() < 1.55) {
+                return;
+            }
+            let patch = fbm(x * 0.32, z * 0.32, 2, 760);
+            if !rng.chance(if landing {
+                0.92
+            } else {
+                (0.3 + density * 0.6) * smoothstep(0.18, 0.53, patch)
+            }) {
+                return;
+            }
+            let tall = edge > 2.65 && taken.free(Vec2::new(x, z), 0.25);
+            let (index, scale) = if tall && rng.chance(0.12) {
+                (first_calathea + rng.int(3) as usize, rng.range(0.55, 1.13))
+            } else if rng.chance(0.55) {
+                (first_fern + rng.int(3) as usize, rng.range(0.83, 1.65))
+            } else {
+                (first_grass + rng.int(2) as usize, rng.range(0.64, 1.35))
+            };
+            let scale = scale * (0.42 + 0.58 * smoothstep(1.1, 2.4, edge));
+            let turn = on_ground(rng, x, z);
+            let tint = jitter(rng, Vec3::new(0.78, 0.89, 0.78), 0.16);
+            kinds[index].placed.push(place(x, z, 0.04, turn, scale, tint));
+        });
+
         // The wall of forest around it all.
         let first_far = kinds.len();
         for s in [7001, 7002, 7003] {
@@ -957,7 +1136,7 @@ impl Flora {
 
         Self {
             kinds,
-            statics: lianas(&crowns),
+            statics: lianas(&crowns).into_iter().chain(windrows(density)).collect(),
             solids,
         }
     }
@@ -1031,6 +1210,23 @@ mod tests {
         assert_eq!(a.instances(), b.instances());
         assert!(a.instances() > 15_000, "{}", a.instances());
         assert!(a.kinds.iter().all(|k| !k.placed.is_empty()), "every kind grows");
+    }
+
+    #[test]
+    fn trail_details_fit_the_budget_and_keep_ground_contact() {
+        let detail = windrows(1.15);
+        let triangles = detail.iter().map(|(_, m)| m.triangle_count()).sum::<usize>();
+        assert!(triangles < 240_000, "{triangles} triangles");
+        for (_, m) in detail {
+            assert!(m.positions.len() > 100 && m.positions.iter().all(|p| Vec3::from_array(*p).is_finite()));
+        }
+        for (x, z) in [(1.0, 43.0), (-14.0, 6.0), (-41.0, -32.0)] {
+            assert_eq!(soil(x, z).y, terrain::height(x, z));
+            assert!(
+                (soil(x + 0.5, z + 0.5).y - (terrain::height(x, z) + terrain::height(x + 1.0, z + 1.0)) * 0.5).abs()
+                    < 0.0001
+            );
+        }
     }
 
     #[test]

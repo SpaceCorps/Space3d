@@ -62,8 +62,8 @@ pub fn lights_and_camera(ctx: &mut SystemCtx) -> Entity {
         Name("sun".into()),
         Transform::IDENTITY.looking_at(-sky::sun_dir(), Vec3::Y),
         DirectionalLight {
-            color: Vec3::new(1.0, 0.84, 0.56),
-            intensity: knob("JUNGLE_SUN", 9.0),
+            color: Vec3::new(1.0, 0.78, 0.46),
+            intensity: knob("JUNGLE_SUN", 8.3),
         },
         DirectionalShadow::new().with_fit(ShadowFit::Camera {
             camera: None,
@@ -72,11 +72,11 @@ pub fn lights_and_camera(ctx: &mut SystemCtx) -> Entity {
         }),
     ));
     let grade = ColorGrading {
-        saturation: knob("JUNGLE_SATURATION", 1.07),
-        contrast: knob("JUNGLE_CONTRAST", 1.17),
+        saturation: knob("JUNGLE_SATURATION", 1.11),
+        contrast: knob("JUNGLE_CONTRAST", 1.2),
         temperature: knob("JUNGLE_TEMPERATURE", -0.025),
-        gain: Vec3::new(1.0, 1.015, 1.04),
-        lift: Vec3::new(0.0, 0.003, 0.006),
+        gain: Vec3::new(0.99, 1.04, 1.02),
+        lift: Vec3::new(0.0, 0.005, 0.008),
         ..ColorGrading::default()
     };
     let mut rt = RayTracing::default();
@@ -89,10 +89,10 @@ pub fn lights_and_camera(ctx: &mut SystemCtx) -> Entity {
     }
     let post = PostProcess::default()
         .with_tonemapper(Tonemapper::AgX)
-        .with_exposure(knob("JUNGLE_EXPOSURE", -0.10))
+        .with_exposure(knob("JUNGLE_EXPOSURE", -0.23))
         .with_bloom(
             Bloom::glow()
-                .with_intensity(knob("JUNGLE_BLOOM", 0.28))
+                .with_intensity(knob("JUNGLE_BLOOM", 0.17))
                 .with_threshold(knob("JUNGLE_BLOOM_THRESHOLD", 1.1), 0.6)
                 .with_scatter(0.76),
         )
@@ -111,17 +111,17 @@ pub fn lights_and_camera(ctx: &mut SystemCtx) -> Entity {
         .with_fxaa(FxaaQuality::High)
         .with_fog(Fog {
             enabled: true,
-            color: Vec3::new(0.20, 0.34, 0.39),
-            density: knob("JUNGLE_FOG", 0.0052),
-            height_falloff: 0.028,
+            color: Vec3::new(0.088, 0.20, 0.22),
+            density: knob("JUNGLE_FOG", 0.0065),
+            height_falloff: 0.064,
             sky_amount: 0.35,
             sky_falloff: 3.0,
             sun_color: Vec3::new(1.0, 0.82, 0.5),
-            sun_intensity: knob("JUNGLE_FOG_SUN", 0.32),
+            sun_intensity: knob("JUNGLE_FOG_SUN", 0.14),
             sun_exponent: 6.0,
             ..Fog::default()
         })
-        .with_ssao(Ssao::on().with_radius(0.7).with_intensity(knob("JUNGLE_SSAO", 0.95)))
+        .with_ssao(Ssao::on().with_radius(0.7).with_intensity(knob("JUNGLE_SSAO", 1.18)))
         .with_ssr(
             Ssr::on()
                 .with_distance(60.0)
@@ -276,7 +276,7 @@ pub fn spawn(ctx: &mut SystemCtx, content: Content, camera: Entity, sky_face: u3
     }
 
     let mut sky_light = Skybox::new(sky);
-    sky_light.intensity = knob("JUNGLE_SKY", 1.0);
+    sky_light.intensity = knob("JUNGLE_SKY", 0.68);
     let environment =
         EnvironmentLight::new(canopy).with_intensity(knob("JUNGLE_ENV_DIFFUSE", 1.5), knob("JUNGLE_ENV_SPECULAR", 0.8));
     let _ = ctx.world.insert(camera, (sky_light, environment));

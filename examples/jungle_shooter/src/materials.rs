@@ -10,6 +10,7 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mat {
     Ground,
+    FallenLeaf,
     Water,
     Bark,
     LeafA,
@@ -156,7 +157,11 @@ impl Materials {
                 .with_metallic_roughness(0.0, 1.0)
         };
         let mut all = HashMap::new();
-        let litter = surface(assets, p.litter, 0.78);
+        all.insert(
+            Mat::FallenLeaf,
+            Material::color(Vec4::ONE).with_metallic_roughness(0.0, 0.54),
+        );
+        let litter = surface(assets, p.litter, 1.05);
         all.insert(Mat::Ground, litter.with_shader(ground_shader));
         all.insert(Mat::Rock, surface(assets, p.rock, 0.9).with_shader(ground_shader));
         all.insert(Mat::Bark, surface(assets, p.bark, 0.85));
