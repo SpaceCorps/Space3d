@@ -38,9 +38,16 @@ for (const name of ["saloon","compact","utility","coupe"]) {
   views.length=8;doc.accessors.length=4;primitives.length=1
   const pad=b=>Buffer.concat([b,Buffer.alloc((4-b.length%4)%4)])
   let bin=pad(src.subarray(end+8,end+8+views[7].byteOffset+views[7].byteLength))
+  // Keep the highest point (including the utility roof rails) at its
+  // original height even when the small far mesh loses fine trim.
+  const locks=new Uint8Array(pos.length/3)
+  let top=0
+  for (const i of indices) if(pos[3*i+1]>pos[3*top+1]) top=i
+  locks[top]=1
   for (const budget of [5200,1500]){
-    const [lod,error]=opt.simplifyWithAttributes(indices,pos,3,attr,6,[.08,.08,.08,1.5,1.5,.3],null,budget*3,.05,['Permissive'])
+    const [lod,error]=opt.simplifyWithAttributes(indices,pos,3,attr,6,[.08,.08,.08,1.5,1.5,.3],locks,budget*3,.05,['Permissive'])
     if(lod.length>budget*3) throw Error('LOD exceeds budget: '+name)
+    if(!lod.includes(top)) throw Error('Roof anchor lost: '+name)
     doc.accessors.push({bufferView:views.length,componentType:5123,count:lod.length,type:'SCALAR'})
     views.push({buffer:0,byteOffset:bin.length,byteLength:lod.length*2,target:34963})
     primitives.push({...primitives[0],indices:doc.accessors.length-1})
