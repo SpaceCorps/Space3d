@@ -43,12 +43,14 @@ pub const WAYPOINTS: &[Waypoint] = &[
     wpf(-15.0, 52.0, 500.0, 3.0, 7.0, 0.3),
     // down into the central avenue, then street level, heading north into the low sun
     wp(3.4, 28.0, 440.0, 0.0, 5.0),
-    wp(3.4, 5.5, 380.0, 3.0, 6.0),
-    wp(3.4, 2.6, 300.0, 5.0, 7.0),
-    wp(3.4, 2.7, 200.0, 6.0, 7.0),
-    wp(3.6, 3.0, 100.0, 8.0, 8.0),
-    wp(3.4, 3.4, -10.0, 12.0, 7.5),
-    wp(3.0, 4.0, -100.0, 14.0, 5.0),
+    // Drift toward the median to see both lanes. Keep the low pass
+    // above the 3.49 m bus roof unit and below the signal wires.
+    wp(1.7, 6.5, 380.0, 3.0, 6.0),
+    wp(0.3, 4.0, 300.0, 3.5, 7.0),
+    wp(0.0, 3.95, 200.0, 4.0, 7.0),
+    wp(0.1, 4.0, 100.0, 5.0, 8.0),
+    wp(0.3, 4.0, -10.0, 7.0, 7.5),
+    wp(1.0, 4.0, -100.0, 10.0, 5.0),
     // west along a cross street with the sun at our back
     wp(-4.0, 4.5, -150.0, 6.0, 5.0),
     wp(-60.0, 5.0, -150.5, 5.0, 6.0),
@@ -106,4 +108,16 @@ pub fn sample(time: f32) -> (Vec3, Vec3) {
         target += Vec3::new(0.0, 0.0, -10.0);
     }
     (p, target)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn flythrough_clears_bus_roofs_even_between_waypoints() {
+        for frame in 0..(super::duration() * 60.) as u32 {
+            let (eye, _) = super::sample(frame as f32 / 60.);
+            // Include the handheld sway and a little near-plane room.
+            assert!(eye.y > 3.8, "camera at {eye:?}");
+        }
+    }
 }
