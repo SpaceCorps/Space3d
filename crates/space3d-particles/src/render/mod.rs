@@ -489,7 +489,9 @@ fn update_poses(poses: &mut Vec<(Vec3, Quat)>, moved: &mut Vec<bool>, rt: &Runti
     poses.clear();
     moved.clear();
     for inst in &rt.instances {
-        let attached = inst.live && inst.attached && !inst.orphaned;
+        // Hidden instances are excluded by sprite, bridge and strip builders.
+        // Preserve the slot for indexing and read the live pose as soon as visible.
+        let attached = inst.live && inst.attached && !inst.orphaned && !inst.hidden;
         let pose = attached
             .then(|| world.get::<&GlobalTransform>(inst.entity).ok())
             .flatten()
