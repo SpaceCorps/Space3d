@@ -20,7 +20,10 @@ fn load(bytes: &[u8]) -> Option<Shell> {
     // Every retained vertex must also be referenced by a full triangle,
     // so the wheel split below always supplies its painted attributes.
     let mut referenced = vec![false; mesh.vertex_count()];
-    for &i in mesh.indices.chunks_exact(3).flatten() {
+    if !mesh.indices.len().is_multiple_of(3) {
+        return None;
+    }
+    for &i in &mesh.indices {
         *referenced.get_mut(i as usize)? = true;
     }
     if reduced.iter().any(|lod| {
