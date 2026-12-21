@@ -1,14 +1,59 @@
 //! Road cars in metres, nose toward +Z. One shared palette material per lighting
-//! state. All the glazing, alloys, tyres and light lenses ride on one mesh.
+//! state. Distant cars stay a single draw. Nearby cars roll two wheel pairs.
 use crate::mesh::MeshBuilder;
 use crate::procgen::{cell::*, cell_uv};
 use space3d::prelude::*;
+use space3d::render::InstanceTransform;
 use std::f32::consts::TAU;
 
 pub struct Model {
-    pub meshes: [MeshData; 2],
+    pub far: MeshData,
+    pub near: Rolling<MeshData>,
     pub half: f32,
-    pub close: Option<(usize, MeshData)>,
+    pub close: Option<(usize, Rolling<MeshData>)>,
+}
+
+/// Each pair pivots about its local X axis. Z offsets and track are in metres.
+#[derive(Clone, Copy)]
+pub struct Rolling<T> {
+    pub body: T,
+    pub wheels: [T; 2],
+    pub z: [f32; 2],
+    pub track_half: f32,
+    pub radius: f32,
+}
+
+impl Rolling<MeshData> {
+    pub fn upload(self, assets: &mut RenderAssets) -> Rolling<MeshHandle> {
+        Rolling {
+            body: assets.add_mesh(self.body),
+            wheels: self.wheels.map(|m| assets.add_mesh(m)),
+            z: self.z,
+            track_half: self.track_half,
+            radius: self.radius,
+        }
+    }
+}
+
+impl<T> Rolling<T> {
+    pub fn axle(&self, car: &Transform, index: usize, distance: f32) -> Transform {
+        // A little tyre compression keeps even the facets between tread vertices on the road.
+        let hub = Vec3::new(0., self.radius - 0.008, self.z[index]);
+        let turn = Quat::from_rotation_x(distance / self.radius);
+        Transform {
+            translation: car.translation + car.rotation * hub,
+            rotation: car.rotation * turn,
+            ..Transform::IDENTITY
+        }
+    }
+
+    pub fn footprint(&self, car: &Transform) -> InstanceTransform {
+        let [rear, front] = self.z;
+        let mid = car.rotation * Vec3::Z * ((front + rear) * 0.5);
+        // The four dark patches in coachwork::footprint are at (±0.60, ±0.51).
+        let scale = Vec3::new(self.track_half / 0.60, 1., (front - rear) * 0.5 / 0.51);
+        InstanceTransform::from_trs(car.translation + mid, car.rotation, scale)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -72,8 +117,22 @@ pub fn fleet(shells: &[Option<crate::coachwork::Shell>; 4]) -> Vec<Model> {
             Model {
                 close: shells[body]
                     .as_ref()
-                    .map(|shell| (body, shell.painted(size, Vec3::from_array(rgb)))),
-                meshes: [car.build(false), car.build(true)],
+                    .map(|shell| (body, shell.painted(body, size, Vec3::from_array(rgb)))),
+                far: car.build(false),
+                near: {
+                    let mut b = MeshBuilder::new();
+                    for side in [-1., 1.] {
+                        car.tyre(&mut b, side, -wheel, 0., true);
+                    }
+                    let pair = b.finish();
+                    Rolling {
+                        body: car.build(true),
+                        wheels: [pair.clone(), pair],
+                        z: [-length * 0.603, length * 0.603],
+                        track_half: width - 0.109,
+                        radius: wheel,
+                    }
+                },
                 half: length,
             }
         },
@@ -185,8 +244,10 @@ impl Shape {
                     self.tint,
                 );
             }
-            for z in [-axle, axle] {
-                self.tyre(&mut b, side, z, detail);
+            if !detail {
+                for z in [-axle, axle] {
+                    self.tyre(&mut b, side, 0., z, false);
+                }
             }
             if detail {
                 for z in [-1.00, 0.25] {
@@ -313,11 +374,11 @@ impl Shape {
         }
     }
 
-    fn tyre(self, b: &mut MeshBuilder, side: f32, z: f32, detail: bool) {
-        let n = if detail { 22 } else { 10 };
+    fn tyre(self, b: &mut MeshBuilder, side: f32, y_offset: f32, z: f32, detail: bool) {
+        let n = if detail { 28 } else { 12 };
         let r = self.wheel;
         let x = side * (self.width - 0.224);
-        let p = Vec3::new(x, r, z);
+        let p = Vec3::new(x, r + y_offset, z);
         let out = Vec3::X * side;
         b.cylinder(p, out, r, 0.23, n, RUBBER, Vec4::ONE);
         let hub = p + out * 0.231;
@@ -515,12 +576,55 @@ impl Shape {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn wheels_touch_the_ground_at_every_phase() {
+        for car in fleet(&crate::coachwork::shells()) {
+            let check = |model: &Rolling<MeshData>| {
+                let basis = Transform::IDENTITY.with_rotation(Quat::from_rotation_y(1.1));
+                for (i, pair) in model.wheels.iter().enumerate() {
+                    let hub = model.axle(&basis, i, 0.);
+                    let quarter = model.axle(&basis, i, model.radius * TAU / 4.);
+                    let forward = basis.rotation * Vec3::Z;
+                    assert_eq!(hub.translation, quarter.translation);
+                    assert!((quarter.rotation * Vec3::Y - forward).length() < 1e-5);
+                    for side in [-1., 1.] {
+                        let vertices: Vec<_> = pair
+                            .positions
+                            .iter()
+                            .filter(|v| v[0] * side > 0.)
+                            .map(|&v| Vec3::from(v))
+                            .collect();
+                        for phase in 0..96 {
+                            let pose = model.axle(&basis, i, phase as f32 * TAU * model.radius / 96.);
+                            let y = vertices
+                                .iter()
+                                .map(|&v| (pose.rotation * v).y + pose.translation.y)
+                                .fold(f32::INFINITY, f32::min);
+                            assert!(
+                                (-0.009..=0.001).contains(&y),
+                                "half {}, z {}, side {side}, phase {phase}, bottom {y}",
+                                car.half,
+                                model.z[i]
+                            );
+                        }
+                    }
+                }
+            };
+            check(&car.near);
+            check(&car.close.unwrap().1);
+        }
+    }
+
     #[test]
     fn fleet_budget_and_bounds() {
         for model in super::fleet(&[None, None, None, None]) {
-            let [far, near] = model.meshes;
+            let far = model.far;
+            let near = model.near.body;
+            let axles: usize = model.near.wheels.iter().map(|m| m.triangle_count()).sum();
             assert!(far.indices.len() < near.indices.len());
-            assert!(far.indices.len() / 3 < 1200 && near.indices.len() / 3 < 4000);
+            assert!(far.indices.len() / 3 < 1200 && near.triangle_count() + axles < 4000);
             for mesh in [far, near] {
                 assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.positions.len()));
                 assert!(

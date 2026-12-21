@@ -43,6 +43,8 @@ struct State {
     /// coordinate before wrapping).
     s: f32,
     v: f32,
+    /// Sprung body only, in radians. Positive X rotation dips the nose (+Z).
+    pitch: f32,
 }
 
 pub struct Traffic {
@@ -79,6 +81,7 @@ impl Traffic {
         let st = State {
             s: (l.dir * along).rem_euclid(SPAN),
             v: l.v0 * 0.7,
+            pitch: 0.,
         };
         self.start.push(st);
         let at = st.s;
@@ -109,13 +112,24 @@ impl Traffic {
         }
     }
 
+    /// The same interpolated odometer drives translation and wheel rotation. Keep
+    /// the unwrapped coordinate so a lap, a stop or a replay seek cannot slip a wheel.
+    pub fn distance(&self, i: usize, time: f32) -> f32 {
+        let k = ((time - self.t) / DT).clamp(0.0, 1.0);
+        self.prev[i].s + (self.now[i].s - self.prev[i].s) * k
+    }
+
+    pub fn pitch(&self, i: usize, time: f32) -> f32 {
+        let k = ((time - self.t) / DT).clamp(0.0, 1.0);
+        self.prev[i].pitch + (self.now[i].pitch - self.prev[i].pitch) * k
+    }
+
     /// Where car `i` is at `time` (after [`Self::advance_to`]): position and heading (yaw about
     /// +Y, 0 = +Z), between the last two steps.
     pub fn pose(&self, i: usize, time: f32) -> (Vec3, f32) {
         let (lane, _) = self.cars[i];
         let l = &self.lanes[lane];
-        let k = ((time - self.t) / DT).clamp(0.0, 1.0);
-        let s = self.prev[i].s + (self.now[i].s - self.prev[i].s) * k;
+        let s = self.distance(i, time);
         let along = (l.dir * s + SPAN * 0.5).rem_euclid(SPAN) - SPAN * 0.5;
         if l.along_z {
             // Right-hand traffic: heading +Z drives on the −X side of the street line.
@@ -195,7 +209,11 @@ impl Traffic {
                 if let Some((rear, _)) = leader {
                     s = s.min(rear - half - 0.5).max(me.s);
                 }
-                self.now[i] = State { s, v };
+                // Filter longitudinal load transfer at the simulation rate. Limit
+                // the excursion at the wheel arches to about two centimetres.
+                let target = (-0.0035 * (v - me.v) / DT).clamp(-0.014, 0.014);
+                let pitch = me.pitch + (target - me.pitch) * (DT / 0.16);
+                self.now[i] = State { s, v, pitch };
             }
         }
         self.t += DT;
@@ -267,6 +285,39 @@ mod tests {
             }
             time += 0.1;
         }
+    }
+
+    #[test]
+    fn travel_matches_the_lane_through_stops_and_wraps() {
+        let mut sim = Traffic::new(vec![Lane {
+            along_z: true,
+            dir: -1.,
+            line: 0.,
+            offset: 1.6,
+            v0: 12.,
+        }]);
+        sim.add(0, 0., 2.3);
+        sim.advance_to(0.);
+        let mut last = sim.distance(0, 0.);
+        let mut z = sim.pose(0, 0.).0.z;
+        let (mut stop, mut wrap, mut brake, mut launch) = (false, false, false, false);
+        for i in 1..=6000 {
+            let time = i as f32 * DT;
+            sim.advance_to(time);
+            let d = sim.distance(0, time);
+            let next = sim.pose(0, time).0.z;
+            let pitch = sim.pitch(0, time);
+            let step = (z - next + SPAN * 0.5).rem_euclid(SPAN) - SPAN * 0.5;
+            assert!((step - (d - last)).abs() < 0.0003);
+            assert!(d >= last && d - last < 0.21);
+            assert!(pitch.abs() <= 0.0141);
+            wrap |= (z - next).abs() > SPAN * 0.5;
+            stop |= d == last;
+            brake |= pitch > 0.003;
+            launch |= pitch < -0.003;
+            (last, z) = (d, next);
+        }
+        assert!(stop && wrap && brake && launch, "{stop} {wrap} {brake} {launch}");
     }
 
     /// Traffic flows: every car gets somewhere, and the same time gives the same picture.
