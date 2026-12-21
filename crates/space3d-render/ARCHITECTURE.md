@@ -38,7 +38,7 @@ they start with a package name.
 | module | role |
 |---|---|
 | `renderer.rs` | `Renderer`: instance/adapter/device/queue, capability detection, surfaces, offscreen target, asset upload, `capture()` |
-| `frame/` | per-frame work: `mod.rs` (`render_frame` orchestration, `FrameState`, `RenderSettings`, uploads, frame facts), `plan.rs` (cameras, viewport rects, the frame plan: target groups, modes, post groups, view roles), `extract.rs` (ECS/explicit extraction, batching, material interning), `views.rs` (lights, `GpuView`s, draw commands, CPU culling, GPU culling jobs/dispatches), `draws.rs` (material bind groups, `encode_draws`), `passes.rs` (view passes with the node phases, depth resolve, SceneRead and Distortion passes, HdrScene overlays, group finish: composites and display views, capture replay), `nodes.rs` (the render-node snapshot and schedule, node `prepare`/`prepare_view`, pass targets and depth-read modes, scene-input bind groups), `depth.rs` (depth views — shadow maps — and their pass; the views' group-0 bind groups), `targets.rs` (scene textures of intermediate groups, resolved depths, render-target feedback copies, the texture pool), `tests.rs` |
+| `frame/` | per-frame work: `mod.rs` (`render_frame` orchestration, `FrameState`, `RenderSettings`, uploads, frame facts), `plan.rs` (cameras, viewport rects, the frame plan: target groups, modes, post groups, view roles), `views.rs` (lights, `GpuView`s, draw commands, CPU culling, GPU culling jobs/dispatches), `draws.rs` (material bind groups, `encode_draws`), `passes.rs` (view passes with the node phases, depth resolve, SceneRead and Distortion passes, HdrScene overlays, group finish: composites and display views, capture replay), `nodes.rs` (the render-node snapshot and schedule, node `prepare`/`prepare_view`, pass targets and depth-read modes, scene-input bind groups), `depth.rs` (depth views — shadow maps — and their pass; the views' group-0 bind groups), `targets.rs` (scene textures of intermediate groups, resolved depths, render-target feedback copies, the texture pool), `tests.rs` |
 | `space3d-instance-layout`, `instance.rs` | `InstanceData` trait, `InstanceLayout`/semantics, built-in formats, `InstanceBuffer<T>`, `InstanceBuffers`, `InstancedMesh` |
 | `space3d-gpu/src/gpu.rs` | `Uploader` (staging ring), `GrowBuffer`, `TrackedBuffer` (shadow-diffed uploads), parallel staging copies |
 | `arena.rs` | mesh arena: shared vertex/index buffers, first-fit range allocator, GPU-side growth |
@@ -51,6 +51,7 @@ they start with a package name.
 | `material.rs` | material API of the materials area: `BlendMode`, `ShadowMode`, `MapMask`, `TextureTransform`, `MeshExtras` (details: `docs/graphics/materials.md`) |
 | `space3d-render-resources/src/` | `cubemap.rs` uploads cubemaps and converts panoramas to faces. `rt.rs` owns the ray tracing scene. |
 | `space3d-render-lighting/src/` | `Lighting` frame contract, `skybox.rs` (built-in skybox node), `shadow.rs` (directional shadow fit and map). Public settings live in `space3d-render-data`, environment baking in `space3d-ibl` and device tests in the backend's `lighting_tests.rs`. |
+| `space3d-render-extract/src/` | `ExtractState` owns the batch order, material table, reusable matrix storage and instance buffers. It emits sorted sources for the backend's camera and shadow views. |
 | `space3d-render-post/src/` | the post area behind the `PostState` frame contract: `api.rs` (`PostProcess`, `Bloom`, `AutoExposure`, `ColorGrading`, `ColorLut`, `Distortion`…, `DISTORTION_WGSL`), `lib.rs` (per-group planning and encoding), `pool.rs` (transient textures), `screenfx.rs` (screen effects), `chain.rs`, `bloom.rs`, `exposure.rs` + `readback.rs` (auto exposure and its non-blocking readback), `grading.rs`, `lut.rs`, `fxaa.rs`, `distortion_mesh.rs` (the built-in `space3d/distortion-meshes` node) (`docs/graphics/post.md`) |
 | `readback.rs` | non-blocking readback of GPU-culled visible counts for `RenderStats` |
 | `space3d-render-math/src/culling.rs` | `Frustum`, `Aabb`, `Sphere` (CPU side; mirrored in `shaders/cull.wgsl`) |
@@ -520,7 +521,7 @@ the `DepthMask` pipeline, several maps, a still scene uploading nothing; also on
 The frame above hosts four areas built on its contracts (spec §2.6); each has its own page in
 `docs/graphics/` and an overview in [`docs/graphics.md`](../../docs/graphics.md).
 
-* **Materials and lighting** (`material.rs`, `lighting/`, `frame/{extract,draws}.rs`,
+* **Materials and lighting** (`material.rs`, `lighting/`, `space3d-render-extract`, `frame/draws.rs`,
   `pipeline/forward.rs`, `shaders/forward.wgsl`): `Material` carries base color, normal,
   metallic-roughness, occlusion (ORM packing: one sample) and emissive maps, a `BlendMode`
   (opaque, alpha mask with alpha-to-coverage under MSAA, alpha, premultiplied, additive),

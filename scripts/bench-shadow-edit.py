@@ -1,6 +1,6 @@
 """Warm, edit and relink a renderer example; run in a disposable Space3d checkout.
 
-The script changes the shadow fade or bloom knee twice and restores the
+The script changes the shadow fade, matrix gather threshold or bloom knee twice and restores the
 original source for the last measured build. Compare revisions using this same script
 with an idle build cache. Timings include Cargo startup and link time.
 """
@@ -42,9 +42,17 @@ def build(linker, warmup=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--linker", help="e.g. rust-lld (only changes the example)")
-    parser.add_argument("--bloom", action="store_true", help="edit the bloom shader instead of shadow fitting")
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--gather", action="store_true", help="edit the ECS matrix gather threshold")
+    cases.add_argument("--bloom", action="store_true", help="edit the bloom shader instead of shadow fitting")
     args = parser.parse_args()
-    if args.bloom:
+    if args.gather:
+        source = Path("crates/space3d-render-extract/src/lib.rs")
+        if not source.exists():
+            source = Path("crates/space3d-render-backend/src/frame/extract.rs")
+        key = b"const PARALLEL_GATHER: usize = 32_768;"
+        values = (b"31_744", b"33_792", b"32_768")
+    elif args.bloom:
         source = Path("crates/space3d-render-post/src/shaders/bloom.wgsl")
         if not source.exists():
             source = Path("crates/space3d-render-backend/src/shaders/post/bloom.wgsl")

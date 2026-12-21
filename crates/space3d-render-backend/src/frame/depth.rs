@@ -397,10 +397,10 @@ impl Renderer {
             }
             if last_vb != Some((cmd.vb, cmd.vb_offset)) {
                 let buffer = match cmd.vb {
-                    VertexSource::Ecs => f.ecs.buffer(),
+                    VertexSource::Ecs => f.scene.ecs.buffer(),
                     VertexSource::CpuVisible => f.cpu_visible.buffer(),
                     VertexSource::CullOut => f.cull_out.get(),
-                    VertexSource::Explicit(slot) => match f.explicit.get(slot as usize) {
+                    VertexSource::Explicit(slot) => match f.scene.explicit.get(slot as usize) {
                         Some(Some(g)) => g.buf.get(),
                         _ => continue,
                     },

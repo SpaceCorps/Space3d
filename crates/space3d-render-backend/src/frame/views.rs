@@ -2,7 +2,7 @@
 //! culling jobs and dispatches (graphics spec §1.4 step 8–9).
 
 use super::draws::{DrawCmd, DrawKind, VertexSource};
-use super::extract::SourceBuffer;
+use super::extract::{SourceBuffer, visible_indices};
 use super::plan::{ViewportRect, viewport_rect};
 use super::{ARGS_SIZE, FrameState, WORKGROUP, binding, uniform_binding};
 use crate::assets::RenderAssets;
@@ -163,36 +163,6 @@ pub(super) fn dispatch_dims(n: u32) -> (u32, u32) {
         (n, 1)
     } else {
         (MAX_DIM, n.div_ceil(MAX_DIM))
-    }
-}
-
-/// Visit set bits in increasing batch order. The culler clears padding
-/// in the final word, including when a shorter batch reuses the mask.
-pub(super) fn visible_indices(mask: &[u64]) -> impl Iterator<Item = usize> + '_ {
-    mask.iter().enumerate().flat_map(|(word, &bits)| {
-        let mut remaining = bits;
-        std::iter::from_fn(move || {
-            if remaining == 0 {
-                return None;
-            }
-            let bit = remaining.trailing_zeros() as usize;
-            remaining &= remaining - 1;
-            Some(word * 64 + bit)
-        })
-    })
-}
-
-#[test]
-fn visibility_iteration_preserves_batch_order_and_empty_words() {
-    for n in [0_usize, 1, 63, 64, 65, 193, 16_385] {
-        let mut mask = vec![0_u64; n.div_ceil(64)];
-        for i in 0..n {
-            if i < 64 || i >= 128 && i % 7 == 0 {
-                mask[i / 64] |= 1 << (i % 64);
-            }
-        }
-        let expected = (0..n).filter(|i| mask[i / 64] >> (i % 64) & 1 != 0);
-        assert!(visible_indices(&mask).eq(expected));
     }
 }
 
@@ -437,12 +407,12 @@ impl FrameState {
         // Current multi-draw run: (layout, class, material, run_base, draw cmd index, first args).
         let mut run: Option<(u16, u8, u32, u64, usize, u32)> = None;
 
-        for si in 0..f.sources.len() {
-            let s = f.sources[si];
+        for si in 0..f.scene.sources.len() {
+            let s = f.scene.sources[si];
             if s.count == 0 {
                 continue;
             }
-            if depth && (s.blend || !super::extract::source_casts(&f.materials, s.material)) {
+            if depth && (s.blend || !super::extract::source_casts(&f.scene.materials, s.material)) {
                 continue;
             }
             counts.instances += s.count as u64;
@@ -475,10 +445,10 @@ impl FrameState {
             } else {
                 *out_cursor
             };
-            let fits = region_start + s.count as u64 * s.stride as u64 <= f.max_storage_binding;
+            let fits = region_start + s.count as u64 * s.stride as u64 <= f.scene.max_storage_binding;
             // Instances sorted back to front per view (`TransparentSort::PerInstance`) are
             // culled and ordered on the CPU on every path.
-            let sort = camera_view.filter(|_| f.materials.sorts(&s));
+            let sort = camera_view.filter(|_| f.scene.materials.sorts(&s));
             if gpu && s.cull != CullSource::None && fits && sort.is_none() {
                 // GPU culling: reserve an output region, emit a job and an indirect draw.
                 if multi && !same_run {
@@ -572,13 +542,13 @@ impl FrameState {
             match s.buffer {
                 SourceBuffer::Ecs => {
                     let range = s.first as usize..(s.first + s.count) as usize;
-                    let order = if f.ecs_overflow {
-                        &f.ecs_cut[range]
+                    let order = if f.scene.ecs_overflow {
+                        &f.scene.ecs_cut[range]
                     } else {
-                        &f.ecs_order[range]
+                        &f.scene.ecs_order[range]
                     };
                     visible = if culling {
-                        cull_mask(&f.ecs_matrices, order, s.mesh.sphere, frustum, &mut f.cull_mask) as u32
+                        cull_mask(&f.scene.ecs_matrices, order, s.mesh.sphere, frustum, &mut f.cull_mask) as u32
                     } else {
                         s.count
                     };
@@ -587,22 +557,27 @@ impl FrameState {
                     // drawn whole from `ecs` (unculled, so the image is the same).
                     if visible < s.count
                         && visible > 0
-                        && f.cpu_visible.len() as u64 + visible as u64 * 64 > f.max_buffer_size
+                        && f.cpu_visible.len() as u64 + visible as u64 * 64 > f.scene.max_buffer_size
                     {
                         *visible_overflow = true;
                         visible = s.count;
                     }
-                    let sorted_fits = f.cpu_visible.len() as u64 + visible as u64 * 64 <= f.max_buffer_size;
+                    let sorted_fits = f.cpu_visible.len() as u64 + visible as u64 * 64 <= f.scene.max_buffer_size;
                     if let Some(camera_view) = sort.filter(|_| visible > 0 && sorted_fits) {
                         // Back to front: the visible instances in view-depth order, copied
                         // (diffed) into `cpu_visible`.
                         let mask = culling.then_some(&f.cull_mask[..]);
-                        let sorted =
-                            f.materials
-                                .sort_back_to_front(order, mask, &f.ecs_matrices, camera_view, cpu_reallocs);
+                        let sorted = f.scene.materials.sort_back_to_front(
+                            order,
+                            mask,
+                            &f.scene.ecs_matrices,
+                            camera_view,
+                            cpu_reallocs,
+                        );
                         let at = f.cpu_visible.len();
                         // Use the same parallel dirty gather as opaque ECS batches.
-                        f.cpu_visible.write_gather(at, sorted, &f.ecs_matrices, cpu_reallocs);
+                        f.cpu_visible
+                            .write_gather(at, sorted, &f.scene.ecs_matrices, cpu_reallocs);
                         f.draws.push(DrawCmd {
                             vb: VertexSource::CpuVisible,
                             vb_offset: at as u64,
@@ -620,7 +595,7 @@ impl FrameState {
                         // Partially visible: copy the visible matrices (diffed) into
                         // `cpu_visible`, in batch order.
                         let at = f.cpu_visible.len();
-                        let (mask, matrices) = (&f.cull_mask, &f.ecs_matrices);
+                        let (mask, matrices) = (&f.cull_mask, &f.scene.ecs_matrices);
                         f.cpu_visible.write_all(
                             at,
                             visible as usize,
@@ -653,7 +628,7 @@ impl FrameState {
                     // Bounds are brought up to date here, lazily: only CPU culling reads
                     // them, and only blocks edited since the last refresh are recomputed.
                     let bounds = if culling {
-                        let generation = f.explicit[slot as usize].as_ref().map_or(0, |g| g.generation);
+                        let generation = f.scene.explicit[slot as usize].as_ref().map_or(0, |g| g.generation);
                         crate::instance::erased_mut(
                             buffers,
                             crate::handles::RawHandle {
@@ -900,7 +875,7 @@ impl FrameState {
             let feedback = match &target {
                 ViewTarget::Texture { handle, .. } if !scene => f.draws[draws_start..]
                     .iter()
-                    .any(|d| f.materials.texture(d.material) == Some(*handle)),
+                    .any(|d| f.scene.materials.texture(d.material) == Some(*handle)),
                 _ => false,
             };
             if scene {
@@ -974,7 +949,7 @@ impl FrameState {
     pub(super) fn finish_views(&mut self, visible_overflow: bool) {
         if visible_overflow && !self.visible_overflow {
             tracing::warn!(
-                max_buffer_size = self.max_buffer_size,
+                max_buffer_size = self.scene.max_buffer_size,
                 "the partially visible ECS instances of all views exceed the device's \
                  max_buffer_size; the batches past it are drawn unculled"
             );
@@ -1109,8 +1084,8 @@ impl FrameState {
                     f.cull_out.generation,
                     f.args.generation,
                 );
-                let (ecs, explicit) = (f.ecs.gpu.generation, &f.explicit);
-                f.cull_bgs.retain(|(b, _), (_, g)| {
+                let (ecs, explicit) = (f.scene.ecs.gpu.generation, &f.scene.explicit);
+                f.scene.cull_bgs.retain(|(b, _), (_, g)| {
                     let src = match b {
                         SourceBuffer::Ecs => Some(ecs),
                         SourceBuffer::Explicit(slot) => explicit
@@ -1124,8 +1099,8 @@ impl FrameState {
             for d in 0..f.dispatches.len() {
                 let buffer = f.dispatches[d].buffer;
                 let src = match buffer {
-                    SourceBuffer::Ecs => &f.ecs.gpu,
-                    SourceBuffer::Explicit(slot) => &f.explicit[slot as usize].as_ref().expect("synced").buf,
+                    SourceBuffer::Ecs => &f.scene.ecs.gpu,
+                    SourceBuffer::Explicit(slot) => &f.scene.explicit[slot as usize].as_ref().expect("synced").buf,
                 };
                 let gens = [
                     f.cull_params.gpu.generation,
@@ -1135,10 +1110,10 @@ impl FrameState {
                     f.args.generation,
                 ];
                 let window = f.dispatches[d].window;
-                if f.cull_bgs.get(&(buffer, window)).is_some_and(|(_, g)| *g == gens) {
+                if f.scene.cull_bgs.get(&(buffer, window)).is_some_and(|(_, g)| *g == gens) {
                     continue;
                 }
-                let max = f.max_storage_binding;
+                let max = f.scene.max_storage_binding;
                 let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("space3d cull"),
                     layout: &cull.bgl,
@@ -1173,7 +1148,7 @@ impl FrameState {
                         },
                     ],
                 });
-                f.cull_bgs.insert((buffer, window), (bg, gens));
+                f.scene.cull_bgs.insert((buffer, window), (bg, gens));
             }
             if f.compact.is_some() {
                 let gens = [
@@ -1184,7 +1159,7 @@ impl FrameState {
                     f.compact_args.generation,
                 ];
                 if f.compact_bg.as_ref().is_none_or(|(_, g)| *g != gens) {
-                    let max = f.max_storage_binding;
+                    let max = f.scene.max_storage_binding;
                     let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("space3d compact"),
                         layout: &cull.compact_bgl,
@@ -1244,7 +1219,7 @@ impl Renderer {
         // Each dispatch is its own usage scope, so wgpu orders the passes' storage accesses.
         pass.set_pipeline(&cull.mark);
         for d in &f.dispatches {
-            let (bg, _) = &f.cull_bgs[&(d.buffer, d.window)];
+            let (bg, _) = &f.scene.cull_bgs[&(d.buffer, d.window)];
             pass.set_bind_group(0, bg, &[d.params_offset]);
             pass.dispatch_workgroups(d.wg.0, d.wg.1, 1);
             self.stats.compute_dispatches += 1;
@@ -1252,7 +1227,7 @@ impl Renderer {
         if let Some((offset, wg)) = f.scan {
             // The scan only touches jobs and args, which every cull bind group shares.
             let d = &f.dispatches[0];
-            let (bg, _) = &f.cull_bgs[&(d.buffer, d.window)];
+            let (bg, _) = &f.scene.cull_bgs[&(d.buffer, d.window)];
             pass.set_pipeline(&cull.scan);
             pass.set_bind_group(0, bg, &[offset]);
             pass.dispatch_workgroups(wg.0, wg.1, 1);
@@ -1260,7 +1235,7 @@ impl Renderer {
         }
         pass.set_pipeline(&cull.scatter);
         for d in &f.dispatches {
-            let (bg, _) = &f.cull_bgs[&(d.buffer, d.window)];
+            let (bg, _) = &f.scene.cull_bgs[&(d.buffer, d.window)];
             pass.set_bind_group(0, bg, &[d.params_offset]);
             pass.dispatch_workgroups(d.wg.0, d.wg.1, 1);
             self.stats.compute_dispatches += 1;

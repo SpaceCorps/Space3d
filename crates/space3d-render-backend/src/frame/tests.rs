@@ -1,31 +1,21 @@
 //! Frame tests (moved from `frame.rs`).
 
 use super::draws::*;
-use super::extract::*;
 use super::plan::*;
 use super::views::*;
 use super::*;
-use crate::arena::ArenaAlloc;
-use crate::assets::{GpuMesh, RenderAssets};
+use crate::assets::RenderAssets;
 use crate::components::Material;
 use crate::culling::Sphere;
-use crate::gpu::{TrackedBuffer, align_up};
+use crate::gpu::align_up;
 use crate::handles::MeshHandle;
 use crate::instance::{CullSource, InstanceBuffers};
 use crate::instance::{InstanceCompact, InstanceData};
-use crate::pipeline::{CLASS_BLEND, GpuCompactParams, OFFSCREEN_FORMAT};
+use crate::pipeline::{GpuCompactParams, OFFSCREEN_FORMAT};
 use crate::post::pool::PoolDesc;
 use crate::renderer::Renderer;
 use crate::stats::DrawPath;
 use glam::{Mat4, Vec3, Vec4};
-
-#[test]
-fn material_keys_intern() {
-    let a = MaterialKey::new(&Material::default());
-    let b = MaterialKey::new(&Material::default());
-    let c = MaterialKey::new(&Material::srgb(1.0, 0.0, 0.0));
-    assert!(a == b && a != c);
-}
 
 #[test]
 fn surface_lost_is_recreated_not_reconfigured() {
@@ -131,7 +121,7 @@ fn sources_past_the_storage_binding_limit_fall_back_to_cpu_culling() {
     let cpu = crate::render_to_image(&mut app).expect("capture");
     // Only 32 KiB per storage binding: each explicit buffer fits on its own, the ECS
     // batch does not, and neither does the sum of all regions across the two views.
-    app.resources.expect_mut::<Renderer>().frame.max_storage_binding = 32 << 10;
+    app.resources.expect_mut::<Renderer>().frame.scene.max_storage_binding = 32 << 10;
     set_path(&mut app, best);
     let limited = crate::render_to_image(&mut app).expect("capture");
     let d = differing_px(&cpu, &limited);
@@ -967,30 +957,6 @@ fn spawn_grid_part(
     }
 }
 
-#[test]
-fn fair_share_cuts_the_largest_batches() {
-    let mut kept = Vec::new();
-    let mut share = |counts: &[u32], cap: u64| {
-        fair_share(counts.iter().copied(), cap, &mut kept);
-        kept.clone()
-    };
-    assert_eq!(share(&[60_000, 10_000, 1], 65_536), [55_535, 10_000, 1]);
-    assert_eq!(share(&[1, 60_000, 10_000], 65_536), [1, 55_535, 10_000]);
-    // Equal batches share the cut; the remainder goes to the first ones.
-    assert_eq!(share(&[5, 5, 5], 7), [3, 2, 2]);
-    assert_eq!(share(&[9, 4, 9], 20), [8, 4, 8]);
-    assert_eq!(share(&[9, 4, 9], 21), [9, 4, 8]);
-    // Everything fits: unchanged.
-    assert_eq!(share(&[10, 20], 30), [10, 20]);
-    assert_eq!(share(&[10, 20], 1000), [10, 20]);
-    assert_eq!(share(&[3, 3], 0), [0, 0]);
-    assert_eq!(share(&[], 5), [] as [u32; 0]);
-    for cap in 0..40 {
-        let k = share(&[17, 2, 11, 0, 6], cap);
-        assert_eq!(k.iter().map(|&x| x as u64).sum::<u64>(), cap.min(36), "cap {cap}");
-    }
-}
-
 /// Regression: the `ecs` instance buffer grew to whatever the scene needed. Past the
 /// device's `max_buffer_size` creating it failed validation and every frame was lost,
 /// unrelated objects included (a panic in debug builds). Then the matrices past the limit
@@ -1049,10 +1015,10 @@ fn ecs_instances_past_max_buffer_size_are_cut_not_fatal() {
         let cut = crate::render_to_image(&mut app).expect("capture");
         let r = app.resources.expect::<Renderer>();
         assert_eq!(r.gpu_error_count(), 0, "{path:?}");
-        assert!(r.frame.ecs_overflow, "{path:?}");
-        assert!(r.frame.ecs.gpu.capacity() <= MAX, "{path:?}");
+        assert!(r.frame.scene.ecs_overflow, "{path:?}");
+        assert!(r.frame.scene.ecs.gpu.capacity() <= MAX, "{path:?}");
         assert_eq!(
-            r.frame.ecs_kept,
+            r.frame.scene.ecs_kept,
             [(FIT - GREEN - 1) as u32, GREEN as u32, 1],
             "{path:?}"
         );
@@ -1064,7 +1030,7 @@ fn ecs_instances_past_max_buffer_size_are_cut_not_fatal() {
         set_path(&mut app, path);
         let reference = crate::render_to_image(&mut app).expect("capture");
         assert!(
-            !app.resources.expect::<Renderer>().frame.ecs_overflow,
+            !app.resources.expect::<Renderer>().frame.scene.ecs_overflow,
             "exactly at the limit"
         );
         let d = differing_px(&cut, &reference);
@@ -1176,7 +1142,12 @@ fn ecs_batches_inside_the_storage_binding_keep_gpu_culling() {
         let r = app.resources.expect::<Renderer>();
         assert_eq!(r.gpu_error_count(), 0, "{path:?}");
         let f = &r.frame;
-        let ecs: Vec<_> = f.sources.iter().filter(|s| s.buffer == SourceBuffer::Ecs).collect();
+        let ecs: Vec<_> = f
+            .scene
+            .sources
+            .iter()
+            .filter(|s| s.buffer == SourceBuffer::Ecs)
+            .collect();
         assert_eq!(ecs.len(), 2);
         for s in ecs {
             let inside = (s.first + s.count) as u64 * 64 <= BINDING;
@@ -1542,94 +1513,6 @@ fn arena_growth_and_mesh_updates_render_like_fresh_uploads() {
     }
 }
 
-/// Batches sort opaque → blended, then by pipeline (class, layout, shader/texture kind),
-/// material and mesh: an interleaved spawn order groups every material's meshes together.
-#[test]
-fn sources_sort_pipeline_then_material_then_mesh() {
-    let source = |blend: bool, layout: u16, pipeline: u64, material: u32, first_index: u32| Source {
-        blend,
-        class: if blend { CLASS_BLEND } else { 0 },
-        layout,
-        pipeline,
-        material,
-        mesh: GpuMesh {
-            alloc: ArenaAlloc {
-                base_vertex: 0,
-                vertex_count: 0,
-                first_index,
-                index_count: 36,
-            },
-            sphere: Sphere {
-                center: Vec3::ZERO,
-                radius: 1.0,
-            },
-        },
-        triangles: 12,
-        buffer: SourceBuffer::Ecs,
-        first: first_index,
-        count: 1,
-        stride: 64,
-        cull: CullSource::Matrix { offset: 0 },
-    };
-    let mut sources = [
-        source(true, 0, 0, 0, 0),   // blended: last
-        source(false, 0, 0, 1, 36), // (mesh B, material 1)
-        source(false, 0, 0, 0, 36), // (mesh B, material 0)
-        source(false, 0, 2, 0, 0),  // custom shader: after the built-in pipeline
-        source(false, 0, 0, 1, 0),  // (mesh A, material 1)
-        source(false, 1, 0, 0, 0),  // another instance layout: after layout 0
-        source(false, 0, 0, 0, 0),  // (mesh A, material 0)
-    ];
-    sources.sort_unstable_by_key(source_sort_key);
-    let order: Vec<_> = sources
-        .iter()
-        .map(|s| (s.blend, s.layout, s.pipeline, s.material, s.mesh.alloc.first_index))
-        .collect();
-    assert_eq!(
-        order,
-        [
-            (false, 0, 0, 0, 0),
-            (false, 0, 0, 0, 36),
-            (false, 0, 0, 1, 0),
-            (false, 0, 0, 1, 36),
-            (false, 0, 2, 0, 0),
-            (false, 1, 0, 0, 0),
-            (true, 0, 0, 0, 0),
-        ]
-    );
-}
-
-/// `order_by_key` is exactly a sort by (key, index).
-#[test]
-fn counting_sort_matches_a_key_index_sort() {
-    let mut seed = 99u64;
-    let mut scratch = KeyBuckets::default();
-    let (mut order, mut runs) = (Vec::new(), Vec::new());
-    for distinct in [1u64, 3, 40, 1000, 5000] {
-        let keys: Vec<u64> = (0..5000)
-            .map(|_| {
-                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                ((seed >> 20) % distinct) << 32 | (seed >> 60)
-            })
-            .collect();
-        order_by_key(&keys, &mut order, &mut runs, &mut scratch);
-        let mut reference: Vec<u32> = (0..keys.len() as u32).collect();
-        reference.sort_by_key(|&i| (keys[i as usize], i));
-        assert_eq!(order, reference, "{distinct} keys");
-        let mut at = 0;
-        for &(key, first, count) in &runs {
-            assert_eq!(first, at);
-            assert!(
-                order[at as usize..(at + count) as usize]
-                    .iter()
-                    .all(|&i| keys[i as usize] == key)
-            );
-            at += count;
-        }
-        assert_eq!(at as usize, keys.len());
-    }
-}
-
 /// Regression: every frame re-sorted all ECS items (96-byte elements, O(n log n)) even when
 /// nothing changed — ~55 ms per frame for a static 1M-entity scene with interleaved
 /// meshes/materials. The order now depends only on the key sequence and is reused while
@@ -1757,11 +1640,11 @@ fn static_ecs_scenes_reuse_the_batch_order() {
     }
     app.world
         .spawn((Transform::from_xyz(0.0, 0.0, 10.0), Camera3d::default()));
-    let reorders = |app: &space3d_core::App| app.resources.expect::<Renderer>().frame.ecs_reorders;
+    let reorders = |app: &space3d_core::App| app.resources.expect::<Renderer>().frame.scene.ecs_reorders;
     app.step_ticks(1);
     assert_eq!(reorders(&app), 1);
     assert_eq!(app.resources.expect::<crate::RenderStats>().batches, 12);
-    let misses = app.resources.expect::<Renderer>().frame.materials.misses;
+    let misses = app.resources.expect::<Renderer>().frame.scene.materials.misses;
     for frame in 0..4 {
         for (k, &e) in entities.iter().enumerate().step_by(7) {
             app.world.get::<&mut Transform>(e).unwrap().translation.z = (frame + k) as f32 * 0.01;
@@ -1770,7 +1653,7 @@ fn static_ecs_scenes_reuse_the_batch_order() {
     }
     assert_eq!(reorders(&app), 1, "moving entities keeps the batch order");
     assert_eq!(
-        app.resources.expect::<Renderer>().frame.materials.misses,
+        app.resources.expect::<Renderer>().frame.scene.materials.misses,
         misses,
         "4 materials interleaved: every intern hits the cache"
     );
@@ -1803,30 +1686,6 @@ fn static_ecs_scenes_reuse_the_batch_order() {
         .spawn((Transform::from_xyz(0.0, 0.0, 10.0), Camera3d::default()));
     let expected = crate::render_to_image(&mut fresh).expect("capture");
     assert_eq!(differing_px(&img, &expected), 0);
-}
-
-/// Regression: interning hashed every entity's material; the cache must also never map a
-/// key to an id that the garbage collector freed and handed to another material.
-#[test]
-fn material_cache_survives_id_reuse() {
-    let mut t = MaterialTable::default();
-    let mut buf = TrackedBuffer::new("test", wgpu::BufferUsages::UNIFORM);
-    let mut r = 0;
-    let a = Material::srgb(1.0, 0.0, 0.0);
-    let b = Material::srgb(0.0, 1.0, 0.0);
-    let (ia, _) = t.intern(&a, 1, &mut buf, 256, &mut r);
-    for frame in 2..10 {
-        assert_eq!(t.intern(&a, frame, &mut buf, 256, &mut r).0, ia);
-    }
-    assert_eq!(t.misses, 1, "only the first intern misses");
-    // `a` idle long enough to be collected; `b` takes over its id.
-    t.gc(1024);
-    let (ib, _) = t.intern(&b, 1024, &mut buf, 256, &mut r);
-    assert_eq!(ib, ia, "freed id reused");
-    let (ia2, _) = t.intern(&a, 1025, &mut buf, 256, &mut r);
-    assert_ne!(ia2, ib, "a stale cache entry must not map `a` to `b`'s id");
-    assert!(t.entries[ia2 as usize].key == MaterialKey::new(&a));
-    assert!(t.entries[ib as usize].key == MaterialKey::new(&b));
 }
 
 /// Regression: explicit-buffer bounds were recomputed every frame after a single
@@ -2981,4 +2840,74 @@ fn a_level_without_a_mesh_draws_nothing_in_any_view() {
             frame(&mut app, far);
         }
     }
+}
+
+/// `Renderer::prewarm` builds the pipelines a requested material draws with after one
+/// frame of the scene: the class bits on each layout, its maps' texture kinds (a texture
+/// array here), the frame-wide globals (Standard shading, the shadow filter) and the caster
+/// depth pipeline; spawning entities with the materials afterwards builds nothing.
+#[test]
+fn prewarm_builds_what_materials_draw_with() {
+    use crate::assets::{RenderAssets, TextureSource};
+    use crate::components::{Camera3d, DirectionalLight, Mesh3d};
+    use crate::lighting::api::{DirectionalShadow, LightingSettings, ShadingModel};
+    use crate::material::BlendMode;
+    use space3d_core::{App, ImageData, MeshData, Transform};
+    let mut app = App::new();
+    app.add_plugin(crate::RenderPlugin::default());
+    let Ok(r) = pollster::block_on(crate::Renderer::new_headless(32, 32)) else {
+        eprintln!("skipping GPU test: no adapter available");
+        return;
+    };
+    app.insert_resource(r);
+    app.resources.expect_mut::<LightingSettings>().shading = ShadingModel::Standard;
+    let a = app.resources.expect_mut::<RenderAssets>();
+    let cube = a.add_mesh(MeshData::cube(1.0));
+    let layers = [
+        ImageData::filled(4, 4, [255; 4]),
+        ImageData::filled(4, 4, [200, 90, 40, 255]),
+    ];
+    let skin = a.add_texture(TextureSource::from_layers(&layers).unwrap());
+    let normal = a.add_image_linear(ImageData::filled(4, 4, [128, 128, 255, 255]));
+    let orm = a.add_image_linear(ImageData::filled(4, 4, [255, 200, 30, 255]));
+    let hull = Material::srgb(0.8, 0.8, 0.8)
+        .with_texture(skin)
+        .with_normal_map(normal, 1.0)
+        .with_orm_map(orm);
+    app.world.spawn((Transform::IDENTITY, Mesh3d(cube), hull.clone()));
+    app.world.spawn((
+        Transform::from_xyz(0.0, 3.0, 6.0).looking_at(glam::Vec3::ZERO, glam::Vec3::Y),
+        Camera3d::default(),
+    ));
+    app.world.spawn((
+        Transform::IDENTITY.looking_at(glam::Vec3::new(-0.3, -1.0, -0.4), glam::Vec3::Y),
+        DirectionalLight::default(),
+        DirectionalShadow::new(),
+    ));
+    crate::render_to_image(&mut app).unwrap();
+    let variants = [
+        Material {
+            double_sided: true,
+            ..hull.clone().with_alpha_mask(0.5)
+        },
+        hull.clone().with_blend(BlendMode::AlphaBlend),
+        Material::additive(Vec4::new(1.0, 0.5, 0.1, 1.0)),
+    ];
+    let request = crate::renderer::PrewarmRequest {
+        materials: variants.to_vec(),
+        ..Default::default()
+    };
+    app.resources.expect_mut::<crate::Renderer>().prewarm(&request);
+    let counts = app.resources.expect::<crate::Renderer>().pipelines.pipeline_counts();
+    for (i, m) in variants.into_iter().enumerate() {
+        app.world
+            .spawn((Transform::from_xyz(i as f32 * 1.5 - 1.5, 0.0, 1.0), Mesh3d(cube), m));
+    }
+    crate::render_to_image(&mut app).unwrap();
+    let r = app.resources.expect::<crate::Renderer>();
+    assert_eq!(r.pipelines.pipeline_counts(), counts, "the frame built no pipeline");
+    // Within the pipeline budget of spec §3.5 (forward ≤ 30, depth/shadow ≤ 6) with four
+    // blend classes, maps, a texture array and a shadow.
+    assert!(counts.0 <= 30 && counts.1 <= 6, "{counts:?}");
+    assert_eq!(r.gpu_error_count(), 0);
 }
