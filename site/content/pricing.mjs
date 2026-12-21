@@ -8,6 +8,9 @@
 // $249) a month and every seat has its own credits and key. Top-ups are $10 per 100 credits on a paid plan.
 // Credits roll over while subscribed and end with the subscription. A credit is about five US cents of
 // model usage at the model provider's price. Our cut of game sales in the Store: 5% / 3% / 1%.
+//
+// Paid games are not open yet (the Store has no payment keys), so the page says "once paid games open".
+// Change that wording when the owner switches selling on. Store accounts are also by invitation until then.
 
 export const num = (n) => n.toLocaleString("en-US");
 export const usd = (n) => `$${num(n)}`;
@@ -15,7 +18,7 @@ export const usd = (n) => `$${num(n)}`;
 export const PLANS = [
   { id: "free", name: "Free", tagline: "Build and publish, bring your own agent", price: 0, credits: 0, cut: 5 },
   { id: "pro", name: "Pro", tagline: "The Studio agent builds games with you", price: 99, credits: 1000, cut: 3, seat: { price: 49, credits: 500 }, popular: true },
-  { id: "studio", name: "Studio", tagline: "For teams that ship and sell games", price: 499, credits: 5000, cut: 1, seat: { price: 249, credits: 2500 } },
+  { id: "studio", name: "Studio", tagline: "For teams that ship games", price: 499, credits: 5000, cut: 1, seat: { price: 249, credits: 2500 } },
 ];
 export const TOPUP = { price: 10, credits: 100 };
 const [free, pro, studio] = PLANS;
@@ -31,8 +34,8 @@ export const PAGE = {
 export const FEATURES = {
   free: [
     "Editor, web preview and share link",
-    "Publish to the Store with full distribution",
-    `We keep ${free.cut}% of what your games sell for`,
+    "Publish to the Store with full distribution (by invitation for now)",
+    `Once paid games open, we keep ${free.cut}% of each sale`,
     'Connect your own coding agent through MCP (<a href="/claude-code.html">Claude Code</a> and others)',
   ],
   pro: [
@@ -40,13 +43,13 @@ export const FEATURES = {
     "The Studio agent, with any model we serve",
     "Credits roll over while you are subscribed",
     `Top up at ${usd(TOPUP.price)} per ${num(TOPUP.credits)} credits`,
-    `We keep ${pro.cut}% of what your games sell for`,
+    `Once paid games open, we keep ${pro.cut}% of each sale`,
     `Extra seats at ${usd(pro.seat.price)} a month, each with its own ${num(pro.seat.credits)} credits a month`,
   ],
   studio: [
     { lead: "Everything in Pro, plus" },
     `${num(studio.credits)} credits a month`,
-    `We keep only ${studio.cut}% of what your games sell for`,
+    `Once paid games open, we keep only ${studio.cut}% of each sale`,
     `Extra seats at ${usd(studio.seat.price)} a month, each with its own ${num(studio.seat.credits)} credits a month`,
   ],
 };
@@ -91,7 +94,7 @@ export const CREDITS = {
 export const SALES = {
   eyebrow: "The Store",
   title: "What we keep of your game sales",
-  lead: "Publishing to the Store, with full distribution, is on every plan. We keep a share of what your games sell for, and a bigger plan makes our share smaller.",
+  lead: "Paid games are not open yet. Once they are, we keep a share of each sale, and a bigger plan makes our share smaller. Card fees and sales tax also come out of your side. Publishing to the Store, with full distribution, is on every plan; Store accounts are by invitation for now.",
 };
 
 export const SEATS = {
@@ -126,7 +129,7 @@ export const FAQ = [
   ],
   [
     "What does the Store cut mean?",
-    `It is the share of what your games sell for in the Store that we keep: ${free.cut}% on Free, ${pro.cut}% on Pro and ${studio.cut}% on Studio. Publishing to the Store with full distribution is on every plan, so a bigger plan only makes our share smaller.`,
+    `It is the share of each sale of your game in the Store that we keep: ${free.cut}% on Free, ${pro.cut}% on Pro and ${studio.cut}% on Studio. Paid games are not open yet, so nothing is sold or kept today. Card fees and sales tax also come out of your side. A Pro or Studio cut applies to the Store organization you link to your plan. Publishing to the Store with full distribution is on every plan.`,
   ],
   [
     "Can I use my own agent on Free?",
@@ -154,7 +157,7 @@ export const FAQ_HEAD = {
 
 export const BAND = {
   title: "Create a free account",
-  text: "Start on Free with the editor, the web preview and the Store. Add the Studio agent when you want an AI to build with you.",
+  text: "Start on Free with the editor, the web preview and the share link. Add the Studio agent when you want an AI to build with you.",
   cta: "Get started",
   more: ["Read the docs", "/docs/"],
 };
