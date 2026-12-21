@@ -21,7 +21,7 @@ use std::ops::Range;
 
 mod depth;
 mod draws;
-mod extract;
+use space3d_render_extract as extract;
 mod nodes;
 mod passes;
 mod plan;
@@ -34,7 +34,7 @@ use crate::display::{HDR_FORMAT, PresentParams};
 use crate::overlay::OverlayTargetKind;
 use crate::post::pool::TexturePool;
 use draws::{DrawCmd, DrawKind, VertexSource};
-use extract::{GpuInstances, KeyBuckets, MaterialTable, Source, SourceBuffer};
+use extract::{ExtractState, SourceBuffer};
 pub(crate) use nodes::{NodeCache, SceneInputs};
 use plan::{CameraItem, CameraPlan, FramePostGroup, PrimaryDisplay, TargetGroup};
 pub(crate) use plan::{GroupTarget, PlanWarnings};
@@ -113,10 +113,9 @@ pub(crate) struct FrameState {
     ))]
     temporal: Option<crate::dlss::Sample>,
     pub mesh_scratch: MeshScratch,
-    ecs: TrackedBuffer,
+    scene: ExtractState,
     cpu_visible: TrackedBuffer,
     views_buf: TrackedBuffer,
-    materials_buf: TrackedBuffer,
     cull_params: TrackedBuffer,
     cull_jobs: TrackedBuffer,
     templates: TrackedBuffer,
@@ -127,40 +126,17 @@ pub(crate) struct FrameState {
     args: GrowBuffer,
     compact_args: GrowBuffer,
     counts: GrowBuffer,
-    explicit: Vec<Option<GpuInstances>>,
-    materials: MaterialTable,
     /// View bind groups (group 0; see `depth::ViewBindGroups`): one per set of lighting
     /// resources the frame's views bind.
     view_bgs: depth::ViewBindGroups,
-    /// Culling bind group per (source buffer, window of frustums).
-    cull_bgs: FastMap<(SourceBuffer, u32), (wgpu::BindGroup, [u32; 5])>,
     compact_bg: Option<(wgpu::BindGroup, [u32; 5])>,
     arena_buffers: Option<(wgpu::Buffer, wgpu::Buffer)>,
-    /// Visible ECS entities in query order: batch key (class | material | mesh), matrix, mesh.
-    ecs_keys: Vec<u64>,
-    ecs_matrices: Vec<[f32; 16]>,
-    ecs_meshes: Vec<MeshHandle>,
-    /// Row of each extracted entity in its archetype (gather source of `ecs_matrices`).
-    ecs_rows: Vec<u32>,
-    /// Last frame's `ecs_keys`: while the key sequence is unchanged, so is the batch order.
-    ecs_prev_keys: Vec<u64>,
-    /// Batch order (indices into the `ecs_*` vectors) and `(key, start, count)` per batch.
-    ecs_order: Vec<u32>,
-    ecs_runs: Vec<(u64, u32, u32)>,
-    ecs_buckets: KeyBuckets,
     /// Byte ranges of `ecs` drawn from directly this frame (CPU path upload filter).
     ecs_needed: Vec<Range<usize>>,
-    /// The ECS matrices exceed `max_buffer_size` (this frame once batched; logged once).
-    ecs_overflow: bool,
-    /// On overflow: instances kept per batch of `ecs_runs`, and the kept entries of
-    /// `ecs_order` (what `ecs` holds and ECS sources index instead of `ecs_order`).
-    ecs_kept: Vec<u32>,
-    ecs_cut: Vec<u32>,
     /// Last frame's partially visible ECS matrices did not all fit `cpu_visible` (logged once).
     visible_overflow: bool,
     /// Per-instance visibility bits of the batch being CPU-culled.
     cull_mask: Vec<u64>,
-    sources: Vec<Source>,
     cameras: Vec<CameraItem>,
     /// Every point light of the frame, in query order (see `views::select_point_lights`).
     point_lights: Vec<GpuPointLight>,
@@ -231,11 +207,7 @@ pub(crate) struct FrameState {
     /// Primary target size the current `views` were prepared for (windowed capture).
     pub(crate) last_primary_size: (u32, u32),
     path: DrawPath,
-    storage: bool,
     uniform_align: usize,
-    /// Largest storage binding, a multiple of 4 and at most `max_buffer_size`.
-    max_storage_binding: u64,
-    max_buffer_size: u64,
     /// The device's `max_texture_dimension_2d` (bounds valid viewports).
     max_texture_2d: u32,
     /// Largest `base_vertex` passed to a direct draw since the last `prepare`.
@@ -253,9 +225,6 @@ pub(crate) struct FrameState {
     /// nothing is drawn into the primary target (`Renderer::presents_to_window`).
     #[cfg(test)]
     pub(crate) simulate_occluded: bool,
-    /// Times the ECS batch order was rebuilt.
-    #[cfg(test)]
-    pub(crate) ecs_reorders: u64,
     /// Every view renders with this output encoding, linear exposure and tonemapper.
     #[cfg(test)]
     pub(crate) force_output: Option<(crate::output::OutputEncoding, f32, crate::output::Tonemapper)>,
@@ -291,10 +260,9 @@ impl FrameState {
         let s = if storage { U::STORAGE } else { U::empty() };
         Self {
             mesh_scratch: Vec::new(),
-            ecs: TrackedBuffer::new("space3d ecs instances", U::VERTEX | s),
+            scene: ExtractState::new(storage, caps.max_storage_binding, caps.max_buffer_size),
             cpu_visible: TrackedBuffer::new("space3d visible instances", U::VERTEX),
             views_buf: TrackedBuffer::new("space3d views", U::UNIFORM),
-            materials_buf: TrackedBuffer::new("space3d materials", U::UNIFORM),
             cull_params: TrackedBuffer::new("space3d cull params", U::UNIFORM),
             cull_jobs: TrackedBuffer::new("space3d cull jobs", s),
             templates: TrackedBuffer::new("space3d indirect templates", U::COPY_SRC),
@@ -305,27 +273,12 @@ impl FrameState {
             args: GrowBuffer::new("space3d indirect args", U::INDIRECT | U::COPY_DST | U::COPY_SRC | s),
             compact_args: GrowBuffer::new("space3d compacted args", U::INDIRECT | s),
             counts: GrowBuffer::new("space3d draw counts", U::INDIRECT | U::COPY_DST | s),
-            explicit: Vec::new(),
-            materials: MaterialTable::default(),
             view_bgs: Default::default(),
-            cull_bgs: FastMap::default(),
             compact_bg: None,
             arena_buffers: None,
-            ecs_keys: Vec::new(),
-            ecs_matrices: Vec::new(),
-            ecs_meshes: Vec::new(),
-            ecs_rows: Vec::new(),
-            ecs_prev_keys: Vec::new(),
-            ecs_order: Vec::new(),
-            ecs_runs: Vec::new(),
-            ecs_buckets: KeyBuckets::default(),
             ecs_needed: Vec::new(),
-            ecs_overflow: false,
-            ecs_kept: Vec::new(),
-            ecs_cut: Vec::new(),
             visible_overflow: false,
             cull_mask: Vec::new(),
-            sources: Vec::new(),
             cameras: Vec::new(),
             point_lights: Vec::new(),
             globals: [0.0; 4],
@@ -379,10 +332,7 @@ impl FrameState {
             wg_total: 0,
             last_primary_size: (0, 0),
             path: DrawPath::CpuDirect,
-            storage,
             uniform_align: device.limits().min_uniform_buffer_offset_alignment as usize,
-            max_storage_binding: caps.max_storage_binding,
-            max_buffer_size: caps.max_buffer_size,
             max_texture_2d: device.limits().max_texture_dimension_2d,
             #[cfg(test)]
             max_direct_base_vertex: 0,
@@ -392,8 +342,6 @@ impl FrameState {
             force_capture_replay: false,
             #[cfg(test)]
             simulate_occluded: false,
-            #[cfg(test)]
-            ecs_reorders: 0,
             #[cfg(test)]
             force_output: None,
             #[cfg(test)]
@@ -417,22 +365,10 @@ impl FrameState {
     }
 
     /// Capacity snapshot of scratch vectors (to count CPU reallocations).
-    fn capacities(&self) -> [usize; 32] {
+    fn capacities(&self) -> [usize; 20] {
         [
-            self.ecs_keys.capacity(),
-            self.ecs_rows.capacity(),
-            self.ecs_prev_keys.capacity(),
-            self.ecs_matrices.capacity(),
-            self.ecs_meshes.capacity(),
-            self.ecs_buckets.of.capacity(),
-            self.ecs_buckets.sorted.capacity(),
-            self.ecs_order.capacity(),
-            self.ecs_runs.capacity(),
             self.ecs_needed.capacity(),
-            self.ecs_kept.capacity(),
-            self.ecs_cut.capacity(),
             self.cull_mask.capacity(),
-            self.sources.capacity(),
             self.cameras.capacity(),
             self.views.capacity(),
             self.draws.capacity(),
@@ -473,7 +409,8 @@ impl FrameState {
         // Bindings cover one full element even when empty.
         f.views_buf
             .ensure_len(std::mem::size_of::<GpuView>(), &mut cpu_reallocs);
-        f.materials_buf
+        f.scene
+            .materials_buf
             .ensure_len(std::mem::size_of::<GpuMaterial>(), &mut cpu_reallocs);
         f.cull_params
             .ensure_len(std::mem::size_of::<GpuCullParams>(), &mut cpu_reallocs);
@@ -481,7 +418,7 @@ impl FrameState {
             .ensure_len(std::mem::size_of::<GpuCompactParams>(), &mut cpu_reallocs);
         let inst_before = up.bytes;
         if gpu {
-            f.ecs.flush(device, encoder, up);
+            f.scene.ecs.flush(device, encoder, up);
         } else {
             // Only batches drawn straight from `ecs` read it on the CPU path: culled and
             // partially visible ones (drawn from `cpu_visible`) keep their changes pending
@@ -501,12 +438,12 @@ impl FrameState {
                 }
                 overlaps
             });
-            f.ecs.flush_needed(device, encoder, up, &f.ecs_needed);
+            f.scene.ecs.flush_needed(device, encoder, up, &f.ecs_needed);
         }
         f.cpu_visible.flush(device, encoder, up);
         up.instance_bytes += up.bytes - inst_before;
         f.views_buf.flush(device, encoder, up);
-        f.materials_buf.flush(device, encoder, up);
+        f.scene.materials_buf.flush(device, encoder, up);
         if gpu {
             f.cull_params.flush(device, encoder, up);
             f.cull_jobs.flush(device, encoder, up);
@@ -518,7 +455,7 @@ impl FrameState {
             let args_bytes = f.args_count as u64 * ARGS_SIZE;
             let records = wg_word as u64 * 4 + f.wg_total as u64 * 16;
             debug_assert!(
-                records <= f.max_storage_binding,
+                records <= f.scene.max_storage_binding,
                 "cull records exceed the storage binding"
             );
             f.args.ensure(device, records, false, up);
@@ -729,11 +666,11 @@ impl Renderer {
             timing: &self.timer,
         });
         for h in crate::instance::drain_removed(&mut buffers) {
-            if let Some(slot) = self.frame.explicit.get_mut(h.index() as usize) {
+            if let Some(slot) = self.frame.scene.explicit.get_mut(h.index() as usize) {
                 *slot = None;
             }
             let gone = SourceBuffer::Explicit(h.index());
-            self.frame.cull_bgs.retain(|(b, _), _| *b != gone);
+            self.frame.scene.cull_bgs.retain(|(b, _), _| *b != gone);
         }
         {
             let _part = part("render.prepare");
@@ -1091,7 +1028,12 @@ impl Renderer {
             }
         }
         let span = crate::timing::part("render.prepare.extract");
-        f.extract(
+        let globals =
+            crate::pipeline::lighting_globals(lighting_settings, crate::lighting::shadow::casting_filter(world));
+        f.scene.extract(
+            f.material_stride(),
+            globals,
+            lighting_settings.transparent_sort,
             world,
             assets,
             buffers,
@@ -1099,7 +1041,6 @@ impl Renderer {
             encoder,
             up,
             pipelines,
-            lighting_settings,
             frame_index,
             stats,
             &mut cpu_reallocs,
@@ -1207,5 +1148,59 @@ impl Renderer {
             .filter(|(a, b)| a != b)
             .count() as u32;
         stats.cpu_reallocations += cpu_reallocs;
+    }
+}
+
+impl FrameState {
+    /// `Renderer::prewarm` for one requested material (graphics spec §3.5): its forward pipeline
+    /// for instance layout `layout` and a pass signature (`format`, `samples`, `output`), with
+    /// the class bits the batch would get on that layout (the extension stream only where it
+    /// fits), its maps' texture kinds and the last frame's frame-wide globals (shading model,
+    /// normal maps, the casting light's filter); and, when the last frame drew depth views,
+    /// its depth pipeline as a caster (per depth bias).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prewarm_material(
+        &self,
+        device: &wgpu::Device,
+        pipelines: &mut Pipelines,
+        m: &crate::Material,
+        shader: Option<(crate::handles::ShaderHandle, u32)>,
+        layout: u16,
+        (format, samples, output): (wgpu::TextureFormat, u32, crate::output::OutputEncoding),
+    ) {
+        use crate::material::CLASS_EXT;
+        use extract::{caster_pass, material_casts, material_class};
+
+        let mut class = material_class(m);
+        if !crate::pipeline::ext_fits(pipelines.layouts[layout as usize]) {
+            class &= !CLASS_EXT;
+        }
+        let kinds = self.scene.materials.known_kinds(m);
+        let key = crate::pipeline::PipelineKey {
+            layout,
+            class,
+            format,
+            samples,
+            output,
+            kinds,
+            shader,
+            pass: crate::pipeline::PassKind::Forward,
+            globals: self.scene.materials.globals,
+        };
+        pipelines.forward(device, key);
+        if material_casts(m) {
+            let pass = caster_pass(class);
+            for d in &self.depth_views {
+                pipelines.depth(
+                    device,
+                    crate::pipeline::PipelineKey {
+                        pass,
+                        shader: None,
+                        ..key
+                    },
+                    d.bias,
+                );
+            }
+        }
     }
 }

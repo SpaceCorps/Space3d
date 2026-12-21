@@ -138,20 +138,20 @@ impl FrameState {
         white_sampler: &wgpu::Sampler,
     ) {
         let f = self;
-        let mgen = f.materials_buf.gpu.generation;
+        let mgen = f.scene.materials_buf.gpu.generation;
         for d in 0..f.draws.len() {
             // Custom shaders: resolve the current source version (stale handles: built-in).
-            if let Some(h) = f.materials.shader(f.draws[d].material) {
+            if let Some(h) = f.scene.materials.shader(f.draws[d].material) {
                 f.draws[d].shader = assets.shaders.get(h.raw()).map(|e| {
                     pipelines.sync_custom(h, e.version, &e.shader);
                     (h, e.version)
                 });
             }
-            let id = f.materials.set_of(f.draws[d].material) as usize;
-            let Some(white_array) = f.materials.white_array.as_ref() else {
+            let id = f.scene.materials.set_of(f.draws[d].material) as usize;
+            let Some(white_array) = f.scene.materials.white_array.as_ref() else {
                 continue;
             };
-            let Some(set) = f.materials.sets.get(id) else {
+            let Some(set) = f.scene.materials.sets.get(id) else {
                 continue;
             };
             let valid = set
@@ -165,19 +165,19 @@ impl FrameState {
                     pipelines,
                     &views,
                     set.kinds,
-                    f.materials_buf.buffer(),
+                    f.scene.materials_buf.buffer(),
                     white,
                     white_array,
                     white_sampler,
                 );
                 let versions = set.versions;
-                f.materials.sets[id].bind_group = Some((bg, mgen, versions));
+                f.scene.materials.sets[id].bind_group = Some((bg, mgen, versions));
             }
         }
         // Views drawing into a render target that their draws sample: those sets bind the
         // target's copy (views with `feedback`: the base color samples the target) or the
         // default instead — a texture cannot be sampled while it is the pass's attachment.
-        let Some(white_array) = f.materials.white_array.clone() else {
+        let Some(white_array) = f.scene.materials.white_array.clone() else {
             return;
         };
         for v in 0..f.views.len() {
@@ -190,8 +190,8 @@ impl FrameState {
                 None
             };
             for d in f.views[v].draws.clone() {
-                let id = f.materials.set_of(f.draws[d].material) as usize;
-                let Some(set) = f.materials.sets.get(id) else {
+                let id = f.scene.materials.set_of(f.draws[d].material) as usize;
+                let Some(set) = f.scene.materials.sets.get(id) else {
                     continue;
                 };
                 if !binds_target(set, into) {
@@ -217,13 +217,13 @@ impl FrameState {
                     pipelines,
                     &views,
                     set.kinds,
-                    f.materials_buf.buffer(),
+                    f.scene.materials_buf.buffer(),
                     white,
                     &white_array,
                     white_sampler,
                 );
                 let versions = set.versions;
-                f.materials.sets[id].own_target = Some((into, copy.clone(), mgen, versions, bg));
+                f.scene.materials.sets[id].own_target = Some((into, copy.clone(), mgen, versions, bg));
             }
         }
     }
@@ -252,7 +252,11 @@ impl FrameState {
     /// (`PipelineKey::kinds`), once `prepare_material_bind_groups` built it (depth views'
     /// alpha-masked casters).
     pub(super) fn material_bind_group(&self, material: u32) -> Option<(&wgpu::BindGroup, u8)> {
-        let set = self.materials.sets.get(self.materials.set_of(material) as usize)?;
+        let set = self
+            .scene
+            .materials
+            .sets
+            .get(self.scene.materials.set_of(material) as usize)?;
         set.bind_group.as_ref().map(|(bg, _, _)| (bg, set.kinds))
     }
 }
@@ -298,8 +302,8 @@ impl Renderer {
         // The render target this pass draws into must not be sampled by it (see
         // `prepare_material_bind_groups`).
         let own_target = drawn_target(f, view);
-        let globals = f.materials.globals;
-        let ext_buffer = f.materials.ext_buffer.as_ref();
+        let globals = f.scene.materials.globals;
+        let ext_buffer = f.scene.materials.ext_buffer.as_ref();
         let mut last_pipeline: Option<PipelineState> = None;
         let mut last_material = u32::MAX;
         let mut kinds = 0u8;
@@ -316,7 +320,12 @@ impl Renderer {
                 continue;
             }
             if cmd.material != last_material {
-                let Some(set) = f.materials.sets.get(f.materials.set_of(cmd.material) as usize) else {
+                let Some(set) = f
+                    .scene
+                    .materials
+                    .sets
+                    .get(f.scene.materials.set_of(cmd.material) as usize)
+                else {
                     continue;
                 };
                 let bg = match own_target {
@@ -364,10 +373,10 @@ impl Renderer {
             }
             if last_vb != Some((cmd.vb, cmd.vb_offset)) {
                 let buffer = match cmd.vb {
-                    VertexSource::Ecs => f.ecs.buffer(),
+                    VertexSource::Ecs => f.scene.ecs.buffer(),
                     VertexSource::CpuVisible => f.cpu_visible.buffer(),
                     VertexSource::CullOut => f.cull_out.get(),
-                    VertexSource::Explicit(slot) => match f.explicit.get(slot as usize) {
+                    VertexSource::Explicit(slot) => match f.scene.explicit.get(slot as usize) {
                         Some(Some(g)) => g.buf.get(),
                         _ => continue,
                     },

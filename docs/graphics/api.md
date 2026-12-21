@@ -250,7 +250,7 @@ A builder edits only the files it owns; everything else goes through the foundat
 | `src/components.rs` (`Material` fields and docs) | F |
 | `src/material.rs` | F→P-MAT |
 | `src/frame/{mod, plan, views, targets, passes, nodes, depth, tests}.rs` | F |
-| `src/frame/{extract, draws}.rs` | F→P-MAT |
+| `space3d-render-extract`, `src/frame/draws.rs` | F→P-MAT |
 | `src/pipeline/{mod, view, depth}.rs` | F |
 | `src/pipeline/{forward, instance}.rs`, `src/{arena, assets, texture, handles}.rs` | F→P-MAT |
 | `src/lighting/**` | F→P-MAT |
