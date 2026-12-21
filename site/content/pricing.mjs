@@ -34,7 +34,7 @@ export const PAGE = {
 export const FEATURES = {
   free: [
     "Editor, web preview and share link",
-    "Publish to the Store with full distribution (by invitation for now)",
+    "Publish to the Store, where people can play it in their browser (by invitation for now)",
     `Once paid games open, we keep ${free.cut}% of each sale`,
     'Connect your own coding agent through MCP (<a href="/claude-code.html">Claude Code</a> and others)',
   ],
@@ -56,7 +56,7 @@ export const FEATURES = {
 
 /** The small words of the layout. */
 export const UI = {
-  popular: "Most popular",
+  popular: "Recommended",
   cta: "Get started",
   noCredits: "No AI credits",
   perMonth: "/ month",
@@ -94,7 +94,7 @@ export const CREDITS = {
 export const SALES = {
   eyebrow: "The Store",
   title: "What we keep of your game sales",
-  lead: "Paid games are not open yet. Once they are, we keep a share of each sale, and a bigger plan makes our share smaller. Card fees and sales tax also come out of your side. Publishing to the Store, with full distribution, is on every plan; Store accounts are by invitation for now.",
+  lead: "Paid games are not open yet. Once they are, we keep a share of each sale, and a bigger plan makes our share smaller. Card fees and sales tax also come out of your side. Publishing to the Store, where people can play your game in their browser, is on every plan; Store accounts are by invitation for now.",
 };
 
 export const SEATS = {
@@ -129,7 +129,7 @@ export const FAQ = [
   ],
   [
     "What does the Store cut mean?",
-    `It is the share of each sale of your game in the Store that we keep: ${free.cut}% on Free, ${pro.cut}% on Pro and ${studio.cut}% on Studio. Paid games are not open yet, so nothing is sold or kept today. Card fees and sales tax also come out of your side. A Pro or Studio cut applies to the Store organization you link to your plan. Publishing to the Store with full distribution is on every plan.`,
+    `It is the share of each sale of your game in the Store that we keep: ${free.cut}% on Free, ${pro.cut}% on Pro and ${studio.cut}% on Studio. Paid games are not open yet, so nothing is sold or kept today. Card fees and sales tax also come out of your side. A Pro or Studio cut applies to the Store organization you link to your plan. Publishing to the Store, where people can play your game in their browser, is on every plan.`,
   ],
   [
     "Can I use my own agent on Free?",
