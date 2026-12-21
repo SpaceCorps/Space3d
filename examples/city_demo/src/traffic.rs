@@ -816,8 +816,8 @@ impl Traffic {
                 if let Route::Block { turn: Turn::Right, .. } = l
                     && half > 4.
                 {
-                    let (b, s) = Turn::Right.profile(s, -car.z[0]);
-                    let u = (s + car.z[0]).rem_euclid(b.leg());
+                    let (b, local) = Turn::Right.profile(s, -car.z[0]);
+                    let u = (local + car.z[0]).rem_euclid(b.leg());
                     if u < b.straight {
                         travel /= transition(u.min(b.straight - u), b.half - b.side, LANES[1]).1.cos();
                         shift.extra += travel - (s - me.s);
@@ -1146,6 +1146,38 @@ mod tests {
         assert!(swing > 0.9 && swing < 1.2, "swing {swing}");
         let (p, a, k) = sample(b.leg() + 60.);
         assert!((p.z + LANES[1]).abs() < 0.001 && (a + FRAC_PI_2).abs() < 0.001 && k == 0.);
+    }
+
+    #[test]
+    fn coach_rear_tyres_roll_the_distance_of_the_swept_path() {
+        let mut sim = Traffic::new(vec![circuit()]);
+        sim.add(
+            0,
+            0.,
+            Chassis {
+                half: 5.5,
+                z: [-3.6, 3.6],
+                track: 1.14,
+            },
+        );
+        let frame = |sim: &mut Traffic, t| {
+            sim.advance_to(t);
+            let (p, a) = sim.pose(0, t);
+            let axle = p - Vec3::new(a.sin(), 0., a.cos()) * 3.6;
+            let d = sim.ride(0, t).distance;
+            (axle, (d.x + d.y) * 0.5)
+        };
+        let mut prev = frame(&mut sim, 0.);
+        let mut turned = false;
+        for tick in 1..=5400 {
+            let time = tick as f32 * DT;
+            let next = frame(&mut sim, time);
+            let roll = next.1 - prev.1;
+            assert!((next.0.distance(prev.0) - roll).abs() < 0.0004, "t={time} {roll}");
+            turned |= sim.ride(0, time).curvature < -0.08 && roll > 0.04;
+            prev = next;
+        }
+        assert!(turned);
     }
 
     #[test]
