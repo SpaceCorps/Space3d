@@ -33,6 +33,7 @@ mod people;
 mod procgen;
 mod props;
 mod real;
+mod road;
 mod traffic;
 mod vehicles;
 
@@ -111,6 +112,7 @@ struct Pedestrian {
 /// A moving vehicle: its entity and its car in [`traffic::Traffic`].
 struct Car {
     entity: Entity,
+    reflection: Option<Entity>,
     id: usize,
 }
 
@@ -508,7 +510,7 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
         rest: Some(space3d::tasks::spawn_compute(move || Rest {
             shop: procgen::shop_textures(5),
             paint: procgen::lane_paint(),
-            asphalt: real::asphalt(low).unwrap_or_else(|| procgen::asphalt_textures(21)),
+            asphalt: road::weather(real::asphalt(low).unwrap_or_else(|| procgen::asphalt_textures(21))),
             paving: real::paving(low).unwrap_or_else(|| procgen::paving_textures(33)),
             roof: real::roof(low).unwrap_or_else(|| procgen::roof_textures(44)),
             palette: procgen::palette(),
@@ -654,7 +656,8 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         .with_normal_map(asphalt.normal, 0.55)
         .with_metallic_roughness(0.0, 0.52)
         .with_alpha_mask(0.42);
-    let paving_mat = lit_material(&upload(assets, rest.paving), 0.0);
+    let paving_mat = lit_material(&upload(assets, rest.paving), 0.0)
+        .with_shader(assets.add_shader(CustomShader::new("city_kerb", include_str!("kerb.wgsl"))));
     let roof_mat = lit_material(&upload(assets, rest.roof), 0.0);
     let (pb, po, pe) = (
         assets.add_texture(rest.palette.base),
@@ -741,10 +744,10 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
         }
     }
     let bus_mesh = assets.add_mesh(city.bus);
-    let bus_axle = assets.add_mesh(props::bus_axle());
+    let [left, right] = [-1., 1.].map(|side| assets.add_mesh(props::bus_wheel(side)));
     let bus = Rolling {
         body: bus_mesh,
-        wheels: [bus_axle; 2],
+        wheels: [left, right, left, right],
         z: [-3.6, 3.6],
         track_half: 1.14,
         radius: 0.5,
@@ -803,35 +806,56 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
     for s in 6..=10 {
         for along_z in [true, false] {
             for dir in [1.0f32, -1.0] {
-                for (li, offset) in city::LANES.into_iter().enumerate() {
-                    let v0 = rng.range(9.0, 14.0) * if li == 1 { 1.12 } else { 1.0 };
-                    let n = if s == 8 { 7 } else { 4 };
-                    for k in 0..n {
-                        let along = -traffic::SPAN * 0.5 + traffic::SPAN / n as f32 * k as f32 + rng.range(-12.0, 12.0);
-                        lane_cars.push((lanes.len(), along));
-                    }
-                    lanes.push(traffic::Lane {
-                        along_z,
-                        dir,
-                        line: city::street(s),
-                        offset,
-                        v0,
-                    });
+                let n = if s == 8 { 7 } else { 4 };
+                for k in 0..n {
+                    let along = -traffic::SPAN * 0.5 + traffic::SPAN / n as f32 * k as f32 + rng.range(-12.0, 12.0);
+                    lane_cars.push((lanes.len(), along));
                 }
+                lanes.push(traffic::Route::Through(traffic::Lane {
+                    along_z,
+                    dir,
+                    line: city::street(s),
+                    offset: city::LANES[0],
+                    v0: rng.range(9., 14.),
+                }));
             }
+        }
+    }
+    let through = lanes.len();
+    // Reserve the outer lanes for turns. Long buses stay on the through routes.
+    for x in 5..11 {
+        for z in 4..12 {
+            let start = rng.range(0., 120.);
+            for offset in [0., rng.range(86., 155.)] {
+                lane_cars.push((lanes.len(), start + offset));
+            }
+            lanes.push(traffic::Route::Block {
+                center: city::block_center(x, z),
+                speed: rng.range(7.5, 11.5),
+                walk_until: [0.; 4],
+            });
         }
     }
     let mut sim = traffic::Traffic::new(lanes);
     let (contact_mesh, contact_mat) = coachwork::footprint(assets);
     let mut footprints = Vec::new();
     for (lane, along) in lane_cars {
-        let (far, near, half_len, reflection, close) = if rng.chance(0.07) {
+        let (far, near, half_len, reflection, close) = if lane < through && rng.chance(0.12) {
             (bus_mesh, bus, 5.5, None, None)
         } else {
             let (far, near, len, reflection, close) = fleet[rng.int(fleet.len() as u32) as usize];
             (far, near, len, Some(reflection), close)
         };
-        let id = sim.add(lane, along, half_len);
+        let gear = close.map_or(near, |(m, _)| m);
+        let id = sim.add(
+            lane,
+            along,
+            traffic::Chassis {
+                half: half_len,
+                z: gear.z,
+                track: gear.track_half,
+            },
+        );
         let entity = ctx.world.spawn((
             Transform::IDENTITY,
             Mesh3d(far),
@@ -845,15 +869,12 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
             },
         ));
         footprints.push(near.footprint(&Transform::IDENTITY));
-        if let Some(reflection) = reflection {
-            streaks.push(ctx.world.spawn((
-                Transform::IDENTITY,
-                Mesh3d(reflection),
-                glow_mat.clone(),
-                Parent(entity),
-            )));
-        }
-        cars.push(Car { entity, id });
+        let reflection = reflection.map(|h| {
+            let e = ctx.world.spawn((Transform::IDENTITY, Mesh3d(h), glow_mat.clone()));
+            streaks.push(e);
+            e
+        });
+        cars.push(Car { entity, reflection, id });
     }
     // Parked cars (no lights on).
     for (pos, yaw, seed) in parked.into_iter().take(1500) {
@@ -940,6 +961,7 @@ fn dress(ctx: &mut SystemCtx, l: Loading) {
                 ctx.world
                     .spawn((Transform::IDENTITY, Mesh3d(*u), cold.clone(), Parent(entity)));
             }
+            sim.yield_to(&w);
             pedestrians.push(Pedestrian {
                 entity,
                 walker: w,
@@ -1111,9 +1133,12 @@ fn traffic(ctx: &mut SystemCtx) {
     sim.advance_to(time);
     for c in &d.cars {
         let (p, yaw) = sim.pose(c.id, time);
-        if let Ok(mut t) = ctx.world.get::<&mut Transform>(c.entity) {
-            t.translation = p;
-            t.rotation = Quat::from_rotation_y(yaw);
+        // Keep the reflection on the road as the chassis rolls and pitches.
+        for e in std::iter::once(c.entity).chain(c.reflection) {
+            if let Ok(mut t) = ctx.world.get::<&mut Transform>(e) {
+                t.translation = p;
+                t.rotation = Quat::from_rotation_y(yaw);
+            }
         }
     }
     let Some(cam_pos) = d
@@ -1157,14 +1182,16 @@ fn traffic(ctx: &mut SystemCtx) {
             shadows.push((lod.shadow, model.footprint(t)));
         }
         if rolling {
-            let distance = lod.driver.map_or(0., |i| sim.distance(i, time));
+            let ride = lod.driver.map(|i| sim.ride(i, time));
             for (i, wheel) in model.wheels.into_iter().enumerate() {
-                draws.push((model.axle(t, i, distance), Mesh3d(wheel), material));
+                let (distance, curvature, ground) = ride
+                    .as_ref()
+                    .map_or((0., 0., 0.), |r| (r.distance[i], r.curvature, r.ground[i]));
+                draws.push((model.wheel(t, i, distance, curvature, ground), Mesh3d(wheel), material));
             }
-            // The body pitches independently of its axles and ground shadow.
-            if let Some(i) = lod.driver {
-                let pitch = sim.pitch(i, time) / (model.z[1] - model.z[0]) * 2.8;
-                t.rotation *= Quat::from_rotation_x(pitch);
+            if let Some(r) = ride {
+                t.translation.y += r.body.x;
+                t.rotation *= Quat::from_rotation_x(r.body.y) * Quat::from_rotation_z(r.body.z);
             }
         }
     }

@@ -1,5 +1,5 @@
 //! Road cars in metres, nose toward +Z. One shared palette material per lighting
-//! state. Distant cars stay a single draw. Nearby cars roll two wheel pairs.
+//! state. Distant cars stay a single draw. Nearby cars steer and roll four independent wheels.
 use crate::mesh::MeshBuilder;
 use crate::procgen::{cell::*, cell_uv};
 use space3d::prelude::*;
@@ -13,11 +13,11 @@ pub struct Model {
     pub close: Option<(usize, Rolling<MeshData>)>,
 }
 
-/// Each pair pivots about its local X axis. Z offsets and track are in metres.
+/// Hub-local meshes, ordered rear −X, rear +X, front −X, front +X.
 #[derive(Clone, Copy)]
 pub struct Rolling<T> {
     pub body: T,
-    pub wheels: [T; 2],
+    pub wheels: [T; 4],
     pub z: [f32; 2],
     pub track_half: f32,
     pub radius: f32,
@@ -36,13 +36,23 @@ impl Rolling<MeshData> {
 }
 
 impl<T> Rolling<T> {
-    pub fn axle(&self, car: &Transform, index: usize, distance: f32) -> Transform {
-        // A little tyre compression keeps even the facets between tread vertices on the road.
-        let hub = Vec3::new(0., self.radius - 0.008, self.z[index]);
-        let turn = Quat::from_rotation_x(distance / self.radius);
+    pub fn wheel(&self, car: &Transform, index: usize, distance: f32, curvature: f32, height: f32) -> Transform {
+        let x = if index.is_multiple_of(2) {
+            -self.track_half
+        } else {
+            self.track_half
+        };
+        // Ackermann geometry: both steering axes point to the same turn
+        // centre on the extended rear axle. Spin about the steered local X.
+        let steer = if index >= 2 {
+            ((self.z[1] - self.z[0]) * curvature).atan2(1. - x * curvature)
+        } else {
+            0.
+        };
+        let hub = Vec3::new(x, self.radius - 0.008 + height, self.z[index / 2]);
         Transform {
             translation: car.translation + car.rotation * hub,
-            rotation: car.rotation * turn,
+            rotation: car.rotation * Quat::from_rotation_y(steer) * Quat::from_rotation_x(distance / self.radius),
             ..Transform::IDENTITY
         }
     }
@@ -120,14 +130,15 @@ pub fn fleet(shells: &[Option<crate::coachwork::Shell>; 4]) -> Vec<Model> {
                     .map(|shell| (body, shell.painted(body, size, Vec3::from_array(rgb)))),
                 far: car.build(false),
                 near: {
-                    let mut b = MeshBuilder::new();
-                    for side in [-1., 1.] {
+                    let [left, right] = [-1., 1.].map(|side| {
+                        let mut b = MeshBuilder::new();
+                        b.xform = Mat4::from_translation(Vec3::X * (-side * (width - 0.109)));
                         car.tyre(&mut b, side, -wheel, 0., true);
-                    }
-                    let pair = b.finish();
+                        b.finish()
+                    });
                     Rolling {
                         body: car.build(true),
-                        wheels: [pair.clone(), pair],
+                        wheels: [left.clone(), right.clone(), left, right],
                         z: [-length * 0.603, length * 0.603],
                         track_half: width - 0.109,
                         radius: wheel,
@@ -584,36 +595,44 @@ mod tests {
             let check = |model: &Rolling<MeshData>| {
                 let basis = Transform::IDENTITY.with_rotation(Quat::from_rotation_y(1.1));
                 for (i, pair) in model.wheels.iter().enumerate() {
-                    let hub = model.axle(&basis, i, 0.);
-                    let quarter = model.axle(&basis, i, model.radius * TAU / 4.);
-                    let forward = basis.rotation * Vec3::Z;
+                    let hub = model.wheel(&basis, i, 0., -0.16, 0.);
+                    let quarter = model.wheel(&basis, i, model.radius * TAU / 4., -0.16, 0.);
+                    let forward = hub.rotation * Vec3::Z;
                     assert_eq!(hub.translation, quarter.translation);
                     assert!((quarter.rotation * Vec3::Y - forward).length() < 1e-5);
-                    for side in [-1., 1.] {
-                        let vertices: Vec<_> = pair
-                            .positions
+                    let vertices: Vec<_> = pair.positions.iter().map(|&v| Vec3::from(v)).collect();
+                    for phase in 0..96 {
+                        let pose = model.wheel(&basis, i, phase as f32 * TAU * model.radius / 96., -0.16, 0.);
+                        let y = vertices
                             .iter()
-                            .filter(|v| v[0] * side > 0.)
-                            .map(|&v| Vec3::from(v))
-                            .collect();
-                        for phase in 0..96 {
-                            let pose = model.axle(&basis, i, phase as f32 * TAU * model.radius / 96.);
-                            let y = vertices
-                                .iter()
-                                .map(|&v| (pose.rotation * v).y + pose.translation.y)
-                                .fold(f32::INFINITY, f32::min);
-                            assert!(
-                                (-0.009..=0.001).contains(&y),
-                                "half {}, z {}, side {side}, phase {phase}, bottom {y}",
-                                car.half,
-                                model.z[i]
-                            );
-                        }
+                            .map(|&v| (pose.rotation * v).y + pose.translation.y)
+                            .fold(f32::INFINITY, f32::min);
+                        assert!(
+                            (-0.009..=0.001).contains(&y),
+                            "half {}, z {}, wheel {i}, phase {phase}, bottom {y}",
+                            car.half,
+                            model.z[i / 2]
+                        );
                     }
                 }
             };
             check(&car.near);
             check(&car.close.unwrap().1);
+        }
+    }
+
+    #[test]
+    fn only_front_hubs_steer_and_share_a_turn_centre() {
+        let car = fleet(&[None, None, None, None]).remove(0).near;
+        for i in 0..4 {
+            let t = car.wheel(&Transform::IDENTITY, i, 0., -0.16, 0.);
+            let f = t.rotation * Vec3::Z;
+            if i < 2 {
+                assert_eq!(f, Vec3::Z);
+            } else {
+                let radius = t.translation.x + (car.z[1] - car.z[0]) * f.z / f.x;
+                assert!((radius + 6.25).abs() < 0.001);
+            }
         }
     }
 
