@@ -1200,7 +1200,7 @@ mod tests {
                 }
             } else {
                 let m = &models[rng.int(models.len() as u32) as usize];
-                let gear = m.close.as_ref().map_or(&m.near, |(_, gear)| gear);
+                let gear = &m.near;
                 Chassis {
                     half: m.half,
                     z: gear.z,

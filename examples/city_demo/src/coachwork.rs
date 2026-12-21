@@ -1,4 +1,4 @@
-//! Near-field vehicles. Each GLB contains one shell and four maps in a fixed
+//! Each vehicle GLB contains three index sets and four maps in a fixed
 //! order (see tools/fleet.mjs). Both lines of traffic share the GPU textures.
 use crate::procgen::{TextureSet, smooth};
 use crate::vehicles::Rolling;
@@ -8,12 +8,29 @@ use space3d::prelude::*;
 pub struct Shell {
     pub maps: TextureSet,
     pub mesh: MeshData,
+    reduced: [Vec<u32>; 2],
 }
 
 fn load(bytes: &[u8]) -> Option<Shell> {
     let model = load_gltf(bytes, &LoadContext::new("car.glb"), true).ok()?;
     let [base, mut orm, normal, emissive] = model.images.try_into().ok()?;
-    let mut mesh = model.meshes.into_iter().next()?.primitives.into_iter().next()?.mesh;
+    let mut parts = model.meshes.into_iter().next()?.primitives.into_iter();
+    let mut mesh = parts.next()?.mesh;
+    let reduced = [parts.next()?.mesh.indices, parts.next()?.mesh.indices];
+    // Every retained vertex must also be referenced by a full triangle,
+    // so the wheel split below always supplies its painted attributes.
+    let mut referenced = vec![false; mesh.vertex_count()];
+    if !mesh.indices.len().is_multiple_of(3) {
+        return None;
+    }
+    for &i in &mesh.indices {
+        *referenced.get_mut(i as usize)? = true;
+    }
+    if reduced.iter().any(|lod| {
+        lod.is_empty() || !lod.len().is_multiple_of(3) || lod.iter().any(|&i| referenced.get(i as usize) != Some(&true))
+    }) {
+        return None;
+    }
     // The white bodywork takes the fleet colour. Black trim, glass, alloys
     // and both lamp clusters keep their own reflectance.
     mesh.colors = mesh
@@ -44,6 +61,7 @@ fn load(bytes: &[u8]) -> Option<Shell> {
     }
     Some(Shell {
         mesh,
+        reduced,
         maps: TextureSet {
             base,
             normal,
@@ -111,7 +129,7 @@ impl Shell {
         b.finish()
     }
 
-    pub fn painted(&self, kind: usize, size: Vec3, paint: Vec3) -> Rolling<MeshData> {
+    pub fn painted(&self, kind: usize, size: Vec3, paint: Vec3) -> (Rolling<MeshData>, [MeshData; 2]) {
         let (offsets, ry, rz, clearance) = FIT[kind];
         let radius = ry * size.y;
         let inside = if kind == 2 { 0.583 } else { 0.60 };
@@ -157,15 +175,49 @@ impl Shell {
                 part.indices.push(*dst);
             }
         }
+        // Each lower level references the very same painted vertices.
+        // Reassemble the wheels in their rest pose for a single distant
+        // draw, retaining UVs and the corrected tread and hub positions.
+        let reduced = self.reduced.each_ref().map(|indices| {
+            let mut out = MeshData::default();
+            let mut dest = vec![u32::MAX; remap.len()];
+            for &i in indices {
+                let slot = &mut dest[i as usize];
+                if *slot == u32::MAX {
+                    *slot = out.vertex_count() as u32;
+                    let (part, &vertex) = remap[i as usize]
+                        .iter()
+                        .enumerate()
+                        .find(|&(_, v)| *v != u32::MAX)
+                        .expect("LOD uses a source triangle");
+                    let src = &parts[part];
+                    let j = vertex as usize;
+                    let mut pos = Vec3::from_array(src.positions[j]);
+                    if part != 0 {
+                        let sign = if part % 2 == 1 { -1. } else { 1. };
+                        pos += Vec3::new(sign * 0.76 * size.x, radius - 0.008, offsets[(part - 1) / 2] * size.z);
+                    }
+                    out.positions.push(pos.to_array());
+                    out.normals.push(src.normals[j]);
+                    out.uvs.push(src.uvs[j]);
+                    out.colors.push(src.colors[j]);
+                }
+                out.indices.push(*slot);
+            }
+            out
+        });
         let [body, rl, rr, fl, fr] = parts;
-        Rolling {
-            body,
-            wheels: [rl, rr, fl, fr],
-            indicators: [-1., 1.].map(|side| self.indicator(kind, size, side)),
-            z: offsets.map(|z| z * size.z),
-            track_half: 0.76 * size.x,
-            radius,
-        }
+        (
+            Rolling {
+                body,
+                wheels: [rl, rr, fl, fr],
+                indicators: [-1., 1.].map(|side| self.indicator(kind, size, side)),
+                z: offsets.map(|z| z * size.z),
+                track_half: 0.76 * size.x,
+                radius,
+            },
+            reduced,
+        )
     }
 }
 
@@ -207,7 +259,18 @@ mod tests {
     fn close_cars_have_lights_and_stay_on_the_road() {
         for (kind, car) in shells().into_iter().enumerate() {
             let car = car.expect("load packed car");
-            let model = car.painted(kind, Vec3::new(0.95, 1.5, 2.4), Vec3::X);
+            let (model, [mid, far]) = car.painted(kind, Vec3::new(0.95, 1.5, 2.4), Vec3::X);
+            assert!(model.body.triangle_count() > mid.triangle_count() && mid.triangle_count() > far.triangle_count());
+            assert!(mid.triangle_count() <= 5200 && far.triangle_count() <= 1500);
+            for lod in [&mid, &far] {
+                let (min, max) = lod.aabb();
+                assert!(
+                    min.y.abs() < 0.035 && (max.y - 1.5).abs() < 0.035,
+                    "body {kind} {min:?} {max:?}"
+                );
+                assert!(min.z < -2.35 && max.z > 2.35 && min.x < -0.90 && max.x > 0.90);
+                assert!(lod.colors.iter().any(|c| c[0] > c[2] + 0.5));
+            }
             for light in &model.indicators {
                 assert!(
                     light.positions.iter().all(|p| p[2].abs() > 1.65 && p[2].abs() < 2.43),
