@@ -397,8 +397,8 @@ fn present(ctx: &mut SystemCtx) {
 
     let view = if s.mode == Mode::Title {
         // A slow look around from the landing site.
-        let eye = Vec3::new((time * 0.07).sin() * 2.4, 2.3 + (time * 0.11).sin() * 0.4, 52.0);
-        let target = Vec3::new((time * 0.05).sin() * 9.0, 12.0, -40.0);
+        let eye = Vec3::new((time * 0.07).sin() * 0.9, 1.68 + (time * 0.11).sin() * 0.12, 52.0);
+        let target = Vec3::new((time * 0.05).sin() * 5.0, 6.0, -40.0);
         moved_to(eye).looking_at(target, Vec3::Y)
     } else {
         s.player.camera(alpha, time, s.weapon.climb)

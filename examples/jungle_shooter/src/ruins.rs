@@ -213,9 +213,10 @@ fn temple(out: &mut Vec<(Mat, MeshData)>, solids: &mut Vec<Solid>, lamps: &mut V
                 let top = c + q * Vec3::new(along, y1, h + 0.45);
                 let long = rng.range(2.0, 6.5).min(y1);
                 hanging_vine(&mut p.vines, &mut rng, top, long, 1.5);
+                hanging_vine(&mut p.vines, &mut rng, top + q * Vec3::X * 0.58, long * 0.64, 1.25);
                 if rng.chance(0.55) {
                     let at = c + q * Vec3::new(along + rng.range(-1.0, 1.0), y1 + 0.25, h - 0.3);
-                    clump(&mut p.leaves, &mut rng, at, Vec3::new(1.4, 0.7, 1.4), 12, 0.55);
+                    clump(&mut p.leaves, &mut rng, at, Vec3::new(1.7, 0.85, 1.6), 20, 0.75);
                 }
             }
         }

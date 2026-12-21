@@ -80,7 +80,7 @@ fn my_march(in: FullscreenOut) -> vec4<f32> {
     // Forward scattering: bright toward the sun, still visible from the side.
     let g = 0.62;
     let hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5);
-    let phase = 0.22 + 0.28 * hg;
+    let phase = 0.095 + 0.245 * hg;
 
     let dt = reach / f32(steps);
     let jitter = fract(52.9829189 * fract(dot(in.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
@@ -92,7 +92,7 @@ fn my_march(in: FullscreenOut) -> vec4<f32> {
         let p = view.camera_pos.xyz + dir * t;
         // Thickest near the ground, in slow drifting wisps.
         let height = exp(-max(p.y - 1.0, 0.0) * 0.045);
-        let wisp = 0.35 + 1.3 * my_noise((p + drift) * vec3<f32>(0.11, 0.2, 0.11));
+        let wisp = 0.15 + 1.7 * my_noise((p + drift) * vec3<f32>(0.11, 0.2, 0.11));
         let density = 0.017 * height * wisp;
         sum += through * density * my_light(p, l) * dt;
         through *= exp(-density * dt);

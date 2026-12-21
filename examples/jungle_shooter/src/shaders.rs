@@ -25,6 +25,12 @@ fn vertex_hook(v: VertexInput, inst: InstanceInput, out: VsOut) -> VsOut {{
     let move_ = vec3<f32>(slow * 0.11, quick * 0.025, slow * 0.07) * reach
         + vec3<f32>(quick, quick * 0.7, -quick) * MY_FLUTTER * reach;
     o.world_pos = p + move_ * wind * gust;
+    // Brush small leaves away from the player, keeping the roots planted.
+    if (MY_SWAY > 0.4) {{
+        let d = p.xz - view.camera_pos.xz;
+        let push = (1.0 - smoothstep(0.12, 0.91, length(d))) * smoothstep(0.0, 0.75, v.position.y);
+        o.world_pos += vec3<f32>(d.x, -0.28, d.y) * push;
+    }}
     o.clip = view.view_proj * vec4<f32>(o.world_pos, 1.0);
     return o;
 }}
@@ -61,7 +67,7 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {{
     // colour at the tips where the leaf thins.
     let rim=pow(1.0-clamp(abs(dot(n,to_eye)),0.0,1.0),4.0);
     let sheen = rim * albedo * vec3<f32>(0.26,0.57,0.39) * lit * thickness;
-    return vec4<f32>(reflected + scatter + sheen, color.a);
+    return vec4<f32>(reflected * vec3<f32>(0.81, 1.0, 1.04) + scatter * 0.72 + sheen, color.a);
 }}
 "#
     )
@@ -95,6 +101,17 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
     c = mix(c, c * vec3<f32>(0.85, 1.12, 0.7), smoothstep(0.55, 0.8, my_noise(p * 0.19 + vec2<f32>(17.0))));
     let wet = 1.0 - smoothstep(-0.6, -0.15, in.world_pos.y);
     c *= 1.0 - 0.45 * wet;
+    // A broken water film collects in shallow, level patches. Use the same
+    // canopy probe as the stream so reflections follow the player's view.
+    let pool = smoothstep(0.56, 0.625, 0.56 * broad + 0.44 * mottling)
+        * smoothstep(0.98, 1.0, in.normal.y);
+    let eye = normalize(view.camera_pos.xyz - in.world_pos);
+    let ripple = vec2<f32>(mottling - 0.5, my_noise(p * 7.7) - 0.5) * 0.055;
+    let n = normalize(vec3<f32>(ripple.x, 1.0, ripple.y));
+    let reflection = textureSampleLevel(s3d_env_specular, s3d_env_sampler,
+        view.env_rotation * reflect(-eye,n), 0.65).rgb * view.env_params.y;
+    let fresnel = 0.025 + 0.59 * pow(1.0 - clamp(dot(eye,n),0.0,1.0),5.0);
+    c = mix(c, c * 0.38 + reflection * vec3<f32>(0.87, 0.92, 1.05) * fresnel, pool);
     return vec4<f32>(c, color.a);
 }
 "#;
