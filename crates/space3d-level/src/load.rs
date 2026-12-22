@@ -51,8 +51,7 @@ fn warn_about_files(world: &World, spawned: &[Entity]) {
     let named = spawned
         .iter()
         .filter(|&&e| {
-            world.satisfies::<&TextureSource>(e)
-                || world.get::<&MeshSource>(e).is_ok_and(|s| s.file_path().is_some())
+            world.satisfies::<&TextureSource>(e) || world.get::<&MeshSource>(e).is_ok_and(|s| s.file_path().is_some())
         })
         .count();
     if named > 0 {
