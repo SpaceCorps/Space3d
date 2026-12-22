@@ -955,6 +955,48 @@
     "crates/space3d-particles/assets/particles/hit_spark.pfx.ron",
     "docs/graphics/particles.md"
    ]
+  },
+  {
+   "id": "point-lights",
+   "example": "city_demo",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Point lights in Rust: a city lit by the 16 nearest",
+   "tags": [
+    "rendering",
+    "lighting",
+    "examples"
+   ],
+   "blurb": "PointLight { color, intensity, range }, the 16 nearest lights per view (spec D19), the forward falloff, city_demo's 18-slot light pool that keeps 14 ranked lights and fades them.",
+   "sources": [
+    "examples/city_demo/src/main.rs",
+    "crates/space3d-render-backend/src/frame/views.rs",
+    "docs/graphics/api.md"
+   ],
+   "env": {
+    "CITY_SUN": "0.35",
+    "CITY_AMBIENT": "0.01",
+    "CITY_EXPOSURE": "-0.3"
+   },
+   "capture": "city_demo SPACE3D_SHOTS=0,12,24,40 with a dimmed sun; a CITY_LAMPS=0 run for the lights-off comparison"
+  },
+  {
+   "id": "render-to-texture",
+   "example": "graphics_showcase",
+   "frame": 600,
+   "size": "1920x1080",
+   "title": "Render to texture in Rust: a second camera as a HUD inset",
+   "tags": [
+    "rendering",
+    "camera",
+    "examples"
+   ],
+   "blurb": "add_render_target_with, Camera3d with_target(RenderTarget::Texture), transparent clear, a HUD camera with order 10, the graphics_showcase ship previews.",
+   "sources": [
+    "examples/graphics_showcase/src/main.rs",
+    "crates/space3d-stories/src/engine/showcase/scenes.rs",
+    "docs/graphics/frame.md"
+   ]
   }
  ]
 }
