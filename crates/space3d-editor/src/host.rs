@@ -8,7 +8,7 @@ use crate::scene_ops::{self, AddKind};
 use crate::sim::SimControl;
 use crate::viewport::{GizmoMode, GizmoSpace};
 use space3d_core::hecs::World;
-use space3d_core::{App, Stage, SystemCtx, Transform};
+use space3d_core::{App, AppExit, Events, Stage, SystemCtx, Transform};
 use space3d_editor_protocol::{Command, Event, Kind, PROTOCOL, Request, Selection, Space, State, Tool};
 use space3d_render::{Camera3d, RenderAssets, RenderTarget};
 use space3d_scene::{Scene, SceneFormat, StableId};
@@ -51,6 +51,19 @@ pub fn connect_host(app: &mut App, transport: impl HostTransport) {
     }
     let mut host = Host::new(transport);
     app.add_system_ordered(Stage::Update, HOST_ORDER, "editor::host", move |sys| host.run(sys));
+    app.add_system_ordered(Stage::Last, i32::MAX, "editor::host::stay", stay);
+}
+
+/// A game that quits (older ones do on Escape) must not take the editor along: the frame would
+/// be left dead. It stops playing instead.
+fn stay(sys: &mut SystemCtx) {
+    let quit = sys
+        .resources
+        .get_mut::<Events<AppExit>>()
+        .is_some_and(|events| events.drain().count() > 0);
+    if quit {
+        with_tools(sys, |sys, t| t.stop(sys));
+    }
 }
 
 /// Make the page's canvas fill the frame and follow its size.

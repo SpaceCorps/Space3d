@@ -477,6 +477,18 @@ fn the_editor_camera_stays_when_the_scene_has_none() {
     assert!(editor.app.resources.expect::<EditorCamera>().enabled);
 }
 
+/// Older games quit on Escape, and that reaches the game while it plays.
+#[test]
+fn a_game_that_quits_only_stops_playing() {
+    let mut editor = Editor::loaded();
+    editor.command("play");
+    editor.take();
+    editor.app.exit();
+    editor.frames(2);
+    assert!(!editor.app.should_exit(), "the editor would close");
+    assert_eq!(Editor::last(&editor.take(), "state")["playing"], false);
+}
+
 /// The templates' levels are written the way the editor writes them, so the first save of a new
 /// game changes only what the person changed.
 #[test]

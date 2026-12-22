@@ -43,10 +43,14 @@ editor posts to `window.parent` with `"*"` and acts only on messages whose `sour
 
 In host mode the editor camera is on, the canvas (`canvas#space3d` when the page has one) fills the
 frame, and file menu entries about local files are hidden. Play shows the game through its own
-camera, and while it runs Space, Escape and the other plain keys go to the game only. Saving while
-playing stops first. A file that cannot be loaded is not overwritten: saving is refused until a
+camera, and while it runs Space, Escape and the other plain keys go to the game only. A game that
+quits (`AppExit`) stops playing; the editor stays. Saving while playing stops first. A file that cannot be loaded is not overwritten: saving is refused until a
 good load. The page should frame it with `sandbox="allow-scripts allow-pointer-lock"` and give
-the frame keyboard focus after sending `play`.
+the frame keyboard focus after sending `play` (the editor passes it on to its canvas).
+
+Serve the framed editor with `Access-Control-Allow-Origin`: a sandboxed frame has an opaque
+origin, so its script and `.wasm` are cross-origin requests. Give it an `index.html` of its own:
+the web build copies the game's `web/`, whose page loads the game's script, not `editor.js`.
 
 ## Audit: Space3d editor vs the basics of Godot / Unity
 
