@@ -1,0 +1,478 @@
+//! A fake page drives a headless editor over the protocol (no GPU needed).
+
+use serde_json::{Value, json};
+use space3d_core::hecs::Entity;
+use space3d_core::{App, Name, Parent, Stage, Transform};
+use space3d_editor::{
+    EditorCamera, EditorPlugin, EditorState, GizmoMode, GizmoSpace, HostTransport, SimControl, connect_host,
+};
+use space3d_level::{RuntimeOnly, Tags};
+use space3d_platform::{Input, InputPlugin, KeyCode};
+use space3d_render::Camera3d;
+use space3d_ui::{UiPlugin, UiTheme};
+use std::sync::{Arc, Mutex};
+
+const COMMAND_KEY: KeyCode = if cfg!(any(target_os = "macos", target_os = "ios")) {
+    KeyCode::SuperLeft
+} else {
+    KeyCode::ControlLeft
+};
+
+/// A player that runs while the game runs, a light and a camera.
+const LEVEL: &str = r#"(entities: [
+    (id: "00000000-0000-0000-0000-000000000001", components: {
+        "Name": "player",
+        "Tags": ["mover"],
+        "Transform": {"translation": [0.0, 0.5, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+        "MeshSource": {"Cube": {"size": 1.0}},
+    }),
+    (id: "00000000-0000-0000-0000-000000000002", components: {
+        "Name": "sun",
+        "Transform": {"translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+        "DirectionalLight": {"color": [1.0, 1.0, 1.0], "intensity": 2.0},
+    }),
+    (id: "00000000-0000-0000-0000-000000000003", components: {
+        "Name": "camera",
+        "Transform": {"translation": [0.0, 4.0, 8.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+        "Camera3d": {"projection": {"Perspective": {"fov_y_degrees": 60.0, "near": 0.1, "far": 1000.0}},
+                     "clear_color": (), "active": true},
+    }),
+])"#;
+
+/// The page: what it sends and what it got.
+#[derive(Clone, Default)]
+struct Page {
+    inbox: Arc<Mutex<Vec<String>>>,
+    outbox: Arc<Mutex<Vec<Value>>>,
+}
+
+impl HostTransport for Page {
+    fn receive(&mut self) -> Vec<String> {
+        std::mem::take(&mut *self.inbox.lock().unwrap())
+    }
+
+    fn send(&mut self, message: &str) {
+        let message = serde_json::from_str(message).expect("the editor sends JSON");
+        self.outbox.lock().unwrap().push(message);
+    }
+}
+
+struct Editor {
+    app: App,
+    page: Page,
+}
+
+impl Editor {
+    /// A headless editor framed by a fake page, after its first frame.
+    fn new() -> Self {
+        let mut app = App::new();
+        app.add_plugin(InputPlugin);
+        app.add_plugin(UiPlugin {
+            install_tracing: false,
+            fallback_size: (1280, 720),
+            ..UiPlugin::deterministic()
+        });
+        app.insert_resource(UiTheme::compact());
+        app.add_plugin(EditorPlugin::default());
+        // The game: whatever is tagged "mover" runs along x.
+        app.add_system(Stage::FixedUpdate, |ctx| {
+            for (transform, tags) in ctx.world.query_mut::<(&mut Transform, &Tags)>() {
+                if tags.has("mover") {
+                    transform.translation.x += 0.1;
+                }
+            }
+        });
+        let page = Page::default();
+        connect_host(&mut app, page.clone());
+        let mut editor = Self { app, page };
+        editor.frames(1);
+        editor
+    }
+
+    /// As [`Self::new`], with [`LEVEL`] loaded and the messages so far forgotten.
+    fn loaded() -> Self {
+        let mut editor = Self::new();
+        editor.load(LEVEL);
+        editor.take();
+        editor
+    }
+
+    fn frames(&mut self, n: u64) {
+        self.app.step_ticks(n);
+    }
+
+    fn post(&mut self, message: Value) {
+        self.page.inbox.lock().unwrap().push(message.to_string());
+    }
+
+    fn load(&mut self, text: &str) {
+        self.post(json!({"type": "studio:load", "path": "assets/scene.ron", "text": text}));
+        self.frames(2);
+    }
+
+    fn command(&mut self, command: &str) {
+        self.post(json!({"type": "studio:command", "command": command}));
+        self.frames(1);
+    }
+
+    fn send(&mut self, message: Value) {
+        self.post(message);
+        self.frames(1);
+    }
+
+    /// The messages since the last call.
+    fn take(&mut self) -> Vec<Value> {
+        std::mem::take(&mut *self.page.outbox.lock().unwrap())
+    }
+
+    /// The last `space3d:<kind>` message of `messages`.
+    fn last<'a>(messages: &'a [Value], kind: &str) -> &'a Value {
+        let kind = format!("space3d:{kind}");
+        messages
+            .iter()
+            .rev()
+            .find(|m| m["type"] == kind.as_str())
+            .unwrap_or_else(|| panic!("no {kind} in {messages:#?}"))
+    }
+
+    /// Save and return the file's text.
+    fn save(&mut self) -> String {
+        self.command("save");
+        let messages = self.take();
+        let saved = Self::last(&messages, "saved");
+        assert_eq!(saved["path"], "assets/scene.ron");
+        saved["text"].as_str().unwrap().to_owned()
+    }
+
+    fn entity(&self, name: &str) -> Entity {
+        self.app
+            .world
+            .query::<(Entity, &Name)>()
+            .iter()
+            .find(|(_, n)| n.0 == name)
+            .map(|(e, _)| e)
+            .unwrap_or_else(|| panic!("no entity {name}"))
+    }
+
+    fn x_of(&self, name: &str) -> f32 {
+        self.app
+            .world
+            .get::<&Transform>(self.entity(name))
+            .unwrap()
+            .translation
+            .x
+    }
+
+    fn tap(&mut self, modifiers: &[KeyCode], key: KeyCode) {
+        let input = self.app.resources.expect_mut::<Input>();
+        for &m in modifiers {
+            input.inject_key_down(m);
+        }
+        input.inject_key_tap(key);
+        self.frames(1);
+        let input = self.app.resources.expect_mut::<Input>();
+        for &m in modifiers {
+            input.inject_key_up(m);
+        }
+        self.frames(1);
+    }
+
+    fn running(&self) -> bool {
+        !self.app.resources.expect::<SimControl>().is_paused()
+    }
+}
+
+#[test]
+fn it_says_it_is_ready_and_starts_as_an_editor() {
+    let mut editor = Editor::new();
+    let messages = editor.take();
+    assert_eq!(messages[0], json!({"type": "space3d:ready", "protocol": 1}));
+    assert_eq!(
+        *Editor::last(&messages, "state"),
+        json!({"type": "space3d:state", "playing": false, "paused": false, "dirty": false,
+               "canUndo": false, "canRedo": false, "tool": "translate", "space": "world"})
+    );
+    assert_eq!(
+        *Editor::last(&messages, "selection"),
+        json!({"type": "space3d:selection", "ids": [], "name": "", "position": []})
+    );
+    assert!(editor.app.resources.expect::<EditorCamera>().enabled);
+    assert!(!editor.running());
+
+    // Quiet until something changes; hello asks for it all again.
+    editor.frames(3);
+    assert!(editor.take().is_empty());
+    editor.send(json!({"type": "studio:hello"}));
+    let kinds: Vec<Value> = editor.take().iter().map(|m| m["type"].clone()).collect();
+    assert_eq!(kinds, ["space3d:ready", "space3d:state", "space3d:selection"]);
+}
+
+#[test]
+fn a_loaded_scene_saves_back_as_it_was_written() {
+    let mut editor = Editor::new();
+    editor.take();
+    editor.load(LEVEL);
+    let messages = editor.take();
+    assert_eq!(
+        *Editor::last(&messages, "loaded"),
+        json!({"type": "space3d:loaded", "path": "assets/scene.ron", "entities": 3})
+    );
+    let first = editor.save();
+    assert!(first.ends_with('\n'));
+    editor.load(&first);
+    assert_eq!(editor.save(), first, "saving is stable");
+}
+
+#[test]
+fn loading_replaces_the_scene_and_forgets_the_history() {
+    let mut editor = Editor::loaded();
+    editor.send(json!({"type": "studio:command", "command": "add", "kind": "cube"}));
+    editor.load(LEVEL);
+    let state = Editor::last(&editor.take(), "state").clone();
+    assert_eq!(state["dirty"], false);
+    assert_eq!(state["canUndo"], false);
+    assert!(editor.app.world.query::<&Name>().iter().all(|n| n.0 != "Cube"));
+}
+
+#[test]
+fn a_bad_file_is_reported_and_nothing_overwrites_it() {
+    let mut editor = Editor::loaded();
+    for bad in [
+        "(entities: [",
+        r#"(entities: [(id: "00000000-0000-0000-0000-000000000009", components: {"Wobble": 1})])"#,
+    ] {
+        editor.load(bad);
+        let messages = editor.take();
+        let error = Editor::last(&messages, "error")["message"].as_str().unwrap().to_owned();
+        assert!(error.contains("assets/scene.ron"), "{error}");
+        assert!(messages.iter().all(|m| m["type"] != "space3d:loaded"));
+        editor.entity("player"); // The open scene stays.
+        editor.command("save");
+        let messages = editor.take();
+        assert!(messages.iter().all(|m| m["type"] != "space3d:saved"), "{messages:#?}");
+        Editor::last(&messages, "error");
+    }
+    editor.load(LEVEL);
+    editor.take();
+    editor.save();
+}
+
+#[test]
+fn edits_are_dirty_until_saved_or_undone() {
+    let mut editor = Editor::loaded();
+    editor.send(json!({"type": "studio:command", "command": "add", "kind": "sphere"}));
+    let messages = editor.take();
+    let state = Editor::last(&messages, "state");
+    assert_eq!(
+        (state["dirty"].clone(), state["canUndo"].clone()),
+        (json!(true), json!(true))
+    );
+    let selection = Editor::last(&messages, "selection");
+    assert_eq!(selection["name"], "Sphere");
+    assert_eq!(selection["ids"].as_array().unwrap().len(), 1);
+    assert_eq!(selection["position"].as_array().unwrap().len(), 3);
+
+    editor.command("undo");
+    let messages = editor.take();
+    assert_eq!(Editor::last(&messages, "state")["dirty"], false);
+    assert_eq!(Editor::last(&messages, "state")["canRedo"], true);
+    assert_eq!(Editor::last(&messages, "selection")["ids"], json!([]));
+
+    editor.command("redo");
+    assert_eq!(Editor::last(&editor.take(), "state")["dirty"], true);
+    editor.command("save");
+    let messages = editor.take();
+    let text = Editor::last(&messages, "saved")["text"].as_str().unwrap();
+    assert!(text.contains("\"Sphere\""), "{text}");
+    assert_eq!(Editor::last(&messages, "state")["dirty"], false);
+    editor.command("undo");
+    assert_eq!(
+        Editor::last(&editor.take(), "state")["dirty"],
+        true,
+        "undoing a saved edit is a change"
+    );
+}
+
+#[test]
+fn new_entities_go_to_the_end_of_the_file() {
+    let mut editor = Editor::loaded();
+    let original = editor.save();
+    let id = |n: u32| format!("00000000-0000-0000-0000-00000000000{n}");
+    // Removing the first entity frees its slot; what is added next must not take its place.
+    editor.send(json!({"type": "studio:command", "command": "select", "id": id(1)}));
+    editor.command("delete");
+    editor.send(json!({"type": "studio:command", "command": "add", "kind": "empty"}));
+    let text = editor.save();
+    let position = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle} in {text}"));
+    assert!(!text.contains(&id(1)));
+    assert!(position(&id(2)) < position(&id(3)));
+    assert!(position(&id(3)) < position("\"Empty\""));
+    editor.load(&original);
+    assert_eq!(editor.save(), original);
+}
+
+#[test]
+fn play_runs_the_game_and_stop_puts_the_scene_back() {
+    let mut editor = Editor::loaded();
+    editor.frames(5);
+    assert_eq!(editor.x_of("player"), 0.0, "editing moves nothing");
+    editor.command("play");
+    editor.frames(10);
+    assert!(editor.x_of("player") > 0.5);
+    assert!(
+        !editor.app.resources.expect::<EditorCamera>().enabled,
+        "the game's camera"
+    );
+    let messages = editor.take();
+    assert_eq!(Editor::last(&messages, "state")["playing"], true);
+    assert_eq!(Editor::last(&messages, "state")["paused"], false);
+
+    editor.command("pause");
+    assert_eq!(Editor::last(&editor.take(), "state")["paused"], true);
+    let at = editor.x_of("player");
+    editor.command("step");
+    editor.frames(1);
+    assert!((editor.x_of("player") - at - 0.1).abs() < 1e-4, "one tick");
+
+    editor.command("stop");
+    assert_eq!(editor.x_of("player"), 0.0);
+    assert!(editor.app.resources.expect::<EditorCamera>().enabled);
+    let messages = editor.take();
+    assert_eq!(Editor::last(&messages, "state")["playing"], false);
+    assert_eq!(Editor::last(&messages, "state")["dirty"], false);
+}
+
+#[test]
+fn saving_while_playing_stops_first() {
+    let mut editor = Editor::loaded();
+    let original = editor.save();
+    editor.command("play");
+    editor.frames(10);
+    assert!(editor.x_of("player") > 0.5);
+    assert_eq!(editor.save(), original);
+    assert!(!editor.app.resources.expect::<EditorState>().is_playing());
+}
+
+#[test]
+fn while_playing_the_keyboard_is_the_games() {
+    let mut editor = Editor::loaded();
+    editor.send(json!({"type": "studio:command", "command": "select", "id": "00000000-0000-0000-0000-000000000001"}));
+    // Editing: Space plays.
+    editor.tap(&[], KeyCode::Space);
+    assert!(editor.running());
+    let player = editor.entity("player");
+    // Space, Escape, Delete, W/E/R and Shift+Space are the game's.
+    for key in [KeyCode::Space, KeyCode::Escape, KeyCode::Delete, KeyCode::KeyE] {
+        editor.tap(&[], key);
+    }
+    editor.tap(&[KeyCode::ShiftLeft], KeyCode::Space);
+    let state = editor.app.resources.expect::<EditorState>();
+    assert!(editor.running() && state.is_playing());
+    assert_eq!(state.selected, Some(player));
+    assert_eq!(state.gizmo_settings.mode, GizmoMode::Translate);
+    // Paused, the keys are the editor's again.
+    editor.command("pause");
+    editor.tap(&[], KeyCode::Escape);
+    assert_eq!(editor.app.resources.expect::<EditorState>().selected, None);
+}
+
+#[test]
+fn ctrl_s_saves_to_the_page() {
+    let mut editor = Editor::loaded();
+    editor.tap(&[COMMAND_KEY], KeyCode::KeyS);
+    let messages = editor.take();
+    let saved = Editor::last(&messages, "saved");
+    assert_eq!(saved["path"], "assets/scene.ron");
+}
+
+#[test]
+fn tools_focus_select_duplicate_and_delete() {
+    let mut editor = Editor::loaded();
+    for (command, mode) in [("rotate", GizmoMode::Rotate), ("scale", GizmoMode::Scale)] {
+        editor.command(command);
+        assert_eq!(editor.app.resources.expect::<EditorState>().gizmo_settings.mode, mode);
+        assert_eq!(Editor::last(&editor.take(), "state")["tool"], command);
+    }
+    editor.command("toggle-space");
+    assert_eq!(
+        editor.app.resources.expect::<EditorState>().gizmo_settings.space,
+        GizmoSpace::Local
+    );
+    assert_eq!(Editor::last(&editor.take(), "state")["space"], "local");
+
+    editor.send(json!({"type": "studio:command", "command": "select", "id": "00000000-0000-0000-0000-000000000001"}));
+    let messages = editor.take();
+    assert_eq!(Editor::last(&messages, "selection")["name"], "player");
+    assert_eq!(Editor::last(&messages, "selection")["position"], json!([0.0, 0.5, 0.0]));
+    let before = editor.app.resources.expect::<EditorCamera>().target;
+    editor.command("focus");
+    assert_ne!(editor.app.resources.expect::<EditorCamera>().target, before);
+
+    editor.command("duplicate");
+    editor.entity("player copy");
+    editor.command("delete");
+    assert!(editor.app.world.query::<&Name>().iter().all(|n| n.0 != "player copy"));
+
+    editor.take();
+    editor.send(json!({"type": "studio:command", "command": "select", "id": "nothing"}));
+    Editor::last(&editor.take(), "error");
+    editor.send(json!({"type": "studio:command", "command": "fly"}));
+    Editor::last(&editor.take(), "error");
+    editor.send(json!({"type": "somebody-elses-message"}));
+    assert!(editor.take().is_empty());
+}
+
+#[test]
+fn every_kind_can_be_added() {
+    let mut editor = Editor::loaded();
+    for kind in [
+        "empty",
+        "cube",
+        "sphere",
+        "plane",
+        "directional-light",
+        "point-light",
+        "camera",
+    ] {
+        editor.send(json!({"type": "studio:command", "command": "add", "kind": kind}));
+        let messages = editor.take();
+        assert_eq!(
+            Editor::last(&messages, "selection")["ids"].as_array().unwrap().len(),
+            1,
+            "{kind}"
+        );
+    }
+    let text = editor.save();
+    editor.load(&text);
+    assert_eq!(Editor::last(&editor.take(), "loaded")["entities"], 10);
+}
+
+#[test]
+fn what_code_spawns_as_runtime_only_stays_out_of_the_file() {
+    let mut editor = Editor::loaded();
+    let original = editor.save();
+    let root = editor
+        .app
+        .world
+        .spawn((RuntimeOnly, Name("effect".into()), Transform::IDENTITY));
+    editor
+        .app
+        .world
+        .spawn((Parent(root), Name("spark".into()), Transform::IDENTITY));
+    editor.frames(1);
+    assert_eq!(editor.save(), original);
+    editor.load(&original);
+    editor.entity("effect");
+    editor.entity("spark");
+}
+
+#[test]
+fn the_editor_camera_stays_when_the_scene_has_none() {
+    let mut editor = Editor::loaded();
+    editor.send(json!({"type": "studio:command", "command": "select", "id": "00000000-0000-0000-0000-000000000003"}));
+    editor.command("delete");
+    assert!(editor.app.world.query::<&Camera3d>().iter().count() <= 1);
+    editor.command("play");
+    editor.frames(1);
+    assert!(editor.app.resources.expect::<EditorCamera>().enabled);
+}

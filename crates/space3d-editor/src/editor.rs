@@ -29,9 +29,9 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 /// The world as it was when Play was pressed (Stop brings it back).
-struct PlaySession {
+pub(crate) struct PlaySession {
     snapshot: WorldSnapshot,
-    history_len: usize,
+    pub(crate) history_len: usize,
 }
 
 /// Editor state (resource inserted by [`EditorPlugin`]).
@@ -65,7 +65,11 @@ pub struct EditorState {
     status: String,
     inspector: InspectorState,
     gizmo: Gizmo,
-    play: Option<PlaySession>,
+    pub(crate) play: Option<PlaySession>,
+    /// Framed by a host page ([`crate::connect_host`]): scenes are loaded from and saved to it.
+    pub(crate) hosted: bool,
+    /// The person asked to save while hosted; the host system answers.
+    pub(crate) save_requested: bool,
     scene_reads: IoJobs<Scene>,
     /// Pending scene writes, labelled with a note appended to the status when done.
     scene_writes: IoJobs<String>,
@@ -141,6 +145,8 @@ impl EditorState {
             inspector: InspectorState::default(),
             gizmo: Gizmo::default(),
             play: None,
+            hosted: false,
+            save_requested: false,
             scene_reads: IoJobs::default(),
             scene_writes: IoJobs::default(),
             layout_reads: IoJobs::default(),
@@ -179,6 +185,19 @@ impl EditorState {
     /// Whether the layout file is being read or written.
     pub fn layout_io_pending(&self) -> bool {
         !self.layout_reads.is_empty() || self.layout_save_at.is_some() || !self.other_writes.is_empty()
+    }
+
+    /// Scenes come from and go to a host page: what is about local files is put away.
+    pub(crate) fn set_hosted(&mut self) {
+        self.hosted = true;
+        self.layout_path = None;
+        self.close_file_tabs();
+    }
+
+    /// Close the tabs that browse and write local files (a framed page has none).
+    fn close_file_tabs(&mut self) {
+        self.layout.set_open(builtin::PROJECT, false, DockArea::Right);
+        self.layout.set_open(builtin::ASSETS, false, DockArea::Bottom);
     }
 
     /// Select only `e` (`None`: nothing).
@@ -302,7 +321,7 @@ fn sync_mesh_sources(world: &World, assets: Option<&mut RenderAssets>, prints: &
     *prints = seen;
 }
 
-fn with_registry<R>(
+pub(crate) fn with_registry<R>(
     sys: &mut SystemCtx,
     f: impl FnOnce(&mut World, &ComponentRegistry, &mut space3d_core::Resources) -> R,
 ) -> Option<R> {
@@ -336,23 +355,78 @@ pub(crate) fn selection_roots(world: &World, selection: &[Entity]) -> Vec<Entity
         .collect()
 }
 
-struct Tools<'a> {
-    state: &'a mut EditorState,
-    history: &'a mut EditorHistory,
+pub(crate) struct Tools<'a> {
+    pub(crate) state: &'a mut EditorState,
+    pub(crate) history: &'a mut EditorHistory,
     tex: &'a mut TextureEditor,
     model: &'a mut ModelEditor,
 }
 
+/// Run `f` with the editor's tools. `None` when the editor's resources are missing.
+pub(crate) fn with_tools<R>(sys: &mut SystemCtx, f: impl FnOnce(&mut SystemCtx, &mut Tools) -> R) -> Option<R> {
+    let mut state = sys.resources.remove::<EditorState>();
+    let mut history = sys.resources.remove::<EditorHistory>();
+    let mut tex = sys.resources.remove::<TextureEditor>();
+    let mut model = sys.resources.remove::<ModelEditor>();
+    let out = match (&mut state, &mut history, &mut tex, &mut model) {
+        (Some(state), Some(history), Some(tex), Some(model)) => Some(f(
+            sys,
+            &mut Tools {
+                state,
+                history,
+                tex,
+                model,
+            },
+        )),
+        _ => None,
+    };
+    if let Some(state) = state {
+        sys.resources.insert(state);
+    }
+    if let Some(history) = history {
+        sys.resources.insert(history);
+    }
+    if let Some(tex) = tex {
+        sys.resources.insert(tex);
+    }
+    if let Some(model) = model {
+        sys.resources.insert(model);
+    }
+    out
+}
+
 impl Tools<'_> {
-    fn undo(&mut self, sys: &mut SystemCtx) {
+    /// Whether [`Self::undo`] has a step to take. Hosted and playing, the edits from before
+    /// Play are not offered: undone now, Stop would bring them back without their undo steps.
+    pub(crate) fn can_undo(&self) -> bool {
+        let floor = match &self.state.play {
+            Some(session) if self.state.hosted => session.history_len,
+            _ => 0,
+        };
+        self.history.undo_len() > floor
+    }
+
+    /// Undo one step. `false` when there is none to take.
+    pub(crate) fn undo(&mut self, sys: &mut SystemCtx) -> bool {
+        if !self.can_undo() {
+            self.state.set_status(if self.history.can_undo() {
+                "stop to undo the edits made before Play"
+            } else {
+                "nothing to undo"
+            });
+            return false;
+        }
         let label = with_registry(sys, |w, r, _| self.history.undo(w, r)).flatten();
         match label {
-            Some(l) => self.state.set_status(format!("undo: {l}")),
-            None => self.state.set_status("nothing to undo"),
+            Some(l) => {
+                self.state.set_status(format!("undo: {l}"));
+                true
+            }
+            None => false,
         }
     }
 
-    fn redo(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn redo(&mut self, sys: &mut SystemCtx) {
         let label = with_registry(sys, |w, r, _| self.history.redo(w, r)).flatten();
         match label {
             Some(l) => self.state.set_status(format!("redo: {l}")),
@@ -361,7 +435,12 @@ impl Tools<'_> {
     }
 
     /// Serialize the scene now (it needs the world) and encode + write it in the background.
+    /// Hosted, the host system sends it to the page instead.
     fn save_scene(&mut self, sys: &mut SystemCtx) {
+        if self.state.hosted {
+            self.state.save_requested = true;
+            return;
+        }
         let path = self.state.scene_path.clone();
         let result = with_registry(sys, |w, r, _| {
             scene_ops::save_scene(w, r).map(|scene| (scene, scene_ops::session_only_render_state(w, r)))
@@ -390,6 +469,10 @@ impl Tools<'_> {
 
     /// Read + parse the scene file in the background; [`Self::poll_io`] swaps it in.
     fn open_scene(&mut self, sys: &mut SystemCtx) {
+        if self.state.hosted {
+            self.state.set_status("the page around the editor opens scenes");
+            return;
+        }
         self.stop(sys);
         let path = self.state.scene_path.clone();
         self.state.set_status(format!("loading {path}..."));
@@ -412,7 +495,7 @@ impl Tools<'_> {
 
     /// Free editor-uploaded textures no material uses (only valid right after the undo history
     /// was cleared: history entries may reference textures).
-    fn free_unused_textures(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn free_unused_textures(&mut self, sys: &mut SystemCtx) {
         let used: HashSet<TextureHandle> = sys
             .world
             .query::<&Material>()
@@ -627,6 +710,10 @@ impl Tools<'_> {
     }
 
     fn create_prefab(&mut self, sys: &mut SystemCtx, e: Entity) {
+        if self.state.hosted {
+            self.state.set_status("prefabs cannot be saved in this editor");
+            return;
+        }
         let dir = std::path::PathBuf::from(&self.state.project.asset_dir);
         match crate::prefab::create_prefab(sys, self.history, e, &dir) {
             Ok(path) => {
@@ -640,7 +727,7 @@ impl Tools<'_> {
     // ----- play mode -----
 
     /// Play: from edit mode, remember the world first (Stop restores it).
-    fn play(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn play(&mut self, sys: &mut SystemCtx) {
         self.begin_session(sys);
         if let Some(sim) = sys.resources.get_mut::<SimControl>() {
             sim.play();
@@ -659,7 +746,7 @@ impl Tools<'_> {
         }
     }
 
-    fn pause(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn pause(&mut self, sys: &mut SystemCtx) {
         if let Some(sim) = sys.resources.get_mut::<SimControl>() {
             sim.pause();
         }
@@ -670,7 +757,7 @@ impl Tools<'_> {
         if paused { self.play(sys) } else { self.pause(sys) }
     }
 
-    fn step(&mut self, sys: &mut SystemCtx, n: u64) {
+    pub(crate) fn step(&mut self, sys: &mut SystemCtx, n: u64) {
         self.begin_session(sys);
         if let Some(sim) = sys.resources.get_mut::<SimControl>() {
             sim.step(n);
@@ -679,7 +766,7 @@ impl Tools<'_> {
 
     /// Stop: pause and bring the world back to how it was when Play was pressed. Edits made
     /// while playing are dropped from the undo history.
-    fn stop(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn stop(&mut self, sys: &mut SystemCtx) {
         if let Some(sim) = sys.resources.get_mut::<SimControl>() {
             sim.pause();
         }
@@ -695,7 +782,7 @@ impl Tools<'_> {
 
     // ----- scene edits -----
 
-    fn add(&mut self, sys: &mut SystemCtx, kind: AddKind, parent: Option<Entity>) {
+    pub(crate) fn add(&mut self, sys: &mut SystemCtx, kind: AddKind, parent: Option<Entity>) {
         let e = scene_ops::add_entity(sys, self.history, kind, parent);
         self.state.select(Some(e));
         self.state.set_status(format!("added {}", kind.label()));
@@ -749,12 +836,12 @@ impl Tools<'_> {
         self.state.set_status("duplicated");
     }
 
-    fn delete_selected(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn delete_selected(&mut self, sys: &mut SystemCtx) {
         let targets = selection_roots(sys.world, self.state.selection.as_slice());
         self.delete(sys, targets);
     }
 
-    fn duplicate_selected(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn duplicate_selected(&mut self, sys: &mut SystemCtx) {
         let targets = selection_roots(sys.world, self.state.selection.as_slice());
         self.duplicate(sys, targets);
     }
@@ -904,6 +991,14 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, panels: &Edit
     egui::Panel::top("space3d_editor_menu").frame(frame).show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
+                if t.state.hosted {
+                    // The page holds the file: only saving makes sense here.
+                    if ui.button("Save").clicked() {
+                        t.save_scene(sys);
+                        ui.close();
+                    }
+                    return;
+                }
                 if ui.button("New scene").clicked() {
                     t.new_scene(sys);
                     ui.close();
@@ -935,7 +1030,7 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, panels: &Edit
                     .undo_label()
                     .map(|l| format!("Undo {l}"))
                     .unwrap_or("Undo".into());
-                if ui.add_enabled(t.history.can_undo(), egui::Button::new(undo)).clicked() {
+                if ui.add_enabled(t.can_undo(), egui::Button::new(undo)).clicked() {
                     t.undo(sys);
                     ui.close();
                 }
@@ -965,9 +1060,10 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, panels: &Edit
                     t.delete_selected(sys);
                     ui.close();
                 }
-                if ui
-                    .add_enabled(has_sel, egui::Button::new("Create prefab from selection"))
-                    .clicked()
+                if !t.state.hosted
+                    && ui
+                        .add_enabled(has_sel, egui::Button::new("Create prefab from selection"))
+                        .clicked()
                 {
                     if let Some(e) = t.state.selected {
                         t.create_prefab(sys, e);
@@ -990,7 +1086,9 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, panels: &Edit
             ui.menu_button("Window", |ui| {
                 let console = sys.resources.contains::<Console>();
                 for (id, title, area) in BUILTIN_TABS {
-                    if id == builtin::CONSOLE && !console {
+                    if (id == builtin::CONSOLE && !console)
+                        || (t.state.hosted && matches!(id, builtin::PROJECT | builtin::ASSETS))
+                    {
                         continue;
                     }
                     let mut open = t.state.layout.is_open(id);
@@ -1012,6 +1110,9 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, panels: &Edit
                     t.state.layout = default_layout();
                     for p in &panels.panels {
                         t.state.layout.ensure(p.id(), p.default_area());
+                    }
+                    if t.state.hosted {
+                        t.state.close_file_tabs();
                     }
                     t.state.apply_sizes = true;
                     ui.close();
@@ -1087,10 +1188,15 @@ fn toolbar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
 }
 
 fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools, panels: &EditorPanels) {
+    use egui::{Key, KeyboardShortcut, Modifiers};
+    // Hosted, Ctrl+S saves even from a text field: the page's own save must not run instead.
+    let save = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+    if t.state.hosted && ctx.input_mut(|i| i.consume_shortcut(&save)) {
+        t.save_scene(sys);
+    }
     if ctx.egui_wants_keyboard_input() {
         return;
     }
-    use egui::{Key, KeyboardShortcut, Modifiers};
     // Panel toggles (e.g. F6: the script graph).
     for p in &panels.panels {
         if let Some(sc) = p.shortcut()
@@ -1147,6 +1253,21 @@ fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools, panels: &E
     if pressed(Modifiers::NONE, Key::Period) {
         t.step(sys, 1);
     }
+}
+
+/// While the game runs in a framed editor the keyboard is the game's: Space, Escape, WASD and
+/// the other plain or Shift keys do not drive the editor (no widget sees them either). Ctrl/Cmd
+/// shortcuts, F1 and typing into a text field still work.
+fn leave_keys_to_the_game(ctx: &egui::Context, sys: &SystemCtx) {
+    let running = sys.resources.get::<SimControl>().is_some_and(|s| !s.is_paused());
+    if !running || ctx.text_edit_focused() {
+        return;
+    }
+    ctx.input_mut(|i| {
+        i.events.retain(|event| {
+            !matches!(event, egui::Event::Key { key, modifiers, .. } if !modifiers.command && *key != egui::Key::F1)
+        });
+    });
 }
 
 /// Title of tab `id` when it can be drawn this run.
@@ -1310,9 +1431,7 @@ fn history_ui(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
             }
         });
     if let Some(n) = target {
-        while t.history.undo_len() > n && t.history.can_undo() {
-            t.undo(sys);
-        }
+        while t.history.undo_len() > n && t.undo(sys) {}
         while t.history.undo_len() < n && t.history.can_redo() {
             t.redo(sys);
         }
@@ -1474,6 +1593,9 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             }
         }
         t.state.selected = t.state.selection.primary();
+        if t.state.hosted {
+            leave_keys_to_the_game(&ctx, sys);
+        }
         shortcuts(&ctx, sys, &mut t, &panels);
         t.state.panel_rects.clear();
 

@@ -1,0 +1,17 @@
+[package]
+name = "space3d-editor-host-tests"
+description = "Tests of the editor's host mode (space3d-editor), with a fake page"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+space3d-editor.workspace = true
+space3d-core.workspace = true
+space3d-level.workspace = true
+space3d-platform.workspace = true
+space3d-render.workspace = true
+space3d-ui.workspace = true
+serde_json.workspace = true

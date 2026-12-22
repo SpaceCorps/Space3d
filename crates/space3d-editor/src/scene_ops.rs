@@ -13,8 +13,8 @@ use crate::history::{EditCommand, EditorHistory, EntitySnapshot};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Name, Parent, SystemCtx, Transform};
-use space3d_level::{RuntimeOnly, shorten_floats};
 pub use space3d_level::resolve_mesh_sources;
+use space3d_level::{RuntimeOnly, shorten_floats};
 use space3d_render::{
     Camera3d, DirectionalLight, Material, Mesh3d, MeshHandle, PointLight, RenderAssets, TextureHandle,
 };
@@ -233,11 +233,7 @@ pub fn scene_entities(world: &mut World, registry: &ComponentRegistry) -> Vec<En
 
 /// The [`RuntimeOnly`] entities and everything below them.
 fn runtime_only(world: &World) -> HashSet<Entity> {
-    let roots: Vec<Entity> = world
-        .query::<(Entity, &RuntimeOnly)>()
-        .iter()
-        .map(|(e, _)| e)
-        .collect();
+    let roots: Vec<Entity> = world.query::<(Entity, &RuntimeOnly)>().iter().map(|(e, _)| e).collect();
     roots.into_iter().flat_map(|root| subtree(world, root)).collect()
 }
 

@@ -3,8 +3,8 @@
 
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Name, Parent, Transform};
-use space3d_level::{PrefabInstance, RuntimeOnly, Tags, register_level_components};
 pub use space3d_level::{MeshSource, TextureSource, names};
+use space3d_level::{PrefabInstance, RuntimeOnly, Tags, register_level_components};
 use space3d_render::{
     Camera3d, CameraFrame, DirectionalLight, DirectionalShadow, EnvironmentLight, Material, Mesh3d, PointLight,
     PostProcess, Skybox, Visibility,
@@ -178,8 +178,8 @@ pub fn display_name(world: &World, e: Entity) -> String {
 mod tests {
     use super::*;
     use space3d_core::glam::Vec4;
-    use space3d_render::{BlendMode, HdrMode, ShadowFilter, ShadowFit, ShadowMode, Tonemapper};
     use space3d_render::AutoExposure;
+    use space3d_render::{BlendMode, HdrMode, ShadowFilter, ShadowFit, ShadowMode, Tonemapper};
 
     fn registry() -> ComponentRegistry {
         let mut r = ComponentRegistry::default();

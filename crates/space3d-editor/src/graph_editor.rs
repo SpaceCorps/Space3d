@@ -405,9 +405,14 @@ impl GraphEditor {
     /// Show the editor in `ui`, editing the [`Script`] of [`Self::target`] in `world`.
     /// `selected` is the host's entity selection (followed when [`Self::follow_selection`]).
     pub fn ui(&mut self, ui: &mut egui::Ui, world: &mut World, resources: &Resources, selected: Option<Entity>) {
+        self.edit(ui, world, resources, selected);
+    }
+
+    /// [`Self::ui`], answering whether it changed a script.
+    fn edit(&mut self, ui: &mut egui::Ui, world: &mut World, resources: &Resources, selected: Option<Entity>) -> bool {
         let Some(registry) = resources.get::<NodeRegistry>() else {
             ui.label("Add space3d_graph::GraphPlugin to use visual scripts.");
-            return;
+            return false;
         };
         if self.follow_selection
             && let Some(sel) = selected
@@ -460,7 +465,9 @@ impl GraphEditor {
             && let Ok(mut script) = world.get::<&mut Script>(e)
         {
             script.graph = g;
+            return true;
         }
+        false
     }
 
     fn retarget(&mut self, e: Option<Entity>) {
@@ -1364,7 +1371,9 @@ impl crate::EditorPanel for GraphEditor {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut crate::PanelCtx) {
-        GraphEditor::ui(self, ui, cx.world, cx.resources, cx.selection.primary());
+        if self.edit(ui, cx.world, cx.resources, cx.selection.primary()) {
+            cx.history.touch();
+        }
     }
 
     fn shortcut(&self) -> Option<egui::KeyboardShortcut> {

@@ -17,6 +17,8 @@ pub struct EditCommand {
     undo: Apply,
     redo: Apply,
     merge_key: Option<String>,
+    /// [`EditorHistory::revision`] once this command is applied (set when it is recorded).
+    revision: u64,
 }
 
 impl std::fmt::Debug for EditCommand {
@@ -37,6 +39,7 @@ impl EditCommand {
             undo: Box::new(undo),
             redo: Box::new(redo),
             merge_key: None,
+            revision: 0,
         }
     }
 
@@ -237,6 +240,12 @@ pub struct EditorHistory {
     redo: Vec<EditCommand>,
     max_steps: usize,
     merging: bool,
+    /// The last revision handed out.
+    counter: u64,
+    /// The revision with nothing left to undo.
+    base: u64,
+    /// Bumped by changes that have no undo step.
+    untracked: u64,
 }
 
 impl Default for EditorHistory {
@@ -246,6 +255,9 @@ impl Default for EditorHistory {
             redo: Vec::new(),
             max_steps: 200,
             merging: false,
+            counter: 0,
+            base: 0,
+            untracked: 0,
         }
     }
 }
@@ -261,20 +273,23 @@ impl std::fmt::Debug for EditorHistory {
 
 impl EditorHistory {
     /// Record a command whose effect has already been applied.
-    pub fn push(&mut self, cmd: EditCommand) {
+    pub fn push(&mut self, mut cmd: EditCommand) {
         self.redo.clear();
+        self.counter += 1;
+        cmd.revision = self.counter;
         if self.merging
             && cmd.merge_key.is_some()
             && let Some(last) = self.undo.last_mut()
             && last.merge_key == cmd.merge_key
         {
             last.redo = cmd.redo;
+            last.revision = cmd.revision;
             return;
         }
         self.merging = cmd.merge_key.is_some();
         self.undo.push(cmd);
         if self.undo.len() > self.max_steps {
-            self.undo.remove(0);
+            self.base = self.undo.remove(0).revision;
         }
     }
 
@@ -339,6 +354,20 @@ impl EditorHistory {
         self.undo.clear();
         self.redo.clear();
         self.merging = false;
+        self.counter += 1;
+        self.base = self.counter;
+    }
+
+    /// Note a change that has no undo step (the script graph editor keeps its own).
+    pub(crate) fn touch(&mut self) {
+        self.counter += 1;
+        self.untracked = self.counter;
+    }
+
+    /// Names the edited state: equal values mean no change in between (undo goes back to
+    /// earlier values). Remember it when saving to know whether there are unsaved edits.
+    pub(crate) fn revision(&self) -> (u64, u64) {
+        (self.undo.last().map_or(self.base, |c| c.revision), self.untracked)
     }
 
     /// Labels of the undo steps, oldest first.
@@ -369,9 +398,10 @@ impl EditorHistory {
             return;
         }
         let parts: Vec<EditCommand> = self.undo.drain(start..).collect();
+        let revision = parts.last().map_or(0, |c| c.revision);
         let parts = std::sync::Arc::new(parts);
         let p2 = parts.clone();
-        self.undo.push(EditCommand::new(
+        let mut squashed = EditCommand::new(
             label,
             move |w, r| {
                 for c in parts.iter().rev() {
@@ -383,7 +413,9 @@ impl EditorHistory {
                     (c.redo)(w, r);
                 }
             },
-        ));
+        );
+        squashed.revision = revision;
+        self.undo.push(squashed);
         self.merging = false;
     }
 }
