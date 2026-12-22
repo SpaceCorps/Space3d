@@ -1,0 +1,355 @@
+(
+    entities: [
+        (
+            id: "00000000-0000-0000-0000-000000000001",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.08353512,
+                        0.10653924,
+                        0.14731899,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.9,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Plane": {
+                        "size": 10.0,
+                    },
+                },
+                "Name": "ground",
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "translation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000002",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.8900055,
+                        0.17064494,
+                        0.033104762,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.1,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.35,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "player",
+                "Tags": [
+                    "player",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "translation": [
+                        0.0,
+                        0.5,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000003",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.05087609,
+                        0.26327342,
+                        0.8900055,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.6,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.3,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "prop 0",
+                "Tags": [
+                    "spin:0.8",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.5,
+                        0.5,
+                        0.5,
+                    ],
+                    "translation": [
+                        -3.0,
+                        0.75,
+                        -3.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000004",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.05087609,
+                        0.4479885,
+                        0.8900055,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.6,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.3,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "prop 1",
+                "Tags": [
+                    "spin:1.2",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.5,
+                        0.5,
+                        0.5,
+                    ],
+                    "translation": [
+                        3.0,
+                        0.75,
+                        -3.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000005",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.05087609,
+                        0.6920712,
+                        0.8900055,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.6,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.3,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "prop 2",
+                "Tags": [
+                    "spin:1.6",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.5,
+                        0.5,
+                        0.5,
+                    ],
+                    "translation": [
+                        0.0,
+                        0.75,
+                        -4.5,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000006",
+            components: {
+                "DirectionalLight": {
+                    "color": [
+                        1.0,
+                        0.96,
+                        0.9,
+                    ],
+                    "intensity": 2.5,
+                },
+                "Name": "sun",
+                "Transform": {
+                    "rotation": [
+                        -0.4702282,
+                        0.38042265,
+                        0.23511411,
+                        0.76084524,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "translation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000007",
+            components: {
+                "Camera3d": {
+                    "active": true,
+                    "clear_color": [
+                        0.05,
+                        0.06,
+                        0.09,
+                        1.0,
+                    ],
+                    "order": 0,
+                    "projection": {
+                        "Perspective": {
+                            "far": 1000.0,
+                            "fov_y_degrees": 60.000004,
+                            "near": 0.1,
+                        },
+                    },
+                    "viewport": (),
+                },
+                "Name": "camera",
+                "Transform": {
+                    "rotation": [
+                        -0.30251625,
+                        0.0,
+                        0.0,
+                        0.9531443,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "translation": [
+                        0.0,
+                        6.0,
+                        8.0,
+                    ],
+                },
+            },
+        ),
+    ],
+)

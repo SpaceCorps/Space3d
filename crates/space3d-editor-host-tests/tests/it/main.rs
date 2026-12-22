@@ -476,3 +476,18 @@ fn the_editor_camera_stays_when_the_scene_has_none() {
     editor.frames(1);
     assert!(editor.app.resources.expect::<EditorCamera>().enabled);
 }
+
+/// The templates' levels are written the way the editor writes them, so the first save of a new
+/// game changes only what the person changed.
+#[test]
+fn the_templates_levels_save_back_unchanged() {
+    for level in [
+        include_str!("../../../space3d-cli/templates/basic/assets/scene.ron"),
+        include_str!("../../../space3d-cli/templates/3d/assets/scene.ron"),
+    ] {
+        let mut editor = Editor::new();
+        editor.load(level);
+        assert_eq!(Editor::last(&editor.take(), "loaded")["path"], "assets/scene.ron");
+        assert_eq!(editor.save(), level);
+    }
+}

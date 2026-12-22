@@ -12,3 +12,7 @@ let texture: Handle<ImageData> = ctx.resources.expect_mut::<AssetServer>().load(
 * Android/iOS: bundle them with the app (see `android/README.md`, `ios/README.md`).
 
 Supported: PNG/JPEG/WebP/… images, glTF/GLB and OBJ models.
+
+`scene.ron`, in the basic and 3D games, is the level: its entities, lights and camera. `space3d
+editor` opens and saves it. The game compiles it in (`include_str!` in `src/lib.rs`), so rebuild
+after changing it, and give an entity behaviour in code by its `Tags`.

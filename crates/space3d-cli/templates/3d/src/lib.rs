@@ -4,23 +4,37 @@
 //! Physics (rapier) runs on the deterministic fixed tick, so the same inputs always give the
 //! same result — see `tests/input.rs`.
 //!
+//! The level (arena, ball, crates, lights and camera) is `assets/scene.ron`; `space3d editor`
+//! edits it. The code gives its entities behaviour by their `Tags` ([`add_behaviour`]): `ball`,
+//! `crate`, `solid` (it does not move) and `follow` (a camera following the ball).
+//!
 //! * [`build`] — engine plugins + [`GamePlugin`] (used by `src/main.rs` and `mobile/`).
 //! * [`GamePlugin`] — only the gameplay, so tests and stories can run it headless.
 
+use space3d::level::{self, MeshSource};
 use space3d::prelude::*;
+use space3d::scene::ComponentRegistry;
 
 pub mod stories;
 
-/// The ball the player rolls.
-pub struct Ball;
+/// The level, compiled into the game.
+const LEVEL: &str = include_str!("../assets/scene.ron");
 
-/// A crate that scores a point when it falls off the arena.
+/// The ball the player rolls (tag `ball`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ball {
+    /// Where it started, noted on the first tick; it comes back there after falling off.
+    pub start: Option<Vec3>,
+}
+
+/// A crate that scores a point when it falls off the arena (tag `crate`).
 pub struct Crate;
 
-/// Follows the ball.
+/// A camera that follows the ball (tag `follow`).
+#[derive(Clone, Copy, Debug, Default)]
 pub struct FollowCamera {
-    /// Offset from the ball.
-    pub offset: Vec3,
+    /// Offset from the ball: where the level puts the camera, noted on the first tick.
+    pub offset: Option<Vec3>,
 }
 
 /// Game state.
@@ -32,6 +46,9 @@ pub struct Score {
     pub falls: u32,
 }
 
+/// Marks what [`add_behaviour`] gave behaviour to, so that new tags take exactly that back.
+struct Tagged;
+
 /// Jump requested this frame (set in `Update`, consumed on the next fixed tick).
 #[derive(Default)]
 struct JumpRequest(bool);
@@ -42,10 +59,6 @@ pub const MAX_SPEED: f32 = 6.0;
 pub const ACCELERATION: f32 = 8.0;
 /// Upward speed of a jump (m/s).
 pub const JUMP_SPEED: f32 = 5.5;
-/// Half size of the square arena.
-pub const ARENA: f32 = 8.0;
-/// Where the ball starts (and respawns).
-pub const BALL_START: Vec3 = Vec3::new(0.0, 0.5, 5.0);
 
 /// Names of the input actions (bound in [`bind_controls`]).
 pub mod actions {
@@ -88,12 +101,28 @@ impl Plugin for GamePlugin {
         bind_controls(app.resources.expect_mut::<ActionMap>());
         app.init_resource::<Score>();
         app.init_resource::<JumpRequest>();
+        remember_for_stop(app.resources.init::<ComponentRegistry>());
         app.add_system(Stage::Startup, setup_scene);
+        // Before the tick, also for entities that appear later (the editor, your code).
+        app.add_system(Stage::PreUpdate, add_behaviour);
         app.add_system(Stage::Update, read_jump);
+        // Gameplay runs on the deterministic fixed tick, so nothing moves while the editor
+        // edits the paused scene.
         app.add_system(Stage::FixedUpdate, roll_ball);
         app.add_system(Stage::FixedUpdate, fall_off);
-        app.add_system(Stage::Update, follow_camera);
+        app.add_system(Stage::FixedUpdate, follow_camera);
+        // A game does not close its browser tab.
+        #[cfg(not(target_arch = "wasm32"))]
         app.add_system(Stage::Update, quit_on_escape);
+    }
+}
+
+/// What playing changes besides the scene's own components: the editor's Stop puts these back.
+fn remember_for_stop(registry: &mut ComponentRegistry) {
+    registry.register_snapshot_only::<Ball>("Ball");
+    registry.register_snapshot_only::<FollowCamera>("FollowCamera");
+    if !registry.is_registered::<Velocity>() {
+        registry.register_snapshot_only::<Velocity>("Velocity");
     }
 }
 
@@ -120,90 +149,63 @@ pub fn bind_controls(map: &mut ActionMap) {
         .bind(actions::QUIT, Binding::Key(KeyCode::Escape));
 }
 
-/// Positions of the crate stacks: a 3×3 block, two layers high.
-pub fn crate_positions() -> Vec<Vec3> {
-    let mut out = Vec::new();
-    for layer in 0..2 {
-        for i in 0..3 {
-            for j in 0..3 {
-                out.push(Vec3::new(i as f32 - 1.0, 0.5 + layer as f32, j as f32 - 2.0));
-            }
-        }
-    }
-    out
-}
-
 /// A transform at `p`.
 fn at(p: Vec3) -> Transform {
     Transform::from_xyz(p.x, p.y, p.z)
 }
 
-/// Arena, ball, crates, lights and camera.
+/// Spawn the level and set the ambient light.
 pub fn setup_scene(ctx: &mut SystemCtx) {
-    let (cube, sphere) = {
-        let assets = ctx.resources.expect_mut::<RenderAssets>();
-        (
-            assets.add_mesh(MeshData::cube(1.0)),
-            assets.add_mesh(MeshData::sphere(0.5, 32, 20)),
-        )
-    };
-    // Arena: a fixed slab whose top is at y = 0. Scale is baked into the collider.
-    ctx.world.spawn((
-        Name("arena".into()),
-        Transform::from_xyz(0.0, -0.5, 0.0).with_scale(Vec3::new(2.0 * ARENA, 1.0, 2.0 * ARENA)),
-        Mesh3d(cube),
-        Material::srgb(0.3, 0.34, 0.4).with_metallic_roughness(0.0, 0.85),
-        RigidBody::Fixed,
-        Collider::cuboid(Vec3::ONE),
-    ));
-    ctx.world.spawn((
-        Name("ball".into()),
-        Ball,
-        at(BALL_START),
-        Mesh3d(sphere),
-        Material::srgb(0.2, 0.55, 1.0).with_metallic_roughness(0.7, 0.25),
-        RigidBody::Dynamic,
-        Collider::ball(0.5),
-        Velocity::default(),
-        Friction(1.0),
-    ));
-    for (i, p) in crate_positions().into_iter().enumerate() {
-        let shade = 0.75 + 0.05 * (i % 4) as f32;
-        ctx.world.spawn((
-            Crate,
-            at(p).with_scale(Vec3::splat(0.95)),
-            Mesh3d(cube),
-            Material::srgb(0.85 * shade, 0.6 * shade, 0.3 * shade).with_metallic_roughness(0.0, 0.7),
-            RigidBody::Dynamic,
-            Collider::cuboid(Vec3::ONE),
-        ));
+    if let Err(err) = level::load_level(ctx, LEVEL) {
+        space3d::tracing::error!("assets/scene.ron: {err}");
     }
-    ctx.world.spawn((
-        Transform::default().looking_at(Vec3::new(-0.4, -1.0, -0.25), Vec3::Y),
-        DirectionalLight {
-            color: Vec3::new(1.0, 0.96, 0.9),
-            intensity: 2.6,
-        },
-    ));
-    ctx.world.spawn((
-        Transform::from_xyz(0.0, 3.0, -2.0),
-        PointLight {
-            color: Vec3::new(1.0, 0.6, 0.3),
-            intensity: 8.0,
-            range: 10.0,
-        },
-    ));
     ctx.resources.insert(AmbientLight {
         color: Vec3::new(0.65, 0.75, 1.0),
         intensity: 0.2,
     });
-    let offset = Vec3::new(0.0, 6.0, 9.0);
-    ctx.world.spawn((
-        Name("camera".into()),
-        at(BALL_START + offset).looking_at(BALL_START, Vec3::Y),
-        Camera3d::default().with_clear_color(Vec4::new(0.05, 0.06, 0.1, 1.0)),
-        FollowCamera { offset },
-    ));
+}
+
+/// Give tagged entities their behaviour.
+pub fn add_behaviour(ctx: &mut SystemCtx) {
+    for (entity, tags) in level::changed_tags(ctx.world) {
+        let world = &mut *ctx.world;
+        if world.remove_one::<Tagged>(entity).is_ok() {
+            let _ = world.remove_one::<Ball>(entity);
+            let _ = world.remove_one::<Crate>(entity);
+            let _ = world.remove_one::<FollowCamera>(entity);
+            let _ = world.remove_one::<RigidBody>(entity);
+            let _ = world.remove_one::<Collider>(entity);
+            let _ = world.remove_one::<Velocity>(entity);
+            let _ = world.remove_one::<Friction>(entity);
+        }
+        if ["ball", "crate", "solid", "follow"].iter().any(|t| tags.has(t)) {
+            let _ = world.insert_one(entity, Tagged);
+        }
+        let collider = collider_of(world.get::<&MeshSource>(entity).ok().as_deref());
+        if tags.has("ball") {
+            let _ = world.insert(
+                entity,
+                (Ball::default(), RigidBody::Dynamic, collider, Velocity::default(), Friction(1.0)),
+            );
+        } else if tags.has("crate") {
+            let _ = world.insert(entity, (Crate, RigidBody::Dynamic, collider, Velocity::default()));
+        } else if tags.has("solid") {
+            let _ = world.insert(entity, (RigidBody::Fixed, collider));
+        }
+        if tags.has("follow") {
+            let _ = world.insert_one(entity, FollowCamera::default());
+        }
+    }
+}
+
+/// A collider the shape of the entity's mesh; the transform's scale applies to it too.
+fn collider_of(mesh: Option<&MeshSource>) -> Collider {
+    match mesh {
+        Some(&MeshSource::Sphere { radius, .. }) => Collider::ball(radius),
+        Some(&MeshSource::Cube { size }) => Collider::cuboid(Vec3::splat(size)),
+        Some(&MeshSource::Plane { size }) => Collider::cuboid(Vec3::new(size, 0.01, size)),
+        _ => Collider::cuboid(Vec3::ONE),
+    }
 }
 
 fn read_jump(ctx: &mut SystemCtx) {
@@ -259,9 +261,10 @@ pub fn fall_off(ctx: &mut SystemCtx) {
         let _ = ctx.world.despawn(*e);
     }
     let mut ball_fell = false;
-    for (transform, velocity, _) in ctx.world.query_mut::<(&mut Transform, &mut Velocity, &Ball)>() {
+    for (transform, velocity, ball) in ctx.world.query_mut::<(&mut Transform, &mut Velocity, &mut Ball)>() {
+        let start = *ball.start.get_or_insert(transform.translation);
         if transform.translation.y < -10.0 {
-            *transform = at(BALL_START);
+            *transform = at(start);
             *velocity = Velocity::default();
             ball_fell = true;
         }
@@ -273,7 +276,7 @@ pub fn fall_off(ctx: &mut SystemCtx) {
 
 /// Smoothly follow the ball.
 pub fn follow_camera(ctx: &mut SystemCtx) {
-    let dt = ctx.time().delta_secs();
+    let dt = ctx.time().fixed_delta.as_secs_f32();
     let Some(ball) = ctx
         .world
         .query::<(&Transform, &Ball)>()
@@ -283,9 +286,9 @@ pub fn follow_camera(ctx: &mut SystemCtx) {
     else {
         return;
     };
-    for (transform, follow) in ctx.world.query_mut::<(&mut Transform, &FollowCamera)>() {
-        let wanted = ball + follow.offset;
-        let eye = transform.translation.lerp(wanted, (4.0 * dt).min(1.0));
+    for (transform, follow) in ctx.world.query_mut::<(&mut Transform, &mut FollowCamera)>() {
+        let offset = *follow.offset.get_or_insert(transform.translation - ball);
+        let eye = transform.translation.lerp(ball + offset, (4.0 * dt).min(1.0));
         *transform = at(eye).looking_at(ball, Vec3::Y);
     }
 }

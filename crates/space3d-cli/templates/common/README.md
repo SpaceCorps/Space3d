@@ -20,7 +20,7 @@ Controls: {{controls}}
 |---|---|
 | `src/lib.rs` | the game: `build` (engine plugins + game) and `GamePlugin` (gameplay only) |
 | `src/main.rs` | desktop/web entry point — `space3d::main!({{crate_name}}::build)` |
-| `src/stories.rs` | storybook: isolated, parameterized scenes |
+{{level_row}}| `src/stories.rs` | storybook: isolated, parameterized scenes |
 | `src/bin/stories.rs` | storybook viewer / gallery binary |
 | `src/bin/editor.rs` | the Space3d editor with your scene loaded (`space3d editor`) |
 | `tests/input.rs` | gameplay driven by simulated keyboard/touch input, tick by tick |
