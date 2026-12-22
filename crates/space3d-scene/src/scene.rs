@@ -123,7 +123,9 @@ pub fn save_entities(world: &World, registry: &ComponentRegistry, entities: &[En
 impl Scene {
     /// Pretty RON text.
     pub fn to_ron(&self) -> Result<String, SceneError> {
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()).map_err(|e| SceneError::Ron(e.to_string()))
+        // The same bytes on every platform: ron would end lines with CRLF on Windows.
+        let pretty = ron::ser::PrettyConfig::default().new_line("\n");
+        ron::ser::to_string_pretty(self, pretty).map_err(|e| SceneError::Ron(e.to_string()))
     }
 
     /// Parse RON text.
