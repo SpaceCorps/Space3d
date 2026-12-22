@@ -2303,7 +2303,7 @@ F-core (F0–F6) gates Phase P. F7 is due before P-MAT PM5; F8 before Phase I.
 
 ### 5.2 Phase P — three parallel builders (disjoint files)
 
-#### P-POST — post effects (owner of `src/post/**`, `src/shaders/post/**`, `tests/{post,post_distortion,gl_post,alloc_post}.rs`, `tests/common/post.rs`, `benches/post.rs`, `space3d-stories/src/engine/post.rs`, `__screenshots__/Engine/Post/`, `examples/post_processing/`, `docs/graphics/post.md`)
+#### P-POST — post effects (owner of `src/post/**`, `src/shaders/post/**`, `tests/{post,post_distortion,gl_post,alloc_post}.rs`, `tests/common/post/`, `benches/post.rs`, `space3d-stories/src/engine/post.rs`, `__screenshots__/Engine/Post/`, `examples/post_processing/`, `docs/graphics/post.md`)
 
 Implements design-post §3–§5 under §1.9 and §2.2.7 of this spec. Milestones, in priority order:
 
