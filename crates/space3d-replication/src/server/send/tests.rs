@@ -1,5 +1,4 @@
 use super::*;
-use crate::server::ServerNetConfig;
 
 #[test]
 fn datagram_acks_advance_from_the_acked_baseline() {
