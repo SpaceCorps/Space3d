@@ -1,6 +1,12 @@
 //! Seat allocation, persistent-world routing and handoff decisions.
 
-use super::*;
+use super::{
+    Build, Displaced, Fence, FleetRegistry, HANDOFF_STALL_MS, Moving, Reservation, RoomEntry, ServerRecord,
+    ServerState, TICK_BUDGET_US,
+};
+use crate::game::RoomSpec;
+use crate::gs::rooms::RoomOrigin;
+use space3d_replication::{PlayerId, RoomId};
 
 impl FleetRegistry {
     /// Pick a server for `seats` new players (any region if none fits in `region`; empty

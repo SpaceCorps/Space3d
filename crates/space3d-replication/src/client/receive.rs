@@ -19,11 +19,11 @@ use super::{ConnectionEvent, ConnectionState, FailReason, Mispredicted, NetClien
 use crate::mapping::DecodeCtx;
 use crate::protocol::control::{ControlMsg, TimeMsg};
 use crate::protocol::handshake::{Disconnect, HelloAuth, Reject, RejectCode, Welcome};
-use crate::protocol::snapshot::{SnapshotView, flags as sflags, op};
+use crate::protocol::snapshot::SnapshotView;
 use crate::protocol::{AckField, ChannelId, DataPacket, Packet, WireLimits, decode_packet};
 use crate::registry::{ClientMode, ReplicationRegistry};
 use crate::wire::{DecodeError, Reader};
-use crate::{Controlled, FastMap, Interpolated, NetEntity, NetId, Predicted, Remote, Simulated, Tick};
+use crate::{FastMap, NetId, Predicted, Tick};
 use smallvec::SmallVec;
 use space3d_core::{Entity, Events, Resources, SystemCtx, TickRate, World};
 use std::collections::BTreeSet;

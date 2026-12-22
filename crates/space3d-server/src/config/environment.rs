@@ -1,7 +1,5 @@
 //! Configuration table overlays, variable expansion and URL redaction.
 
-use super::*;
-
 pub(super) fn redact_url(url: &str) -> String {
     if let Some(scheme_end) = url.find("://") {
         let rest = &url[scheme_end + 3..];

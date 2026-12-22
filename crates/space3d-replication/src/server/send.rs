@@ -8,22 +8,18 @@
 //! packets ≤ `caps.max_unreliable`, each recorded in the `SentRecord` ring for acks; on
 //! streams the entity baselines advance optimistically when the packet is handed to the link.
 
-use super::change::{ChangeCache, EntityRecord};
-use super::interest::{Viewer, dist_xz, relevant_set};
-use super::priority::{ByteBudget, distance_falloff};
 use super::slots::{OutBlock, Slot};
-use super::{InterestPolicy, NetServer, ServerNetConfig, SlotState};
+use super::{NetServer, SlotState};
 use crate::protocol::control::{Pong, TimeMsg};
 use crate::protocol::handshake::DisconnectCode;
-use crate::protocol::snapshot::{DespawnRecord, SnapshotHeader, SnapshotWriter, flags as sflags, op};
+use crate::protocol::snapshot::DespawnRecord;
 use crate::protocol::{AckField, ChannelId, DataWriter, block_overhead};
-use crate::registry::{Audience, ReplicationRegistry};
+use crate::registry::ReplicationRegistry;
 use crate::stats::RoomNetStats;
 use crate::transport::{Lane, LinkTx};
 use crate::wire::Writer;
 use crate::{FastMap, NetClientId, NetId, PlayerId, Tick};
 use smallvec::SmallVec;
-use space3d_core::glam::Vec3;
 use space3d_core::{SystemCtx, World};
 use std::sync::Arc;
 use std::time::Duration;
@@ -439,6 +435,7 @@ fn send_client(
 }
 
 mod snapshot;
+#[cfg(feature = "harness")]
 pub(crate) use snapshot::audience_mask;
 use snapshot::build_snapshot;
 

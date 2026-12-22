@@ -1,6 +1,18 @@
 //! Snapshot selection, baseline comparison and serialization within the per-client budget.
 
-use super::*;
+use super::{ClientEntity, OWNED_WEIGHT, PRIORITY_REFERENCE_DISTANCE, Part, Pick, STARVE_RESERVE};
+use crate::protocol::snapshot::{DespawnRecord, SnapshotHeader, SnapshotWriter, flags as sflags, op};
+use crate::registry::{Audience, ReplicationRegistry};
+use crate::server::change::{ChangeCache, EntityRecord};
+use crate::server::interest::{Viewer, dist_xz, relevant_set};
+use crate::server::priority::{ByteBudget, distance_falloff};
+use crate::server::slots::Slot;
+use crate::server::{InterestPolicy, ServerNetConfig};
+use crate::wire::Writer;
+use crate::{NetId, PlayerId, Tick};
+use space3d_core::World;
+use space3d_core::glam::Vec3;
+use std::time::Duration;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_snapshot(

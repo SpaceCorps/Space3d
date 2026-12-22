@@ -1,6 +1,11 @@
 //! Typed component codecs and the client-side application of deltas.
 
-use super::*;
+use super::{ComponentOps, DelayedQueue, InterpBuffer, TypedComponent};
+use crate::Tick;
+use crate::mapping::{DecodeCtx, EncodeCtx};
+use crate::wire::{DecodeError, Reader, Writer};
+use space3d_core::hecs::Component;
+use space3d_core::{Entity, World};
 
 impl<T: Component + Clone> TypedComponent<T> {
     fn decode(&self, bytes: &[u8], ctx: &mut DecodeCtx<'_>) -> Result<T, DecodeError> {

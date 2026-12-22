@@ -1,6 +1,15 @@
 //! Applying snapshot records and resolving references to newly visible entities.
 
-use super::*;
+use super::{EntityMeta, TOMBSTONE_SECS, despawn_remote, park, resolve_refs};
+use crate::client::connection::Connection;
+use crate::client::{ConnectionEvent, ConnectionState, NetClient};
+use crate::mapping::DecodeCtx;
+use crate::protocol::snapshot::{SnapshotView, flags as sflags, op};
+use crate::registry::{ClientMode, ReplicationRegistry};
+use crate::wire::DecodeError;
+use crate::{Controlled, Interpolated, NetEntity, NetId, Predicted, Remote, Simulated, Tick};
+use smallvec::SmallVec;
+use space3d_core::{Entity, World};
 
 fn set_marker<T: space3d_core::hecs::Component + Default>(world: &mut World, e: Entity, on: bool, was: bool) {
     if on && !was {

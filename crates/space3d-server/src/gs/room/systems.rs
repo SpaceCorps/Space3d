@@ -1,6 +1,16 @@
 //! Room commands before simulation, then checkpoint, presence and shutdown work after each tick.
 
-use super::*;
+use super::{
+    Closing, Handoff, MoveNotice, PlayerDataLoaded, RoomContext, RoomControl, RoomRequest, RoomRuntime,
+    delete_checkpoint_after, moving_refusal,
+};
+use crate::gs::fleet::{DataWrite, FleetUp, OpOrigin};
+use crate::gs::rooms::{RoomCommand, RoomDetail, RoomPhase, RoomStatus, RoomTick};
+use space3d_core::{Events, SystemCtx};
+use space3d_replication::protocol::control::Notice;
+use space3d_replication::protocol::handshake::DisconnectCode;
+use space3d_replication::server::{NetServer, PlayerJoined, PlayerLeft, PlayerResumed, SlotState};
+use space3d_replication::{PlayerId, Replicated, Target};
 
 pub(super) fn room_commands(ctx: &mut SystemCtx) {
     if !ctx.resources.contains::<RoomRuntime>() || !ctx.resources.contains::<NetServer>() {

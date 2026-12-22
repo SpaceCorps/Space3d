@@ -1,5 +1,7 @@
 use super::*;
 use crate::gs::room::PlayerResult;
+use crate::security::bans::BanTarget;
+use crate::security::netaddr::Cidr;
 use space3d_replication::MatchId;
 
 fn store() -> SqliteStore {

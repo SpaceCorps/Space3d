@@ -1,6 +1,13 @@
 //! Schema registration, freezing, queries and component masks.
 
-use super::*;
+use super::{
+    ComponentEntry, ComponentInfo, ComponentKind, ComponentRule, FNV_OFFSET, InputEntry, MAX_COMPONENTS, MessageConfig,
+    MessageEntry, ReplicationRegistry, TypedComponent, TypedInput, TypedMessage, fnv1a,
+};
+use crate::input::NetInput;
+use crate::messages::NetMessage;
+use space3d_core::hecs::Component;
+use std::any::TypeId;
 
 impl ReplicationRegistry {
     fn assert_open(&self, what: &str, name: &str) {
