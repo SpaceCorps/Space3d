@@ -34,7 +34,7 @@ pollster.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
 js-sys.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Node", "Element", "HtmlElement", "HtmlAnchorElement", "HtmlCanvasElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url"] }
+web-sys = { workspace = true, features = ["Window", "Document", "Node", "Element", "EventTarget", "HtmlElement", "HtmlAnchorElement", "HtmlCanvasElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url"] }
 
 [dev-dependencies]
 tempfile.workspace = true

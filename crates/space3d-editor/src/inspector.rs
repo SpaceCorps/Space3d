@@ -763,6 +763,8 @@ fn add_component_ui(
     let present = component_values(world, registry, e).unwrap_or_default();
     let options: Vec<String> = registry
         .names()
+        // Only what a scene file can hold: not what is registered for Play and Stop alone.
+        .filter(|n| registry.is_serializable(n))
         .filter(|n| !HIDDEN.contains(n) && !present.contains_key(*n) && *n != space3d_scene::PARENT)
         .map(str::to_owned)
         .collect();
