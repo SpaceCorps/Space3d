@@ -274,6 +274,12 @@ impl ComponentRegistry {
         self.by_name.contains_key(name)
     }
 
+    /// Whether scene files can carry the component `name`: it is registered, and not as
+    /// snapshot-only. Spawning a scene with any other name is an error.
+    pub fn is_serializable(&self, name: &str) -> bool {
+        self.by_name(name).is_some_and(|e| e.serde.is_some())
+    }
+
     /// Whether type `T` is registered.
     pub fn is_registered<T: 'static>(&self) -> bool {
         self.by_type.contains_key(&TypeId::of::<T>())

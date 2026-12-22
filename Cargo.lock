@@ -5358,6 +5358,7 @@ dependencies = [
  "space3d-assets",
  "space3d-core",
  "space3d-graph",
+ "space3d-level",
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
@@ -5437,6 +5438,17 @@ dependencies = [
  "glam 0.34.3",
  "space3d-render-math",
  "wgpu-types",
+]
+
+[[package]]
+name = "space3d-level"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "space3d-core",
+ "space3d-render",
+ "space3d-scene",
+ "tracing",
 ]
 
 [[package]]

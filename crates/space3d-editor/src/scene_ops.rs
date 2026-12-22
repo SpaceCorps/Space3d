@@ -1,5 +1,5 @@
 //! Scene-level editor operations: add/delete/duplicate entities, new/save/load scenes and the
-//! [`MeshSource`] → `Mesh3d` resolver.
+//! [`MeshSource`] → `Mesh3d` resolver (from `space3d-level`).
 //!
 //! GPU handles (`Mesh3d`, a material's `base_color_texture`) are session-local and never
 //! written to scene files; entities rebuild their mesh from a [`MeshSource`]. Entities whose
@@ -10,9 +10,11 @@
 
 use crate::components::{EditorInternal, MeshSource, TextureSource, ensure_stable_id};
 use crate::history::{EditCommand, EditorHistory, EntitySnapshot};
-use space3d_core::glam::{Vec3, Vec4};
+use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Name, Parent, SystemCtx, Transform};
+use space3d_level::{RuntimeOnly, shorten_floats};
+pub use space3d_level::resolve_mesh_sources;
 use space3d_render::{
     Camera3d, DirectionalLight, Material, Mesh3d, MeshHandle, PointLight, RenderAssets, TextureHandle,
 };
@@ -201,8 +203,9 @@ pub fn duplicate_entity(sys: &mut SystemCtx, history: &mut EditorHistory, e: Ent
 }
 
 /// Entities that belong to the edited scene: have at least one serializable registered
-/// component and are not [`EditorInternal`]. Assigns [`space3d_scene::StableId`]s to entities
-/// that have none (so references between them can be saved).
+/// component and are not [`EditorInternal`] or [`RuntimeOnly`] (nor below a [`RuntimeOnly`]
+/// entity). Assigns [`space3d_scene::StableId`]s to entities that have none (so references
+/// between them can be saved).
 pub fn scene_entities(world: &mut World, registry: &ComponentRegistry) -> Vec<Entity> {
     let candidates: Vec<Entity> = world
         .iter()
@@ -216,15 +219,26 @@ pub fn scene_entities(world: &mut World, registry: &ComponentRegistry) -> Vec<En
         return Vec::new();
     };
     let ids: HashSet<StableId> = scene.entities.iter().map(|se| se.id).collect();
+    let runtime = runtime_only(world);
     let mut out: Vec<Entity> = world
         .query::<(Entity, &StableId)>()
         .without::<&EditorInternal>()
         .iter()
-        .filter(|(_, id)| ids.contains(id))
+        .filter(|(e, id)| ids.contains(id) && !runtime.contains(e))
         .map(|(e, _)| e)
         .collect();
     out.sort_unstable_by_key(|e| (e.id(), e.to_bits()));
     out
+}
+
+/// The [`RuntimeOnly`] entities and everything below them.
+fn runtime_only(world: &World) -> HashSet<Entity> {
+    let roots: Vec<Entity> = world
+        .query::<(Entity, &RuntimeOnly)>()
+        .iter()
+        .map(|(e, _)| e)
+        .collect();
+    roots.into_iter().flat_map(|root| subtree(world, root)).collect()
 }
 
 /// Serialize the edited scene (editor-internal entities excluded).
@@ -233,7 +247,9 @@ pub fn save_scene(world: &mut World, registry: &ComponentRegistry) -> Result<Sce
     for &e in &entities {
         ensure_stable_id(world, e);
     }
-    save_entities(world, registry, &entities)
+    let mut scene = save_entities(world, registry, &entities)?;
+    shorten_floats(&mut scene);
+    Ok(scene)
 }
 
 /// Render state of a scene entity that scene files cannot carry.
@@ -315,7 +331,21 @@ fn free_unused_meshes(world: &World, assets: &mut RenderAssets, candidates: Vec<
     }
 }
 
-/// Replace the edited scene with `scene` (despawns current scene entities).
+/// Spawn `scene` into a scratch world that holds what would remain of `world` (the entities a
+/// scene may refer to but does not contain), so loading can fail before anything is removed.
+fn check_loads(world: &mut World, registry: &ComponentRegistry, scene: &Scene) -> Result<(), SceneError> {
+    let replaced: HashSet<Entity> = scene_entities(world, registry).into_iter().collect();
+    let mut scratch = World::new();
+    for (e, id) in world.query::<(Entity, &StableId)>().iter() {
+        if !replaced.contains(&e) {
+            scratch.spawn((*id,));
+        }
+    }
+    scene.spawn_into(&mut scratch, registry).map(|_| ())
+}
+
+/// Replace the edited scene with `scene` (despawns current scene entities). A scene that
+/// cannot be loaded is an error and leaves the current one as it is.
 ///
 /// Session-local render state is carried over to loaded entities with the same
 /// [`StableId`]: the `Mesh3d` of entities without a [`MeshSource`] (which the file cannot
@@ -328,6 +358,7 @@ pub fn load_scene(
     mut assets: Option<&mut RenderAssets>,
     scene: &Scene,
 ) -> Result<Vec<Entity>, SceneError> {
+    check_loads(world, registry, scene)?;
     let (local, editor_meshes) = despawn_scene(world, registry);
     let result = scene.spawn_into(world, registry);
     if let Ok(spawned) = &result {
@@ -362,27 +393,6 @@ pub fn clear_scene(world: &mut World, registry: &ComponentRegistry, assets: Opti
     let (_, editor_meshes) = despawn_scene(world, registry);
     if let Some(assets) = assets {
         free_unused_meshes(world, assets, editor_meshes);
-    }
-}
-
-/// Give every entity with a [`MeshSource`] but no `Mesh3d` its mesh (and a default material).
-///
-/// [`MeshSource::File`] entities are skipped: their files are read in the background by
-/// [`crate::poll_editor_assets`] ([`crate::EditorAssetsPlugin`]).
-pub fn resolve_mesh_sources(world: &mut World, assets: Option<&mut RenderAssets>) {
-    let Some(assets) = assets else { return };
-    let pending: Vec<(Entity, MeshSource, bool)> = world
-        .query::<(Entity, &MeshSource, Option<&Mesh3d>, Option<&Material>)>()
-        .iter()
-        .filter(|(_, s, m, _)| m.is_none() && s.file_path().is_none())
-        .map(|(e, s, _, mat)| (e, s.clone(), mat.is_some()))
-        .collect();
-    for (e, source, has_material) in pending {
-        let handle = assets.add_mesh(source.mesh());
-        let _ = world.insert_one(e, Mesh3d(handle));
-        if !has_material {
-            let _ = world.insert_one(e, Material::color(Vec4::new(0.8, 0.8, 0.8, 1.0)));
-        }
     }
 }
 
