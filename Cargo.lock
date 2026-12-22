@@ -5230,6 +5230,7 @@ dependencies = [
  "space3d-db",
  "space3d-editor",
  "space3d-github",
+ "space3d-level",
  "space3d-net",
  "space3d-particles",
  "space3d-physics",
@@ -5357,7 +5358,9 @@ dependencies = [
  "serde_json",
  "space3d-assets",
  "space3d-core",
+ "space3d-editor-protocol",
  "space3d-graph",
+ "space3d-host-bridge",
  "space3d-level",
  "space3d-platform",
  "space3d-render",
@@ -5370,6 +5373,35 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "space3d-editor-host-tests"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "space3d-core",
+ "space3d-editor",
+ "space3d-level",
+ "space3d-platform",
+ "space3d-render",
+ "space3d-ui",
+]
+
+[[package]]
+name = "space3d-editor-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "space3d-editor-protocol-tests"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "space3d-editor-protocol",
 ]
 
 [[package]]
@@ -5420,6 +5452,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-host-bridge"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "space3d-ibl"
 version = "0.1.0"
 dependencies = [
@@ -5449,6 +5491,17 @@ dependencies = [
  "space3d-render",
  "space3d-scene",
  "tracing",
+]
+
+[[package]]
+name = "space3d-level-tests"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
 ]
 
 [[package]]

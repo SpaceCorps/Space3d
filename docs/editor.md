@@ -10,6 +10,44 @@ cargo run -p space3d-editor --example editor -- --scene path/to/level.ron   # op
 In a game project, `space3d editor` runs the project's `src/bin/editor.rs`
 (`run_editor(EditorConfig::new(..).with_setup(..))`; `space3d new` creates it).
 
+## Levels
+
+A level is `assets/scene.ron`, a `space3d::scene::Scene`. The game compiles it in with
+`include_str!`, spawns it with `space3d::level::load_level` and gives entities their behaviour by
+their `Tags` (`space3d::level::changed_tags`), so what the editor adds behaves too. The `basic` and
+`3d` templates do this. The editor never saves entities marked `space3d::level::RuntimeOnly` (mark
+what code spawns), nor anything below them.
+
+## Host mode: the editor inside a web page
+
+A web build of a game's editor (`space3d build --target web --bin editor`) that is framed by
+another page starts in host mode (`space3d_editor::connect_host`): the page hands it the scene and
+takes the saves. Messages are JSON over `postMessage` (protocol 1, `space3d-editor-protocol`); the
+editor posts to `window.parent` with `"*"` and acts only on messages whose `source` is
+`window.parent`.
+
+| Editor to page | |
+| --- | --- |
+| `{type:"space3d:ready", protocol:1}` | running; also the answer to `studio:hello` |
+| `{type:"space3d:loaded", path, entities}` | a scene was loaded |
+| `{type:"space3d:saved", path, text}` | saved (menu, Ctrl+S or command): the whole file |
+| `{type:"space3d:state", playing, paused, dirty, canUndo, canRedo, tool, space}` | when any of them changes |
+| `{type:"space3d:selection", ids, name, position}` | on selection change (and as it moves, while the game is not running) |
+| `{type:"space3d:error", message}` | a bad scene file or a failed command |
+
+| Page to editor | |
+| --- | --- |
+| `{type:"studio:hello"}` | ask for `space3d:ready` again |
+| `{type:"studio:load", path, text}` | replace the scene, clear history and the dirty flag |
+| `{type:"studio:command", command}` | `save`, `undo`, `redo`, `play`, `pause`, `stop`, `step`, `translate`, `rotate`, `scale`, `toggle-space`, `focus`, `delete`, `duplicate`; `add` with `kind` (`empty`, `cube`, `sphere`, `plane`, `directional-light`, `point-light`, `camera`); `select` with `id` |
+
+In host mode the editor camera is on, the canvas (`canvas#space3d` when the page has one) fills the
+frame, and file menu entries about local files are hidden. Play shows the game through its own
+camera, and while it runs Space, Escape and the other plain keys go to the game only. Saving while
+playing stops first. A file that cannot be loaded is not overwritten: saving is refused until a
+good load. The page should frame it with `sandbox="allow-scripts allow-pointer-lock"` and give
+the frame keyboard focus after sending `play`.
+
 ## Audit: Space3d editor vs the basics of Godot / Unity
 
 Baseline: what a person who knows Godot 4 or Unity 6 expects on day one. "Before" is
