@@ -112,10 +112,12 @@ pub fn register_level_components(registry: &mut ComponentRegistry) {
     if !registry.is_registered::<PrefabInstance>() {
         registry.register::<PrefabInstance>(names::PREFAB_INSTANCE);
     }
-    if !registry.is_registered::<Tags>() {
+    // Names that were free before: a game that already has its own component under one of
+    // them keeps it.
+    if !registry.is_registered::<Tags>() && !registry.contains(names::TAGS) {
         registry.register::<Tags>(names::TAGS);
     }
-    if !registry.is_registered::<RuntimeOnly>() {
+    if !registry.is_registered::<RuntimeOnly>() && !registry.contains(names::RUNTIME_ONLY) {
         registry.register_snapshot_only::<RuntimeOnly>(names::RUNTIME_ONLY);
     }
 }
