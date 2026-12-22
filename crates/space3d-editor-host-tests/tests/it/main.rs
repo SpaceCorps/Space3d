@@ -477,6 +477,18 @@ fn the_editor_camera_stays_when_the_scene_has_none() {
     assert!(editor.app.resources.expect::<EditorCamera>().enabled);
 }
 
+/// The hierarchy and physics go by entity id: loading again must not turn the file around.
+#[test]
+fn a_loaded_file_keeps_its_order_in_the_world() {
+    let mut editor = Editor::loaded();
+    editor.load(LEVEL);
+    let ids: Vec<u32> = ["player", "sun", "camera"]
+        .iter()
+        .map(|name| editor.entity(name).id())
+        .collect();
+    assert!(ids.is_sorted(), "{ids:?}");
+}
+
 /// Older games quit on Escape, and that reaches the game while it plays.
 #[test]
 fn a_game_that_quits_only_stops_playing() {

@@ -307,7 +307,9 @@ fn despawn_scene(
             editor_meshes.push(m.0);
         }
     }
-    for e in entities {
+    // Highest id first: freed ids are reused last-in first-out, so what is loaded next gets them
+    // in the file's order (the hierarchy and physics go by entity id).
+    for e in entities.into_iter().rev() {
         let _ = world.despawn(e);
     }
     (local, editor_meshes)
