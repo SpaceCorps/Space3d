@@ -522,7 +522,7 @@ luminance to middle grey (0.18) and is clamped to `min_ev..=max_ev`:
   pair). No percentile window (it needs a histogram): the plain weighted log-average.
 
 Accuracy against an exact reimplementation of the rule (every pixel, no bins,
-`reference_ev` in `tests/common/post.rs`) on the test scene: the compute path within 0.01 EV
+`reference_ev` in `tests/common/post/mod.rs`) on the test scene: the compute path within 0.01 EV
 (spec: ±0.1), the render-pass path within 0.2 EV of the windowed rule (spec: ±0.5) and 0.002 EV
 of the unwindowed one it computes. E is `R32Float` where renderable, else `R16Float` (about
 0.004 EV of precision near ±8 EV).

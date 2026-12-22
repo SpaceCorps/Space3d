@@ -16,7 +16,7 @@
 use crate::common;
 use crate::post_common;
 
-use post_common::{cases, distortion, hardening};
+use post_common::{bloom, distortion, exposure, grading, hardening, lens};
 use space3d_core::prelude::*;
 use space3d_render::*;
 use space3d_test_image::{CompareOptions, compare_images};
@@ -64,107 +64,107 @@ fn gl_app_with(width: u32, height: u32, msaa_samples: u32) -> Option<App> {
 
 #[test]
 fn gl_bloom_only_above_threshold() {
-    cases::bloom_only_above_threshold(gl_app);
+    bloom::bloom_only_above_threshold(gl_app);
 }
 
 #[test]
 fn gl_bloom_is_in_exposed_units() {
-    cases::bloom_is_in_exposed_units(gl_app);
+    bloom::bloom_is_in_exposed_units(gl_app);
 }
 
 #[test]
 fn gl_energy_conserving_preserves_mean() {
-    cases::energy_conserving_preserves_mean(gl_app);
+    bloom::energy_conserving_preserves_mean(gl_app);
 }
 
 #[test]
 fn gl_bloom_does_not_bleed_across_viewports() {
-    cases::bloom_does_not_bleed_across_viewports(gl_app);
+    bloom::bloom_does_not_bleed_across_viewports(gl_app);
 }
 
 #[test]
 fn gl_hdr_scene_overlays_feed_bloom() {
-    cases::hdr_scene_overlays_feed_bloom(gl_app);
+    bloom::hdr_scene_overlays_feed_bloom(gl_app);
 }
 
 #[test]
 fn gl_bloom_off_in_ldr_fallback() {
-    cases::bloom_off_in_ldr_fallback(gl_app);
+    bloom::bloom_off_in_ldr_fallback(gl_app);
 }
 
 #[test]
 fn gl_bloom_skips_small_rects() {
-    cases::bloom_skips_small_rects(gl_app);
+    bloom::bloom_skips_small_rects(gl_app);
 }
 
 #[test]
 fn gl_transparent_rt_bloom_weighted_by_alpha() {
-    cases::transparent_rt_bloom_weighted_by_alpha(gl_app);
+    bloom::transparent_rt_bloom_weighted_by_alpha(gl_app);
 }
 
 #[test]
 fn gl_bloom_steady_state() {
-    cases::bloom_steady_state(gl_app);
+    bloom::bloom_steady_state(gl_app);
 }
 
 #[test]
 fn gl_bloom_halo_is_independent_of_position() {
-    cases::bloom_halo_is_independent_of_position(gl_app);
+    bloom::bloom_halo_is_independent_of_position(gl_app);
 }
 
 #[test]
 fn gl_bloom_downlevel_parity() {
-    cases::bloom_downlevel_parity(gl_app);
+    bloom::bloom_downlevel_parity(gl_app);
 }
 
 #[test]
 fn gl_fxaa_softens_edges() {
-    cases::fxaa_softens_edges(gl_app);
+    lens::fxaa_softens_edges(gl_app);
 }
 
 #[test]
 fn gl_fxaa_intermediate_is_dithered() {
-    cases::fxaa_intermediate_is_dithered(gl_app);
+    lens::fxaa_intermediate_is_dithered(gl_app);
 }
 
 #[test]
 fn gl_film_grain_is_seeded() {
-    cases::film_grain_is_seeded(gl_app);
+    lens::film_grain_is_seeded(gl_app);
 }
 
 #[test]
 fn gl_grain_after_fxaa() {
-    cases::grain_after_fxaa(gl_app);
+    lens::grain_after_fxaa(gl_app);
 }
 
 #[test]
 fn gl_after_tonemap_overlays_untouched_by_grain_ca_vignette() {
-    cases::after_tonemap_overlays_untouched_by_grain_ca_vignette(gl_app);
+    lens::after_tonemap_overlays_untouched_by_grain_ca_vignette(gl_app);
 }
 
 #[test]
 fn gl_vignette_darkens_corners() {
-    cases::vignette_darkens_corners(gl_app);
+    lens::vignette_darkens_corners(gl_app);
 }
 
 #[test]
 fn gl_chromatic_aberration_splits_toward_corners() {
-    cases::chromatic_aberration_splits_toward_corners(gl_app);
+    lens::chromatic_aberration_splits_toward_corners(gl_app);
 }
 
 #[test]
 fn gl_lens_effects_do_not_bleed_across_viewports() {
-    cases::lens_effects_do_not_bleed_across_viewports(gl_app);
+    lens::lens_effects_do_not_bleed_across_viewports(gl_app);
 }
 
 #[test]
 fn gl_fxaa_ldr_fallback_and_steady_state() {
-    cases::fxaa_ldr_fallback_and_steady_state(gl_app);
+    lens::fxaa_ldr_fallback_and_steady_state(gl_app);
 }
 
 #[test]
 fn gl_transparent_rt_lens_effects_keep_alpha() {
-    cases::transparent_rt_lens_effects_keep_alpha(gl_app);
+    lens::transparent_rt_lens_effects_keep_alpha(gl_app);
 }
 
 /// Emissive quads of 2 … 40 over a dark clear with the default bloom: GL (level views bound
@@ -202,57 +202,57 @@ fn gl_bloom_matches_default_backend() {
 
 #[test]
 fn gl_auto_exposure_converges_and_matches_reference() {
-    cases::auto_exposure_converges_and_matches_reference(gl_app, false);
+    exposure::auto_exposure_converges_and_matches_reference(gl_app, false);
 }
 
 #[test]
 fn gl_instant_converges_frame_1() {
-    cases::instant_converges_frame_1(gl_app);
+    exposure::instant_converges_frame_1(gl_app);
 }
 
 #[test]
 fn gl_render_to_image_is_idempotent_with_ae_and_grain() {
-    cases::render_to_image_is_idempotent_with_ae_and_grain(gl_app);
+    exposure::render_to_image_is_idempotent_with_ae_and_grain(gl_app);
 }
 
 #[test]
 fn gl_auto_exposure_feeds_bloom() {
-    cases::auto_exposure_feeds_bloom(gl_app);
+    exposure::auto_exposure_feeds_bloom(gl_app);
 }
 
 #[test]
 fn gl_auto_exposure_per_post_group() {
-    cases::auto_exposure_per_post_group(gl_app);
+    exposure::auto_exposure_per_post_group(gl_app);
 }
 
 #[test]
 fn gl_auto_exposure_history_and_steady_state() {
-    cases::auto_exposure_history_and_steady_state(gl_app, false);
+    exposure::auto_exposure_history_and_steady_state(gl_app, false);
 }
 
 #[test]
 fn gl_grading_matches_formulas() {
-    cases::grading_matches_formulas(gl_app);
+    grading::grading_matches_formulas(gl_app);
 }
 
 #[test]
 fn gl_display_gamma_matches_formula() {
-    cases::display_gamma_matches_formula(gl_app);
+    grading::display_gamma_matches_formula(gl_app);
 }
 
 #[test]
 fn gl_lut_identity_is_neutral() {
-    cases::lut_identity_is_neutral(gl_app);
+    grading::lut_identity_is_neutral(gl_app);
 }
 
 #[test]
 fn gl_lut_changes_colors() {
-    cases::lut_changes_colors(gl_app);
+    grading::lut_changes_colors(gl_app);
 }
 
 #[test]
 fn gl_invalid_grading_hook_falls_back() {
-    cases::invalid_grading_hook_falls_back(gl_app);
+    grading::invalid_grading_hook_falls_back(gl_app);
 }
 
 #[test]
@@ -335,5 +335,5 @@ fn gl_a_lost_device_degrades_with_every_effect() {
 
 #[test]
 fn gl_wide_split_is_a_spectrum() {
-    cases::wide_split_is_a_spectrum(gl_app);
+    lens::wide_split_is_a_spectrum(gl_app);
 }

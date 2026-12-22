@@ -4,7 +4,7 @@
 
 #[path = "../common/mod.rs"]
 mod common;
-#[path = "../common/post.rs"]
+#[path = "../common/post/mod.rs"]
 mod post_common;
 
 mod capture_hdr;
