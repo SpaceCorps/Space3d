@@ -1,7 +1,7 @@
 //! Screen-space distortion (graphics spec §1.8, §5.2 PO5) on the default backend: the composite's
 //! apply (offset, chromatic split, bloom lookup, rect clamp), `DistortionMaterial` meshes through
 //! the built-in `"space3d/distortion-meshes"` node, occlusion by scene depth on every depth path,
-//! and the WebGL2 downlevel path. The bodies live in `common/post.rs` (`distortion`), shared with
+//! and the WebGL2 downlevel path. The bodies live in `common/post/distortion.rs`, shared with
 //! the GL run (`tests/gl_post.rs`).
 
 use crate::common;

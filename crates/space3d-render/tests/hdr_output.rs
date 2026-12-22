@@ -3,7 +3,7 @@
 //! from the asked nits: 1000 / 250 = 4.
 
 mod common;
-#[path = "common/post.rs"]
+#[path = "common/post/mod.rs"]
 mod post_common;
 
 use common::*;
