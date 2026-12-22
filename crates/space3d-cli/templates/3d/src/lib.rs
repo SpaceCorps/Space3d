@@ -18,7 +18,7 @@ use space3d::scene::ComponentRegistry;
 pub mod stories;
 
 /// The level, compiled into the game.
-const LEVEL: &str = include_str!("../assets/scene.ron");
+const LEVEL: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/scene.ron"));
 
 /// The ball the player rolls (tag `ball`).
 #[derive(Clone, Copy, Debug, Default)]

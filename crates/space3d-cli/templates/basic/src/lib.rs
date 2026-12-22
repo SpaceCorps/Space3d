@@ -13,7 +13,7 @@ use space3d::prelude::*;
 pub mod stories;
 
 /// The level, compiled into the game.
-const LEVEL: &str = include_str!("../assets/scene.ron");
+const LEVEL: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/scene.ron"));
 
 /// The cube the player moves (tag `player`).
 pub struct Player;
