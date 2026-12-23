@@ -7,11 +7,7 @@ use space3d_ui::{EguiContext, UiPlugin};
 use std::sync::{Arc, Mutex};
 
 const MAC: bool = cfg!(any(target_os = "macos", target_os = "ios"));
-const COMMAND_KEY: KeyCode = if MAC {
-    KeyCode::SuperLeft
-} else {
-    KeyCode::ControlLeft
-};
+const COMMAND_KEY: KeyCode = if MAC { KeyCode::SuperLeft } else { KeyCode::ControlLeft };
 
 struct Ui {
     app: App,

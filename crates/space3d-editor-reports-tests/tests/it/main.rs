@@ -75,7 +75,8 @@ fn entities_are_told_at_most_five_times_a_second() {
     let mut reports = Reports::default();
     let sent = sent_in_ten_seconds(|now, i| {
         let due = reports.entities_due(now, i);
-        due.then(|| reports.entities(now, i, entities(&i.to_string()))).flatten()
+        due.then(|| reports.entities(now, i, entities(&i.to_string())))
+            .flatten()
     });
     assert_eq!(sent, 50);
 }
@@ -136,7 +137,10 @@ fn values_are_told_twenty_times_a_second_and_large_ones_less_often() {
 fn another_selection_does_not_wait_for_its_values() {
     let mut reports = Reports::default();
     assert!(reports.inspect_due(0.0, 0, None, 0));
-    assert!(reports.inspect(0.0, 0, Inspect::default()).is_some(), "nothing is selected");
+    assert!(
+        reports.inspect(0.0, 0, Inspect::default()).is_some(),
+        "nothing is selected"
+    );
     assert!(!reports.inspect_due(0.0, 1, None, 0));
     assert!(reports.inspect_due(0.0, 0, Some("a"), 1));
     assert!(reports.inspect(0.0, 0, inspect("a", 1, 1_000_000, 0.0)).is_some());

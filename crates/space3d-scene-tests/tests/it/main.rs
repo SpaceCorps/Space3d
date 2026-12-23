@@ -34,7 +34,9 @@ fn a_component_is_written_as_a_scene_would_write_it() {
 fn the_saved_entities_are_those_of_the_scene_in_its_order() {
     let registry = ComponentRegistry::default();
     let mut world = World::new();
-    let entities: Vec<_> = (0..5).map(|i| world.spawn((Name(i.to_string()), StableId::from_u128(i)))).collect();
+    let entities: Vec<_> = (0..5)
+        .map(|i| world.spawn((Name(i.to_string()), StableId::from_u128(i))))
+        .collect();
     world.spawn((GlobalTransform::default(), StableId::from_u128(9)));
     world.spawn((1_u8,));
     world.despawn(entities[1]).unwrap();

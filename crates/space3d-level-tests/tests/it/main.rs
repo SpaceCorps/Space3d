@@ -194,9 +194,7 @@ fn written(components: impl space3d_core::hecs::DynamicBundle, name: &str) -> se
 
 /// The components of the only entity of a level that says `component`.
 fn read(component: &str) -> Result<World, SceneError> {
-    let level = format!(
-        r#"(entities: [(id: "00000000-0000-0000-0000-000000000001", components: {{{component}}})])"#
-    );
+    let level = format!(r#"(entities: [(id: "00000000-0000-0000-0000-000000000001", components: {{{component}}})])"#);
     let (world, loaded) = load(&level, false);
     loaded.map(|_| world)
 }

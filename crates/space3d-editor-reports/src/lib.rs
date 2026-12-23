@@ -109,8 +109,8 @@ impl Reports {
     /// The selection, at once when it is another one or has another name, and its position at most
     /// every [`VALUES_EVERY`].
     pub fn selection(&mut self, now: f64, selection: Selection) -> Option<Event> {
-        let moved_only = (self.selection.last.as_ref())
-            .is_some_and(|last| last.ids == selection.ids && last.name == selection.name);
+        let moved_only =
+            (self.selection.last.as_ref()).is_some_and(|last| last.ids == selection.ids && last.name == selection.name);
         if moved_only && !self.selection.due(now, 0, VALUES_EVERY, 0.0) {
             return None;
         }
@@ -121,8 +121,8 @@ impl Reports {
     /// selected entity and `count` how many are selected (another selection does not wait), `mark` a
     /// number that changes when the values may have.
     pub fn inspect_due(&self, now: f64, mark: u64, primary: Option<&str>, count: usize) -> bool {
-        let another = (self.inspect.last.as_ref())
-            .is_none_or(|last| last.id.as_deref() != primary || last.count != count);
+        let another =
+            (self.inspect.last.as_ref()).is_none_or(|last| last.id.as_deref() != primary || last.count != count);
         let every = self.values_every.max(VALUES_EVERY);
         another || self.inspect.due(now, mark, every, every.max(VALUES_IDLE))
     }

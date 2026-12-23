@@ -73,7 +73,10 @@ fn losing_the_focus_forgets_the_named_modifiers() {
     input.end_frame();
     input.inject_key_down(KeyCode::ControlLeft);
     input.inject_modifiers(ModifiersState::empty());
-    assert!(input.pressed(KeyCode::ControlLeft), "this one has a key event of its own");
+    assert!(
+        input.pressed(KeyCode::ControlLeft),
+        "this one has a key event of its own"
+    );
 }
 
 #[test]
