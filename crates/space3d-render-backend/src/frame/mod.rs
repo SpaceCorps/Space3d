@@ -583,6 +583,9 @@ impl Renderer {
     pub fn render_frame(&mut self, world: &World, resources: &mut Resources) {
         use crate::timing::part;
         self.frame_index += 1;
+        if let Some(folder) = resources.get::<crate::PipelineCacheFolder>() {
+            self.open_pipeline_cache(&folder.0);
+        }
         let output = resources.get::<crate::HdrOutput>().copied().unwrap_or_default();
         self.update_display(output, resources.get_mut::<crate::HdrCalibration>());
         self.ensure_offscreen();
@@ -837,6 +840,9 @@ impl Renderer {
             }
         }
 
+        if let Some(cache) = &mut self.pipeline_cache {
+            cache.tick(self.stats.pending_pipelines > 0);
+        }
         self.post.end_frame(&mut self.stats);
         self.scene_inputs.evict();
         self.frame.pool.release_all();

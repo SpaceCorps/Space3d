@@ -25,6 +25,7 @@ space3d-render-math = { path = "crates/space3d-render-math" }
 space3d-mesh-lod = { path = "crates/space3d-mesh-lod" }
 space3d-instance-layout = { path = "crates/space3d-instance-layout" }
 space3d-gpu = { path = "crates/space3d-gpu" }
+space3d-pipeline-cache = { path = "crates/space3d-pipeline-cache" }
 space3d-render-settings = { path = "crates/space3d-render-settings" }
 space3d-rt = { path = "crates/space3d-rt" }
 space3d-render-data = { path = "crates/space3d-render-data" }

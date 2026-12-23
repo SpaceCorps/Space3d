@@ -438,7 +438,7 @@ impl Gpu {
                 targets: &[Some(target.color_target(Some(blend)))],
             }),
             multiview_mask: None,
-            cache: None,
+            cache: space3d_render::pipeline_cache::of(device).as_ref(),
         });
         self.pipelines.push((key, pipeline));
         self.pipelines.len() - 1

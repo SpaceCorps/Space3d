@@ -12,6 +12,7 @@ futures.workspace = true
 space3d-tasks.workspace = true
 space3d-render-data.workspace = true
 space3d-instance-layout.workspace = true
+space3d-pipeline-cache.workspace = true
 wgpu.workspace = true
 bytemuck.workspace = true
 tracing.workspace = true

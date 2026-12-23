@@ -5425,6 +5425,7 @@ dependencies = [
  "bytemuck",
  "glam 0.34.3",
  "space3d-instance-layout",
+ "space3d-pipeline-cache",
  "space3d-render-data",
  "wgpu",
 ]
@@ -5513,6 +5514,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-pipeline-cache"
+version = "0.1.0"
+dependencies = [
+ "pollster",
+ "space3d-tasks",
+ "tempfile",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
 name = "space3d-platform"
 version = "0.1.0"
 dependencies = [
@@ -5572,6 +5584,7 @@ dependencies = [
  "space3d-core",
  "space3d-gpu",
  "space3d-ibl",
+ "space3d-pipeline-cache",
  "space3d-render-data",
  "space3d-render-extract",
  "space3d-render-geometry",
@@ -5582,6 +5595,7 @@ dependencies = [
  "space3d-render-resources",
  "space3d-render-settings",
  "space3d-tasks",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5646,6 +5660,7 @@ dependencies = [
  "space3d-core",
  "space3d-gpu",
  "space3d-ibl",
+ "space3d-pipeline-cache",
  "space3d-render-data",
  "space3d-render-math",
  "space3d-render-pipeline",
@@ -5670,6 +5685,7 @@ dependencies = [
  "futures",
  "naga",
  "space3d-instance-layout",
+ "space3d-pipeline-cache",
  "space3d-render-data",
  "space3d-tasks",
  "tracing",
@@ -5687,6 +5703,7 @@ dependencies = [
  "pollster",
  "space3d-core",
  "space3d-gpu",
+ "space3d-pipeline-cache",
  "space3d-render-data",
  "space3d-render-geometry",
  "space3d-render-math",

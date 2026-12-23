@@ -233,6 +233,11 @@ Additions made by the foundation since F2 (additive):
     compiled at the same time on worker threads, not one after the other as the passes come to
     them; `Renderer::prewarm` does the same, and with `background` it does not wait.
     ([frame.md](frame.md#compiling-pipelines))
+  * Pipelines kept between runs (Vulkan): the resource `PipelineCacheFolder`, off without it;
+    `Renderer::open_pipeline_cache(folder)` and `save_pipeline_cache()` do the same by hand;
+    `pipeline_cache::of(device)` for pipelines of render nodes. `Renderer::wanted_features()`
+    has `PIPELINE_CACHE`.
+    ([frame.md](frame.md#keeping-them-between-runs))
   * Dynamic resolution: the `DynamicResolution` resource (`enabled`, `target_fps`, `min_scale`,
     `probe_secs`; `on(fps)`, `scale()`, `frame(ms)`), inserted by `RenderPlugin`, off by
     default, with the system `render::dynamic_resolution` in the Render stage. On, it

@@ -612,6 +612,7 @@ impl Job {
                 attributes: &ext_attrs,
             }),
         ];
+        let cache = space3d_pipeline_cache::of(device);
         let descriptor = wgpu::RenderPipelineDescriptor {
             label: Some(layout.name),
             layout: Some(&self.pipeline_layout),
@@ -672,7 +673,7 @@ impl Job {
                 ][..if sun { 2 } else { 1 }],
             }),
             multiview_mask: None,
-            cache: None,
+            cache: cache.as_ref(),
         };
         let (pipeline, pipeline_error) =
             caught(device, custom.is_some(), || device.create_render_pipeline(&descriptor))?;

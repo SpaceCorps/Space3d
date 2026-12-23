@@ -11,6 +11,7 @@ publish.workspace = true
 space3d-core.workspace = true
 space3d-gpu.workspace = true
 space3d-ibl.workspace = true
+space3d-pipeline-cache.workspace = true
 space3d-render-data.workspace = true
 space3d-render-math.workspace = true
 space3d-render-pipeline.workspace = true

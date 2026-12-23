@@ -383,6 +383,36 @@ do, because a thread that ends can block a graphics driver on Windows (`docs/bui
 A custom shader that does not build is reported from the frame that collects its first pipeline
 (`Renderer::shader_error`), and each of its pipelines is replaced by the built-in one.
 
+### Keeping them between runs
+
+```rust
+app.insert_resource(PipelineCacheFolder(cache_folder.join("pipelines"))); // before the first frame
+```
+
+With a folder to keep them in, the pipelines of one run are there for the next one, which takes
+them from the file in milliseconds. This is wgpu's `PIPELINE_CACHE`, which only Vulkan has;
+elsewhere the folder has no effect (browsers, Metal and Direct3D drivers keep caches of their
+own). A program that draws without an app, or calls `Renderer::prewarm` before the first frame,
+opens the cache itself with `Renderer::open_pipeline_cache`.
+
+* All pipelines of a device share one cache: the renderer's, those of post-processing, lighting
+  bakes and particles, and those of a render node that asks for it
+  (`cache: space3d::render::pipeline_cache::of(device).as_ref()` in the descriptor).
+* Each graphics card has a file of its own in the folder. The renderer writes it in the
+  background when nothing new was compiled for three seconds, and once more when it is dropped.
+  `Renderer::save_pipeline_cache` writes it now, for a program that ends with
+  `std::process::exit`.
+* The folder has to be one that only the user's own programs write to, such as one of the game
+  in the user's cache folder. Drivers do not check well what they are given, so a file is used
+  only if it is byte for byte what this version of the engine wrote for this card with this
+  driver: its header names them and has a checksum of everything after it. Any other file counts
+  as none, without a message. It is written under another name and then renamed, so nobody sees
+  half of one.
+* Shaders that changed stay in the file. When it gets larger than 64 MiB it is started anew.
+
+`space3d-pipeline-cache` has the file format and the reason why handing it to the driver is
+sound.
+
 `lod::simplify(&data, &extras, cell)` makes the coarser mesh by vertex clustering: the vertices
 inside each cube of side `cell` become one (the one nearest their middle, with their normals
 averaged), collapsed triangles are dropped, and so are repeats of a triangle in the same

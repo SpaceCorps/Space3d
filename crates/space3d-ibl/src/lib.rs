@@ -821,7 +821,7 @@ impl Baker {
                     targets: &[Some(format.into())],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: space3d_pipeline_cache::of(device).as_ref(),
             })
         })
     }
@@ -844,7 +844,7 @@ impl Baker {
                 module: &layouts.module,
                 entry_point: Some(entry.compute()),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: space3d_pipeline_cache::of(device).as_ref(),
             });
             self.compute_pipelines.insert((entry, format), pipeline);
         }

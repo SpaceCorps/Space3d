@@ -25,6 +25,7 @@ space3d-render-geometry.workspace = true
 space3d-render-data.workspace = true
 space3d-render-math.workspace = true
 space3d-gpu.workspace = true
+space3d-pipeline-cache.workspace = true
 space3d-render-settings.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true
@@ -56,3 +57,4 @@ space3d-render-lighting = { workspace = true, features = ["test-support"] }
 space3d-render-pipeline = { workspace = true, features = ["test-support"] }
 pollster.workspace = true
 image.workspace = true
+tempfile.workspace = true

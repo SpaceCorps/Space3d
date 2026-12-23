@@ -169,7 +169,7 @@ impl Job {
                 targets: &[],
             }),
             multiview_mask: None,
-            cache: None,
+            cache: space3d_pipeline_cache::of(&self.device).as_ref(),
         });
         Built {
             pipeline,

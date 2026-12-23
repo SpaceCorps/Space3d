@@ -698,7 +698,7 @@ impl ScreenFx {
                     targets: &[Some(format.into())],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: space3d_pipeline_cache::of(device).as_ref(),
             })
         });
     }

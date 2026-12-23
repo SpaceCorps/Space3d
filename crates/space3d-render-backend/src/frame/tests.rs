@@ -2995,3 +2995,44 @@ fn frames_go_on_while_their_pipelines_compile() {
     assert_eq!(differing_px(&other, &picture(&mut app)), 0, "and then with the new one");
     assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
 }
+
+/// What the pipelines of one renderer took to compile, the next one finds in the folder that an
+/// app names, and it draws the same with it.
+#[test]
+fn compiled_pipelines_are_kept_between_renderers() {
+    use crate::{Camera3d, Mesh3d, PipelineCacheFolder, RenderPlugin};
+    use space3d_core::{MeshData, Transform};
+    let folder = tempfile::tempdir().unwrap();
+    let run = || {
+        let mut app = space3d_core::App::new();
+        app.add_plugin(RenderPlugin::headless(32, 32));
+        app.insert_resource(PipelineCacheFolder(folder.path().to_owned()));
+        let mesh = app.resources.expect_mut::<RenderAssets>().add_mesh(MeshData::cube(1.0));
+        app.world
+            .spawn((Transform::default(), Mesh3d(mesh), Material::srgb(0.2, 0.9, 0.1)));
+        app.world
+            .spawn((Transform::from_xyz(0.0, 0.0, 3.0), Camera3d::default()));
+        let picture = crate::render_to_image(&mut app)?;
+        let r = app.resources.expect::<Renderer>();
+        let loaded = r.pipeline_cache.as_ref().map(|c| c.loaded());
+        assert_eq!(
+            loaded.is_some(),
+            r.device.features().contains(wgpu::Features::PIPELINE_CACHE)
+        );
+        let saved = r.save_pipeline_cache().unwrap();
+        assert!(saved || loaded != Some(0), "the first one has something to write");
+        Some((picture, loaded, r.gpu_error_count()))
+    };
+    let Some((first, loaded, 0)) = run() else {
+        eprintln!("skipping GPU test: no adapter available");
+        return;
+    };
+    let Some(loaded) = loaded else {
+        eprintln!("skipping GPU test: the adapter has no pipeline caches");
+        return;
+    };
+    assert_eq!(loaded, 0, "the folder was empty");
+    let (second, loaded, errors) = run().unwrap();
+    assert!(loaded.unwrap() > 0 && errors == 0);
+    assert_eq!(differing_px(&first, &second), 0);
+}

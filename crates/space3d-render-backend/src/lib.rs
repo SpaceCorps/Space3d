@@ -83,7 +83,8 @@ pub use overlay::{
     SharedOverlay, lock_overlay,
 };
 pub use renderer::{
-    DisplayHandle, PrewarmRequest, RenderCapabilities, RenderError, Renderer, RendererConfig, RendererDevice,
+    DisplayHandle, PipelineCacheFolder, PrewarmRequest, RenderCapabilities, RenderError, Renderer, RendererConfig,
+    RendererDevice,
 };
 pub use shader::CustomShader;
 pub use stats::{DrawPath, RenderStats};
@@ -112,6 +113,14 @@ pub use unproject::{inverse_proj_rot, unproject_ray};
 
 pub use glam;
 pub use wgpu;
+
+pub mod pipeline_cache {
+    //! The pipeline cache of a device, for render nodes and overlays that create pipelines of
+    //! their own: `cache: pipeline_cache::of(device).as_ref()` in the descriptor keeps them on
+    //! disk together with the renderer's ([`crate::PipelineCacheFolder`]).
+
+    pub use space3d_pipeline_cache::of;
+}
 
 use space3d_core::{App, ImageData, Plugin, Stage, SystemCtx};
 

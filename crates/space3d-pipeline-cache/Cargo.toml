@@ -1,0 +1,19 @@
+[package]
+name = "space3d-pipeline-cache"
+description = "Space3d pipeline cache: compiled pipelines kept on disk between runs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+wgpu.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+space3d-tasks.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true
+tempfile.workspace = true

@@ -466,7 +466,7 @@ impl Pipelines {
                     module: &module,
                     entry_point: Some(name),
                     compilation_options: Default::default(),
-                    cache: None,
+                    cache: space3d_pipeline_cache::of(device).as_ref(),
                 })
             };
             let (mark, scan, scatter) = (entry("cull_mark"), entry("cull_scan"), entry("cull_scatter"));
@@ -500,7 +500,7 @@ impl Pipelines {
                 module: &cmodule,
                 entry_point: Some("compact"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: space3d_pipeline_cache::of(device).as_ref(),
             });
             CullPipelines {
                 bgl,
@@ -905,7 +905,7 @@ impl Pipelines {
                     targets: &[Some(format.into())],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: space3d_pipeline_cache::of(device).as_ref(),
             })
         });
         (p, &blit.bgl)
@@ -966,7 +966,7 @@ impl Pipelines {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: space3d_pipeline_cache::of(device).as_ref(),
             })
         })
     }
@@ -1039,7 +1039,7 @@ impl Pipelines {
                     targets: &[],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: space3d_pipeline_cache::of(device).as_ref(),
             })
         });
         (p, &r.bgl)

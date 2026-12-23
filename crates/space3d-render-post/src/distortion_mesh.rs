@@ -224,7 +224,7 @@ impl Gpu {
                 targets: &[Some(target.color_target(Some(DISTORTION_BLEND)))],
             }),
             multiview_mask: None,
-            cache: None,
+            cache: space3d_pipeline_cache::of(device).as_ref(),
         });
         self.pipelines.push((target, pipeline));
         &self.pipelines.last().expect("pushed").1
