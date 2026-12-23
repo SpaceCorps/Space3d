@@ -5314,6 +5314,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-component-values"
+version = "0.1.0"
+dependencies = [
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-component-values-tests"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-component-values",
+ "space3d-level",
+ "space3d-scene",
+]
+
+[[package]]
 name = "space3d-core"
 version = "0.1.0"
 dependencies = [
@@ -5575,6 +5596,22 @@ dependencies = [
  "rapier3d",
  "space3d-core",
  "tracing",
+]
+
+[[package]]
+name = "space3d-placement"
+version = "0.1.0"
+dependencies = [
+ "space3d-core",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-placement-tests"
+version = "0.1.0"
+dependencies = [
+ "space3d-core",
+ "space3d-placement",
 ]
 
 [[package]]
@@ -5844,6 +5881,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-scene-outline"
+version = "0.1.0"
+dependencies = [
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-scene-outline-tests"
+version = "0.1.0"
+dependencies = [
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+ "space3d-scene-outline",
+]
+
+[[package]]
 name = "space3d-server"
 version = "0.1.0"
 dependencies = [
@@ -5966,6 +6024,21 @@ dependencies = [
  "space3d-core",
  "space3d-platform",
  "space3d-ui",
+]
+
+[[package]]
+name = "space3d-view-fit"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+]
+
+[[package]]
+name = "space3d-view-fit-tests"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "space3d-view-fit",
 ]
 
 [[package]]

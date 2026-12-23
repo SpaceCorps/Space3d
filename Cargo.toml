@@ -45,6 +45,11 @@ space3d-audio = { path = "crates/space3d-audio" }
 space3d-physics = { path = "crates/space3d-physics" }
 space3d-scene = { path = "crates/space3d-scene" }
 space3d-level = { path = "crates/space3d-level" }
+space3d-component-values = { path = "crates/space3d-component-values" }
+space3d-scene-outline = { path = "crates/space3d-scene-outline" }
+space3d-placement = { path = "crates/space3d-placement" }
+space3d-view-fit = { path = "crates/space3d-view-fit" }
+space3d-ground-grid = { path = "crates/space3d-ground-grid" }
 space3d-host-bridge = { path = "crates/space3d-host-bridge" }
 space3d-editor-protocol = { path = "crates/space3d-editor-protocol" }
 space3d-platform = { path = "crates/space3d-platform" }
