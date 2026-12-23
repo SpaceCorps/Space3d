@@ -63,6 +63,11 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-placement` | for editors: world places, keeping them under another parent, putting things on a surface |
 | `space3d-view-fit` | where a camera has to stand to see everything |
 | `space3d-ground-grid` | for editors: the grid on the ground |
+| `space3d-selection-outline` | for editors: outlines around what is selected or under the pointer |
+| `space3d-box-select` | for editors: what a box drawn on the screen touches |
+| `space3d-axis-widget` | for editors: the small axes in a corner of the view |
+| `space3d-view-icons` | for editors: icons of lights, cameras and empty things |
+| `space3d-view-guides` | for editors: lines of a light's direction or range and a camera's view |
 | `space3d-stories` | storybook: registry + viewer + batch screenshotting |
 | `space3d-render-resources` | GPU assets, node contracts, device capabilities and ray tracing |
 | `space3d-render-extract` | ECS batching, material caching and instance uploads |

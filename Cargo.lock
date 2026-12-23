@@ -5296,6 +5296,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-axis-widget"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+]
+
+[[package]]
+name = "space3d-box-select"
+version = "0.1.0"
+dependencies = [
+ "space3d-core",
+]
+
+[[package]]
 name = "space3d-cli"
 version = "0.1.0"
 dependencies = [
@@ -5379,6 +5394,8 @@ dependencies = [
  "serde",
  "serde_json",
  "space3d-assets",
+ "space3d-axis-widget",
+ "space3d-box-select",
  "space3d-component-values",
  "space3d-core",
  "space3d-editor-protocol",
@@ -5393,10 +5410,13 @@ dependencies = [
  "space3d-render",
  "space3d-scene",
  "space3d-scene-outline",
+ "space3d-selection-outline",
  "space3d-stories",
  "space3d-tasks",
  "space3d-ui",
  "space3d-view-fit",
+ "space3d-view-guides",
+ "space3d-view-icons",
  "tempfile",
  "tracing",
  "wasm-bindgen",
@@ -5408,8 +5428,10 @@ dependencies = [
 name = "space3d-editor-host-tests"
 version = "0.1.0"
 dependencies = [
+ "egui",
  "serde_json",
  "space3d-assets",
+ "space3d-axis-widget",
  "space3d-core",
  "space3d-editor",
  "space3d-level",
@@ -5991,6 +6013,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-selection-outline"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "space3d-core",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-selection-outline-tests"
+version = "0.1.0"
+dependencies = [
+ "pollster",
+ "space3d-core",
+ "space3d-render",
+ "space3d-selection-outline",
+]
+
+[[package]]
 name = "space3d-server"
 version = "0.1.0"
 dependencies = [
@@ -6128,6 +6169,34 @@ version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
  "space3d-view-fit",
+]
+
+[[package]]
+name = "space3d-view-guides"
+version = "0.1.0"
+dependencies = [
+ "space3d-core",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-view-icons"
+version = "0.1.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
+name = "space3d-view-tools-tests"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "space3d-axis-widget",
+ "space3d-box-select",
+ "space3d-core",
+ "space3d-render",
+ "space3d-view-guides",
+ "space3d-view-icons",
 ]
 
 [[package]]

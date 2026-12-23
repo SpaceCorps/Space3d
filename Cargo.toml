@@ -51,6 +51,11 @@ space3d-scene-outline = { path = "crates/space3d-scene-outline" }
 space3d-placement = { path = "crates/space3d-placement" }
 space3d-view-fit = { path = "crates/space3d-view-fit" }
 space3d-ground-grid = { path = "crates/space3d-ground-grid" }
+space3d-selection-outline = { path = "crates/space3d-selection-outline" }
+space3d-box-select = { path = "crates/space3d-box-select" }
+space3d-axis-widget = { path = "crates/space3d-axis-widget" }
+space3d-view-icons = { path = "crates/space3d-view-icons" }
+space3d-view-guides = { path = "crates/space3d-view-guides" }
 space3d-host-bridge = { path = "crates/space3d-host-bridge" }
 space3d-editor-protocol = { path = "crates/space3d-editor-protocol" }
 space3d-editor-reports = { path = "crates/space3d-editor-reports" }
