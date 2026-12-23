@@ -34,7 +34,13 @@ fn everything_is_in_view_and_as_large_as_it_can_be() {
     let floor = corners(Vec3::new(-8.0, -1.0, -8.0), Vec3::new(8.0, 0.0, 8.0));
     let tower = corners(Vec3::new(3.0, 0.0, 3.0), Vec3::new(4.0, 12.0, 4.0));
     let points: Vec<Vec3> = floor.into_iter().chain(tower).collect();
-    for (yaw, pitch) in [(0.6, -0.45), (0.0, 0.0), (3.0, -1.5), (-2.0, 0.9), (0.0, -1.5707963)] {
+    for (yaw, pitch) in [
+        (0.6, -0.45),
+        (0.0, 0.0),
+        (3.0, -1.5),
+        (-2.0, 0.9),
+        (0.0, -std::f32::consts::FRAC_PI_2),
+    ] {
         let rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
         let most_seen = |lens: Lens| {
             let view = fit(points.iter().copied(), rotation, lens, 0.1).unwrap();

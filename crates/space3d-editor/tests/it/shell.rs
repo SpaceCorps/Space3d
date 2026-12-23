@@ -392,7 +392,9 @@ fn dock_layout_screenshot() {
     }
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
     let ppp = ctx.pixels_per_point();
-    let bottom = egui::containers::panel::PanelState::load(&ctx, egui::Id::unique("space3d_editor_bottom"))
+    // (The id of a panel is made from that of the `Ui` it is in, the first root one.)
+    let id = egui::Id::unique(("space3d_root_ui", 1_u64)).with("space3d_editor_bottom");
+    let bottom = egui::containers::panel::PanelState::load(&ctx, id)
         .expect("bottom dock shown")
         .outer_rect;
     let blue = |p: [u8; 4]| p == [0, 0, 255, 255];
