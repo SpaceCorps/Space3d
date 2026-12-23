@@ -51,11 +51,12 @@ jobs:
           echo "ASSET=$(basename "$asset")" >> "$GITHUB_ENV"
       - name: Smoke test the packaged binary
         # x86_64-apple-darwin is cross-compiled on an Apple silicon runner.
+        # The Windows runners have no `unzip`; their own tar.exe reads zip files.
         if: matrix.target != 'x86_64-apple-darwin'
         shell: bash
         run: |
           mkdir smoke && cd smoke
-          if [ "${{ matrix.ext }}" = zip ]; then unzip -q "../dist/$ASSET"; else tar xzf "../dist/$ASSET"; fi
+          if [ "${{ matrix.ext }}" = zip ]; then /c/Windows/System32/tar.exe -xf "../dist/$ASSET"; else tar xzf "../dist/$ASSET"; fi
           "./${ASSET%.${{ matrix.ext }}}/space3d" --version
       - uses: actions/upload-artifact@v7
         with: { name: "bin-${{ matrix.target }}", path: "dist/${{ env.ASSET }}*" }
