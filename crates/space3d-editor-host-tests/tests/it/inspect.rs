@@ -78,6 +78,11 @@ fn several_show_what_all_of_them_have_and_where_they_differ() {
         assert!(mixed.contains(&json!(differs)), "{differs} in {mixed:?}");
     }
     assert!(!mixed.contains(&json!("/Transform/translation/0")));
+    let values = inspect["values"].as_object().unwrap();
+    assert_eq!(values.len(), mixed.len());
+    assert_eq!(values["/Name"], json!(["crate", "ball"]));
+    assert_eq!(values["/Transform/translation/2"], json!([0.1, 0.0]));
+    assert_eq!(values["/MeshSource"][0], json!({"Cube": {"size": 2.0}}));
 
     let messages = editor.done(json!({"command": "select", "ids": [id(4), id(2)]}));
     let inspect = Editor::last(&messages, "inspect");
@@ -119,6 +124,113 @@ fn a_drag_is_one_step_for_all_of_them() {
     }
     editor.done(json!({"command": "undo"}));
     assert_eq!(editor.x_of("crate"), 1.0);
+}
+
+#[test]
+fn values_are_told_in_the_order_of_the_selection() {
+    let mut editor = Editor::with(&shapes());
+    for ids in [json!([id(5), id(4), id(1)]), json!([id(1), id(5), id(4)])] {
+        let messages = editor.done(json!({"command": "select", "ids": ids}));
+        assert_eq!(Editor::last(&messages, "selection")["ids"], ids);
+        let of = |n: u32| match n {
+            1 => json!("player"),
+            4 => json!("crate"),
+            _ => json!("ball"),
+        };
+        let numbers = ids.as_array().unwrap().iter();
+        let names: Vec<Value> = numbers
+            .map(|one| of(one.as_str().unwrap()[35..].parse().unwrap()))
+            .collect();
+        assert_eq!(Editor::last(&messages, "inspect")["values"]["/Name"], json!(names));
+    }
+    // One alone has no differences, and of very many they are not told.
+    let messages = editor.done(json!({"command": "select", "ids": [id(4)]}));
+    assert!(Editor::last(&messages, "inspect").get("values").is_none());
+    let things: String = (10..211)
+        .map(|n| format!(r#"(id: "{}", components: {{"Name": "{n}"}}),"#, id(n)))
+        .collect();
+    let mut editor = Editor::with(&format!("(entities: [{things}])"));
+    let ids: Vec<String> = (10..211).map(id).collect();
+    let messages = editor.done(json!({"command": "select", "ids": ids}));
+    let inspect = Editor::last(&messages, "inspect");
+    assert_eq!((&inspect["count"], &inspect["mixed"]), (&json!(201), &json!(["/Name"])));
+    assert!(inspect.get("values").is_none());
+    let messages = editor.done(json!({"command": "select", "ids": ids[1..]}));
+    let values = &Editor::last(&messages, "inspect")["values"]["/Name"];
+    assert_eq!(values.as_array().unwrap().len(), 200);
+}
+
+fn set_each(component: &str, path: Value, values: Value, last: bool) -> Value {
+    json!({"command": "set-each", "component": component, "path": path, "values": values, "final": last})
+}
+
+#[test]
+fn each_of_them_gets_its_own_value_in_one_step() {
+    let mut editor = Editor::with(&shapes());
+    editor.done(json!({"command": "add-component", "ids": [id(5)], "component": "Material"}));
+    editor.done(set(
+        json!([id(5)]),
+        "Material",
+        json!(["base_color"]),
+        json!([1, 1, 1, 0.5]),
+        true,
+    ));
+    let before = editor.save();
+    // A colour for both, and each keeps its opacity.
+    for n in 1..=10 {
+        let red = f64::from(n) / 10.0;
+        let values = json!([{"id": id(4), "value": [red, 0, 0, 1]}, {"id": id(5), "value": [red, 0, 0, 0.5]}]);
+        editor.post_command(set_each("Material", json!(["base_color"]), values, n == 10));
+        editor.frames(1);
+    }
+    let color = |editor: &Editor, name: &str| editor.component::<Material>(name).base_color.to_array();
+    assert_eq!(color(&editor, "crate"), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(color(&editor, "ball"), [1.0, 0.0, 0.0, 0.5]);
+    assert_eq!(editor.state()["undo"], "Set base color of 2 entities");
+    editor.done(json!({"command": "undo"}));
+    assert_eq!(editor.save(), before);
+    editor.done(json!({"command": "redo"}));
+    assert_eq!(color(&editor, "ball"), [1.0, 0.0, 0.0, 0.5]);
+
+    // Two that are final are two steps, and names are cleaned as those of `set`.
+    let names = |a: &str, b: &str| json!([{"id": id(4), "value": a}, {"id": id(5), "value": b}]);
+    editor.done(set_each("Name", json!([]), names(" box ", "marble"), true));
+    editor.done(set_each("Name", json!([]), names("lid", ""), true));
+    editor.entity("lid");
+    assert_eq!(editor.app.world.query::<&Name>().iter().count(), 4, "the ball has none");
+    editor.done(json!({"command": "undo"}));
+    editor.entity("box");
+    editor.entity("marble");
+}
+
+#[test]
+fn values_for_each_are_all_set_or_none() {
+    let mut editor = Editor::with(&shapes());
+    let before = editor.save();
+    let path = json!(["translation", 0]);
+    for (component, values) in [
+        (
+            "Transform",
+            json!([{"id": id(4), "value": 1}, {"id": id(5), "value": "far"}]),
+        ),
+        (
+            "Transform",
+            json!([{"id": id(4), "value": 1}, {"id": id(99), "value": 2}]),
+        ),
+        (
+            "Transform",
+            json!([{"id": id(4), "value": 1}, {"id": id(4), "value": 2}]),
+        ),
+        (
+            "Material",
+            json!([{"id": id(4), "value": 1}, {"id": id(5), "value": 1}]),
+        ),
+    ] {
+        editor.refused(set_each(component, path.clone(), values, true));
+    }
+    editor.done(set_each("Transform", path, json!([]), true));
+    assert_eq!(editor.save(), before);
+    assert_eq!(editor.state()["canUndo"], false);
 }
 
 #[test]

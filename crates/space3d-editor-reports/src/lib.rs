@@ -130,7 +130,9 @@ impl Reports {
     /// The values of what is selected, when any of them changed. The more there are, the longer the
     /// next ones wait.
     pub fn inspect(&mut self, now: f64, mark: u64, inspect: Inspect) -> Option<Event> {
-        let weight: usize = inspect.components.iter().map(|c| weight(&c.value)).sum();
+        let each = inspect.values.iter().flat_map(|values| values.values().flatten());
+        let all = inspect.components.iter().map(|c| &c.value).chain(each);
+        let weight: usize = all.map(weight).sum();
         let slower = 1.0 + weight as f64 / VALUES_WEIGHT + inspect.count as f64 / 50.0;
         self.values_every = (VALUES_EVERY * slower.floor()).min(VALUES_MOST);
         self.inspect.news(now, mark, inspect).map(Event::Inspect)

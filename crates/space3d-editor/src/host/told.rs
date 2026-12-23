@@ -12,12 +12,15 @@ use space3d_core::{SystemCtx, Time, Transform};
 use space3d_editor_protocol::{Component, Entity as Told, EntityKind, Event, Inspect, Selection, Space, State, Tool};
 use space3d_editor_reports::Reports;
 use space3d_level::shorten_floats;
-use space3d_scene::{ComponentRegistry, PARENT, save_entities};
+use space3d_scene::{ComponentRegistry, ComponentValue, PARENT, save_entities};
 use space3d_scene_outline::{FileOrder, Kind, outline};
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// So many selected entities are compared for what differs between them, at most.
 const COMPARED: usize = 1000;
+/// The values of so many are told one by one, at most.
+const EACH: usize = 200;
 
 /// What only the host knows of the [`State`].
 pub(super) struct Hosts {
@@ -145,6 +148,13 @@ impl Teller {
         let missing = |name: &&String| !(first.contains_key(*name) && in_all(name));
         let addable = offered.1.iter().filter(missing).cloned().collect();
         let mixed = differences(&first, &others);
+        let values = (2..=EACH).contains(&selected.len()).then(|| {
+            let all: Vec<&Components> = std::iter::once(&first).chain(&others).collect();
+            let of_all =
+                |at: &str| -> Option<Vec<ComponentValue>> { all.iter().map(|one| value_at(one, at)).collect() };
+            let told = mixed.iter().filter_map(|at| Some((at.clone(), of_all(at)?)));
+            told.collect::<BTreeMap<_, _>>()
+        });
         let fixed = |name: &str| compared.iter().any(|&e| is_fixed(sys.world, e, name));
         let components = first
             .into_iter()
@@ -161,8 +171,28 @@ impl Teller {
             components,
             addable,
             mixed,
+            values,
         }
     }
+}
+
+/// The value that a JSON pointer with the component's name first leads to. `None` for a long one, such as
+/// the points of a mesh.
+fn value_at(components: &Components, pointer: &str) -> Option<ComponentValue> {
+    fn is_short(value: &ComponentValue, room: &mut usize) -> bool {
+        *room = room.saturating_sub(1);
+        *room > 0
+            && match value {
+                ComponentValue::Array(items) => items.iter().all(|item| is_short(item, room)),
+                ComponentValue::Object(fields) => fields.values().all(|field| is_short(field, room)),
+                _ => true,
+            }
+    }
+    let rest = pointer.trim_start_matches('/');
+    let (name, inside) = rest.find('/').map_or((rest, ""), |end| rest.split_at(end));
+    let name = name.replace("~1", "/").replace("~0", "~");
+    let value = components.get(&name)?.pointer(inside)?;
+    is_short(value, &mut 100).then(|| value.clone())
 }
 
 /// The components that an inspector can offer: with something to start with, and not those that are set

@@ -29,7 +29,7 @@ use crate::editor::{EditorState, Tools, with_registry, with_tools};
 use crate::scene_ops;
 use crate::sim::SimControl;
 use crate::viewport::GizmoMode;
-use edit::{Setting, Unfinished};
+use edit::{New, Setting, Unfinished};
 use file::Broken;
 use line::Line;
 use space3d_core::hecs::{Entity, World};
@@ -335,7 +335,23 @@ impl Host {
                 let setting = Setting {
                     component: &component,
                     path: &path,
-                    value,
+                    value: New::Same(value),
+                    last,
+                };
+                edit::set(sys, t, unfinished, now, &entities, setting)
+            }),
+            Command::SetEach {
+                component,
+                path,
+                values,
+                last,
+            } => self.go_on(sys, t, |unfinished, now, sys, t| {
+                let (ids, values): (Vec<String>, Vec<_>) = values.into_iter().map(|one| (one.id, one.value)).unzip();
+                let entities = ids::each_of(sys.world, &ids)?;
+                let setting = Setting {
+                    component: &component,
+                    path: &path,
+                    value: New::Each(values),
                     last,
                 };
                 edit::set(sys, t, unfinished, now, &entities, setting)
@@ -465,14 +481,23 @@ fn now(sys: &SystemCtx) -> f64 {
 /// last of the drag: what that sets might be refused.)
 fn is_outdated(request: &Result<Request, String>, next: Option<&Result<Request, String>>) -> bool {
     fn target(request: &Result<Request, String>) -> Option<impl PartialEq + '_> {
-        match request {
-            Ok(Request::Command(Command::Set {
+        let Ok(Request::Command(command)) = request else {
+            return None;
+        };
+        match command {
+            Command::Set {
                 ids,
                 component,
                 path,
                 last: false,
                 ..
-            })) => Some((ids, component, path)),
+            } => Some((ids.iter().collect::<Vec<_>>(), component, path)),
+            Command::SetEach {
+                component,
+                path,
+                values,
+                last: false,
+            } => Some((values.iter().map(|one| &one.id).collect(), component, path)),
             _ => None,
         }
     }

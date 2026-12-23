@@ -37,6 +37,16 @@ pub(super) fn all_of(world: &World, ids: &[String]) -> Result<Vec<Entity>, Strin
     }
 }
 
+/// The entities with these ids, one for each; an error when one of them is not there or comes twice.
+pub(super) fn each_of(world: &World, ids: &[String]) -> Result<Vec<Entity>, String> {
+    let entities = all_of(world, ids)?;
+    if entities.len() == ids.len() {
+        Ok(entities)
+    } else {
+        Err("a value is given twice for the same entity".into())
+    }
+}
+
 /// The entity with this id.
 pub(super) fn one(world: &World, id: &str) -> Result<Entity, String> {
     let ids = [id.to_owned()];

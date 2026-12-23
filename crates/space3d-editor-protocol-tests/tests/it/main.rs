@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use space3d_editor_protocol::{
     Axis, Command, Component, Entity, EntityKind, Event, Inspect, Kind, PROTOCOL, PathStep, Request, Selection, Space,
-    State, Tool,
+    State, Tool, ValueOf,
 };
 
 fn parse(message: Value) -> Option<Result<Request, String>> {
@@ -175,6 +175,47 @@ fn set_is_read_with_its_path_and_value() {
     assert!(matches!(whole, Command::Set { path, value, .. } if path.is_empty() && value["Cube"]["size"].is_null()));
     assert_eq!(PathStep::Place(7).to_string(), "7");
     assert_eq!(PathStep::Name("a b".into()).to_string(), "a b");
+}
+
+#[test]
+fn set_each_is_read_with_a_value_for_each() {
+    let message = |more: Value| {
+        let mut message = with(
+            "set-each",
+            json!({"component": "Material", "path": ["base_color"],
+                   "values": [{"id": "a", "value": [1, 0, 0, 1]}, {"id": "b", "value": null}]}),
+        );
+        for (key, value) in more.as_object().unwrap() {
+            message[key] = value.clone();
+        }
+        message
+    };
+    let expected = |last: bool| Command::SetEach {
+        component: "Material".into(),
+        path: vec![PathStep::Name("base_color".into())],
+        values: vec![
+            ValueOf {
+                id: "a".into(),
+                value: json!([1, 0, 0, 1]),
+            },
+            ValueOf {
+                id: "b".into(),
+                value: json!(null),
+            },
+        ],
+        last,
+    };
+    assert_eq!(read(message(json!({}))), expected(true));
+    assert_eq!(read(message(json!({"final": false}))), expected(false));
+    for wrong in [
+        json!({"values": [{"id": "a"}]}),
+        json!({"values": [{"value": 1}]}),
+        json!({"values": {"a": 1}}),
+        json!({"path": null}),
+    ] {
+        let parsed = parse(message(wrong.clone()));
+        assert!(matches!(parsed, Some(Err(_))), "{wrong}: {parsed:?}");
+    }
 }
 
 #[test]
@@ -371,7 +412,9 @@ fn events_are_written_as_the_contract_says() {
         })),
         json!({"type": "space3d:inspect", "id": "a", "count": 2,
                "components": [{"name": "Name", "value": "sun", "fixed": true}],
-               "addable": ["Tags"], "mixed": ["/Transform/translation/0"]})
+               "addable": ["Tags"], "mixed": ["/Transform/translation/0"],
+               "values": {"/Transform/translation/0": [1, 2.5]}})
+            values: Some([("/Transform/translation/0".into(), vec![json!(1), json!(2.5)])].into()),
     );
     assert_eq!(
         wire(Event::Inspect(Inspect::default())),

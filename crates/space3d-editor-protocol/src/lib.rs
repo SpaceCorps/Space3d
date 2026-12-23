@@ -14,6 +14,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// The protocol version both sides speak.
@@ -151,6 +152,19 @@ pub enum Command {
         #[serde(rename = "final", default = "yes")]
         last: bool,
     },
+    /// Set a value of a component of several entities, for each of them its own: as [`Self::Set`], one
+    /// step to undo, and all of them or none.
+    SetEach {
+        /// The component's name in the scene file.
+        component: String,
+        /// The way to the value inside the component's; empty: all of it.
+        path: Vec<PathStep>,
+        /// The new values.
+        values: Vec<ValueOf>,
+        /// As in [`Self::Set`].
+        #[serde(rename = "final", default = "yes")]
+        last: bool,
+    },
     /// Give entities a component with the value it starts with.
     AddComponent {
         /// The entities.
@@ -165,6 +179,15 @@ pub enum Command {
         /// The component's name in the scene file.
         component: String,
     },
+}
+
+/// A value for one entity.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ValueOf {
+    /// The entity.
+    pub id: String,
+    /// Its new value.
+    pub value: Value,
 }
 
 /// `null` is something else than nothing said at all.
@@ -436,6 +459,11 @@ pub struct Component {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Selection {
     /// Their stable ids, the primary one first.
+    /// The value of each of the entities, in the order of [`Selection::ids`], for each of
+    /// [`Self::mixed`]. Not said for a single one, not for more than 200, and not of long values such as
+    /// the points of a mesh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<BTreeMap<String, Vec<Value>>>,
     pub ids: Vec<String>,
     /// The name of the primary one.
     pub name: String,

@@ -222,11 +222,19 @@ pub(super) fn put_under(
     Ok(())
 }
 
+/// What to set in a component.
+pub(super) enum New {
+    /// The same for all of the entities.
+    Same(ComponentValue),
+    /// One for each of them, in their order.
+    Each(Vec<ComponentValue>),
+}
+
 /// A value for a component of several entities.
 pub(super) struct Setting<'a> {
     pub(super) component: &'a str,
     pub(super) path: &'a [PathStep],
-    pub(super) value: ComponentValue,
+    pub(super) value: New,
     /// No other value follows for the same undo step.
     pub(super) last: bool,
 }
@@ -242,7 +250,7 @@ pub(super) fn set(
     let Setting {
         component,
         path,
-        mut value,
+        value,
         last,
     } = setting;
     if entities.is_empty() {
@@ -261,7 +269,7 @@ pub(super) fn set(
             t.history.end_merge();
         }
     };
-    let changed = values(sys, entities, component, &steps, &mut value);
+    let changed = values(sys, entities, component, &steps, value);
     let (before, after) = match changed {
         Ok(changed) => changed,
         Err(why) => {
@@ -323,7 +331,7 @@ fn values(
     entities: &[Entity],
     component: &str,
     path: &[String],
-    value: &mut ComponentValue,
+    value: New,
 ) -> Result<(Values, Values), String> {
     let registry = sys.resources.get::<ComponentRegistry>();
     is_in(registry, component)?;
@@ -338,26 +346,36 @@ fn values(
             Some(value) => Some(value.map_err(|err| err.to_string())?),
         });
     }
-    if component == "Name"
-        && path.is_empty()
-        && let Some(name) = value.as_str()
-    {
-        match clean_name(name)? {
-            Some(name) => *value = name.into(),
-            None => return Ok((before, vec![None; entities.len()])),
+    let mut new = match value {
+        New::Same(value) => vec![value; entities.len()],
+        New::Each(values) => values,
+    };
+    // An empty name takes the name away.
+    let mut taken = vec![false; entities.len()];
+    if component == "Name" && path.is_empty() {
+        for (value, taken) in new.iter_mut().zip(&mut taken) {
+            if let Some(name) = value.as_str() {
+                let name = clean_name(name)?;
+                *taken = name.is_none();
+                *value = name.unwrap_or_default().into();
+            }
         }
     }
     let mut asked = Vec::with_capacity(entities.len());
-    for (&e, before) in entities.iter().zip(&before) {
+    for ((&e, before), value) in entities.iter().zip(&before).zip(new) {
         if before.is_none() && !path.is_empty() {
             return Err(format!("{} has no {}", short_name(sys.world, e), in_words(component)));
         }
         let mut whole = before.clone().unwrap_or_default();
-        put(&mut whole, path, value.clone()).map_err(|why| format!("{component}: {}", shortened(&why)))?;
+        put(&mut whole, path, value).map_err(|why| format!("{component}: {}", shortened(&why)))?;
         asked.push(whole);
     }
     let after = accept_all(registry, component, &asked)?;
-    Ok((before, after.into_iter().map(Some).collect()))
+    let after = after
+        .into_iter()
+        .zip(taken)
+        .map(|(value, taken)| (!taken).then_some(value));
+    Ok((before, after.collect()))
 }
 
 /// What a `component` cannot be seen without: a material for those that have none.
