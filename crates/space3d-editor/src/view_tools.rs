@@ -211,10 +211,7 @@ impl Seen<'_> {
         let size = self.size();
         for [a, b] in self.guides() {
             if let Some([a, b]) = self.camera.project_line(a, b, size) {
-                painter.line_segment(
-                    [Pos2::new(a.x, a.y), Pos2::new(b.x, b.y)],
-                    Stroke::new(1.7, SELECTED),
-                );
+                painter.line_segment([Pos2::new(a.x, a.y), Pos2::new(b.x, b.y)], Stroke::new(1.7, SELECTED));
             }
         }
         for one in icons {
