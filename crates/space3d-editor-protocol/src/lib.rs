@@ -302,7 +302,8 @@ pub enum Event {
     /// Keys were pressed that are for the host.
     #[serde(rename = "space3d:shortcut")]
     Shortcut {
-        /// `"k"`, `"b"`, `"1"` to `"4"` (with Ctrl or Cmd), or `"?"`.
+        /// `"k"`, `"b"`, `"1"` to `"4"` (with Ctrl or Cmd), `"?"`, or `"F2"` (without; for the name of
+        /// what is selected).
         key: String,
     },
     /// Something went wrong.

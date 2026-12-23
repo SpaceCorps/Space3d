@@ -6,7 +6,7 @@ use crate::asset_browser::retry;
 use crate::components::{MeshSource, ensure_stable_id, find_all_by_id, names, names_of, short_name, shortened};
 use crate::editor::{Tools, selection_roots, with_registry};
 use crate::history::{EditCommand, Move, Under};
-use crate::scene_ops::new_material;
+use crate::scene_ops::{new_material, subtrees};
 use space3d_component_values::{accept_all, pointer, put, starting_value};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Name, Parent, SystemCtx, Transform};
@@ -114,6 +114,11 @@ pub(super) fn rename(sys: &mut SystemCtx, t: &mut Tools, e: Entity, name: &str) 
 }
 
 pub(super) fn hide(sys: &mut SystemCtx, t: &mut Tools, entities: &[Entity], hidden: bool) {
+    hide_as(sys, t, entities, hidden, None);
+}
+
+/// [`hide`], as an undo step that names `of` and not all that changed.
+fn hide_as(sys: &mut SystemCtx, t: &mut Tools, entities: &[Entity], hidden: bool, of: Option<&[Entity]>) {
     let mut changed = Vec::new();
     let mut changes = Vec::new();
     for &e in entities {
@@ -133,17 +138,23 @@ pub(super) fn hide(sys: &mut SystemCtx, t: &mut Tools, entities: &[Entity], hidd
     }
     if !changes.is_empty() {
         let verb = if hidden { "Hide" } else { "Show" };
-        let label = format!("{verb} {}", names_of(sys.world, &changed));
+        let label = format!("{verb} {}", names_of(sys.world, of.unwrap_or(&changed)));
         execute(sys, t, EditCommand::set_many(label, changes));
     }
 }
 
-/// The H key: hide them all, or show them when all are hidden.
+/// The H key: what is selected and all that is under it is hidden when the first selected one is
+/// visible, and shown when it is not.
 pub(super) fn toggle_hidden(sys: &mut SystemCtx, t: &mut Tools) {
     let selected = t.state.selection.as_slice().to_vec();
-    let hidden = |e: &Entity| sys.world.get::<&Visibility>(*e).is_ok_and(|v| *v == Visibility::Hidden);
-    let all_hidden = selected.iter().all(hidden);
-    hide(sys, t, &selected, !all_hidden);
+    // (Inside the editor the first one is the last.)
+    let Some(&first) = selected.last() else { return };
+    let hidden = sys
+        .world
+        .get::<&Visibility>(first)
+        .is_ok_and(|v| *v == Visibility::Hidden);
+    let all = subtrees(sys.world, &selected);
+    hide_as(sys, t, &all, !hidden, Some(&selected));
 }
 
 pub(super) fn put_under(

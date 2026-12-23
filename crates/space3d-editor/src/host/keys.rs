@@ -11,7 +11,7 @@ use space3d_editor_protocol::Command;
 pub(crate) enum Pressed {
     /// What the page can ask for too.
     Command(Command),
-    /// Hide what is selected, or show it when all of it is hidden.
+    /// Hide what is selected and all that is under it, or show it.
     Hide,
     /// Something of the page's own.
     Shortcut(&'static str),
@@ -85,6 +85,8 @@ fn meaning(event: &Event, now: Now) -> Option<Pressed> {
         (Key::Escape, false) => Command::Select { ids: Vec::new() },
         (Key::Delete | Key::Backspace, false) if !now.playing => Command::Delete,
         (Key::H, false) if !now.playing => return Some(Pressed::Hide),
+        // The page has the names.
+        (Key::F2, false) if !now.playing => return Some(Pressed::Shortcut("F2")),
         _ => return None,
     };
     Some(Pressed::Command(command))
