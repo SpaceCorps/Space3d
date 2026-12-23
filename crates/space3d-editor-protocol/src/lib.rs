@@ -7,8 +7,8 @@
 //!
 //! let request = Request::parse(r#"{"type":"studio:command","command":"toggle-space"}"#);
 //! assert_eq!(request, Some(Ok(Request::Command(Command::ToggleSpace))));
-//! let ready = Event::Ready { protocol: PROTOCOL };
-//! assert_eq!(ready.to_json(), r#"{"type":"space3d:ready","protocol":1}"#);
+//! let ready = Event::Ready { protocol: PROTOCOL, touch: true };
+//! assert_eq!(ready.to_json(), r#"{"type":"space3d:ready","protocol":1,"touch":true}"#);
 //! ```
 #![warn(missing_docs)]
 
@@ -298,6 +298,8 @@ pub enum Event {
         path: String,
         /// How many entities the scene has.
         entities: usize,
+        /// Fingers can turn, slide and zoom the view.
+        touch: bool,
     },
     /// The person saved.
     #[serde(rename = "space3d:saved")]

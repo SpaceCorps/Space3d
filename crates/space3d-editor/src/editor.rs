@@ -1609,7 +1609,20 @@ fn view_system(ctx: &egui::Context, viewport: egui::Rect, sys: &mut SystemCtx, t
     {
         camera.look_from_side(end.direction());
     }
+    if t.state.gizmo.is_dragging()
+        && let Some(camera) = sys.resources.get_mut::<EditorCamera>()
+    {
+        camera.leave_the_finger();
+    }
     editor_camera_input(ctx, viewport, sys, t.state.selection.as_slice());
+    // The first of two fingers may have come down on an arrow.
+    if sys
+        .resources
+        .get::<EditorCamera>()
+        .is_some_and(EditorCamera::has_two_fingers)
+    {
+        t.state.gizmo.put_back(sys.world);
+    }
     let mut tools = std::mem::take(&mut t.state.view_tools);
     if ours && let Some(seen) = seen(ctx, viewport, sys, t.state, aspect) {
         tools.paint_under(&seen);

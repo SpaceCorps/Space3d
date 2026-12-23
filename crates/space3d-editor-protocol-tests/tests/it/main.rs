@@ -341,8 +341,11 @@ fn wire(event: Event) -> Value {
 fn events_are_written_as_the_contract_says() {
     assert_eq!(PROTOCOL, 1);
     assert_eq!(
-        wire(Event::Ready { protocol: PROTOCOL }),
-        json!({"type": "space3d:ready", "protocol": 1})
+        wire(Event::Ready {
+            protocol: PROTOCOL,
+            touch: true
+        }),
+        json!({"type": "space3d:ready", "protocol": 1, "touch": true})
     );
     assert_eq!(
         wire(Event::Loaded {

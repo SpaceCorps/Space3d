@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 mod add;
 mod entities;
+mod fingers;
 mod hostile;
 mod inspect;
 mod keys;
@@ -328,7 +329,10 @@ fn kinds(messages: &[Value]) -> Vec<&str> {
 fn it_says_it_is_ready_and_starts_as_an_editor() {
     let mut editor = Editor::new();
     let messages = editor.take();
-    assert_eq!(messages[0], json!({"type": "space3d:ready", "protocol": 1}));
+    assert_eq!(
+        messages[0],
+        json!({"type": "space3d:ready", "protocol": 1, "touch": true})
+    );
     assert_eq!(
         *Editor::last(&messages, "state"),
         json!({"type": "space3d:state", "playing": false, "paused": false, "dirty": false,

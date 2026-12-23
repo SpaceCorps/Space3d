@@ -70,6 +70,10 @@ const MESSAGES_A_FRAME: usize = 256;
 /// Put an editor app (with its `EditorPlugin` added and the game content set up) in host mode:
 /// the scene comes from and goes back to `transport` instead of files, the editor camera is on
 /// and the game is paused until Play. [`crate::editor_app`] does this in a framed web page.
+const READY: Event = Event::Ready {
+    protocol: PROTOCOL,
+    touch: true,
+};
 pub fn connect_host(app: &mut App, transport: impl HostTransport) {
     if let Some(state) = app.resources.get_mut::<EditorState>() {
         state.set_hosted();
@@ -171,7 +175,7 @@ impl Host {
         with_tools(sys, |sys, t| {
             if !self.ready {
                 self.ready = true;
-                self.line.send(Event::Ready { protocol: PROTOCOL });
+                self.line.send(READY);
             }
             self.act_on_keys(sys, t);
             self.act_on_messages(sys, t);
@@ -240,7 +244,7 @@ impl Host {
 
     /// Tell everything again.
     fn hello(&mut self, sys: &mut SystemCtx) {
-        self.line.send(Event::Ready { protocol: PROTOCOL });
+        self.line.send(READY);
         if let Some(broken) = &self.broken {
             let error = broken.error.clone();
             self.line.surely(error);

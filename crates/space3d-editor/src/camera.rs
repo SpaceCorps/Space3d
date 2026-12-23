@@ -23,6 +23,8 @@ const LOOK_SPEED: f32 = 0.008;
 const MAX_PITCH: f32 = 89f32.to_radians();
 /// As near as zooming comes to the pivot; from there on it takes the pivot along.
 const LEAST_DISTANCE: f32 = 0.2;
+/// A finger that went so far (in points) turns the camera and does not tap.
+const FINGER_TURNS: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum CamDrag {
@@ -31,13 +33,26 @@ enum CamDrag {
     Fly,
 }
 
+/// The fingers on a touch screen, from the first that goes down to the last that is lifted.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Fingers {
+    /// There are none, or what they do is not for the camera.
+    #[default]
+    None,
+    /// One, that went down here.
+    One { press: Vec2, turns: bool },
+    /// There were two at a time. (The one that is left does nothing any more.)
+    Two,
+}
+
 /// Editor camera state (resource inserted by `EditorPlugin`).
 ///
 /// The view looks at `target` from `distance` away; `yaw` turns around +Y (0 looks along
 /// -Z) and `pitch` up/down. Controls (inside the viewport, not over an egui window):
 /// orbit = Alt + left drag or middle drag, pan = Shift + middle drag, zoom = scroll or pinch,
 /// towards what is under the pointer, fly = hold the right button + WASD / QE (Shift = faster,
-/// scroll = change the speed) and look with the mouse, `F` = frame the selection.
+/// scroll = change the speed) and look with the mouse, `F` = frame the selection. On a touch screen
+/// one finger orbits, two pan and zoom.
 #[derive(Clone, Debug)]
 pub struct EditorCamera {
     /// Render through the editor camera (`false`: the game's own camera).
@@ -59,6 +74,7 @@ pub struct EditorCamera {
     initialized: bool,
     entity: Option<Entity>,
     drag: Option<CamDrag>,
+    fingers: Fingers,
     /// Game cameras switched off for this frame (restored in `Stage::Last`).
     switched_off: Vec<Entity>,
 }
@@ -77,6 +93,7 @@ impl Default for EditorCamera {
             initialized: false,
             entity: None,
             drag: None,
+            fingers: Fingers::None,
             switched_off: Vec::new(),
         }
     }
@@ -138,9 +155,21 @@ impl EditorCamera {
         self.drag == Some(CamDrag::Fly)
     }
 
-    /// Whether a camera gesture (orbit / pan / fly) is in progress.
+    /// Whether a camera gesture (orbit / pan / fly, or fingers that move it) is in progress.
     pub fn is_dragging(&self) -> bool {
-        self.drag.is_some()
+        self.drag.is_some() || self.has_two_fingers() || matches!(self.fingers, Fingers::One { turns: true, .. })
+    }
+
+    /// Whether two fingers move the camera, or did and one of them is still down.
+    pub(crate) fn has_two_fingers(&self) -> bool {
+        self.fingers == Fingers::Two
+    }
+
+    /// The finger that went down moves something else.
+    pub(crate) fn leave_the_finger(&mut self) {
+        if !self.has_two_fingers() {
+            self.fingers = Fingers::None;
+        }
     }
 
     /// The editor camera entity, once spawned.
@@ -253,6 +282,58 @@ impl EditorCamera {
         }
     }
 
+    /// What fingers do in this frame. `in_view`: whether a point is on the view and nothing over it.
+    fn follow_fingers(&mut self, ctx: &egui::Context, view_height: f32, in_view: impl Fn(Option<egui::Pos2>) -> bool) {
+        let (touching, two, pressed, at, delta) = ctx.input(|i| {
+            (
+                i.any_touches(),
+                i.multi_touch(),
+                i.pointer.primary_pressed(),
+                i.pointer.latest_pos(),
+                i.pointer.delta(),
+            )
+        });
+        let point = |at: egui::Pos2| Vec2::new(at.x, at.y);
+        if !touching {
+            self.fingers = Fingers::None;
+        } else if let Some(two) = two {
+            if !self.has_two_fingers() && !in_view(Some(two.center_pos)) {
+                return;
+            }
+            self.fingers = Fingers::Two;
+            self.drag = None;
+            self.pan(Vec2::new(two.translation_delta.x, two.translation_delta.y), view_height);
+            if two.zoom_delta > 0.0 && two.zoom_delta.is_finite() && two.zoom_delta != 1.0 {
+                let screen = ctx.content_rect().size();
+                self.zoom(
+                    two.zoom_delta.recip(),
+                    point(two.center_pos),
+                    Vec2::new(screen.x, screen.y),
+                );
+            }
+        } else if pressed && in_view(at) {
+            if let Some(at) = at {
+                self.fingers = Fingers::One {
+                    press: point(at),
+                    turns: false,
+                };
+            }
+        } else if let (Fingers::One { press, turns }, Some(at)) = (self.fingers, at) {
+            let turns = turns || press.distance(point(at)) > FINGER_TURNS;
+            self.fingers = Fingers::One { press, turns };
+            if turns {
+                self.turn(Vec2::new(delta.x, delta.y));
+            }
+        }
+    }
+
+    /// Slide the view by `delta` points: what is at the pivot follows the pointer.
+    fn pan(&mut self, delta: Vec2, view_height: f32) {
+        let k = self.units_per_point(view_height);
+        let r = self.rotation();
+        self.target += (r * Vec3::NEG_X * delta.x + r * Vec3::Y * delta.y) * k;
+    }
+
     fn turn(&mut self, delta: Vec2) {
         self.yaw -= delta.x * LOOK_SPEED;
         self.pitch = (self.pitch - delta.y * LOOK_SPEED).clamp(-MAX_PITCH, MAX_PITCH);
@@ -270,6 +351,7 @@ impl EditorCamera {
     ) {
         if !self.enabled {
             self.drag = None;
+            self.fingers = Fingers::None;
             return;
         }
         self.init_from_world(world);
@@ -278,6 +360,7 @@ impl EditorCamera {
                 viewport.contains(pos) && ctx.layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background)
             })
         };
+        self.follow_fingers(ctx, viewport.height(), in_view);
         let input = ctx.input(|i| {
             (
                 i.pointer.hover_pos(),
@@ -319,11 +402,7 @@ impl EditorCamera {
 
         match self.drag {
             Some(CamDrag::Orbit) => self.turn(delta),
-            Some(CamDrag::Pan) => {
-                let k = self.units_per_point(viewport.height());
-                let r = self.rotation();
-                self.target += (r * Vec3::NEG_X * delta.x + r * Vec3::Y * delta.y) * k;
-            }
+            Some(CamDrag::Pan) => self.pan(delta, viewport.height()),
             Some(CamDrag::Fly) => {
                 let eye = self.eye();
                 self.turn(delta);

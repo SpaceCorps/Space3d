@@ -51,6 +51,8 @@ pub(crate) struct ViewTools {
 struct Press {
     at: Vec2,
     draws: bool,
+    /// By a finger, which draws no box: it turns the camera.
+    finger: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -321,12 +323,16 @@ impl ViewTools {
     /// After the gizmo. `pressed`: the left button went down on the view, on no handle; `busy`: the
     /// pointer moves something else. Returns what the person selects.
     pub(crate) fn take(&mut self, seen: &Seen, pressed: bool, busy: bool) -> Option<Taken> {
-        let (pointer, down) = seen.ctx.input(|i| {
+        let (pointer, down, finger) = seen.ctx.input(|i| {
             let pointer = i.pointer.latest_pos().map(|p| Vec2::new(p.x, p.y));
-            (pointer, i.pointer.primary_down())
+            (pointer, i.pointer.primary_down(), i.any_touches())
         });
         if pressed && let Some(at) = pointer {
-            self.press = Some(Press { at, draws: false });
+            self.press = Some(Press {
+                at,
+                draws: false,
+                finger,
+            });
         }
         if busy {
             self.press = None;
@@ -336,7 +342,7 @@ impl ViewTools {
             return None;
         };
         let to = pointer.unwrap_or(press.at);
-        press.draws |= press.at.distance(to) > DRAWS_A_BOX;
+        press.draws |= !press.finger && press.at.distance(to) > DRAWS_A_BOX;
         let press = *press;
         if !press.draws {
             if down {

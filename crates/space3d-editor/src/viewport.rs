@@ -578,9 +578,13 @@ impl Gizmo {
     /// Before the keys are read: Escape gives up the drag in progress, with everything back where it
     /// was, and does nothing else.
     pub(crate) fn give_up(&mut self, ctx: &egui::Context, world: &mut World) {
-        if self.drag.is_none() || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            return;
+        if self.drag.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.put_back(world);
         }
+    }
+
+    /// Give up the drag in progress, with everything back where it was.
+    pub(crate) fn put_back(&mut self, world: &mut World) {
         for t in self.drag.take().into_iter().flat_map(|d| d.targets) {
             if world.satisfies::<&Transform>(t.entity) {
                 set_transform(world, t.entity, t.start);
