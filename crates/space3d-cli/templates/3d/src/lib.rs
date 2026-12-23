@@ -103,6 +103,8 @@ impl Plugin for GamePlugin {
         app.init_resource::<JumpRequest>();
         remember_for_stop(app.resources.init::<ComponentRegistry>());
         app.add_system(Stage::Startup, setup_scene);
+        // The models and pictures the level names by path (`assets/...`).
+        app.add_plugin(space3d::level_assets::LevelAssetsPlugin::default());
         // Before the tick, also for entities that appear later (the editor, your code).
         app.add_system(Stage::PreUpdate, add_behaviour);
         app.add_system(Stage::Update, read_jump);

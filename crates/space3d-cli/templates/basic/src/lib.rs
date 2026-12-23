@@ -68,6 +68,8 @@ impl Plugin for GamePlugin {
         app.add_plugin(InputPlugin); // no-op when the engine plugins already added it
         bind_controls(app.resources.expect_mut::<ActionMap>());
         app.add_system(Stage::Startup, setup_scene);
+        // The models and pictures the level names by path (`assets/...`).
+        app.add_plugin(space3d::level_assets::LevelAssetsPlugin::default());
         // Before the tick, also for entities that appear later (the editor, your code).
         app.add_system(Stage::PreUpdate, add_behaviour);
         // Gameplay runs on the deterministic fixed tick (60 Hz by default), so nothing moves
