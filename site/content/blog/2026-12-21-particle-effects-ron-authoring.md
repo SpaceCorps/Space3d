@@ -16,7 +16,7 @@ This post shows what such an effect file contains, walks through the real `hit_s
 
 ## What is a particle effect in Space3d?
 
-An effect is the type `ParticleEffect`, and it derives [serde](https://serde.rs), so it reads from [RON](https://github.com/ron-rs/ron), the Rusty Object Notation. It has sprite `layers`, `ribbons` for trails, `beams` and an optional `light` flash, at most 16 layers in all (`MAX_LAYERS_PER_EFFECT` in [`effect.rs`](https://github.com/SpaceCorps/Space3d/blob/main/crates/space3d-particles/src/effect.rs)). Every struct has defaults, so a file lists only what differs from them. That is why the built-in files are short, and it is the same idea as any [particle system](https://en.wikipedia.org/wiki/Particle_system): many small sprites whose properties are set by curves over their lifetime.
+An effect is the type `ParticleEffect`, and it derives [serde](https://serde.rs), so it reads from [RON](https://github.com/ron-rs/ron), the Rusty Object Notation. It has sprite `layers`, `ribbons` for trails, `beams` and an optional `light` flash, at most 16 layers in all (`MAX_LAYERS_PER_EFFECT` in [`effect.rs`](https://github.com/SpaceCorps/Space3d/blob/main/crates/space3d-particle-data/src/effect.rs)). Every struct has defaults, so a file lists only what differs from them. That is why the built-in files are short, and it is the same idea as any [particle system](https://en.wikipedia.org/wiki/Particle_system): many small sprites whose properties are set by curves over their lifetime.
 
 The game then plays an effect with one call, as the example does for the hit sparks:
 

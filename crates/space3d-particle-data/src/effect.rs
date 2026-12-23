@@ -2,12 +2,12 @@
 //! is sprite layers, ribbon layers, beam layers and an optional light flash. Every struct has
 //! `#[serde(default)]` and a `Default`, so RON files list only non-default fields.
 
+use crate::EffectError;
 use crate::curve::{ColorRange, CountRange, Curve, FloatRange, Gradient};
-use crate::registry::EffectError;
 use serde::{Deserialize, Serialize};
 use space3d_core::glam::Vec3;
 #[cfg(test)]
-use space3d_render::BlendMode;
+use space3d_render_data::material::BlendMode;
 
 /// Most sprite + ribbon + beam layers per effect.
 pub const MAX_LAYERS_PER_EFFECT: usize = 16;
@@ -22,7 +22,7 @@ pub const MAX_RIBBON_POINTS: u32 = 1024;
 /// Most segments of a beam.
 pub const MAX_BEAM_SEGMENTS: u32 = 64;
 
-/// A particle effect: what a [`crate::ParticleEmitter`] plays.
+/// A particle effect: what a `ParticleEmitter` plays.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ParticleEffect {
@@ -45,7 +45,7 @@ pub struct ParticleEffect {
     /// Default velocity smoothing (seconds, 0: off) of the emitters playing this effect whose
     /// `ParticleEmitter::velocity_smoothing` is `None`: plumes and trails of emitters that may
     /// move in steps (ships easing toward server updates) set about 0.1. See
-    /// [`crate::ParticleEmitter::velocity_smoothing`].
+    /// `ParticleEmitter::velocity_smoothing`.
     pub velocity_smoothing: f32,
 }
 
@@ -318,20 +318,6 @@ impl Default for ThrottleResponse {
             speed: 0.0,
             size: 0.0,
             intensity: 0.0,
-        }
-    }
-}
-
-impl ThrottleResponse {
-    /// `t^exponent` for a throttle `t` ≥ 0 (1 for a zero exponent, including at `t = 0`: sizes
-    /// and brightness of layers that do not respond stay put).
-    pub(crate) fn factor(t: f32, exponent: f32) -> f32 {
-        if exponent == 0.0 {
-            1.0
-        } else if exponent == 1.0 {
-            t.max(0.0)
-        } else {
-            t.max(0.0).powf(exponent)
         }
     }
 }

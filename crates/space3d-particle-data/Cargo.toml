@@ -1,0 +1,15 @@
+[package]
+name = "space3d-particle-data"
+description = "Space3d particle effect definitions, curves, RON decoding and validation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-render-data.workspace = true
+serde.workspace = true
+ron.workspace = true
+thiserror.workspace = true
