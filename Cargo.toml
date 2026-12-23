@@ -47,6 +47,7 @@ space3d-scene = { path = "crates/space3d-scene" }
 space3d-level = { path = "crates/space3d-level" }
 space3d-level-assets = { path = "crates/space3d-level-assets" }
 space3d-component-values = { path = "crates/space3d-component-values" }
+space3d-scene-loss = { path = "crates/space3d-scene-loss" }
 space3d-scene-outline = { path = "crates/space3d-scene-outline" }
 space3d-placement = { path = "crates/space3d-placement" }
 space3d-view-fit = { path = "crates/space3d-view-fit" }

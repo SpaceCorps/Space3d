@@ -2,7 +2,7 @@
 
 use super::{Host, now};
 use crate::asset_browser::retry_failed;
-use crate::components::{find_all_by_id, short_name};
+use crate::components::{find_all_by_id, short_name, shortened};
 use crate::editor::{Tools, with_registry};
 use crate::scene_ops;
 use space3d_core::hecs::{Entity, World};
@@ -10,7 +10,8 @@ use space3d_core::{Parent, SystemCtx};
 use space3d_editor_protocol::Event;
 use space3d_level_assets::LevelAssets;
 use space3d_render::RenderAssets;
-use space3d_scene::{Scene, SceneFormat, StableId};
+use space3d_scene::{ComponentRegistry, Scene, SceneFormat, StableId};
+use space3d_scene_loss::{Unknown, unknown};
 use space3d_scene_outline::{FileOrder, outline};
 use std::collections::HashSet;
 
@@ -156,9 +157,16 @@ impl Host {
 }
 
 /// Put the scene of a file into the world instead of the one that is there. Nothing changes when it
-/// cannot be read.
+/// cannot be read, or not all of it.
 fn spawn(sys: &mut SystemCtx, path: &str, text: &str) -> Result<(Scene, Vec<Entity>), String> {
-    let scene = Scene::from_bytes(text.as_bytes(), SceneFormat::from_path(path)).map_err(|err| err.to_string())?;
+    let format = SceneFormat::from_path(path);
+    let scene = Scene::from_bytes(text.as_bytes(), format).map_err(|err| err.to_string())?;
+    // The next save would take it out of the file.
+    let registry = sys.resources.get::<ComponentRegistry>();
+    if let Some(Unknown { at, what }) = registry.and_then(|registry| unknown(text, format, &scene, registry)) {
+        let at = if at.is_empty() { at } else { format!("{}: ", shortened(&at)) };
+        return Err(format!("{at}this editor does not know `{}`", shortened(&what)));
+    }
     let spawned = with_registry(sys, |world, registry, resources| {
         scene_ops::load_scene(world, registry, resources.get_mut::<RenderAssets>(), &scene)
     })

@@ -5409,6 +5409,7 @@ dependencies = [
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
+ "space3d-scene-loss",
  "space3d-scene-outline",
  "space3d-selection-outline",
  "space3d-stories",
@@ -5980,6 +5981,26 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "space3d-scene-loss"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "space3d-core",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-scene-loss-tests"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-level",
+ "space3d-scene",
+ "space3d-scene-loss",
 ]
 
 [[package]]

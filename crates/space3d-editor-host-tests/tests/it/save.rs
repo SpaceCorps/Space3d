@@ -147,6 +147,37 @@ fn a_broken_file_is_told_again_and_never_overwritten() {
     editor.save();
 }
 
+/// Built before the game's code changed, it would write the file without what it does not know.
+#[test]
+fn a_file_with_something_unknown_is_left_alone() {
+    let mut editor = Editor::loaded();
+    for (newer, says) in [
+        (
+            LEVEL.replace(r#"{"size": 1.0}"#, r#"{"size": 1.0, "bevel": 0.1}"#),
+            "assets/scene.ron: MeshSource.Cube: this editor does not know `bevel`",
+        ),
+        (
+            LEVEL.replace(r#""intensity": 2.0"#, r#""intensity": 2.0, "angle": 0"#),
+            "assets/scene.ron: DirectionalLight: this editor does not know `angle`",
+        ),
+        (
+            LEVEL.replace("(entities:", "(sky: \"blue\", entities:"),
+            "assets/scene.ron: this editor does not know `sky`",
+        ),
+    ] {
+        editor.load(&newer);
+        let messages = editor.take();
+        assert_eq!(Editor::last(&messages, "error")["message"], says);
+        assert!(Editor::all(&messages, "loaded").is_empty());
+        editor.entity("player");
+        editor.command("save");
+        assert!(Editor::all(&editor.take(), "saved").is_empty());
+    }
+    editor.load(LEVEL);
+    editor.take();
+    editor.save();
+}
+
 #[test]
 fn a_page_that_says_nothing_about_looks_gets_the_panels() {
     let mut editor = Editor::loaded();

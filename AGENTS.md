@@ -59,6 +59,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-host-bridge` | web only: the parent page's messages in, JSON posts out |
 | `space3d-editor-reports` | what a framed editor tells its page, and when |
 | `space3d-component-values` | for editors: change, check and compare component values as scene files hold them |
+| `space3d-scene-loss` | for editors: what of a scene file would be lost when it is loaded and written again |
 | `space3d-scene-outline` | for editors: what is in a scene, as a list in the order of its file |
 | `space3d-placement` | for editors: world places, keeping them under another parent, putting things on a surface |
 | `space3d-view-fit` | where a camera has to stand to see everything |
