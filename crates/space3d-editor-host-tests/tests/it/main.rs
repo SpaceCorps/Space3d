@@ -12,6 +12,14 @@ use space3d_render::Camera3d;
 use space3d_ui::{UiPlugin, UiTheme};
 use std::sync::{Arc, Mutex};
 
+mod add;
+mod entities;
+mod hostile;
+mod inspect;
+mod keys;
+mod save;
+mod view;
+
 const COMMAND_KEY: KeyCode = if cfg!(any(target_os = "macos", target_os = "ios")) {
     KeyCode::SuperLeft
 } else {
@@ -38,6 +46,11 @@ const LEVEL: &str = r#"(entities: [
                      "clear_color": (), "active": true},
     }),
 ])"#;
+
+/// The id of the `n`th entity of [`LEVEL`].
+fn id(n: u32) -> String {
+    format!("00000000-0000-0000-0000-{n:012}")
+}
 
 /// The page: what it sends and what it got.
 #[derive(Clone, Default)]
@@ -85,16 +98,28 @@ impl Editor {
         let page = Page::default();
         connect_host(&mut app, page.clone());
         let mut editor = Self { app, page };
+        editor.post(json!({"type": "studio:look", "panels": false}));
         editor.frames(1);
+        editor
+    }
+
+    /// An editor with this scene, and the messages so far forgotten.
+    fn with(level: &str) -> Self {
+        let mut editor = Self::new();
+        editor.load(level);
+        editor.quiet();
         editor
     }
 
     /// As [`Self::new`], with [`LEVEL`] loaded and the messages so far forgotten.
     fn loaded() -> Self {
-        let mut editor = Self::new();
-        editor.load(LEVEL);
-        editor.take();
-        editor
+        Self::with(LEVEL)
+    }
+
+    /// Let it tell all it has to tell, and forget that.
+    fn quiet(&mut self) {
+        self.frames(20);
+        self.take();
     }
 
     fn frames(&mut self, n: u64) {
@@ -120,9 +145,83 @@ impl Editor {
         self.frames(1);
     }
 
+    /// Send a command with its arguments, let everything it changed be told, and return that.
+    fn ask(&mut self, command: Value) -> Vec<Value> {
+        self.take();
+        self.post_command(command);
+        self.frames(20);
+        self.take()
+    }
+
+    fn post_command(&mut self, mut command: Value) {
+        command["type"] = json!("studio:command");
+        self.post(command);
+    }
+
+    /// The error that a command is answered with.
+    fn refused(&mut self, command: Value) -> String {
+        let messages = self.ask(command);
+        Self::last(&messages, "error")["message"].as_str().unwrap().to_owned()
+    }
+
+    /// The first error, which may take as long as reading a file does.
+    fn error_in_time(&mut self) -> String {
+        let since = std::time::Instant::now();
+        while since.elapsed().as_secs() < 30 {
+            self.frames(1);
+            if let Some(error) = Self::all(&self.take(), "error").first() {
+                return error["message"].as_str().unwrap().to_owned();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("no error in 30 seconds");
+    }
+
+    /// As [`Self::ask`], for a command that nothing is wrong with.
+    fn done(&mut self, command: Value) -> Vec<Value> {
+        let messages = self.ask(command);
+        let errors = Self::all(&messages, "error");
+        assert!(errors.is_empty(), "{errors:#?}");
+        messages
+    }
+
+    /// What it tells when it is asked for everything again.
+    fn everything(&mut self) -> Vec<Value> {
+        self.take();
+        self.send(json!({"type": "studio:hello"}));
+        self.take()
+    }
+
+    fn state(&mut self) -> Value {
+        Self::last(&self.everything(), "state").clone()
+    }
+
+    /// The value of a component of what is selected.
+    fn value(&mut self, component: &str) -> Value {
+        let everything = self.everything();
+        component_of(Self::last(&everything, "inspect"), component)["value"].clone()
+    }
+
+    /// The entities that the page knows, by name.
+    fn listed(&mut self, name: &str) -> Value {
+        let everything = self.everything();
+        let entities = Self::last(&everything, "entities")["entities"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let found = entities.iter().find(|e| e["name"] == name);
+        found.unwrap_or_else(|| panic!("no {name} in {entities:#?}")).clone()
+    }
+
     /// The messages since the last call.
     fn take(&mut self) -> Vec<Value> {
         std::mem::take(&mut *self.page.outbox.lock().unwrap())
+    }
+
+    /// The `space3d:<kind>` messages of `messages`.
+    fn all<'a>(messages: &'a [Value], kind: &str) -> Vec<&'a Value> {
+        let kind = format!("space3d:{kind}");
+        messages.iter().filter(|m| m["type"] == kind.as_str()).collect()
     }
 
     /// The last `space3d:<kind>` message of `messages`.
@@ -180,6 +279,37 @@ impl Editor {
     fn running(&self) -> bool {
         !self.app.resources.expect::<SimControl>().is_paused()
     }
+
+    fn camera(&self) -> &EditorCamera {
+        self.app.resources.expect::<EditorCamera>()
+    }
+
+    fn component<T: space3d_core::hecs::Component + Clone>(&self, name: &str) -> T {
+        let world = &self.app.world;
+        world.get::<&T>(self.entity(name)).map(|c| (*c).clone()).unwrap()
+    }
+
+    fn has<T: space3d_core::hecs::Component>(&self, name: &str) -> bool {
+        self.app.world.satisfies::<&T>(self.entity(name))
+    }
+}
+
+/// A component of a `space3d:inspect` message; `null` when it has none by that name.
+fn component_of(inspect: &Value, name: &str) -> Value {
+    let components = inspect["components"].as_array().unwrap();
+    components
+        .iter()
+        .find(|c| c["name"] == name)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The names of the types of messages, without `space3d:`.
+fn kinds(messages: &[Value]) -> Vec<&str> {
+    messages
+        .iter()
+        .map(|m| m["type"].as_str().unwrap().trim_start_matches("space3d:"))
+        .collect()
 }
 
 #[test]
@@ -190,7 +320,8 @@ fn it_says_it_is_ready_and_starts_as_an_editor() {
     assert_eq!(
         *Editor::last(&messages, "state"),
         json!({"type": "space3d:state", "playing": false, "paused": false, "dirty": false,
-               "canUndo": false, "canRedo": false, "tool": "translate", "space": "world"})
+               "canUndo": false, "canRedo": false, "undo": "", "redo": "", "tool": "translate", "space": "world",
+               "snap": false, "snapStep": 0.5, "grid": true})
     );
     assert_eq!(
         *Editor::last(&messages, "selection"),
@@ -199,12 +330,23 @@ fn it_says_it_is_ready_and_starts_as_an_editor() {
     assert!(editor.app.resources.expect::<EditorCamera>().enabled);
     assert!(!editor.running());
 
+    assert_eq!(
+        *Editor::last(&messages, "inspect"),
+        json!({"type": "space3d:inspect", "id": null, "count": 0, "components": [], "addable": [], "mixed": []})
+    );
+
     // Quiet until something changes; hello asks for it all again.
-    editor.frames(3);
+    editor.frames(60);
     assert!(editor.take().is_empty());
-    editor.send(json!({"type": "studio:hello"}));
-    let kinds: Vec<Value> = editor.take().iter().map(|m| m["type"].clone()).collect();
-    assert_eq!(kinds, ["space3d:ready", "space3d:state", "space3d:selection"]);
+    assert_eq!(
+        kinds(&editor.everything()),
+        ["ready", "state", "entities", "selection", "inspect"]
+    );
+    editor.load(LEVEL);
+    assert_eq!(
+        kinds(&editor.everything()),
+        ["ready", "loaded", "state", "entities", "selection", "inspect"]
+    );
 }
 
 #[test]
@@ -297,9 +439,8 @@ fn edits_are_dirty_until_saved_or_undone() {
 fn new_entities_go_to_the_end_of_the_file() {
     let mut editor = Editor::loaded();
     let original = editor.save();
-    let id = |n: u32| format!("00000000-0000-0000-0000-00000000000{n}");
     // Removing the first entity frees its slot; what is added next must not take its place.
-    editor.send(json!({"type": "studio:command", "command": "select", "id": id(1)}));
+    editor.send(json!({"type": "studio:command", "command": "select", "ids": [id(1)]}));
     editor.command("delete");
     editor.send(json!({"type": "studio:command", "command": "add", "kind": "empty"}));
     let text = editor.save();
@@ -356,7 +497,8 @@ fn saving_while_playing_stops_first() {
 #[test]
 fn while_playing_the_keyboard_is_the_games() {
     let mut editor = Editor::loaded();
-    editor.send(json!({"type": "studio:command", "command": "select", "id": "00000000-0000-0000-0000-000000000001"}));
+    editor
+        .send(json!({"type": "studio:command", "command": "select", "ids": ["00000000-0000-0000-0000-000000000001"]}));
     // Editing: Space plays.
     editor.tap(&[], KeyCode::Space);
     assert!(editor.running());
@@ -430,7 +572,8 @@ fn tools_focus_select_duplicate_and_delete() {
     );
     assert_eq!(Editor::last(&editor.take(), "state")["space"], "local");
 
-    editor.send(json!({"type": "studio:command", "command": "select", "id": "00000000-0000-0000-0000-000000000001"}));
+    editor
+        .send(json!({"type": "studio:command", "command": "select", "ids": ["00000000-0000-0000-0000-000000000001"]}));
     let messages = editor.take();
     assert_eq!(Editor::last(&messages, "selection")["name"], "player");
     assert_eq!(Editor::last(&messages, "selection")["position"], json!([0.0, 0.5, 0.0]));
@@ -444,7 +587,7 @@ fn tools_focus_select_duplicate_and_delete() {
     assert!(editor.app.world.query::<&Name>().iter().all(|n| n.0 != "player copy"));
 
     editor.take();
-    editor.send(json!({"type": "studio:command", "command": "select", "id": "nothing"}));
+    editor.send(json!({"type": "studio:command", "command": "select", "ids": ["nothing"]}));
     Editor::last(&editor.take(), "error");
     editor.send(json!({"type": "studio:command", "command": "fly"}));
     Editor::last(&editor.take(), "error");
@@ -499,7 +642,8 @@ fn what_code_spawns_as_runtime_only_stays_out_of_the_file() {
 #[test]
 fn the_editor_camera_stays_when_the_scene_has_none() {
     let mut editor = Editor::loaded();
-    editor.send(json!({"type": "studio:command", "command": "select", "id": "00000000-0000-0000-0000-000000000003"}));
+    editor
+        .send(json!({"type": "studio:command", "command": "select", "ids": ["00000000-0000-0000-0000-000000000003"]}));
     editor.command("delete");
     assert!(editor.app.world.query::<&Camera3d>().iter().count() <= 1);
     editor.command("play");

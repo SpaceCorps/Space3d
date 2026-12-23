@@ -245,6 +245,10 @@ impl Request {
             return None;
         }
         let kind = kind.to_owned();
+        // (A number would be taken for the place of a command in the list of them.)
+        if value.get("command").is_some_and(|command| !command.is_string()) {
+            return Some(Err(format!("bad {kind} message: command is not a name")));
+        }
         Some(serde_json::from_value(value).map_err(|err| {
             let why = err.to_string();
             // Without the list of all that there is.

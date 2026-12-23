@@ -398,3 +398,15 @@ fn events_are_written_as_the_contract_says() {
         json!({"type": "space3d:error", "message": "no"})
     );
 }
+
+#[test]
+fn a_command_is_a_name() {
+    for command in ["3", "null", "[]", "{}", "true"] {
+        let answer = Request::parse(&format!(r#"{{"type":"studio:command","command":{command}}}"#));
+        assert_eq!(
+            answer,
+            Some(Err("bad studio:command message: command is not a name".into())),
+            "{command}"
+        );
+    }
+}

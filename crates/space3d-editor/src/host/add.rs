@@ -131,7 +131,8 @@ fn placed(sys: &SystemCtx, kind: AddKind, at: Vec2) -> Transform {
     });
     let (point, normal, free) = match found {
         Some((point, normal)) => (point, normal, false),
-        None => (origin + dir * away, Vec3::Y, true),
+        // (The ray starts a little in front of the camera.)
+        None => (origin + dir * (away - (origin - shown.eye).dot(dir)), Vec3::Y, true),
     };
     // What shines or looks stands a little above.
     let (middle, rotation) = match kind {
