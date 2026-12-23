@@ -296,7 +296,10 @@ fn an_editor_can_ask_for_the_triangles_of_a_model() {
     let shape = shape_of(true).expect("kept");
     // All nodes at their places, whatever their material: the box is that of the whole model.
     let corner = |pick: fn(Vec3, Vec3) -> Vec3, from: Vec3| {
-        shape.indices.iter().fold(from, |at, &i| pick(at, Vec3::from(shape.positions[i as usize])))
+        shape
+            .indices
+            .iter()
+            .fold(from, |at, &i| pick(at, Vec3::from(shape.positions[i as usize])))
     };
     assert_eq!(corner(Vec3::min, Vec3::INFINITY), Vec3::ZERO);
     assert_eq!(corner(Vec3::max, Vec3::NEG_INFINITY), Vec3::new(11.0, 6.0, 0.0));

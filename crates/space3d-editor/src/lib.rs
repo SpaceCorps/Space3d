@@ -58,6 +58,7 @@ mod host;
 mod inspector;
 mod model_editor;
 pub mod panels;
+mod picking;
 mod prefab;
 mod project;
 pub mod scene_ops;
@@ -65,6 +66,7 @@ pub mod sim;
 mod storybook;
 mod sub_app;
 mod texture_editor;
+mod view_tools;
 pub mod viewport;
 mod widgets;
 

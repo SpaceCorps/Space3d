@@ -18,6 +18,32 @@ their `Tags` (`space3d::level::changed_tags`), so what the editor adds behaves t
 `3d` templates do this. The editor never saves entities marked `space3d::level::RuntimeOnly` (mark
 what code spawns), nor anything below them.
 
+## The 3D view
+
+The same on the desktop and in a page, while the editor's own camera looks (not the game's):
+
+| | |
+| --- | --- |
+| Click | select what is under the pointer; Shift, Ctrl or Cmd adds it or takes it away |
+| Drag from anywhere but the gizmo | select all that the box touches; Shift, Ctrl or Cmd adds, Escape gives up. A thing that is larger than the box and all around it, as a floor is, stays out |
+| Right drag, with W A S D, Q and E | look around and fly; Shift is faster, the wheel changes the speed |
+| Alt with left drag, or middle drag | orbit |
+| Shift with middle drag | pan |
+| Wheel, two fingers, pinch | zoom towards what is under the pointer |
+| Click on an end of the axes in the top right corner | look along that axis |
+
+What is selected has an orange outline, also behind other things, what hangs under it a fainter one,
+and what is under the pointer a light one. Lights, cameras and empty things have icons that can be
+clicked; an empty thing that holds others has none, and neither has a hidden one that is not
+selected. A selected light shows where it shines or how far, a selected camera what it sees.
+
+Models and pictures that a scene names by path (`MeshSource::File`, `Material` textures) are loaded by
+`space3d-level-assets` as in the game: from the assets folder, on the web from beside the page. A new
+model needs no new build of the editor. One that cannot be read is told once and draws nothing.
+
+The parts are crates of their own that know nothing of the editor: `space3d-selection-outline`,
+`space3d-box-select`, `space3d-axis-widget`, `space3d-view-icons`, `space3d-view-guides`.
+
 ## Host mode: the editor inside a web page
 
 A web build of a game's editor (`space3d build --target web --bin editor`) that is framed by
@@ -122,7 +148,7 @@ origin/main `afe5d72` (2026-12-07); "After" is this branch (see the PR).
 | Asset browser | yes, thumbnails, drag into scene | **no** | Assets tab: grid of the project's asset folder (breadcrumb, search), image thumbnails decoded off the frame; drag a mesh (OBJ / glTF, saved by path) / prefab into the viewport (placed at the pointer) or onto a hierarchy entity (as a child), a texture onto an entity (saved by path), double-click a scene to open it |
 | Play / pause / stop with state restore | yes | play / pause / step-N, **no stop / restore** | Stop restores the scene as it was when Play was pressed (`WorldSnapshot`) |
 | Docking layout, saved | yes | fixed side panels, nothing saved | tabbed dock areas (left / right / bottom), drag a tab to another area, layout saved to `editor_layout.json` |
-| Editor camera: fly / orbit / focus | yes | **no** (the editor looked through the game's camera) | editor camera (`EditorCamera`): orbit (Alt + left / middle drag), pan (Shift + middle), zoom (wheel), fly (hold right button + WASD / QE), F frames the selection; toolbar toggle back to the game camera. Scene cameras are switched off only around rendering, so scene data never changes |
+| Editor camera: fly / orbit / focus | yes | **no** (the editor looked through the game's camera) | editor camera (`EditorCamera`): orbit (Alt + left / middle drag), pan (Shift + middle), zoom to the pointer (wheel, pinch), fly (hold right button + WASD / QE), F frames the selection; toolbar toggle back to the game camera. Scene cameras are switched off only around rendering, so scene data never changes |
 | Prefabs: create / instance / apply | yes | `Prefab` type in `space3d-scene`, **no editor UI** | create (Edit menu / hierarchy context menu, writes `<assets>/<name>.prefab.ron`), instance (drag or double-click in Assets), inspector section with Apply (updates the file and every other instance, one undo step) / Revert / Select asset |
 | Console / log panel | yes | engine console overlay (`` ` ``), tracing log | console is also a dock tab (log + commands) |
 | Project settings | yes | **no** | Project settings panel: name, tick rate, startup scene, asset dir; saved to `project.ron` |
@@ -130,7 +156,7 @@ origin/main `afe5d72` (2026-12-07); "After" is this branch (see the PR).
 
 What the editor still does not have (compared with Godot / Unity): multiple scenes open in
 tabs, nested prefab variants, an animation editor, a material graph, a terrain tool, a
-build/export dialog, gizmos for light ranges and camera frusta, box selection in the viewport.
+build/export dialog, handles that change light ranges and camera views (they are only shown).
 
 ## Panel / tab API
 

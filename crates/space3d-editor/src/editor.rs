@@ -19,10 +19,12 @@ use crate::project::{ProjectAction, ProjectSettings, project_ui};
 use crate::scene_ops::{self, AddKind};
 use crate::sim::{SimControl, SimControlPlugin};
 use crate::texture_editor::TextureEditor;
+use crate::view_tools::{By, Seen, ViewTools, add_outlines, axis_widget};
 use crate::viewport::{Gizmo, GizmoSettings, ViewportOutcome, gizmo_toolbar};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{App, Name, Parent, Plugin, Stage, SystemCtx, TickRate, Time, Transform};
+use space3d_level_assets::LevelAssets;
 use space3d_render::{Material, Mesh3d, RenderAssets, TextureHandle};
 use space3d_scene::{ComponentRegistry, Scene, SceneFormat, ScenePlugin, WorldSnapshot};
 use space3d_ui::{Console, DebugOverlay, EguiContext, Profiler, UiPlugin, set_tool_dock_area};
@@ -66,6 +68,7 @@ pub struct EditorState {
     status: String,
     inspector: InspectorState,
     pub(crate) gizmo: Gizmo,
+    pub(crate) view_tools: ViewTools,
     pub(crate) play: Option<PlaySession>,
     /// Framed by a host page ([`crate::connect_host`]): scenes are loaded from and saved to it.
     pub(crate) hosted: bool,
@@ -151,6 +154,7 @@ impl EditorState {
             status: String::new(),
             inspector: InspectorState::default(),
             gizmo: Gizmo::default(),
+            view_tools: ViewTools::default(),
             play: None,
             hosted: false,
             bare: false,
@@ -305,6 +309,7 @@ impl Plugin for EditorPlugin {
         app.insert_resource(state);
         app.init_resource::<EditorHistory>();
         add_editor_camera(app);
+        add_outlines(app);
         app.add_plugin(EditorAssetsPlugin);
         let mut tex = TextureEditor::default();
         tex.open = self.show_texture_editor;
@@ -1591,6 +1596,95 @@ fn apply_tab_actions(layout: &mut DockLayout, actions: Vec<TabAction>) {
     }
 }
 
+/// The 3D view: its camera, the gizmo, what is drawn over it, and what a click or a box selects.
+fn view_system(ctx: &egui::Context, viewport: egui::Rect, sys: &mut SystemCtx, t: &mut Tools) {
+    let aspect = screen_aspect(sys.resources);
+    let paused = sys.resources.get::<SimControl>().is_none_or(|s| s.is_paused());
+    // While the game runs in a page the mouse is the game's.
+    let watching = t.state.hosted && t.state.is_playing();
+    let ours = !watching || paused;
+    if ours
+        && let Some(camera) = sys.resources.get_mut::<EditorCamera>().filter(|c| c.enabled)
+        && let Some(end) = axis_widget(ctx, viewport, camera)
+    {
+        camera.look_from_side(end.direction());
+    }
+    editor_camera_input(ctx, viewport, sys, t.state.selection.as_slice());
+    let mut tools = std::mem::take(&mut t.state.view_tools);
+    if ours && let Some(seen) = seen(ctx, viewport, sys, t.state, aspect) {
+        tools.paint_under(&seen);
+    }
+    let camera = sys.resources.get::<EditorCamera>();
+    let outcome = if watching {
+        // Stop puts everything back: nothing is moved before that.
+        match paused {
+            true => Gizmo::click_only(ctx, viewport, camera),
+            false => ViewportOutcome::default(),
+        }
+    } else {
+        t.state.gizmo.interact(
+            ctx,
+            viewport,
+            sys.world,
+            t.history,
+            t.state.selection.as_slice(),
+            &mut t.state.gizmo_settings,
+            camera,
+            aspect,
+        )
+    };
+    let busy = outcome.dragging || camera.is_some_and(EditorCamera::is_dragging);
+    let taken = match seen(ctx, viewport, sys, t.state, aspect) {
+        Some(seen) if ours => tools.take(&seen, outcome.pressed, busy),
+        _ => {
+            tools.forget();
+            None
+        }
+    };
+    t.state.view_tools = tools;
+    let Some(taken) = taken else { return };
+    let more = ctx.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
+    match (taken.by, more) {
+        (By::Click, true) => {
+            for e in taken.entities {
+                t.state.selection.toggle(e);
+            }
+            t.state.selected = t.state.selection.primary();
+        }
+        (By::Box, true) => {
+            let mut all = t.state.selection.as_slice().to_vec();
+            let new = taken.entities.into_iter().filter(|e| !all.contains(e));
+            let new: Vec<Entity> = new.collect();
+            all.extend(new);
+            t.state.select_all(all);
+        }
+        (_, false) => t.state.select_all(taken.entities),
+    }
+}
+
+/// What the view shows now. `None` without a camera.
+fn seen<'a>(
+    ctx: &'a egui::Context,
+    view: egui::Rect,
+    sys: &'a SystemCtx,
+    state: &'a EditorState,
+    aspect: f32,
+) -> Option<Seen<'a>> {
+    let own = sys.resources.get::<EditorCamera>();
+    Some(Seen {
+        ctx,
+        view,
+        world: sys.world,
+        assets: sys.resources.get::<RenderAssets>(),
+        files: sys.resources.get::<LevelAssets>(),
+        camera: shown_camera(sys.world, own, aspect)?,
+        own_camera: own.is_some_and(|camera| camera.enabled),
+        aspect,
+        selected: state.selection.as_slice(),
+        hosted: state.hosted,
+    })
+}
+
 /// `Stage::Update`: the whole editor UI.
 pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
     let Some(ctx) = EguiContext::active_context(sys) else {
@@ -1640,6 +1734,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             }
         }
         t.state.selected = t.state.selection.primary();
+        t.state.view_tools.give_up(&ctx);
         if t.state.hosted {
             leave_keys_to_the_game(&ctx, sys);
             if !t.state.bare && !ctx.egui_wants_keyboard_input() {
@@ -1727,47 +1822,11 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             t.drop_asset(sys, &drag, at, target);
         }
 
-        // Viewport: gizmo + picking.
+        // Viewport: camera, gizmo and selecting.
         if t.state.visible || t.state.bare {
-            let aspect = screen_aspect(sys.resources);
-            editor_camera_input(&ctx, viewport, sys, t.state.selection.as_slice());
-            let assets = sys.resources.get::<RenderAssets>();
-            let camera = sys.resources.get::<EditorCamera>();
-            let paused = sys.resources.get::<SimControl>().is_none_or(|s| s.is_paused());
-            let outcome = if t.state.hosted && t.state.is_playing() {
-                // Stop puts everything back: nothing is moved before that, and while the game runs
-                // the mouse is the game's.
-                if paused {
-                    Gizmo::click_only(&ctx, viewport, sys.world, assets, camera, aspect)
-                } else {
-                    ViewportOutcome::default()
-                }
-            } else {
-                t.state.gizmo.interact(
-                    &ctx,
-                    viewport,
-                    sys.world,
-                    assets,
-                    t.history,
-                    t.state.selection.as_slice(),
-                    &mut t.state.gizmo_settings,
-                    camera,
-                    aspect,
-                )
-            };
-            if let Some(mut sel) = outcome.select {
-                if t.state.hosted {
-                    // The page knows only what is in the scene.
-                    sel = sel.and_then(|e| scene_ops::scene_ancestor(sys.world, e));
-                }
-                let toggle = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
-                match (sel, toggle) {
-                    (Some(e), true) => t.state.selection.toggle(e),
-                    (None, true) => {}
-                    (e, false) => t.state.select(e),
-                }
-                t.state.selected = t.state.selection.primary();
-            }
+            view_system(&ctx, viewport, sys, &mut t);
+        } else {
+            t.state.view_tools.forget();
         }
         sync_mesh_sources(
             sys.world,

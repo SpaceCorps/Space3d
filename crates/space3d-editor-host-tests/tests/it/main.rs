@@ -18,6 +18,7 @@ mod hostile;
 mod inspect;
 mod keys;
 mod models;
+mod pointer;
 mod save;
 mod view;
 

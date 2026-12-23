@@ -12,6 +12,7 @@ use space3d_core::hecs::{Entity, World};
 use space3d_core::{App, GlobalTransform, Resources, Stage, SystemCtx, Transform};
 use space3d_placement::Place;
 use space3d_render::{Camera3d, Mesh3d, Projection, RenderAssets, RenderTarget, Renderer};
+use std::f32::consts::FRAC_PI_2;
 
 /// Render order of the editor camera: above game cameras, so it also wins in a frame rendered
 /// outside the schedule (`render_to_image`), where the game cameras are still active.
@@ -20,6 +21,8 @@ pub const EDITOR_CAMERA_ORDER: i32 = 1_000_000;
 /// Radians per point of mouse movement (orbit and fly look).
 const LOOK_SPEED: f32 = 0.008;
 const MAX_PITCH: f32 = 89f32.to_radians();
+/// As near as zooming comes to the pivot; from there on it takes the pivot along.
+const LEAST_DISTANCE: f32 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum CamDrag {
@@ -32,9 +35,9 @@ enum CamDrag {
 ///
 /// The view looks at `target` from `distance` away; `yaw` turns around +Y (0 looks along
 /// -Z) and `pitch` up/down. Controls (inside the viewport, not over an egui window):
-/// orbit = Alt + left drag or middle drag, pan = Shift + middle drag, zoom = scroll, fly = hold
-/// the right button + WASD / QE (Shift = faster) and look with the mouse, `F` = frame the
-/// selection.
+/// orbit = Alt + left drag or middle drag, pan = Shift + middle drag, zoom = scroll or pinch,
+/// towards what is under the pointer, fly = hold the right button + WASD / QE (Shift = faster,
+/// scroll = change the speed) and look with the mouse, `F` = frame the selection.
 #[derive(Clone, Debug)]
 pub struct EditorCamera {
     /// Render through the editor camera (`false`: the game's own camera).
@@ -210,6 +213,46 @@ impl EditorCamera {
         h / view_height.max(1.0)
     }
 
+    /// Look at the pivot from the side that `out` (an axis) points to.
+    pub(crate) fn look_from_side(&mut self, out: Vec3) {
+        (self.yaw, self.pitch) = if out.y.abs() > 0.5 {
+            (0.0, -out.y.signum() * FRAC_PI_2)
+        } else {
+            (f32::atan2(out.x, out.z), 0.0)
+        };
+    }
+
+    /// Everything is `factor` times as far away, and what is at `pointer` (in points of a `screen`)
+    /// stays there.
+    fn zoom(&mut self, factor: f32, pointer: Vec2, screen: Vec2) {
+        let (_, dir) = self.view_camera(screen.x / screen.y.max(1.0)).ray(pointer, screen);
+        let (eye, forward) = (self.eye(), self.forward());
+        let before = self.distance;
+        self.distance = (before * factor).clamp(LEAST_DISTANCE.min(before), 1.0e5);
+        let (fixed, factor) = match &mut self.projection {
+            Projection::Orthographic { height, .. } => {
+                let was = *height;
+                *height = (was * factor).clamp(0.01, 1.0e5);
+                let per_point = was / screen.y.max(1.0);
+                let off = (pointer - screen * 0.5) * per_point;
+                let turned = orbit_rotation(self.yaw, self.pitch);
+                (self.target + turned * Vec3::new(off.x, -off.y, 0.0), *height / was)
+            }
+            _ => {
+                let along = dir.dot(forward);
+                if !dir.is_finite() || along < 0.05 {
+                    return;
+                }
+                (eye + dir * (before / along), self.distance / before)
+            }
+        };
+        self.target = fixed + (self.target - fixed) * factor;
+        if factor >= 1.0 - 1e-6 && self.distance < before * 1.0001 && self.distance <= LEAST_DISTANCE {
+            // As near as it gets: go on through.
+            self.target += forward * LEAST_DISTANCE;
+        }
+    }
+
     fn turn(&mut self, delta: Vec2) {
         self.yaw -= delta.x * LOOK_SPEED;
         self.pitch = (self.pitch - delta.y * LOOK_SPEED).clamp(-MAX_PITCH, MAX_PITCH);
@@ -246,11 +289,11 @@ impl EditorCamera {
                 i.pointer.middle_down(),
                 i.pointer.secondary_down(),
                 i.modifiers,
-                wheel_points(&i.events),
+                Wheel::of(&i.events),
                 i.stable_dt.clamp(0.0, 0.1),
             )
         });
-        let (hover, delta, p_pressed, m_pressed, s_pressed, p_down, m_down, s_down, mods, scroll, dt) = input;
+        let (hover, delta, p_pressed, m_pressed, s_pressed, p_down, m_down, s_down, mods, wheel, dt) = input;
         let delta = Vec2::new(delta.x, delta.y);
         let over = in_view(hover);
 
@@ -298,13 +341,15 @@ impl EditorCamera {
             None => {}
         }
 
-        // Zoom.
-        if over && scroll.y != 0.0 {
-            let f = (-scroll.y * 0.002).exp();
-            self.distance = (self.distance * f).clamp(0.05, 1.0e5);
-            if let Projection::Orthographic { height, .. } = &mut self.projection {
-                *height = (*height * f).clamp(0.01, 1.0e5);
-            }
+        // Zoom, or the speed of flying.
+        if self.is_flying() {
+            self.fly_speed = (self.fly_speed * wheel.0.exp()).clamp(0.05, 1.0e4);
+        } else if let Some(pos) = hover.filter(|_| over && wheel.0 != 0.0) {
+            let screen = ctx.content_rect().size();
+            self.zoom((-wheel.0).exp(), Vec2::new(pos.x, pos.y), Vec2::new(screen.x, screen.y));
+        }
+        if matches!(self.drag, Some(CamDrag::Orbit | CamDrag::Pan)) {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         }
 
         // Focus.
@@ -318,19 +363,37 @@ impl EditorCamera {
     }
 }
 
-/// Unsmoothed mouse-wheel motion of this frame, in points (a line is 40 points).
-fn wheel_points(events: &[egui::Event]) -> egui::Vec2 {
-    events
-        .iter()
-        .filter_map(|e| match e {
-            egui::Event::MouseWheel { unit, delta, .. } => Some(match unit {
-                egui::MouseWheelUnit::Point => *delta,
-                egui::MouseWheelUnit::Line => *delta * 40.0,
-                egui::MouseWheelUnit::Page => *delta * 400.0,
-            }),
+/// How much nearer the wheel, or two fingers on a trackpad, want to be in this frame: the logarithm of
+/// the factor.
+struct Wheel(f32);
+
+impl Wheel {
+    /// For each point that the wheel or two fingers scroll (a line is 40 points).
+    const SCROLL: f32 = 0.002;
+    /// The same for two fingers that spread: a browser tells that as a wheel with Ctrl, in small
+    /// steps.
+    const PINCH: f32 = 0.01;
+    /// One event does not do more than this (Ctrl with a real wheel comes in large steps).
+    const MOST: f32 = 0.3;
+
+    fn of(events: &[egui::Event]) -> Self {
+        let each = events.iter().filter_map(|e| match e {
+            egui::Event::MouseWheel {
+                unit, delta, modifiers, ..
+            } => {
+                let points = match unit {
+                    egui::MouseWheelUnit::Point => delta.y,
+                    egui::MouseWheelUnit::Line => delta.y * 40.0,
+                    egui::MouseWheelUnit::Page => delta.y * 400.0,
+                };
+                let speed = if modifiers.ctrl { Self::PINCH } else { Self::SCROLL };
+                Some((points * speed).clamp(-Self::MOST, Self::MOST))
+            }
+            egui::Event::Zoom(factor) if *factor > 0.0 => Some(factor.ln()),
             _ => None,
-        })
-        .fold(egui::Vec2::ZERO, |a, b| a + b)
+        });
+        Self(each.filter(|nearer| nearer.is_finite()).sum())
+    }
 }
 
 /// World-space bounding sphere of `selected`: mesh AABBs, or a 1-unit sphere around entities

@@ -176,7 +176,6 @@ fn gizmo_frame(
             ui.ctx(),
             screen,
             world,
-            None,
             history,
             selected,
             settings,
@@ -285,8 +284,10 @@ fn editor_camera_replaces_the_game_view_without_touching_the_scene() {
     let cam = app.resources.expect::<EditorCamera>();
     let game_eye = app.world.get::<&GlobalTransform>(game).unwrap().0.w_axis.truncate();
     assert!((cam.eye() - game_eye).length() < 1e-3, "starts at the game view");
-    let same = render_to_image(&mut app).expect("capture");
-    assert!(viewport_diff(&game_img, &same) < 200, "no jump when enabled");
+    // (Only its own axes, icons and outline are over the picture.)
+    let seen = cam.view_camera(900.0 / 520.0).view_proj();
+    let game_view = viewport::primary_camera(&app.world, 900.0 / 520.0).unwrap().view_proj();
+    assert!(seen.abs_diff_eq(game_view, 1e-3), "no jump when enabled");
 
     // Orbit with a middle drag.
     let ppp = app.resources.expect::<EguiContext>().pixels_per_point();

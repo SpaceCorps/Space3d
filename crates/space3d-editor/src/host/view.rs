@@ -14,7 +14,6 @@ use space3d_render::{
     Camera3d, DirectionalLight, Mesh3d, PointLight, Projection, RenderAssets, RenderTarget, Visibility,
 };
 use space3d_view_fit::{Lens, fit};
-use std::f32::consts::{FRAC_PI_2, PI};
 
 /// From where a scene is first looked at: from the front, a little to the right and above.
 const FIRST_LOOK: (f32, f32) = (0.6, -0.45);
@@ -83,7 +82,9 @@ impl View {
     /// Look at everything again once its models are there and the frame has its size, unless the
     /// person looks elsewhere already.
     fn finish(&mut self, sys: &mut SystemCtx) {
-        let Some(mut unfinished) = self.unfinished.take() else { return };
+        let Some(mut unfinished) = self.unfinished.take() else {
+            return;
+        };
         let camera = sys.resources.get::<EditorCamera>();
         if camera.is_none_or(|camera| stand(camera) != unfinished.stand) {
             return;
@@ -171,6 +172,8 @@ pub(super) fn frame_all(sys: &mut SystemCtx) {
             camera.distance = EMPTY_DISTANCE;
         }
     }
+    // Through a small room it flies slower than over a city.
+    camera.fly_speed = (camera.distance * 0.6).clamp(1.0, 1000.0);
     sys.resources.insert(camera);
 }
 
@@ -253,13 +256,13 @@ pub(super) fn focus(sys: &mut SystemCtx, selected: &[Entity]) {
 /// Look along an axis at what the camera looks at.
 pub(super) fn look_along(sys: &mut SystemCtx, axis: Axis) {
     if let Some(camera) = sys.resources.get_mut::<EditorCamera>() {
-        (camera.yaw, camera.pitch) = match axis {
-            Axis::Front => (0.0, 0.0),
-            Axis::Back => (PI, 0.0),
-            Axis::Right => (FRAC_PI_2, 0.0),
-            Axis::Left => (-FRAC_PI_2, 0.0),
-            Axis::Top => (0.0, -FRAC_PI_2),
-            Axis::Bottom => (0.0, FRAC_PI_2),
-        };
+        camera.look_from_side(match axis {
+            Axis::Front => Vec3::Z,
+            Axis::Back => Vec3::NEG_Z,
+            Axis::Right => Vec3::X,
+            Axis::Left => Vec3::NEG_X,
+            Axis::Top => Vec3::Y,
+            Axis::Bottom => Vec3::NEG_Y,
+        });
     }
 }
