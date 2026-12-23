@@ -31,15 +31,24 @@ pub(super) struct View {
     /// The grid is wanted.
     pub(super) grid: bool,
     ground: GroundGrid,
-    /// Models of the scene were still on their way when it was framed: where the camera stood then.
+    /// The scene was framed just now, and what it was framed by may change.
     unfinished: Option<Unfinished>,
 }
 
+/// A frame of a page often has its real size only after its scene was opened: so many frames of the
+/// editor later it surely has.
+const SETTLED: u32 = 300;
+/// So many frames later the models of a scene are at least asked for.
+const ASKED: u32 = 2;
+
 #[derive(Debug)]
 struct Unfinished {
+    /// Where the camera stood then.
     stand: [f32; 6],
-    /// Frames until the models are at least asked for.
-    wait: u32,
+    aspect: f32,
+    /// Models were on their way.
+    models: bool,
+    frames: u32,
 }
 
 impl Default for View {
@@ -61,26 +70,38 @@ impl View {
         }
         frame_all(sys);
         let models = sys.world.query::<&MeshSource>().iter().any(|s| s.file_path().is_some());
+        let aspect = screen_aspect(sys.resources);
         let camera = sys.resources.get::<EditorCamera>();
-        self.unfinished = camera.filter(|_| models).map(|camera| Unfinished {
+        self.unfinished = camera.map(|camera| Unfinished {
             stand: stand(camera),
-            wait: 2,
+            aspect,
+            models,
+            frames: 0,
         });
     }
 
-    /// Look at everything again once its models are there, unless the person looks elsewhere already.
+    /// Look at everything again once its models are there and the frame has its size, unless the
+    /// person looks elsewhere already.
     fn finish(&mut self, sys: &mut SystemCtx) {
-        let Some(unfinished) = &mut self.unfinished else { return };
+        let Some(mut unfinished) = self.unfinished.take() else { return };
         let camera = sys.resources.get::<EditorCamera>();
         if camera.is_none_or(|camera| stand(camera) != unfinished.stand) {
-            self.unfinished = None;
             return;
         }
-        unfinished.wait = unfinished.wait.saturating_sub(1);
+        unfinished.frames += 1;
         let busy = sys.resources.get::<LevelAssets>().is_some_and(LevelAssets::is_loading);
-        if unfinished.wait == 0 && !busy {
-            self.unfinished = None;
+        let arrived = unfinished.models && unfinished.frames >= ASKED && !busy;
+        let aspect = screen_aspect(sys.resources);
+        if arrived || aspect != unfinished.aspect {
             frame_all(sys);
+            unfinished.aspect = aspect;
+            unfinished.models &= !arrived;
+            if let Some(camera) = sys.resources.get::<EditorCamera>() {
+                unfinished.stand = stand(camera);
+            }
+        }
+        if unfinished.models || unfinished.frames < SETTLED {
+            self.unfinished = Some(unfinished);
         }
     }
 
