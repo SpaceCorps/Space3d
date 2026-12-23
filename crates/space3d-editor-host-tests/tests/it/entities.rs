@@ -69,7 +69,6 @@ fn a_loaded_scene_is_listed_in_the_order_of_its_file() {
             entity(&id(1), "handle", json!(id(3)), "empty", false),
         ])
     );
-    let told = kinds(&messages);
     assert_eq!(kinds(&messages)[0], "loaded");
     let error = editor.error_in_time();
     assert!(error.starts_with("assets/tree.glb: "), "{error}");
