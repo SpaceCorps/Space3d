@@ -8,7 +8,7 @@
 //! [`StableId`] — but a scene file opened in a new session cannot restore them
 //! ([`session_only_render_state`] counts such entities).
 
-use crate::components::{EditorInternal, MeshSource, TextureSource, ensure_stable_id};
+use crate::components::{EditorInternal, MeshSource, TextureSource, ensure_stable_id, names_of};
 use crate::history::{EditCommand, EditorHistory, EntitySnapshot};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
@@ -18,7 +18,7 @@ use space3d_level::{RuntimeOnly, shorten_floats};
 use space3d_render::{
     Camera3d, DirectionalLight, Material, Mesh3d, MeshHandle, PointLight, RenderAssets, TextureHandle,
 };
-use space3d_scene::{ComponentRegistry, Scene, SceneError, StableId, save_entities, save_world};
+use space3d_scene::{ComponentRegistry, Scene, SceneError, StableId, save_entities, saved_entities};
 use std::collections::{HashMap, HashSet};
 
 /// Things the "Add" menu can create.
@@ -64,40 +64,54 @@ impl AddKind {
             AddKind::Camera => "Camera",
         }
     }
+
+    /// The mesh of one of them.
+    pub(crate) fn mesh(self) -> Option<MeshSource> {
+        match self {
+            AddKind::Cube => Some(MeshSource::Cube { size: 1.0 }),
+            AddKind::Sphere => Some(MeshSource::Sphere {
+                radius: 0.5,
+                sectors: 32,
+                stacks: 16,
+            }),
+            AddKind::Plane => Some(MeshSource::Plane { size: 4.0 }),
+            _ => None,
+        }
+    }
+
+    /// Where one goes when nobody says: the middle of the world, and what shines or looks at it a
+    /// little off.
+    pub(crate) fn starting_place(self) -> Transform {
+        match self {
+            AddKind::DirectionalLight => {
+                Transform::from_xyz(0.0, 4.0, 0.0).looking_at(Vec3::new(-0.4, -1.0, -0.6), Vec3::Y)
+            }
+            AddKind::PointLight => Transform::from_xyz(0.0, 2.0, 0.0),
+            AddKind::Camera => Transform::from_xyz(0.0, 2.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+            _ => Transform::IDENTITY,
+        }
+    }
+
+    /// Spawn one at `at` (not undoable).
+    pub(crate) fn spawn(self, world: &mut World, name: &str, at: Transform) -> Entity {
+        let e = world.spawn((Name(name.to_owned()), at));
+        if let Some(mesh) = self.mesh() {
+            let _ = world.insert(e, (mesh, new_material()));
+        }
+        let _ = match self {
+            AddKind::DirectionalLight => world.insert_one(e, DirectionalLight::default()),
+            AddKind::PointLight => world.insert_one(e, PointLight::default()),
+            AddKind::Camera => world.insert_one(e, Camera3d::default()),
+            _ => Ok(()),
+        };
+        e
+    }
 }
 
 /// Spawn a new entity of `kind` (undoable). Returns it.
 pub fn add_entity(sys: &mut SystemCtx, history: &mut EditorHistory, kind: AddKind, parent: Option<Entity>) -> Entity {
-    let name = Name(kind.label().to_owned());
-    let t = Transform::IDENTITY;
-    let e = match kind {
-        AddKind::Empty => sys.world.spawn((name, t)),
-        AddKind::Cube | AddKind::Sphere | AddKind::Plane => {
-            let source = match kind {
-                AddKind::Cube => MeshSource::Cube { size: 1.0 },
-                AddKind::Sphere => MeshSource::Sphere {
-                    radius: 0.5,
-                    sectors: 32,
-                    stacks: 16,
-                },
-                _ => MeshSource::Plane { size: 4.0 },
-            };
-            sys.world.spawn((name, t, source, Material::srgb(0.8, 0.8, 0.8)))
-        }
-        AddKind::DirectionalLight => sys.world.spawn((
-            name,
-            Transform::from_xyz(0.0, 4.0, 0.0).looking_at(Vec3::new(-0.4, -1.0, -0.6), Vec3::Y),
-            DirectionalLight::default(),
-        )),
-        AddKind::PointLight => sys
-            .world
-            .spawn((name, Transform::from_xyz(0.0, 2.0, 0.0), PointLight::default())),
-        AddKind::Camera => sys.world.spawn((
-            name,
-            Transform::from_xyz(0.0, 2.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
-            Camera3d::default(),
-        )),
-    };
+    let at = kind.starting_place();
+    let e = kind.spawn(sys.world, kind.label(), at);
     if let Some(p) = parent.filter(|p| sys.world.contains(*p)) {
         ensure_stable_id(sys.world, p);
         let _ = sys.world.insert_one(e, Parent(p));
@@ -105,6 +119,11 @@ pub fn add_entity(sys: &mut SystemCtx, history: &mut EditorHistory, kind: AddKin
     resolve_mesh_sources(sys.world, sys.resources.get_mut::<RenderAssets>());
     record_spawn(sys, history, &format!("Add {}", kind.label()), &[e]);
     e
+}
+
+/// The colour of new things.
+pub(crate) fn new_material() -> Material {
+    Material::srgb(0.8, 0.8, 0.8)
 }
 
 /// Record already spawned entities as one undoable "spawn" step.
@@ -121,20 +140,24 @@ pub fn record_spawn(sys: &mut SystemCtx, history: &mut EditorHistory, label: &st
 
 /// `e` and all its descendants (parents first).
 pub fn subtree(world: &World, e: Entity) -> Vec<Entity> {
-    let links: Vec<(Entity, Entity)> = world
-        .query::<(Entity, &Parent)>()
-        .iter()
-        .map(|(c, p)| (c, p.0))
-        .collect();
-    let mut out = vec![e];
+    subtrees(world, &[e])
+}
+
+/// `roots` and all their descendants, each once (parents first).
+pub(crate) fn subtrees(world: &World, roots: &[Entity]) -> Vec<Entity> {
+    if roots.is_empty() {
+        return Vec::new();
+    }
+    let mut below: HashMap<Entity, Vec<Entity>> = HashMap::new();
+    for (child, parent) in world.query::<(Entity, &Parent)>().iter() {
+        below.entry(parent.0).or_default().push(child);
+    }
+    let mut seen = HashSet::new();
+    let mut out: Vec<Entity> = roots.iter().copied().filter(|&e| seen.insert(e)).collect();
     let mut i = 0;
     while i < out.len() {
-        let cur = out[i];
-        for &(c, p) in &links {
-            if p == cur && !out.contains(&c) {
-                out.push(c);
-            }
-        }
+        let children = below.get(&out[i]).into_iter().flatten();
+        out.extend(children.copied().filter(|&c| seen.insert(c)));
         i += 1;
     }
     out
@@ -142,23 +165,47 @@ pub fn subtree(world: &World, e: Entity) -> Vec<Entity> {
 
 /// Delete `e` and its descendants (undoable).
 pub fn delete_entity(sys: &mut SystemCtx, history: &mut EditorHistory, e: Entity) {
-    if !sys.world.contains(e) {
-        return;
-    }
+    delete_entities(sys, history, &[e]);
+}
+
+/// Delete entities and everything below them, as one undo step. Those that are gone are passed over.
+pub(crate) fn delete_entities(sys: &mut SystemCtx, history: &mut EditorHistory, entities: &[Entity]) {
+    let roots: Vec<Entity> = entities.iter().copied().filter(|&e| sys.world.contains(e)).collect();
     let Some(registry) = sys.resources.get::<ComponentRegistry>() else {
         return;
     };
-    let entities = subtree(sys.world, e);
-    let snaps: Vec<EntitySnapshot> = entities
-        .iter()
-        .filter_map(|&x| EntitySnapshot::capture(sys.world, registry, x))
+    if roots.is_empty() {
+        return;
+    }
+    let snaps: Vec<EntitySnapshot> = subtrees(sys.world, &roots)
+        .into_iter()
+        .filter_map(|x| EntitySnapshot::capture(sys.world, registry, x))
         .collect();
-    let label = format!("Delete {}", crate::components::display_name(sys.world, e));
+    let label = format!("Delete {}", names_of(sys.world, &roots));
     history.execute(EditCommand::despawned(label, snaps), sys.world, registry);
 }
 
 /// Duplicate `e` (with descendants, fresh ids, render components shared). Returns the copy.
 pub fn duplicate_entity(sys: &mut SystemCtx, history: &mut EditorHistory, e: Entity) -> Option<Entity> {
+    duplicate_entities(sys, history, &[e]).pop()
+}
+
+/// [`duplicate_entity`] for several entities, as one undo step. Returns the copies of those given.
+pub(crate) fn duplicate_entities(
+    sys: &mut SystemCtx,
+    history: &mut EditorHistory,
+    entities: &[Entity],
+) -> Vec<Entity> {
+    let label = format!("Duplicate {}", names_of(sys.world, entities));
+    let copies: Vec<Vec<Entity>> = entities.iter().filter_map(|&e| copy_with_children(sys, e)).collect();
+    if !copies.is_empty() {
+        record_spawn(sys, history, &label, &copies.concat());
+    }
+    copies.iter().map(|copy| copy[0]).collect()
+}
+
+/// Spawn a copy of `e` and its descendants. Returns them, the copy of `e` first.
+fn copy_with_children(sys: &mut SystemCtx, e: Entity) -> Option<Vec<Entity>> {
     if !sys.world.contains(e) {
         return None;
     }
@@ -198,8 +245,7 @@ pub fn duplicate_entity(sys: &mut SystemCtx, history: &mut EditorHistory, e: Ent
     if let Ok(mut n) = sys.world.get::<&mut Name>(spawned[0]) {
         n.0.push_str(" copy");
     }
-    record_spawn(sys, history, "Duplicate", &spawned);
-    Some(spawned[0])
+    Some(spawned)
 }
 
 /// Entities that belong to the edited scene: have at least one serializable registered
@@ -207,34 +253,38 @@ pub fn duplicate_entity(sys: &mut SystemCtx, history: &mut EditorHistory, e: Ent
 /// entity). Assigns [`space3d_scene::StableId`]s to entities that have none (so references
 /// between them can be saved).
 pub fn scene_entities(world: &mut World, registry: &ComponentRegistry) -> Vec<Entity> {
-    let candidates: Vec<Entity> = world
-        .iter()
-        .map(|e| e.entity())
-        .filter(|&e| !world.satisfies::<&EditorInternal>(e))
-        .collect();
-    for &e in &candidates {
-        ensure_stable_id(world, e);
-    }
-    let Ok(scene) = save_world(world, registry) else {
-        return Vec::new();
-    };
-    let ids: HashSet<StableId> = scene.entities.iter().map(|se| se.id).collect();
     let runtime = runtime_only(world);
-    let mut out: Vec<Entity> = world
-        .query::<(Entity, &StableId)>()
-        .without::<&EditorInternal>()
-        .iter()
-        .filter(|(e, id)| ids.contains(id) && !runtime.contains(e))
-        .map(|(e, _)| e)
-        .collect();
-    out.sort_unstable_by_key(|e| (e.id(), e.to_bits()));
+    let mut out = saved_entities(world, registry);
+    out.retain(|e| !runtime.contains(e) && !world.satisfies::<&EditorInternal>(*e));
+    for &e in &out {
+        ensure_stable_id(world, e);
+        let parent = world.get::<&Parent>(e).ok().map(|p| p.0);
+        if let Some(parent) = parent {
+            ensure_stable_id(world, parent);
+        }
+    }
     out
 }
 
+/// The scene's entity that a click on `e` means: `e` itself, or the nearest one above what only
+/// exists while the game runs. `None` when nothing above it is of the scene.
+pub(crate) fn scene_ancestor(world: &World, e: Entity) -> Option<Entity> {
+    let mut found = Some(e);
+    let mut seen = HashSet::new();
+    let mut at = Some(e);
+    while let Some(cur) = at.filter(|&cur| seen.insert(cur)) {
+        at = world.get::<&Parent>(cur).ok().map(|p| p.0).filter(|&p| world.contains(p));
+        if world.satisfies::<&RuntimeOnly>(cur) || world.satisfies::<&EditorInternal>(cur) {
+            found = at;
+        }
+    }
+    found
+}
+
 /// The [`RuntimeOnly`] entities and everything below them.
-fn runtime_only(world: &World) -> HashSet<Entity> {
+pub(crate) fn runtime_only(world: &World) -> HashSet<Entity> {
     let roots: Vec<Entity> = world.query::<(Entity, &RuntimeOnly)>().iter().map(|(e, _)| e).collect();
-    roots.into_iter().flat_map(|root| subtree(world, root)).collect()
+    subtrees(world, &roots).into_iter().collect()
 }
 
 /// Serialize the edited scene (editor-internal entities excluded).

@@ -53,9 +53,13 @@ impl GroundGrid {
         };
         let entity = match self.drawn {
             Some(drawn) if world.contains(drawn.entity) => drawn.entity,
-            _ => world.spawn((looks.0, material(looks.1))),
+            _ => world.spawn(()),
         };
         self.drawn = Some(Drawn { entity, looks });
+        // New, or brought back without them.
+        if !world.satisfies::<(&Mesh3d, &Material)>(entity) {
+            let _ = world.insert(entity, (looks.0, material(looks.1)));
+        }
         let reach = (eye.y.abs() * REACH_PER_HEIGHT).clamp(LEAST_REACH, MOST_REACH);
         let under = Transform::from_xyz(eye.x, 0.0, eye.z).with_scale(Vec3::new(reach * 2.0, 1.0, reach * 2.0));
         let _ = world.insert(entity, (under, Visibility::Visible));

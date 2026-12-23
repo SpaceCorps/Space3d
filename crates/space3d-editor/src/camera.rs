@@ -9,8 +9,8 @@ use crate::components::EditorInternal;
 use crate::viewport::{ViewCamera, primary_camera};
 use space3d_core::glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use space3d_core::hecs::{Entity, World};
-use space3d_core::{App, GlobalTransform, Stage, SystemCtx, Transform};
-use space3d_render::{Camera3d, Mesh3d, Projection, RenderAssets, RenderTarget};
+use space3d_core::{App, GlobalTransform, Resources, Stage, SystemCtx, Transform};
+use space3d_render::{Camera3d, Mesh3d, Projection, RenderAssets, RenderTarget, Renderer};
 
 /// Render order of the editor camera: above game cameras, so it also wins in a frame rendered
 /// outside the schedule (`render_to_image`), where the game cameras are still active.
@@ -176,8 +176,17 @@ impl EditorCamera {
         self.clear_color = cam.clear_color;
     }
 
-    /// Frame `center` / `radius` (keeps the view direction).
+    /// The camera is placed by someone else: enabling it does not take the game camera's view.
+    pub(crate) fn keep_view(&mut self) {
+        self.initialized = true;
+    }
+
+    /// Frame `center` / `radius` (keeps the view direction). Nothing happens when they are not
+    /// finite.
     pub fn focus(&mut self, center: Vec3, radius: f32) {
+        if !center.is_finite() || !radius.is_finite() {
+            return;
+        }
         self.target = center;
         match &mut self.projection {
             Projection::Perspective { fov_y, .. } => self.distance = frame_distance(radius, *fov_y),
@@ -324,10 +333,16 @@ fn wheel_points(events: &[egui::Event]) -> egui::Vec2 {
 }
 
 /// World-space bounding sphere of `selected`: mesh AABBs, or a 1-unit sphere around entities
-/// without a mesh.
+/// without a mesh. What is nowhere (positions that are not finite) does not count.
 pub fn selection_bounds(world: &World, assets: Option<&RenderAssets>, selected: &[Entity]) -> Option<(Vec3, f32)> {
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    let mut take = |min: Vec3, max: Vec3| {
+        if min.is_finite() && max.is_finite() {
+            lo = lo.min(min);
+            hi = hi.max(max);
+        }
+    };
     for &e in selected {
         let Ok(g) = world.get::<&GlobalTransform>(e).map(|g| g.0) else {
             continue;
@@ -345,18 +360,22 @@ pub fn selection_bounds(world: &World, assets: Option<&RenderAssets>, selected: 
                         if i & 4 == 0 { b.min.z } else { b.max.z },
                     );
                     let p = g.transform_point3(c);
-                    lo = lo.min(p);
-                    hi = hi.max(p);
+                    take(p, p);
                 }
             }
             None => {
                 let p = g.w_axis.truncate();
-                lo = lo.min(p - Vec3::ONE);
-                hi = hi.max(p + Vec3::ONE);
+                take(p - Vec3::ONE, p + Vec3::ONE);
             }
         }
     }
     (lo.x <= hi.x).then(|| ((lo + hi) * 0.5, ((hi - lo) * 0.5).length()))
+}
+
+/// Width by height of what is drawn to.
+pub(crate) fn screen_aspect(resources: &Resources) -> f32 {
+    let size = resources.get::<Renderer>().map(Renderer::size);
+    size.map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32)
 }
 
 /// The camera the viewport shows: the editor camera while enabled, else [`primary_camera`].
@@ -370,6 +389,10 @@ pub fn shown_camera(world: &World, editor: Option<&EditorCamera>, aspect: f32) -
 /// Spawn the editor camera entity if needed; returns it.
 fn ensure_entity(cam: &mut EditorCamera, world: &mut World) -> Entity {
     if let Some(e) = cam.entity.filter(|&e| world.contains(e)) {
+        // Lost when a game cleared the world and Stop brought it back.
+        if !world.satisfies::<&EditorInternal>(e) {
+            let _ = world.insert_one(e, EditorInternal);
+        }
         return e;
     }
     let e = world.spawn((

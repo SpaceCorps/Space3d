@@ -16,7 +16,7 @@
 mod panel;
 
 use crate::components::{MeshSource, TextureSource, ensure_stable_id};
-use crate::files::{IoJobs, read_file_with};
+use crate::files::{IoJobs, read_asset_with, read_file_with};
 use crate::history::{EditCommand, EditorHistory};
 use crate::prefab::{PREFAB_SUFFIX, PrefabJob, path_string};
 use space3d_core::hecs::Entity;
@@ -528,6 +528,11 @@ impl AssetJobs {
         self.failed.clear();
     }
 
+    /// Try `path` again if it failed: something new asks for it.
+    pub(crate) fn retry(&mut self, path: &str) {
+        self.failed.remove(path);
+    }
+
     /// Forget the cached mesh / texture of `path` so entities using it load it again (after
     /// the file changed on disk).
     pub fn reload(&mut self, path: &str) {
@@ -539,32 +544,66 @@ impl AssetJobs {
     }
 }
 
-/// Parse an OBJ / glTF / GLB file into one merged mesh (external glTF buffers are read from
-/// next to the file). Blocking: runs on the compute pool.
-fn parse_model(path: &str, bytes: &[u8]) -> Result<MeshData, String> {
+fn model_extension(path: &str) -> String {
+    let ext = Path::new(path).extension().and_then(|e| e.to_str());
+    ext.unwrap_or("").to_ascii_lowercase()
+}
+
+/// Whether [`MeshSource::File`] can load a file of that name.
+pub(crate) fn is_model(path: &str) -> bool {
+    matches!(model_extension(path).as_str(), "obj" | "gltf" | "glb")
+}
+
+const GLTF: space3d_assets::GltfLoader = space3d_assets::GltfLoader { load_images: false };
+
+/// The files a glTF model keeps its buffers in, by their addresses from where it is.
+fn model_parts(path: &str, bytes: &[u8]) -> Vec<String> {
     use space3d_assets::AssetLoader;
-    let ext = Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-    let mut ctx = space3d_assets::LoadContext::new(path);
-    let model = match ext.as_str() {
-        "obj" => space3d_assets::loaders::load_obj(bytes, &ctx, false),
-        "gltf" | "glb" => {
-            let loader = space3d_assets::GltfLoader { load_images: false };
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Ok(deps) = loader.dependencies(bytes, &ctx) {
-                let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-                for uri in deps {
-                    if let Ok(b) = std::fs::read(dir.join(&uri)) {
-                        ctx = ctx.with_dependency(&uri, b);
-                    }
+    if !matches!(model_extension(path).as_str(), "gltf" | "glb") {
+        return Vec::new();
+    }
+    GLTF.dependencies(bytes, &space3d_assets::LoadContext::new(path))
+        .unwrap_or_default()
+}
+
+/// Read an OBJ / glTF / GLB file and the files it consists of, and parse them, in the background:
+/// from the working directory, or on the web from beside the page.
+fn read_model(path: String) -> Task<Result<MeshData, String>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        read_file_with(path, |path, bytes| {
+            let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+            let read = |uri: String| std::fs::read(dir.join(&uri)).ok().map(|bytes| (uri, bytes));
+            let parts = model_parts(path, &bytes).into_iter().filter_map(read).collect();
+            parse_model(path, &bytes, parts)
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        space3d_tasks::spawn(async move {
+            let bytes = crate::files::fetch_asset(&path, None).await?;
+            let mut parts = Vec::new();
+            for uri in model_parts(&path, &bytes) {
+                if let Ok(bytes) = crate::files::fetch_asset(&path, Some(&uri)).await {
+                    parts.push((uri, bytes));
                 }
             }
-            loader.load(bytes, &ctx)
-        }
+            parse_model(&path, &bytes, parts)
+        })
+    }
+}
+
+/// Parse an OBJ / glTF / GLB file into one merged mesh, with the bytes of its `parts`
+/// ([`model_parts`]). Blocking.
+fn parse_model(path: &str, bytes: &[u8], parts: Vec<(String, Vec<u8>)>) -> Result<MeshData, String> {
+    use space3d_assets::AssetLoader;
+    let mut ctx = space3d_assets::LoadContext::new(path);
+    for (uri, bytes) in parts {
+        ctx = ctx.with_dependency(&uri, bytes);
+    }
+    let model = match model_extension(path).as_str() {
+        "obj" => space3d_assets::loaders::load_obj(bytes, &ctx, false),
+        "gltf" | "glb" => GLTF.load(bytes, &ctx),
         _ => return Err(format!("{path}: unsupported model format (obj, gltf, glb)")),
     }
     .map_err(|e| format!("{path}: {e}"))?;
@@ -796,8 +835,8 @@ fn resolve_file_meshes(sys: &mut SystemCtx, jobs: &mut AssetJobs) {
                 }
             }
             jobs.mesh_applied.insert(e, path);
-        } else if !jobs.failed.contains_key(&path) && !jobs.meshes.contains_key(&path) {
-            let task = read_file_with(path.clone(), |p, bytes| parse_model(p, &bytes));
+        } else if !path.is_empty() && !jobs.failed.contains_key(&path) && !jobs.meshes.contains_key(&path) {
+            let task = read_model(path.clone());
             jobs.meshes.insert(path, task);
         }
     }
@@ -811,13 +850,13 @@ fn resolve_textures(sys: &mut SystemCtx, jobs: &mut AssetJobs) {
         let h = assets.add_image(img);
         jobs.texture_cache.insert(path, h);
     }
-    // Sources that went away (removed, undone, entity despawned): clear what we set.
-    let gone: Vec<Entity> = jobs
-        .texture_applied
-        .keys()
-        .copied()
-        .filter(|&e| !sys.world.satisfies::<&TextureSource>(e))
-        .collect();
+    // Sources that went away (removed, undone, entity despawned) or name no picture any more: clear
+    // what we set.
+    let shown = |e: Entity| {
+        let source = sys.world.get::<&TextureSource>(e);
+        source.is_ok_and(|s| !s.path.is_empty() && !jobs.failed.contains_key(&s.path))
+    };
+    let gone: Vec<Entity> = jobs.texture_applied.keys().copied().filter(|&e| !shown(e)).collect();
     for e in gone {
         if let Some((_, h)) = jobs.texture_applied.remove(&e)
             && let Ok(mut m) = sys.world.get::<&mut Material>(e)
@@ -855,11 +894,12 @@ fn resolve_textures(sys: &mut SystemCtx, jobs: &mut AssetJobs) {
                 let _ = sys.world.insert_one(e, m);
             }
             jobs.texture_applied.insert(e, (path, h));
-        } else if !jobs.failed.contains_key(&path)
+        } else if !path.is_empty()
+            && !jobs.failed.contains_key(&path)
             && !jobs.textures.contains_key(&path)
             && !jobs.uploads.iter().any(|(p, _)| *p == path)
         {
-            let task = read_file_with(path.clone(), |p, bytes| decode_texture(p, &bytes));
+            let task = read_asset_with(path.clone(), |p, bytes| decode_texture(p, &bytes));
             jobs.textures.insert(path, task);
         }
     }

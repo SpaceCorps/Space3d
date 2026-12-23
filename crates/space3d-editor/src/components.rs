@@ -10,6 +10,7 @@ use space3d_render::{
     PostProcess, Skybox, Visibility,
 };
 use space3d_scene::{ComponentRegistry, ComponentValue, Scene, SceneEntity, StableId, save_entities};
+use std::collections::{HashMap, HashSet};
 
 /// Marker for entities owned by the editor itself (model preview camera, ...): hidden from
 /// the hierarchy and never saved.
@@ -40,6 +41,22 @@ pub fn find_by_id(world: &World, id: StableId) -> Option<Entity> {
         .iter()
         .find(|(_, s)| **s == id)
         .map(|(e, _)| e)
+}
+
+/// The entities carrying one of `ids`, by id (in one go: [`find_by_id`] looks through the world for
+/// each).
+pub(crate) fn find_all_by_id(world: &World, ids: impl IntoIterator<Item = StableId>) -> HashMap<StableId, Entity> {
+    let wanted: HashSet<StableId> = ids.into_iter().collect();
+    let mut found = HashMap::with_capacity(wanted.len());
+    if wanted.is_empty() {
+        return found;
+    }
+    for (e, id) in world.query::<(Entity, &StableId)>().iter() {
+        if wanted.contains(id) {
+            found.entry(*id).or_insert(e);
+        }
+    }
+    found
 }
 
 /// Serializable registered components of `e` as JSON values (name → value).
@@ -84,17 +101,82 @@ pub fn set_component_value(
         world.insert_one(e, Parent(parent)).map_err(|err| err.to_string())?;
         return Ok(());
     }
-    let mut se = SceneEntity::new(StableId::new());
-    se.components.insert(name.to_owned(), value);
-    let scene = Scene { entities: vec![se] };
+    insert_values(world, registry, name, vec![(e, value)])
+}
+
+/// Set (`Some`) or remove (`None`) the registered component `name` of several entities. Nothing is
+/// changed when one of the values cannot be read. Ids that no entity carries are passed over.
+/// (`Parent` refers to other entities: that is for [`set_component_value`].)
+pub(crate) fn set_component_values(
+    world: &mut World,
+    registry: &ComponentRegistry,
+    name: &str,
+    values: &[(StableId, Option<ComponentValue>)],
+) -> Result<(), String> {
+    let entities = find_all_by_id(world, values.iter().map(|(id, _)| *id));
+    let found = |id: &StableId| entities.get(id).copied();
+    let set = values.iter().filter_map(|(id, value)| Some((found(id)?, value.clone()?)));
+    insert_values(world, registry, name, set.collect())?;
+    for e in values.iter().filter(|(_, value)| value.is_none()).filter_map(|(id, _)| found(id)) {
+        registry.remove(world, e, name);
+    }
+    Ok(())
+}
+
+/// Read all of `values` as component `name`, then insert them.
+fn insert_values(
+    world: &mut World,
+    registry: &ComponentRegistry,
+    name: &str,
+    values: Vec<(Entity, ComponentValue)>,
+) -> Result<(), String> {
+    let (entities, values): (Vec<Entity>, Vec<ComponentValue>) = values.into_iter().unzip();
+    let scene = Scene {
+        entities: values
+            .into_iter()
+            .map(|value| {
+                let mut entity = SceneEntity::new(StableId::new());
+                entity.components.insert(name.to_owned(), value);
+                entity
+            })
+            .collect(),
+    };
     let mut scratch = World::new();
-    let spawned = scene
+    let read = scene
         .spawn_into(&mut scratch, registry)
         .map_err(|err| err.to_string())?;
-    let t = spawned[0];
-    let _ = scratch.remove_one::<StableId>(t);
-    let taken = scratch.take(t).map_err(|err| err.to_string())?;
-    world.insert(e, taken).map_err(|err| err.to_string())
+    for (e, from) in entities.into_iter().zip(read) {
+        let _ = scratch.remove_one::<StableId>(from);
+        if let Ok(new) = scratch.query_one_mut::<&mut Material>(from)
+            && let Ok(old) = world.get::<&Material>(e)
+        {
+            keep_handles(new, &old);
+        }
+        let taken = scratch.take(from).map_err(|err| err.to_string())?;
+        world.insert(e, taken).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+/// What scenes do not hold of a material (its textures and its shader are of this session) stays as
+/// it is when the rest is set by value.
+fn keep_handles(new: &mut Material, old: &Material) {
+    *new = Material {
+        base_color: new.base_color,
+        metallic: new.metallic,
+        roughness: new.roughness,
+        emissive: new.emissive,
+        unlit: new.unlit,
+        double_sided: new.double_sided,
+        alpha_blend: new.alpha_blend,
+        blend: new.blend,
+        alpha_cutoff: new.alpha_cutoff,
+        normal_scale: new.normal_scale,
+        occlusion_strength: new.occlusion_strength,
+        shadows: new.shadows,
+        render_order: new.render_order,
+        ..old.clone()
+    };
 }
 
 /// Remove a component by registration name — supported for the core and render types the
@@ -155,11 +237,38 @@ pub fn can_remove(name: &str) -> bool {
     )
 }
 
+/// [`display_name`], short enough for the label of an undo step.
+pub(crate) fn short_name(world: &World, e: Entity) -> String {
+    shortened(&display_name(world, e))
+}
+
+/// `text` without its end when it is long.
+pub(crate) fn shortened(text: &str) -> String {
+    const MOST: usize = 40;
+    match text.char_indices().nth(MOST) {
+        None => text.to_owned(),
+        Some((end, _)) => format!("{}…", text[..end].trim_end()),
+    }
+}
+
+/// What an undo step is about: the entity's [`short_name`], or how many there are.
+pub(crate) fn names_of(world: &World, entities: &[Entity]) -> String {
+    match entities {
+        [one] => short_name(world, *one),
+        many => format!("{} entities", many.len()),
+    }
+}
+
 /// Display name of an entity: its [`Name`], else a description of what it is.
 pub fn display_name(world: &World, e: Entity) -> String {
     if let Ok(n) = world.get::<&Name>(e) {
         return n.0.clone();
     }
+    description(world, e)
+}
+
+/// What an entity is, for those without a name.
+pub(crate) fn description(world: &World, e: Entity) -> String {
     let kind = if world.satisfies::<&Camera3d>(e) {
         "Camera"
     } else if world.satisfies::<&DirectionalLight>(e) {

@@ -4,11 +4,12 @@
 use crate::asset_browser::{
     AssetAction, AssetBrowser, AssetDrag, AssetJobs, AssetKind, EditorAssetsPlugin, spawn_asset,
 };
-use crate::camera::{EditorCamera, add_editor_camera, editor_camera_input, shown_camera};
+use crate::camera::{EditorCamera, add_editor_camera, editor_camera_input, screen_aspect, shown_camera};
 use crate::components::{MeshSource, ensure_stable_id, register_editor_components};
 use crate::files::{IoJobs, read_file_with, write_file, write_file_with};
 use crate::hierarchy::{HierarchyAction, RenameState, hierarchy_ui};
-use crate::history::{EditCommand, EditorHistory};
+use crate::history::{EditCommand, EditorHistory, HistoryMark};
+use crate::host::{Pressed, read_keys};
 use crate::inspector::{InspectorState, inspector_ui};
 use crate::model_editor::ModelEditor;
 use crate::panels::{
@@ -18,11 +19,11 @@ use crate::project::{ProjectAction, ProjectSettings, project_ui};
 use crate::scene_ops::{self, AddKind};
 use crate::sim::{SimControl, SimControlPlugin};
 use crate::texture_editor::TextureEditor;
-use crate::viewport::{Gizmo, GizmoSettings, gizmo_toolbar};
+use crate::viewport::{Gizmo, GizmoSettings, ViewportOutcome, gizmo_toolbar};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{App, Name, Parent, Plugin, Stage, SystemCtx, TickRate, Time, Transform};
-use space3d_render::{Material, Mesh3d, RenderAssets, Renderer, TextureHandle};
+use space3d_render::{Material, Mesh3d, RenderAssets, TextureHandle};
 use space3d_scene::{ComponentRegistry, Scene, SceneFormat, ScenePlugin, WorldSnapshot};
 use space3d_ui::{Console, DebugOverlay, EguiContext, Profiler, UiPlugin, set_tool_dock_area};
 use std::collections::{HashMap, HashSet};
@@ -31,7 +32,7 @@ use std::hash::{Hash, Hasher};
 /// The world as it was when Play was pressed (Stop brings it back).
 pub(crate) struct PlaySession {
     snapshot: WorldSnapshot,
-    pub(crate) history_len: usize,
+    history: HistoryMark,
 }
 
 /// Editor state (resource inserted by [`EditorPlugin`]).
@@ -64,12 +65,18 @@ pub struct EditorState {
     rename: RenameState,
     status: String,
     inspector: InspectorState,
-    gizmo: Gizmo,
+    pub(crate) gizmo: Gizmo,
     pub(crate) play: Option<PlaySession>,
     /// Framed by a host page ([`crate::connect_host`]): scenes are loaded from and saved to it.
     pub(crate) hosted: bool,
+    /// Only the 3D view is drawn, and its grid and gizmo: the page has panels of its own.
+    pub(crate) bare: bool,
     /// The person asked to save while hosted; the host system answers.
     pub(crate) save_requested: bool,
+    /// What the keys pressed in the frame ask of the host system.
+    pub(crate) pressed: Vec<Pressed>,
+    /// What went wrong while hosted, for the host system to tell the page.
+    pub(crate) problems: Vec<String>,
     scene_reads: IoJobs<Scene>,
     /// Pending scene writes, labelled with a note appended to the status when done.
     scene_writes: IoJobs<String>,
@@ -84,7 +91,7 @@ pub struct EditorState {
     /// Where the added panels were drawn last frame: plain-key editor shortcuts (Delete, Space,
     /// Ctrl+Z, ...) are left to a panel while the pointer is over it.
     panel_rects: Vec<egui::Rect>,
-    mesh_fingerprints: HashMap<Entity, u64>,
+    mesh_prints: HashMap<Entity, MeshPrint>,
     /// Textures the editor uploaded ("Use on selection"); freed when unused after the undo
     /// history is cleared (new/open scene).
     owned_textures: Vec<TextureHandle>,
@@ -146,7 +153,10 @@ impl EditorState {
             gizmo: Gizmo::default(),
             play: None,
             hosted: false,
+            bare: false,
             save_requested: false,
+            pressed: Vec::new(),
+            problems: Vec::new(),
             scene_reads: IoJobs::default(),
             scene_writes: IoJobs::default(),
             layout_reads: IoJobs::default(),
@@ -155,7 +165,7 @@ impl EditorState {
             layout_save_at: None,
             apply_sizes: false,
             panel_rects: Vec::new(),
-            mesh_fingerprints: HashMap::new(),
+            mesh_prints: HashMap::new(),
             owned_textures: Vec::new(),
             applied_texture: None,
         }
@@ -190,6 +200,7 @@ impl EditorState {
     /// Scenes come from and go to a host page: what is about local files is put away.
     pub(crate) fn set_hosted(&mut self) {
         self.hosted = true;
+        self.bare = true;
         self.layout_path = None;
         self.close_file_tabs();
     }
@@ -207,6 +218,18 @@ impl EditorState {
             None => self.selection.clear(),
         }
         self.selected = e;
+    }
+
+    /// Select these; the last one is the primary one.
+    pub(crate) fn select_all(&mut self, entities: impl IntoIterator<Item = Entity>) {
+        self.selection.set(entities);
+        self.selected = self.selection.primary();
+    }
+
+    /// Forget selected entities that are gone.
+    pub(crate) fn drop_gone(&mut self, world: &World) {
+        self.selection.retain_alive(world);
+        self.selected = self.selection.primary();
     }
 }
 
@@ -307,16 +330,47 @@ fn fingerprint(s: &MeshSource) -> u64 {
     h.finish()
 }
 
+/// What an entity's mesh was made from.
+struct MeshPrint {
+    source: u64,
+    from_file: bool,
+}
+
 /// Rebuild GPU meshes whose [`MeshSource`] changed (edits, undo/redo).
-fn sync_mesh_sources(world: &World, assets: Option<&mut RenderAssets>, prints: &mut HashMap<Entity, u64>) {
+fn sync_mesh_sources(
+    world: &mut World,
+    assets: Option<&mut RenderAssets>,
+    prints: &mut HashMap<Entity, MeshPrint>,
+) {
     let Some(assets) = assets else { return };
     let mut seen = HashMap::with_capacity(prints.len());
+    let mut stale = Vec::new();
     for (e, source, mesh) in world.query::<(Entity, &MeshSource, &Mesh3d)>().iter() {
-        let fp = fingerprint(source);
-        if prints.get(&e).is_some_and(|&old| old != fp) {
-            assets.update_mesh(mesh.0, source.mesh());
+        let print = MeshPrint {
+            source: fingerprint(source),
+            from_file: source.file_path().is_some(),
+        };
+        if let Some(old) = prints.get(&e).filter(|old| old.source != print.source) {
+            if print.from_file {
+                // (From one file to another: the mesh is replaced once that is loaded.)
+                if !old.from_file {
+                    stale.push(e);
+                }
+            } else if source.is_drawable() {
+                assets.update_mesh(mesh.0, source.mesh());
+            } else {
+                stale.push(e);
+            }
         }
-        seen.insert(e, fp);
+        seen.insert(e, print);
+    }
+    // Whatever had its mesh from a source and has none any more is not drawn as if it had.
+    let gone = |e: &Entity| !seen.contains_key(e) && world.satisfies::<&Mesh3d>(*e) && !world.satisfies::<&MeshSource>(*e);
+    stale.extend(prints.keys().copied().filter(gone));
+    for e in stale {
+        // The mesh itself stays: an undo step may hold it.
+        let _ = world.remove_one::<Mesh3d>(e);
+        seen.remove(&e);
     }
     *prints = seen;
 }
@@ -334,21 +388,19 @@ pub(crate) fn with_registry<R>(
 /// The selected entities whose ancestors are not selected (operating on them covers the rest).
 pub(crate) fn selection_roots(world: &World, selection: &[Entity]) -> Vec<Entity> {
     let set: HashSet<Entity> = selection.iter().copied().collect();
+    let above = |e: Entity| world.get::<&Parent>(e).ok().map(|p| p.0);
     selection
         .iter()
         .copied()
         .filter(|&e| {
-            let mut cur = world.get::<&Parent>(e).ok().map(|p| p.0);
-            let mut guard = 0;
-            while let Some(p) = cur {
+            let mut seen = HashSet::from([e]);
+            let mut cur = above(e);
+            // (In a ring of parents the way up comes back: what is there has no top.)
+            while let Some(p) = cur.filter(|&p| seen.insert(p)) {
                 if set.contains(&p) {
                     return false;
                 }
-                guard += 1;
-                if guard > 10_000 {
-                    break;
-                }
-                cur = world.get::<&Parent>(p).ok().map(|p| p.0);
+                cur = above(p);
             }
             true
         })
@@ -400,10 +452,15 @@ impl Tools<'_> {
     /// Play are not offered: undone now, Stop would bring them back without their undo steps.
     pub(crate) fn can_undo(&self) -> bool {
         let floor = match &self.state.play {
-            Some(session) if self.state.hosted => session.history_len,
+            Some(session) if self.state.hosted => session.history.len,
             _ => 0,
         };
         self.history.undo_len() > floor
+    }
+
+    /// Whether [`Self::redo`] has a step to take (hosted, not while playing).
+    pub(crate) fn can_redo(&self) -> bool {
+        self.history.can_redo() && !(self.state.hosted && self.state.is_playing())
     }
 
     /// Undo one step. `false` when there is none to take.
@@ -663,6 +720,9 @@ impl Tools<'_> {
             if let Some(m) = messages.last() {
                 self.state.set_status(m.clone());
             }
+            if self.state.hosted {
+                self.state.problems.extend(messages);
+            }
             if !spawned.is_empty() {
                 self.state.selection.set(spawned);
                 self.state.selected = self.state.selection.primary();
@@ -740,9 +800,9 @@ impl Tools<'_> {
             return;
         }
         self.history.end_merge();
-        let history_len = self.history.undo_len();
+        let history = self.history.mark();
         if let Some(snapshot) = with_registry(sys, |w, r, _| WorldSnapshot::capture(w, r)) {
-            self.state.play = Some(PlaySession { snapshot, history_len });
+            self.state.play = Some(PlaySession { snapshot, history });
         }
     }
 
@@ -774,9 +834,8 @@ impl Tools<'_> {
             return;
         };
         with_registry(sys, |w, r, _| session.snapshot.restore(w, r));
-        self.history.truncate(session.history_len);
-        self.state.selection.retain_alive(sys.world);
-        self.state.selected = self.state.selection.primary();
+        self.history.forget_since(session.history);
+        self.state.drop_gone(sys.world);
         self.state.set_status("stopped: scene restored");
     }
 
@@ -801,16 +860,9 @@ impl Tools<'_> {
         if targets.is_empty() {
             return;
         }
-        let start = self.history.undo_len();
-        for &e in &targets {
-            scene_ops::delete_entity(sys, self.history, e);
-        }
+        scene_ops::delete_entities(sys, self.history, &targets);
         let n = targets.len();
-        if n > 1 {
-            self.history.squash_since(start, format!("Delete {n} entities"));
-        }
-        self.state.selection.retain_alive(sys.world);
-        self.state.selected = self.state.selection.primary();
+        self.state.drop_gone(sys.world);
         self.state.set_status(if n > 1 {
             format!("deleted {n}")
         } else {
@@ -819,20 +871,11 @@ impl Tools<'_> {
     }
 
     fn duplicate(&mut self, sys: &mut SystemCtx, targets: Vec<Entity>) {
-        let start = self.history.undo_len();
-        let copies: Vec<Entity> = targets
-            .iter()
-            .filter_map(|&e| scene_ops::duplicate_entity(sys, self.history, e))
-            .collect();
+        let copies = scene_ops::duplicate_entities(sys, self.history, &targets);
         if copies.is_empty() {
             return;
         }
-        if copies.len() > 1 {
-            self.history
-                .squash_since(start, format!("Duplicate {} entities", copies.len()));
-        }
-        self.state.selection.set(copies.iter().copied());
-        self.state.selected = self.state.selection.primary();
+        self.state.select_all(copies);
         self.state.set_status("duplicated");
     }
 
@@ -1039,7 +1082,7 @@ fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, panels: &Edit
                     .redo_label()
                     .map(|l| format!("Redo {l}"))
                     .unwrap_or("Redo".into());
-                if ui.add_enabled(t.history.can_redo(), egui::Button::new(redo)).clicked() {
+                if ui.add_enabled(t.can_redo(), egui::Button::new(redo)).clicked() {
                     t.redo(sys);
                     ui.close();
                 }
@@ -1187,17 +1230,10 @@ fn toolbar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
     });
 }
 
-fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools, panels: &EditorPanels) {
+/// The keys of the panels, which work wherever the pointer is: a panel's own (F6: the script graph),
+/// F2 renames the selection in the hierarchy, F1 hides them all.
+fn panel_keys(ctx: &egui::Context, sys: &SystemCtx, t: &mut Tools, panels: &EditorPanels) {
     use egui::{Key, KeyboardShortcut, Modifiers};
-    // Hosted, Ctrl+S saves even from a text field: the page's own save must not run instead.
-    let save = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
-    if t.state.hosted && ctx.input_mut(|i| i.consume_shortcut(&save)) {
-        t.save_scene(sys);
-    }
-    if ctx.egui_wants_keyboard_input() {
-        return;
-    }
-    // Panel toggles (e.g. F6: the script graph).
     for p in &panels.panels {
         if let Some(sc) = p.shortcut()
             && ctx.input_mut(|i| i.consume_shortcut(&sc))
@@ -1206,11 +1242,31 @@ fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools, panels: &E
             t.state.layout.set_open(p.id(), open, p.default_area());
         }
     }
-    // Ctrl+S / Ctrl+O / F1 / F2 work everywhere; the rest belong to an added panel under the
-    // pointer (a graph canvas has its own Delete, Space and undo).
-    let over_panel = ctx
-        .pointer_hover_pos()
-        .is_some_and(|p| t.state.panel_rects.iter().any(|r| r.contains(p)));
+    let pressed = |k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, k)));
+    if pressed(Key::F2)
+        && let Some(e) = t.state.selected
+    {
+        t.state.rename.start(sys.world, e);
+        t.state.layout.open(builtin::HIERARCHY, DockArea::Left);
+    }
+    if pressed(Key::F1) {
+        t.state.visible = !t.state.visible;
+    }
+}
+
+/// Whether the pointer is over an added panel: Delete, Space, undo and the like are its own there (a
+/// graph canvas has them all).
+fn over_a_panel(ctx: &egui::Context, state: &EditorState) -> bool {
+    ctx.pointer_hover_pos()
+        .is_some_and(|p| state.panel_rects.iter().any(|r| r.contains(p)))
+}
+
+fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools, panels: &EditorPanels) {
+    use egui::{Key, KeyboardShortcut, Modifiers};
+    if ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    panel_keys(ctx, sys, t, panels);
     let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
     if pressed(Modifiers::COMMAND, Key::S) {
         t.save_scene(sys);
@@ -1218,16 +1274,7 @@ fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools, panels: &E
     if pressed(Modifiers::COMMAND, Key::O) {
         t.open_scene(sys);
     }
-    if pressed(Modifiers::NONE, Key::F2)
-        && let Some(e) = t.state.selected
-    {
-        t.state.rename.start(sys.world, e);
-        t.state.layout.open(builtin::HIERARCHY, DockArea::Left);
-    }
-    if pressed(Modifiers::NONE, Key::F1) {
-        t.state.visible = !t.state.visible;
-    }
-    if over_panel {
+    if over_a_panel(ctx, t.state) {
         return;
     }
     if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
@@ -1595,12 +1642,20 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
         t.state.selected = t.state.selection.primary();
         if t.state.hosted {
             leave_keys_to_the_game(&ctx, sys);
+            if !t.state.bare && !ctx.egui_wants_keyboard_input() {
+                panel_keys(&ctx, sys, &mut t, &panels);
+            }
+            let ours = !over_a_panel(&ctx, t.state);
+            let pressed = read_keys(&ctx, sys, t.state.is_playing(), ours);
+            t.state.pressed.extend(pressed);
+        } else {
+            shortcuts(&ctx, sys, &mut t, &panels);
         }
-        shortcuts(&ctx, sys, &mut t, &panels);
         t.state.panel_rects.clear();
 
         let mut viewport = ctx.content_rect();
-        if t.state.visible {
+        let show_panels = t.state.visible && !t.state.bare;
+        if show_panels {
             let mut actions = Vec::new();
             EguiContext::with_root_ui(sys, |ui, sys| {
                 menu_bar(ui, sys, &mut t, &panels);
@@ -1643,17 +1698,13 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
 
         // Assets dropped on the viewport: meshes / prefabs where the pointer ray meets the
         // picked surface (or the ground plane), textures onto the entity under the pointer.
-        if t.state.visible
+        if show_panels
             && ctx.input(|i| i.pointer.any_released())
             && let Some(p) = ctx.pointer_interact_pos().filter(|p| viewport.contains(*p))
             && ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)
             && let Some(drag) = egui::DragAndDrop::take_payload::<AssetDrag>(&ctx)
         {
-            let aspect = sys
-                .resources
-                .get::<Renderer>()
-                .map(|r| r.size())
-                .map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32);
+            let aspect = screen_aspect(sys.resources);
             let screen = ctx.content_rect().size();
             let size = space3d_core::glam::Vec2::new(screen.x, screen.y);
             let cam = shown_camera(sys.world, sys.resources.get::<EditorCamera>(), aspect);
@@ -1677,27 +1728,38 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
         }
 
         // Viewport: gizmo + picking.
-        if t.state.visible {
-            let aspect = sys
-                .resources
-                .get::<Renderer>()
-                .map(|r| r.size())
-                .map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32);
+        if t.state.visible || t.state.bare {
+            let aspect = screen_aspect(sys.resources);
             editor_camera_input(&ctx, viewport, sys, t.state.selection.as_slice());
             let assets = sys.resources.get::<RenderAssets>();
             let camera = sys.resources.get::<EditorCamera>();
-            let outcome = t.state.gizmo.interact(
-                &ctx,
-                viewport,
-                sys.world,
-                assets,
-                t.history,
-                t.state.selection.as_slice(),
-                &mut t.state.gizmo_settings,
-                camera,
-                aspect,
-            );
-            if let Some(sel) = outcome.select {
+            let paused = sys.resources.get::<SimControl>().is_none_or(|s| s.is_paused());
+            let outcome = if t.state.hosted && t.state.is_playing() {
+                // Stop puts everything back: nothing is moved before that, and while the game runs
+                // the mouse is the game's.
+                if paused {
+                    Gizmo::click_only(&ctx, viewport, sys.world, assets, camera, aspect)
+                } else {
+                    ViewportOutcome::default()
+                }
+            } else {
+                t.state.gizmo.interact(
+                    &ctx,
+                    viewport,
+                    sys.world,
+                    assets,
+                    t.history,
+                    t.state.selection.as_slice(),
+                    &mut t.state.gizmo_settings,
+                    camera,
+                    aspect,
+                )
+            };
+            if let Some(mut sel) = outcome.select {
+                if t.state.hosted {
+                    // The page knows only what is in the scene.
+                    sel = sel.and_then(|e| scene_ops::scene_ancestor(sys.world, e));
+                }
                 let toggle = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
                 match (sel, toggle) {
                     (Some(e), true) => t.state.selection.toggle(e),
@@ -1710,7 +1772,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
         sync_mesh_sources(
             sys.world,
             sys.resources.get_mut::<RenderAssets>(),
-            &mut t.state.mesh_fingerprints,
+            &mut t.state.mesh_prints,
         );
         t.persist_layout(sys);
     }

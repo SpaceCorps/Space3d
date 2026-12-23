@@ -32,6 +32,60 @@ where
     }
 }
 
+/// Whether `path` names a file beside a game's page, as scenes name their models and pictures:
+/// nothing above the page, and no address of something else.
+pub(crate) fn is_beside_the_page(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with(['/', '\\'])
+        && !path.contains(':')
+        && !space3d_assets::AssetPath::new(path).escapes_root()
+}
+
+/// Read a file that a scene names and turn its bytes into a `T`, in the background: from the
+/// working directory, or on the web from beside the page. `parse` gets the path and the bytes.
+pub(crate) fn read_asset_with<T, F>(path: String, parse: F) -> Task<Result<T, String>>
+where
+    T: Send + 'static,
+    F: FnOnce(&str, Vec<u8>) -> Result<T, String> + Send + 'static,
+{
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        read_file_with(path, parse)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        space3d_tasks::spawn(async move {
+            let bytes = fetch_asset(&path, None).await?;
+            parse(&path, bytes)
+        })
+    }
+}
+
+/// The bytes of the file `path` beside the page or, with `part`, of a file that it names itself, by
+/// an address from where it is (a buffer of a glTF model).
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn fetch_asset(path: &str, part: Option<&str>) -> Result<Vec<u8>, String> {
+    use space3d_assets::{AssetError, AssetPath, AssetSource, HttpSource};
+    // (In an address these three mean something else.)
+    let address = path.replace('%', "%25").replace('#', "%23").replace('?', "%3F");
+    let (address, inside) = match part {
+        None => (AssetPath::new(&address), is_beside_the_page(path)),
+        Some(part) => {
+            let part = AssetPath::new(&address).resolve(part);
+            let inside = part.source().is_none() && is_beside_the_page(part.path());
+            (part, inside && is_beside_the_page(path))
+        }
+    };
+    if !inside {
+        return Err(format!("{path}: not one of the game's files"));
+    }
+    let read = HttpSource::new("").read(&address).await;
+    read.map_err(|err| match err {
+        AssetError::NotFound(_) => format!("{path}: there is no such file"),
+        err => format!("{path}: {err}"),
+    })
+}
+
 /// Write a file in the background (web: download it). Resolves to a status message.
 pub fn write_file(path: String, bytes: Vec<u8>) -> Task<Result<String, String>> {
     write_file_with(path, move || Ok(bytes))

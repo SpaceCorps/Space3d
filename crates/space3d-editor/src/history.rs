@@ -3,13 +3,30 @@
 //! Commands address entities by [`StableId`] rather than `Entity`, so they stay valid when an
 //! undo re-creates a deleted entity (with a new handle but the same stable id).
 
-use crate::components::{ensure_stable_id, find_by_id, remove_component, set_component_value};
-use space3d_core::Parent;
+use crate::components::{
+    ensure_stable_id, find_all_by_id, find_by_id, remove_component, set_component_value, set_component_values,
+};
 use space3d_core::hecs::{Component, Entity, World};
+use space3d_core::{Parent, Transform};
 use space3d_render::{Camera3d, Material, Mesh3d};
 use space3d_scene::{ComponentRegistry, ComponentValue, Scene, SceneEntity, StableId, save_entities};
 
 type Apply = Box<dyn Fn(&mut World, &ComponentRegistry) + Send + Sync>;
+
+/// What an entity is under, and where (`None`: it has no `Transform`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Under {
+    pub(crate) parent: Option<StableId>,
+    pub(crate) transform: Option<Transform>,
+}
+
+/// An entity that goes under another one ([`EditCommand::moved`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Move {
+    pub(crate) id: StableId,
+    pub(crate) before: Under,
+    pub(crate) after: Under,
+}
 
 /// One undoable operation: closures that redo and undo it.
 pub struct EditCommand {
@@ -80,6 +97,33 @@ impl EditCommand {
         )
     }
 
+    /// Set (or remove) a typed component on several entities: `(id, before, after)` of each.
+    pub(crate) fn set_many<T: Component + Clone>(
+        label: impl Into<String>,
+        changes: Vec<(StableId, Option<T>, Option<T>)>,
+    ) -> Self {
+        fn apply<'a, T: Component + Clone>(
+            w: &mut World,
+            changes: impl Iterator<Item = (StableId, &'a Option<T>)> + Clone,
+        ) {
+            let entities = find_all_by_id(w, changes.clone().map(|(id, _)| id));
+            for (id, value) in changes {
+                let Some(&e) = entities.get(&id) else { continue };
+                let _ = match value {
+                    Some(value) => w.insert_one(e, value.clone()).is_ok(),
+                    None => w.remove_one::<T>(e).is_ok(),
+                };
+            }
+        }
+        let changes = std::sync::Arc::new(changes);
+        let c2 = changes.clone();
+        Self::new(
+            label,
+            move |w, _| apply(w, changes.iter().map(|(id, before, _)| (*id, before))),
+            move |w, _| apply(w, c2.iter().map(|(id, _, after)| (*id, after))),
+        )
+    }
+
     /// Set (or remove) a registered component through its JSON value.
     pub fn set_json(
         label: impl Into<String>,
@@ -111,6 +155,28 @@ impl EditCommand {
         )
     }
 
+    /// Set (or remove) the registered component `name` of several entities through its JSON values.
+    /// Not for `Parent`: see [`Self::reparent`].
+    pub(crate) fn set_values(
+        label: impl Into<String>,
+        name: impl Into<String>,
+        before: Vec<(StableId, Option<ComponentValue>)>,
+        after: Vec<(StableId, Option<ComponentValue>)>,
+    ) -> Self {
+        fn apply(w: &mut World, r: &ComponentRegistry, name: &str, values: &[(StableId, Option<ComponentValue>)]) {
+            if let Err(err) = set_component_values(w, r, name, values) {
+                tracing::warn!("editor: could not apply {name}: {err}");
+            }
+        }
+        let name: String = name.into();
+        let n2 = name.clone();
+        Self::new(
+            label,
+            move |w, r| apply(w, r, &name, &before),
+            move |w, r| apply(w, r, &n2, &after),
+        )
+    }
+
     /// Change the parent of `id` (`None` = root).
     pub fn reparent(id: StableId, before: Option<StableId>, after: Option<StableId>) -> Self {
         fn apply(w: &mut World, id: StableId, parent: Option<StableId>) {
@@ -128,6 +194,32 @@ impl EditCommand {
             "Reparent",
             move |w, _| apply(w, id, before),
             move |w, _| apply(w, id, after),
+        )
+    }
+
+    /// Entities that went under other ones, with the transforms that keep them where they were.
+    pub(crate) fn moved(label: impl Into<String>, moves: Vec<Move>) -> Self {
+        fn apply(w: &mut World, moves: &[Move], to: impl Fn(&Move) -> Under) {
+            let ids = moves.iter().flat_map(|m| [Some(m.id), to(m).parent]).flatten();
+            let entities = find_all_by_id(w, ids);
+            for m in moves {
+                let Some(&e) = entities.get(&m.id) else { continue };
+                let Under { parent, transform } = to(m);
+                let _ = match parent.and_then(|p| entities.get(&p)) {
+                    Some(&p) => w.insert_one(e, Parent(p)).is_ok(),
+                    None => w.remove_one::<Parent>(e).is_ok(),
+                };
+                if let Some(transform) = transform {
+                    let _ = w.insert_one(e, transform);
+                }
+            }
+        }
+        let moves = std::sync::Arc::new(moves);
+        let m2 = moves.clone();
+        Self::new(
+            label,
+            move |w, _| apply(w, &moves, |m| m.before),
+            move |w, _| apply(w, &m2, |m| m.after),
         )
     }
 
@@ -226,12 +318,21 @@ impl EntitySnapshot {
     }
 
     fn despawn_all(world: &mut World, all: &[EntitySnapshot]) {
-        for s in all {
-            if let Some(e) = find_by_id(world, s.id()) {
-                let _ = world.despawn(e);
-            }
+        let entities = find_all_by_id(world, all.iter().map(EntitySnapshot::id));
+        for e in all.iter().filter_map(|s| entities.get(&s.id())) {
+            let _ = world.despawn(*e);
         }
     }
+}
+
+/// A point in an [`EditorHistory`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HistoryMark {
+    /// Undo steps there were.
+    pub(crate) len: usize,
+    counter: u64,
+    /// The first number of [`EditorHistory::revision`].
+    revision: u64,
 }
 
 /// Undo/redo stacks (resource inserted by `EditorPlugin`).
@@ -297,6 +398,19 @@ impl EditorHistory {
     pub fn execute(&mut self, cmd: EditCommand, world: &mut World, registry: &ComponentRegistry) {
         (cmd.redo)(world, registry);
         self.push(cmd);
+    }
+
+    /// The last command's [`EditCommand::merge_key`], while the next one with the same key would
+    /// merge into it.
+    pub(crate) fn merging(&self) -> Option<&str> {
+        self.undo.last().filter(|_| self.merging)?.merge_key.as_deref()
+    }
+
+    /// Give the last command another label.
+    pub(crate) fn relabel(&mut self, label: impl Into<String>) {
+        if let Some(last) = self.undo.last_mut() {
+            last.label = label.into();
+        }
     }
 
     /// Stop merging into the last command (call when a drag/edit gesture ends).
@@ -378,6 +492,29 @@ impl EditorHistory {
     /// Labels of the redo steps, next redo first.
     pub fn redo_labels(&self) -> impl Iterator<Item = &str> {
         self.redo.iter().rev().map(EditCommand::label)
+    }
+
+    /// Where the history is now, for [`Self::forget_since`].
+    pub(crate) fn mark(&self) -> HistoryMark {
+        HistoryMark {
+            len: self.undo.len(),
+            counter: self.counter,
+            revision: self.revision().0,
+        }
+    }
+
+    /// Forget the edits recorded since `mark`, and all redo steps. Nothing happens when there was
+    /// none and nothing was undone: what could be redone still can be.
+    pub(crate) fn forget_since(&mut self, mark: HistoryMark) {
+        if self.mark() == mark {
+            return;
+        }
+        self.undo.retain(|cmd| cmd.revision <= mark.counter);
+        if self.undo.is_empty() {
+            self.base = mark.revision;
+        }
+        self.redo.clear();
+        self.merging = false;
     }
 
     /// Drop undo steps after the first `len` (and all redo steps): forget edits made since

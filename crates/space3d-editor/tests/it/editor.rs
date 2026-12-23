@@ -315,11 +315,11 @@ fn gizmo_drag_moves_the_selection_and_cmd_z_undoes_it() {
     );
     let history = app.resources.expect::<EditorHistory>();
     assert_eq!(history.undo_len(), 1, "one undo step for the whole drag");
-    assert_eq!(history.undo_label(), Some("Move"));
+    assert_eq!(history.undo_label(), Some("Move Cube"));
 
     shortcut(&mut app, KeyCode::KeyZ);
     assert_eq!(app.world.get::<&Transform>(cube).unwrap().translation, Vec3::ZERO);
-    assert_eq!(app.resources.expect::<EditorState>().status(), "undo: Move");
+    assert_eq!(app.resources.expect::<EditorState>().status(), "undo: Move Cube");
     // Cmd+Shift+Z redoes.
     let input = app.resources.expect_mut::<Input>();
     input.inject_key_down(COMMAND);
