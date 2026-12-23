@@ -1735,6 +1735,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
         }
         t.state.selected = t.state.selection.primary();
         t.state.view_tools.give_up(&ctx);
+        t.state.gizmo.give_up(&ctx, sys.world);
         if t.state.hosted {
             leave_keys_to_the_game(&ctx, sys);
             if !t.state.bare && !ctx.egui_wants_keyboard_input() {

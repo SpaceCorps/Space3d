@@ -567,6 +567,27 @@ impl Gizmo {
         history.push(EditCommand::set_many(label, changes));
     }
 
+    /// Whether the drag in progress has moved something.
+    pub(crate) fn has_moved(&self, world: &World) -> bool {
+        self.drag.as_ref().is_some_and(|d| {
+            let moved = |t: &DragTarget| world.get::<&Transform>(t.entity).is_ok_and(|now| *now != t.start);
+            d.targets.iter().any(moved)
+        })
+    }
+
+    /// Before the keys are read: Escape gives up the drag in progress, with everything back where it
+    /// was, and does nothing else.
+    pub(crate) fn give_up(&mut self, ctx: &egui::Context, world: &mut World) {
+        if self.drag.is_none() || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            return;
+        }
+        for t in self.drag.take().into_iter().flat_map(|d| d.targets) {
+            if world.satisfies::<&Transform>(t.entity) {
+                set_transform(world, t.entity, t.start);
+            }
+        }
+    }
+
     /// Forget the drag in progress: what it moved is gone.
     pub(crate) fn forget(&mut self) {
         self.drag = None;

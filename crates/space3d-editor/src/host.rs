@@ -182,7 +182,7 @@ impl Host {
                 self.line.error(problem);
             }
             let hosts = Hosts {
-                dirty: t.history.revision() != self.saved,
+                dirty: t.history.revision() != self.saved || t.state.gizmo.has_moved(sys.world),
                 grid: self.view.grid,
                 loads: self.loads,
                 setting: self.unfinished.since().is_some(),

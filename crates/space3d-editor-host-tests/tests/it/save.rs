@@ -4,7 +4,7 @@ use crate::{Editor, LEVEL, id};
 use serde_json::{Value, json};
 use space3d_core::Transform;
 use space3d_core::glam::{Vec2, Vec3};
-use space3d_platform::{Input, MouseButton};
+use space3d_platform::{Input, KeyCode, MouseButton};
 
 const SIZE: Vec2 = Vec2::new(1280.0, 720.0);
 
@@ -62,6 +62,27 @@ fn a_save_waits_for_the_end_of_a_drag_in_the_view() {
         (&state["dirty"], &state["undo"]),
         (&json!(false), &json!("Move player"))
     );
+}
+
+#[test]
+fn what_is_being_dragged_is_not_saved_yet() {
+    let mut editor = Editor::loaded();
+    let (at, unit) = grab(&mut editor);
+    assert_eq!(editor.state()["dirty"], false, "held, and not moved");
+    editor.take();
+    drag_to(&mut editor, at + unit);
+    assert_eq!(Editor::last(&editor.take(), "state")["dirty"], true);
+    editor.tap(&[], KeyCode::Escape);
+    assert_eq!(Editor::last(&editor.take(), "state")["dirty"], false);
+    assert_eq!(editor.x_of("player"), 0.0);
+    // Whoever still holds the button moves nothing any more, and nothing else is selected.
+    drag_to(&mut editor, at + unit * 3.0);
+    release(&mut editor);
+    assert_eq!(editor.x_of("player"), 0.0);
+    let everything = editor.everything();
+    assert_eq!(Editor::last(&everything, "selection")["ids"], json!([id(1)]));
+    let state = Editor::last(&everything, "state");
+    assert_eq!((&state["dirty"], &state["canUndo"]), (&json!(false), &json!(false)));
 }
 
 #[test]
