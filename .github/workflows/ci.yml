@@ -81,7 +81,8 @@ jobs:
             -p space3d-assets -p space3d-net -p space3d-db -p space3d-audio \
             -p space3d-physics -p space3d-scene -p space3d-ui -p space3d-particles -p space3d \
             -p space3d-replication -p space3d-level -p space3d-host-bridge -p space3d-editor-protocol \
-            -p space3d-editor
+            -p space3d-component-values -p space3d-scene-outline -p space3d-placement -p space3d-view-fit \
+            -p space3d-ground-grid -p space3d-editor-reports -p space3d-editor
           cargo check --target wasm32-unknown-unknown -p space3d --features particles
       # Web game clients build the replication crate client-only (§15.3).
       - name: Check the replication client for web

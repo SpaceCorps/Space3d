@@ -5231,7 +5231,6 @@ dependencies = [
  "space3d-editor",
  "space3d-github",
  "space3d-level",
- "space3d-level-assets",
  "space3d-net",
  "space3d-particles",
  "space3d-physics",
@@ -5556,36 +5555,6 @@ dependencies = [
  "space3d-render",
  "space3d-scene",
  "tracing",
-]
-
-[[package]]
-name = "space3d-level-assets"
-version = "0.1.0"
-dependencies = [
- "gltf",
- "parking_lot 0.13.0",
- "space3d-assets",
- "space3d-core",
- "space3d-level",
- "space3d-render",
- "tracing",
-]
-
-[[package]]
-name = "space3d-level-assets-tests"
-version = "0.1.0"
-dependencies = [
- "image",
- "serde_json",
- "space3d-assets",
- "space3d-core",
- "space3d-level",
- "space3d-level-assets",
- "space3d-render",
- "space3d-scene",
- "tempfile",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

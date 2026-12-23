@@ -53,9 +53,15 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-graph` | visual scripting: node graphs (RON) on entities, deterministic fixed-tick interpreter with a step budget, node library, `graph_node!`; see docs/visual-scripting.md |
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
 | `space3d-ui` | egui integration, debug overlay, profiler |
-| `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it |
+| `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see docs/editor.md |
 | `space3d-editor-protocol` | the JSON messages between a framed editor and its page (Studio) |
 | `space3d-host-bridge` | web only: the parent page's messages in, JSON posts out |
+| `space3d-editor-reports` | what a framed editor tells its page, and when |
+| `space3d-component-values` | for editors: change, check and compare component values as scene files hold them |
+| `space3d-scene-outline` | for editors: what is in a scene, as a list in the order of its file |
+| `space3d-placement` | for editors: world places, keeping them under another parent, putting things on a surface |
+| `space3d-view-fit` | where a camera has to stand to see everything |
+| `space3d-ground-grid` | for editors: the grid on the ground |
 | `space3d-stories` | storybook: registry + viewer + batch screenshotting |
 | `space3d-render-resources` | GPU assets, node contracts, device capabilities and ray tracing |
 | `space3d-render-extract` | ECS batching, material caching and instance uploads |

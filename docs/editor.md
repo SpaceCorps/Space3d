@@ -24,33 +24,83 @@ A web build of a game's editor (`space3d build --target web --bin editor`) that 
 another page starts in host mode (`space3d_editor::connect_host`): the page hands it the scene and
 takes the saves. Messages are JSON over `postMessage` (protocol 1, `space3d-editor-protocol`); the
 editor posts to `window.parent` with `"*"` and acts only on messages whose `source` is
-`window.parent`.
+`window.parent`. Either side ignores a `type` or a field it does not know.
 
 | Editor to page | |
 | --- | --- |
-| `{type:"space3d:ready", protocol:1}` | running; also the answer to `studio:hello` |
-| `{type:"space3d:loaded", path, entities}` | a scene was loaded |
-| `{type:"space3d:saved", path, text}` | saved (menu, Ctrl+S or command): the whole file |
-| `{type:"space3d:state", playing, paused, dirty, canUndo, canRedo, tool, space}` | when any of them changes |
-| `{type:"space3d:selection", ids, name, position}` | on selection change (and as it moves, while the game is not running) |
-| `{type:"space3d:error", message}` | a bad scene file or a failed command |
+| `{type:"space3d:ready", protocol:1}` | running; also the answer to `studio:hello`, after which it tells everything below again |
+| `{type:"space3d:loaded", path, entities}` | a scene was loaded, and how many entities it has |
+| `{type:"space3d:saved", path, text}` | saved (command, Ctrl+S or menu): the whole file |
+| `{type:"space3d:state", playing, paused, dirty, canUndo, canRedo, undo, redo, tool, space, snap, snapStep, grid}` | when any of them changes; `undo` and `redo` say what they would do (`"Move crate"`) |
+| `{type:"space3d:entities", entities:[{id, name, parent, kind, hidden}]}` | everything in the scene, in the order of the file, new things last; at most 5 a second. `kind`: `camera`, `light`, `mesh`, `model`, `empty` |
+| `{type:"space3d:selection", ids, name, position}` | on selection change (and as it moves, while the game is not running); the primary one is first |
+| `{type:"space3d:inspect", id, count, components:[{name, value, fixed}], addable, mixed}` | the components of the primary selected entity, with the values that the scene file holds; at most 20 a second. With several selected: those that all of them have, and in `mixed` JSON pointers to the values that differ |
+| `{type:"space3d:shortcut", key}` | a shortcut of the page's was pressed in the frame: `k`, `b`, `1` to `4` (with Ctrl or Cmd), `?` |
+| `{type:"space3d:error", message}` | a bad scene file, or a command that was refused |
 
 | Page to editor | |
 | --- | --- |
-| `{type:"studio:hello"}` | ask for `space3d:ready` again |
+| `{type:"studio:hello"}` | tell everything again |
+| `{type:"studio:look", panels}` | `false`: draw only the view, no menu, toolbar or docks. Send it before the first `studio:load`: a page that does not gets the panels |
 | `{type:"studio:load", path, text}` | replace the scene, clear history and the dirty flag |
-| `{type:"studio:command", command}` | `save`, `undo`, `redo`, `play`, `pause`, `stop`, `step`, `translate`, `rotate`, `scale`, `toggle-space`, `focus`, `delete`, `duplicate`; `add` with `kind` (`empty`, `cube`, `sphere`, `plane`, `directional-light`, `point-light`, `camera`); `select` with `id` |
+| `{type:"studio:command", command, ...}` | one of these: |
 
-In host mode the editor camera is on, the canvas (`canvas#space3d` when the page has one) fills the
-frame, and file menu entries about local files are hidden. Play shows the game through its own
-camera, and while it runs Space, Escape and the other plain keys go to the game only. A game that
-quits (`AppExit`) stops playing; the editor stays. Saving while playing stops first. A file that cannot be loaded is not overwritten: saving is refused until a
-good load. The page should frame it with `sandbox="allow-scripts allow-pointer-lock"` and give
-the frame keyboard focus after sending `play` (the editor passes it on to its canvas).
+| Command | Arguments | |
+| --- | --- | --- |
+| `save`, `undo`, `redo`, `play`, `pause`, `stop`, `step` | | |
+| `translate`, `rotate`, `scale`, `toggle-space`, `toggle-snap`, `toggle-grid` | | |
+| `snap-step` | `step` | of the current tool: units (0.001 to 1000), degrees (0.1 to 180) or a factor (0.001 to 100) |
+| `focus`, `frame-all` | | point the camera at the selection, or at everything |
+| `view` | `axis` | `front`, `back`, `left`, `right`, `top`, `bottom` |
+| `add` | `kind`, `path`, `parent`, `at` | `empty`, `cube`, `sphere`, `plane`, `directional-light`, `point-light`, `camera`, or `model` with a `path` beside the page. `at`: a place in the frame, `[x, y]` from 0 to 1; without it, where the camera looks |
+| `delete`, `duplicate` | | the selection |
+| `select` | `ids` | the first is the primary one |
+| `rename` | `id`, `name` | |
+| `parent` | `ids`, `parent` | they stay where they are in the world; `null` is the top level |
+| `hide` | `ids`, `hidden` | sets `Visibility`, which hides the entity itself and not what is under it |
+| `set` | `ids`, `component`, `path`, `value`, `final` | one value of a component; `path` leads to it (`["translation", 0]`) |
+| `add-component`, `remove-component` | `ids`, `component` | |
+
+What a page can rely on:
+
+- **All or nothing.** A command with an unknown id or a value that cannot be read changes nothing
+  and is answered with `space3d:error`. (`select` selects those that are there.)
+- **One undo step** for each command, and for a drag: every `set` of the same value of the same
+  entities up to the one with `final: true`. `add-component` with a `set` of the whole value right
+  after it is one step, and so is `remove-component` with `add-component` of the same (a reset).
+- **A `save` in the middle of a drag waits** for its end; for a `final` that never comes, 3 seconds.
+- **While the game runs or is paused** nothing in the scene can be changed, since Stop puts it back:
+  such commands, undo and redo too, are answered with `space3d:error`. Saving stops the game first.
+- **A file that cannot be loaded is not overwritten.** The error starts with its path, and saving is
+  refused until a good load. A file whose parents form a ring loads without the ring, with an error
+  after `space3d:loaded`.
+- **The same path again** keeps the camera and the selection; another path shows everything.
+- **Errors** are at most 300 characters and 16 a frame, then how many more there were. 256 messages
+  are acted on in a frame, the others in the next ones.
+
+The canvas (`canvas#space3d` when the page has one) fills the frame, and file menu entries about
+local files are hidden. Play shows the game through its own camera. The keys are the page's too, so
+it does not matter which of the two has the focus:
+
+| Key | |
+| --- | --- |
+| W, E, R, X, F | move, rotate, scale, local or world, look at the selection |
+| H, Delete or Backspace, Escape | hide or show, delete, select nothing |
+| Space | play, or go on after a pause |
+| Shift+Space, `.` | stop, one tick (while the game is paused) |
+| Ctrl or Cmd with Z, Shift+Z or Y, D, S | undo, redo, duplicate, save |
+
+While the game runs all of them but Ctrl+S and the page's own shortcuts with Ctrl are the game's. A
+game that quits (`AppExit`) stops playing; the editor stays. The page should frame it with
+`sandbox="allow-scripts allow-pointer-lock"` and give the frame keyboard focus after sending `play`
+(the editor passes it on to its canvas).
 
 Serve the framed editor with `Access-Control-Allow-Origin`: a sandboxed frame has an opaque
-origin, so its script and `.wasm` are cross-origin requests. Give it an `index.html` of its own:
-the web build copies the game's `web/`, whose page loads the game's script, not `editor.js`.
+origin, so its script, its `.wasm` and the models of the scene are cross-origin requests. Give it an
+`index.html` of its own: the web build copies the game's `web/`, whose page loads the game's script,
+not `editor.js`.
+
+The code is `crates/space3d-editor/src/host/`; `space3d-editor-host-tests` drives it as a page does.
 
 ## Audit: Space3d editor vs the basics of Godot / Unity
 
