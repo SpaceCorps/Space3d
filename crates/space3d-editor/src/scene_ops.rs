@@ -191,11 +191,7 @@ pub fn duplicate_entity(sys: &mut SystemCtx, history: &mut EditorHistory, e: Ent
 }
 
 /// [`duplicate_entity`] for several entities, as one undo step. Returns the copies of those given.
-pub(crate) fn duplicate_entities(
-    sys: &mut SystemCtx,
-    history: &mut EditorHistory,
-    entities: &[Entity],
-) -> Vec<Entity> {
+pub(crate) fn duplicate_entities(sys: &mut SystemCtx, history: &mut EditorHistory, entities: &[Entity]) -> Vec<Entity> {
     let label = format!("Duplicate {}", names_of(sys.world, entities));
     let copies: Vec<Vec<Entity>> = entities.iter().filter_map(|&e| copy_with_children(sys, e)).collect();
     if !copies.is_empty() {
@@ -273,7 +269,11 @@ pub(crate) fn scene_ancestor(world: &World, e: Entity) -> Option<Entity> {
     let mut seen = HashSet::new();
     let mut at = Some(e);
     while let Some(cur) = at.filter(|&cur| seen.insert(cur)) {
-        at = world.get::<&Parent>(cur).ok().map(|p| p.0).filter(|&p| world.contains(p));
+        at = world
+            .get::<&Parent>(cur)
+            .ok()
+            .map(|p| p.0)
+            .filter(|&p| world.contains(p));
         if world.satisfies::<&RuntimeOnly>(cur) || world.satisfies::<&EditorInternal>(cur) {
             found = at;
         }

@@ -533,6 +533,11 @@ impl AssetJobs {
         self.failed.remove(path);
     }
 
+    /// The mesh of the model `path`, once it is loaded.
+    pub(crate) fn mesh(&self, path: &str) -> Option<&MeshData> {
+        self.mesh_cache.get(path)
+    }
+
     /// Forget the cached mesh / texture of `path` so entities using it load it again (after
     /// the file changed on disk).
     pub fn reload(&mut self, path: &str) {

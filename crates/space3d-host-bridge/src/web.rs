@@ -6,8 +6,9 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 
-/// Messages kept while nobody takes them; older ones are dropped.
-const QUEUE_LIMIT: usize = 256;
+/// Messages kept while nobody takes them. What comes after so many is dropped: the first ones say what
+/// is to be edited at all.
+const QUEUE_LIMIT: usize = 10_000;
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<String>> = const { RefCell::new(VecDeque::new()) };
@@ -45,11 +46,11 @@ pub(crate) fn listen() -> bool {
             return;
         };
         QUEUE.with_borrow_mut(|queue| {
-            if queue.len() == QUEUE_LIMIT {
-                queue.pop_front();
-                tracing::warn!("host bridge: dropped a message nobody took");
+            if queue.len() < QUEUE_LIMIT {
+                queue.push_back(String::from(json));
+            } else {
+                tracing::warn!("host bridge: dropped a message, too many wait already");
             }
-            queue.push_back(String::from(json));
         });
     });
     if window

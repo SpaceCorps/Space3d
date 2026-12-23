@@ -115,9 +115,15 @@ pub(crate) fn set_component_values(
 ) -> Result<(), String> {
     let entities = find_all_by_id(world, values.iter().map(|(id, _)| *id));
     let found = |id: &StableId| entities.get(id).copied();
-    let set = values.iter().filter_map(|(id, value)| Some((found(id)?, value.clone()?)));
+    let set = values
+        .iter()
+        .filter_map(|(id, value)| Some((found(id)?, value.clone()?)));
     insert_values(world, registry, name, set.collect())?;
-    for e in values.iter().filter(|(_, value)| value.is_none()).filter_map(|(id, _)| found(id)) {
+    for e in values
+        .iter()
+        .filter(|(_, value)| value.is_none())
+        .filter_map(|(id, _)| found(id))
+    {
         registry.remove(world, e, name);
     }
     Ok(())

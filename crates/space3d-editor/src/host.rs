@@ -1,18 +1,47 @@
-//! Host mode: the editor framed by a page (Studio) that hands it the scene and takes the saves,
-//! with the messages of `space3d-editor-protocol`.
+//! Host mode: the editor framed by a page (Studio) that hands it the scene and takes the saves, with
+//! the messages of `space3d-editor-protocol`.
+//!
+//! [`Host`] acts on the messages, once a frame after the editor's own systems, and tells the page
+//! what changed. Its parts: `file` loads and saves, `edit` changes the scene, `add` puts new things
+//! into it, `view` is the camera and the grid, `keys` the keyboard, `told` what the page is told,
+//! `line` how, `ids` finds the entities that the page means, `words` names undo steps, and `frame` is
+//! the web page that the editor is in.
 
-use crate::camera::{EditorCamera, selection_bounds};
-use crate::components::{EditorInternal, display_name, ensure_stable_id, find_by_id};
+mod add;
+mod edit;
+mod file;
+#[cfg(target_arch = "wasm32")]
+mod frame;
+mod ids;
+mod keys;
+mod line;
+mod told;
+mod view;
+mod words;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use frame::fill_frame;
+pub(crate) use keys::{Pressed, read_keys};
+
+use crate::camera::EditorCamera;
+use crate::components::EditorInternal;
 use crate::editor::{EditorState, Tools, with_registry, with_tools};
-use crate::scene_ops::{self, AddKind};
+use crate::scene_ops;
 use crate::sim::SimControl;
-use crate::viewport::{GizmoMode, GizmoSpace};
-use space3d_core::hecs::World;
-use space3d_core::{App, AppExit, Events, Stage, SystemCtx, Transform};
-use space3d_editor_protocol::{Command, Event, Kind, PROTOCOL, Request, Selection, Space, State, Tool};
-use space3d_render::{Camera3d, RenderAssets, RenderTarget};
-use space3d_scene::{Scene, SceneFormat, StableId};
-use std::collections::{HashMap, VecDeque};
+use crate::viewport::GizmoMode;
+use edit::{Setting, Unfinished};
+use file::Broken;
+use line::Line;
+use space3d_core::hecs::{Entity, World};
+use space3d_core::{App, AppExit, Events, Stage, SystemCtx, Time};
+use space3d_editor_protocol::{Command, Event, PROTOCOL, Request};
+use space3d_render::{Camera3d, RenderTarget};
+use space3d_scene::StableId;
+use space3d_scene_outline::FileOrder;
+use space3d_ui::{Console, DebugOverlay, Profiler};
+use std::collections::VecDeque;
+use told::{Hosts, Teller};
+use view::View;
 
 /// Where the host's messages come from and the editor's go: in a framed web page,
 /// [`space3d_host_bridge::Parent`].
@@ -35,6 +64,8 @@ impl HostTransport for space3d_host_bridge::Parent {
 
 /// After the editor UI and the game's `Update` systems.
 const HOST_ORDER: i32 = 1_000;
+/// So many messages are acted on in one frame; the others wait for the next.
+const MESSAGES_A_FRAME: usize = 256;
 
 /// Put an editor app (with its `EditorPlugin` added and the game content set up) in host mode:
 /// the scene comes from and goes back to `transport` instead of files, the editor camera is on
@@ -50,8 +81,26 @@ pub fn connect_host(app: &mut App, transport: impl HostTransport) {
         sim.pause();
     }
     let mut host = Host::new(transport);
+    // After the keys that open them.
+    app.add_system_ordered(Stage::PreUpdate, i32::MAX, "editor::host::bare", keep_bare);
     app.add_system_ordered(Stage::Update, HOST_ORDER, "editor::host", move |sys| host.run(sys));
     app.add_system_ordered(Stage::Last, i32::MAX, "editor::host::stay", stay);
+}
+
+/// Nothing is drawn over the view when the page wants only that.
+fn keep_bare(sys: &mut SystemCtx) {
+    if !sys.resources.get::<EditorState>().is_some_and(|state| state.bare) {
+        return;
+    }
+    if let Some(overlay) = sys.resources.get_mut::<DebugOverlay>() {
+        overlay.visible = false;
+    }
+    if let Some(profiler) = sys.resources.get_mut::<Profiler>() {
+        profiler.visible = false;
+    }
+    if let Some(console) = sys.resources.get_mut::<Console>() {
+        console.visible = false;
+    }
 }
 
 /// A game that quits (older ones do on Escape) must not take the editor along: the frame would
@@ -66,255 +115,316 @@ fn stay(sys: &mut SystemCtx) {
     }
 }
 
-/// Make the page's canvas fill the frame and follow its size.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn fill_frame() {
-    const CSS: &str = "html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden}\
-        canvas{position:fixed!important;left:0!important;top:0!important;width:100%!important;\
-        height:100%!important;touch-action:none!important;outline:none!important}";
-    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-        return;
-    };
-    let Ok(style) = document.create_element("style") else {
-        return;
-    };
-    style.set_text_content(Some(CSS));
-    if let Some(root) = document.document_element() {
-        let _ = root.append_child(&style);
-    }
-    pass_focus_to_the_canvas();
-}
-
-/// Keys go to the canvas: hand it the focus when the page around focuses the frame.
-#[cfg(target_arch = "wasm32")]
-fn pass_focus_to_the_canvas() {
-    use wasm_bindgen::{JsCast, closure::Closure};
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let focus = Closure::<dyn FnMut()>::new(|| {
-        let canvas = web_sys::window()
-            .and_then(|window| window.document())
-            .and_then(|document| document.query_selector("canvas").ok().flatten())
-            .and_then(|canvas| canvas.dyn_into::<web_sys::HtmlElement>().ok());
-        if let Some(canvas) = canvas {
-            let _ = canvas.focus();
-        }
-    });
-    let _ = window.add_event_listener_with_callback("focus", focus.as_ref().unchecked_ref());
-    focus.forget();
-}
-
-struct Host<T> {
-    transport: T,
+struct Host {
+    line: Line,
     /// Received and not yet acted on.
-    queue: VecDeque<String>,
+    queue: VecDeque<Result<Request, String>>,
     /// `space3d:ready` was sent.
     ready: bool,
+    /// The page said how the editor is to look.
+    looked: bool,
     /// The file the scene came from, as the host names it.
     path: Option<String>,
     /// The order of that file's entities, which saves keep.
-    order: HashMap<StableId, usize>,
-    /// Why saving is refused: what is on screen is not the host's file.
-    refuse_save: Option<String>,
+    order: FileOrder,
+    broken: Option<Broken>,
+    /// Loads so far.
+    loads: u64,
     /// [`crate::EditorHistory::revision`] of what the host has.
     saved: (u64, u64),
-    /// What the host was last told.
-    state: Option<State>,
-    selection: Option<Selection>,
+    /// The page or the person asked to save while something was being dragged.
+    save_waits: bool,
+    unfinished: Unfinished,
+    view: View,
+    teller: Teller,
     /// A play session was running last frame.
     session: bool,
     /// Play switched the editor camera off; Stop switches it back on.
     restore_camera: bool,
 }
 
-impl<T: HostTransport> Host<T> {
-    fn new(transport: T) -> Self {
+impl Host {
+    fn new(transport: impl HostTransport) -> Self {
         Self {
-            transport,
+            line: Line::new(transport),
             queue: VecDeque::new(),
             ready: false,
+            looked: false,
             path: None,
-            order: HashMap::new(),
-            refuse_save: None,
+            order: FileOrder::default(),
+            broken: None,
+            loads: 0,
             saved: (0, 0),
-            state: None,
-            selection: None,
+            save_waits: false,
+            unfinished: Unfinished::default(),
+            view: View::default(),
+            teller: Teller::default(),
             session: false,
             restore_camera: false,
         }
     }
 
-    fn send(&mut self, event: Event) {
-        self.transport.send(&event.to_json());
-    }
-
-    fn error(&mut self, message: impl Into<String>) {
-        self.send(Event::Error {
-            message: message.into(),
-        });
-    }
-
     fn run(&mut self, sys: &mut SystemCtx) {
-        self.queue.extend(self.transport.receive());
+        let received = self.line.receive();
+        self.queue
+            .extend(received.iter().filter_map(|message| Request::parse(message)));
         with_tools(sys, |sys, t| {
             if !self.ready {
                 self.ready = true;
-                self.send(Event::Ready { protocol: PROTOCOL });
+                self.line.send(Event::Ready { protocol: PROTOCOL });
             }
-            // Ctrl+S, the File menu or a toolbar button.
-            if std::mem::take(&mut t.state.save_requested) {
-                self.save(sys, t);
-            }
-            while let Some(message) = self.queue.pop_front() {
-                if self.handle(sys, t, &message) {
-                    break;
-                }
-            }
+            self.act_on_keys(sys, t);
+            self.act_on_messages(sys, t);
+            self.save_after_a_drag(sys, t);
             self.follow_play(sys, t);
-            self.report(sys, t);
+            self.view.update(sys, t.state.is_playing());
+            for problem in std::mem::take(&mut t.state.problems) {
+                self.line.error(problem);
+            }
+            let hosts = Hosts {
+                dirty: t.history.revision() != self.saved,
+                grid: self.view.grid,
+                loads: self.loads,
+                setting: self.unfinished.since().is_some(),
+            };
+            for event in self.teller.news(sys, t, &mut self.order, &hosts) {
+                self.line.send(event);
+            }
+            self.line.end_frame();
         });
     }
 
-    /// Act on one message. `true`: leave the rest for the next frame.
-    fn handle(&mut self, sys: &mut SystemCtx, t: &mut Tools, message: &str) -> bool {
-        match Request::parse(message) {
-            None => {}
-            Some(Err(message)) => self.error(message),
-            Some(Ok(Request::Hello)) => {
-                self.send(Event::Ready { protocol: PROTOCOL });
-                // And tell the rest again.
-                self.state = None;
-                self.selection = None;
+    fn act_on_keys(&mut self, sys: &mut SystemCtx, t: &mut Tools) {
+        for pressed in std::mem::take(&mut t.state.pressed) {
+            match pressed {
+                Pressed::Command(command) => self.command(sys, t, command),
+                Pressed::Hide => self.edit(sys, t, |_, sys, t| {
+                    edit::toggle_hidden(sys, t);
+                    Ok(())
+                }),
+                Pressed::Shortcut(key) => self.line.send(Event::Shortcut { key: key.into() }),
             }
-            Some(Ok(Request::Load { path, text })) => {
-                self.load(sys, t, path, &text);
-                // The game's code takes the new entities in (`PreUpdate`) before anything else,
-                // so that a following Play remembers them complete.
-                return true;
-            }
-            Some(Ok(Request::Command(command))) => self.command(sys, t, command),
         }
-        false
+        // The File menu, when there is one.
+        if std::mem::take(&mut t.state.save_requested) {
+            self.ask_to_save(sys, t);
+        }
     }
 
-    fn load(&mut self, sys: &mut SystemCtx, t: &mut Tools, path: String, text: &str) {
-        t.stop(sys);
-        let loaded = Scene::from_bytes(text.as_bytes(), SceneFormat::from_path(&path))
-            .map_err(|err| err.to_string())
-            .and_then(|scene| {
-                let spawned = with_registry(sys, |world, registry, resources| {
-                    scene_ops::load_scene(world, registry, resources.get_mut::<RenderAssets>(), &scene)
-                })
-                .ok_or("no component registry")?
-                .map_err(|err| err.to_string())?;
-                Ok((scene, spawned.len()))
+    fn act_on_messages(&mut self, sys: &mut SystemCtx, t: &mut Tools) {
+        let mut acted = 0;
+        while acted < MESSAGES_A_FRAME
+            && let Some(request) = self.queue.pop_front()
+        {
+            if is_outdated(&request, self.queue.front()) {
+                continue;
+            }
+            acted += 1;
+            match request {
+                Err(why) => self.line.error(why),
+                Ok(Request::Hello) => self.hello(sys),
+                Ok(Request::Look { panels }) => {
+                    self.looked = true;
+                    t.state.bare = !panels;
+                }
+                Ok(Request::Load { path, text }) => {
+                    self.load(sys, t, path, &text);
+                    // The game's code takes the new entities in (`PreUpdate`) before anything else,
+                    // so that a following Play remembers them complete.
+                    return;
+                }
+                Ok(Request::Command(command)) => self.command(sys, t, command),
+            }
+        }
+    }
+
+    /// Tell everything again.
+    fn hello(&mut self, sys: &mut SystemCtx) {
+        self.line.send(Event::Ready { protocol: PROTOCOL });
+        if let Some(broken) = &self.broken {
+            let error = broken.error.clone();
+            self.line.surely(error);
+        } else if let Some(path) = self.path.clone() {
+            let entities = with_registry(sys, |world, registry, _| {
+                scene_ops::scene_entities(world, registry).len()
             });
-        match loaded {
-            Ok((scene, entities)) => {
-                t.history.clear();
-                t.state.select(None);
-                t.free_unused_textures(sys);
-                t.state.scene_path = path.clone();
-                t.state.set_status(format!("loaded {path} ({entities} entities)"));
-                self.order = scene.entities.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
-                self.path = Some(path.clone());
-                self.refuse_save = None;
-                self.saved = t.history.revision();
-                self.send(Event::Loaded { path, entities });
-            }
-            Err(err) => {
-                let message = format!("{path}: {err}");
-                t.state.set_status(format!("load failed: {message}"));
-                self.refuse_save = Some(format!(
-                    "not saved: {path} could not be loaded, and saving would replace it"
-                ));
-                self.error(message);
-            }
+            let entities = entities.unwrap_or_default();
+            self.line.send(Event::Loaded { path, entities });
+        }
+        self.teller.again();
+    }
+
+    /// End what is being dragged where it is now, as one undo step, and save if that was waited for.
+    fn settle(&mut self, sys: &mut SystemCtx, t: &mut Tools) {
+        t.state.gizmo.finish(sys.world, t.history);
+        self.unfinished.end(t);
+        if self.save_waits {
+            self.save(sys, t);
         }
     }
 
-    fn save(&mut self, sys: &mut SystemCtx, t: &mut Tools) {
-        if let Some(why) = self.refuse_save.clone() {
-            t.state.set_status(why.clone());
-            self.error(why);
+    /// Change the scene, unless the game runs on it. What is being dragged ends first.
+    fn edit(
+        &mut self,
+        sys: &mut SystemCtx,
+        t: &mut Tools,
+        change: impl FnOnce(&mut Self, &mut SystemCtx, &mut Tools) -> Result<(), String>,
+    ) {
+        if t.state.is_playing() {
+            self.line
+                .error("Stop the game first: Stop puts the scene back, and the change would be lost");
             return;
         }
-        // A scene never holds where the running game left things.
-        t.stop(sys);
-        t.history.end_merge();
-        let path = self.path.clone().unwrap_or_else(|| t.state.scene_path.clone());
-        match self.serialize(sys, &path) {
-            Ok((text, session_only)) => {
-                self.saved = t.history.revision();
-                t.state.set_status(format!("saved {path}"));
-                self.send(Event::Saved { path, text });
-                if session_only > 0 {
-                    self.error(format!(
-                        "{session_only} entities have a mesh or texture that is not in the file \
-                         (they need a MeshSource or TextureSource)"
-                    ));
-                }
-            }
-            Err(err) => {
-                t.state.set_status(format!("save failed: {err}"));
-                self.error(format!("save failed: {err}"));
-            }
+        self.settle(sys, t);
+        if let Err(why) = change(self, sys, t) {
+            self.line.error(why);
         }
+        t.state.drop_gone(sys.world);
     }
 
-    /// The scene as the file's text, and how many entities have render state it cannot hold.
-    fn serialize(&mut self, sys: &mut SystemCtx, path: &str) -> Result<(String, usize), String> {
-        let (mut scene, session_only) = with_registry(sys, |world, registry, _| {
-            let session_only = scene_ops::session_only_render_state(world, registry);
-            scene_ops::save_scene(world, registry).map(|scene| (scene, session_only))
-        })
-        .ok_or("no component registry")?
-        .map_err(|err| err.to_string())?;
-        // The file's order, new entities after it: ids of removed entities get reused, so the
-        // world's own order would move entities around in the file.
-        scene
-            .entities
-            .sort_by_key(|e| self.order.get(&e.id).copied().unwrap_or(usize::MAX));
-        self.order = scene.entities.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
-        let bytes = scene
-            .to_bytes(SceneFormat::from_path(path))
-            .map_err(|err| err.to_string())?;
-        let mut text = String::from_utf8(bytes).map_err(|err| err.to_string())?;
-        if !text.ends_with('\n') {
-            text.push('\n');
+    /// [`Self::edit`] for a change that may belong to the last undo step.
+    fn go_on(
+        &mut self,
+        sys: &mut SystemCtx,
+        t: &mut Tools,
+        change: impl FnOnce(&mut Unfinished, f64, &mut SystemCtx, &mut Tools) -> Result<(), String>,
+    ) {
+        let now = now(sys);
+        if t.state.is_playing() || t.state.gizmo.is_dragging() {
+            self.edit(sys, t, |host, sys, t| change(&mut host.unfinished, now, sys, t));
+        } else if let Err(why) = change(&mut self.unfinished, now, sys, t) {
+            self.line.error(why);
         }
-        Ok((text, session_only))
     }
 
     fn command(&mut self, sys: &mut SystemCtx, t: &mut Tools, command: Command) {
+        let gizmo = &mut t.state.gizmo_settings;
         match command {
-            Command::Save => self.save(sys, t),
+            Command::Translate => gizmo.mode = GizmoMode::Translate,
+            Command::Rotate => gizmo.mode = GizmoMode::Rotate,
+            Command::Scale => gizmo.mode = GizmoMode::Scale,
+            Command::ToggleSpace => gizmo.space = gizmo.space.toggled(),
+            Command::ToggleSnap => gizmo.snap = !gizmo.snap,
+            Command::ToggleGrid => self.view.grid = !self.view.grid,
+            Command::SnapStep { step } => {
+                if let Err(why) = told::set_step(gizmo, step) {
+                    self.line.error(why);
+                }
+            }
+            Command::Focus | Command::FrameAll | Command::View { .. } => self.look(sys, t, &command),
+            Command::Select { ids } => self.select(sys.world, t, &ids),
+            Command::Save => self.ask_to_save(sys, t),
+            Command::Play => {
+                self.settle(sys, t);
+                t.play(sys);
+            }
+            Command::Pause => t.pause(sys),
+            Command::Stop => t.stop(sys),
+            Command::Step => {
+                self.settle(sys, t);
+                t.step(sys, 1);
+            }
+            Command::Set {
+                ids,
+                component,
+                path,
+                value,
+                last,
+            } => self.go_on(sys, t, |unfinished, now, sys, t| {
+                let entities = ids::all_of(sys.world, &ids)?;
+                let setting = Setting {
+                    component: &component,
+                    path: &path,
+                    value,
+                    last,
+                };
+                edit::set(sys, t, unfinished, now, &entities, setting)
+            }),
+            Command::AddComponent { ids, component } => self.go_on(sys, t, |unfinished, now, sys, t| {
+                let entities = ids::all_of(sys.world, &ids)?;
+                edit::add_component(sys, t, unfinished, now, &entities, &component)
+            }),
+            Command::RemoveComponent { ids, component } => self.go_on(sys, t, |unfinished, now, sys, t| {
+                let entities = ids::all_of(sys.world, &ids)?;
+                edit::remove_component(sys, t, unfinished, now, &entities, &component)
+            }),
+            command => self.edit(sys, t, |host, sys, t| host.change(sys, t, command)),
+        }
+    }
+
+    /// The commands that are an undo step each, or take one back.
+    fn change(&mut self, sys: &mut SystemCtx, t: &mut Tools, command: Command) -> Result<(), String> {
+        match command {
             Command::Undo => {
                 t.undo(sys);
             }
             Command::Redo => t.redo(sys),
-            Command::Play => t.play(sys),
-            Command::Pause => t.pause(sys),
-            Command::Stop => t.stop(sys),
-            Command::Step => t.step(sys, 1),
-            Command::Translate => t.state.gizmo_settings.mode = GizmoMode::Translate,
-            Command::Rotate => t.state.gizmo_settings.mode = GizmoMode::Rotate,
-            Command::Scale => t.state.gizmo_settings.mode = GizmoMode::Scale,
-            Command::ToggleSpace => t.state.gizmo_settings.space = t.state.gizmo_settings.space.toggled(),
-            Command::Focus => focus(sys, t),
             Command::Delete => t.delete_selected(sys),
-            Command::Duplicate => t.duplicate_selected(sys),
-            Command::Add { kind } => t.add(sys, add_kind(kind), None),
-            Command::Select { id } => {
-                let found = serde_json::from_value::<StableId>(serde_json::Value::String(id.clone()))
-                    .ok()
-                    .and_then(|stable| find_by_id(sys.world, stable));
-                match found {
-                    Some(entity) => t.state.select(Some(entity)),
-                    None => self.error(format!("no entity has the id {id}")),
-                }
+            Command::Duplicate => {
+                t.duplicate_selected(sys);
+                self.place_last(sys.world, t.state.selection.as_slice());
             }
+            Command::Add { kind, path, parent, at } => {
+                let parent = parent.map(|id| ids::one(sys.world, &id)).transpose()?;
+                let added = add::add(sys, t, add::Wanted::new(kind, path, parent, at)?)?;
+                self.place_last(sys.world, &[added]);
+            }
+            Command::Rename { id, name } => {
+                let e = ids::one(sys.world, &id)?;
+                edit::rename(sys, t, e, &name)?;
+            }
+            Command::Parent { ids, parent } => {
+                let entities = ids::all_of(sys.world, &ids)?;
+                let parent = parent.map(|id| ids::one(sys.world, &id)).transpose()?;
+                edit::put_under(sys, t, &entities, parent)?;
+            }
+            Command::Hide { ids, hidden } => {
+                let entities = ids::all_of(sys.world, &ids)?;
+                edit::hide(sys, t, &entities, hidden);
+            }
+            other => return Err(format!("{other:?} is not possible")),
+        }
+        Ok(())
+    }
+
+    /// New entities come last in the file, in the order they were made.
+    fn place_last(&mut self, world: &World, new: &[Entity]) {
+        for e in scene_ops::subtrees(world, new) {
+            if let Ok(id) = world.get::<&StableId>(e) {
+                self.order.place(*id);
+            }
+        }
+    }
+
+    fn select(&mut self, world: &World, t: &mut Tools, wanted: &[String]) {
+        let (mut entities, unknown) = ids::look_up(world, wanted);
+        if !unknown.is_empty() {
+            self.line.error(ids::missing(&unknown));
+            if entities.is_empty() {
+                return;
+            }
+        }
+        // Inside the editor the primary one is the last.
+        let any = usize::from(!entities.is_empty());
+        entities.rotate_left(any);
+        t.state.select_all(entities);
+    }
+
+    /// Point the editor's camera at something.
+    fn look(&mut self, sys: &mut SystemCtx, t: &Tools, command: &Command) {
+        let Some(camera) = sys.resources.get_mut::<EditorCamera>() else {
+            return;
+        };
+        if !camera.enabled && t.state.is_playing() {
+            self.line
+                .error("Stop the game first: the view is the game's own camera while it runs");
+            return;
+        }
+        camera.enabled = true;
+        match command {
+            Command::Focus => view::focus(sys, t.state.selection.as_slice()),
+            Command::View { axis } => view::look_along(sys, *axis),
+            _ => view::frame_all(sys),
         }
     }
 
@@ -343,89 +453,26 @@ impl<T: HostTransport> Host<T> {
             camera.enabled = true;
         }
     }
+}
 
-    /// Send the state and the selection when they changed.
-    fn report(&mut self, sys: &mut SystemCtx, t: &mut Tools) {
-        let playing = t.state.is_playing();
-        let paused = playing && sys.resources.get::<SimControl>().is_none_or(|s| s.is_paused());
-        let state = State {
-            playing,
-            paused,
-            dirty: t.history.revision() != self.saved,
-            can_undo: t.can_undo(),
-            can_redo: t.history.can_redo(),
-            tool: match t.state.gizmo_settings.mode {
-                GizmoMode::Translate => Tool::Translate,
-                GizmoMode::Rotate => Tool::Rotate,
-                GizmoMode::Scale => Tool::Scale,
-            },
-            space: match t.state.gizmo_settings.space {
-                GizmoSpace::Local => Space::Local,
-                GizmoSpace::World => Space::World,
-            },
-        };
-        if self.state != Some(state) {
-            self.state = Some(state);
-            self.send(Event::State(state));
-        }
-        let selection = selection_of(sys.world, t);
-        // While the game runs only a new selection is news: what moves would be a message a frame.
-        let changed = match &self.selection {
-            None => true,
-            Some(last) if playing && !paused => last.ids != selection.ids,
-            Some(last) => *last != selection,
-        };
-        if changed {
-            self.selection = Some(selection.clone());
-            self.send(Event::Selection(selection));
+fn now(sys: &SystemCtx) -> f64 {
+    sys.resources.get::<Time>().map_or(0.0, Time::elapsed_secs)
+}
+
+/// Whether the next message sets the same value again, in the middle of a drag. (Not when it is the
+/// last of the drag: what that sets might be refused.)
+fn is_outdated(request: &Result<Request, String>, next: Option<&Result<Request, String>>) -> bool {
+    fn target(request: &Result<Request, String>) -> Option<impl PartialEq + '_> {
+        match request {
+            Ok(Request::Command(Command::Set {
+                ids,
+                component,
+                path,
+                last: false,
+                ..
+            })) => Some((ids, component, path)),
+            _ => None,
         }
     }
-}
-
-fn focus(sys: &mut SystemCtx, t: &mut Tools) {
-    let assets = sys.resources.get::<RenderAssets>();
-    let Some((center, radius)) = selection_bounds(sys.world, assets, t.state.selection.as_slice()) else {
-        return;
-    };
-    if let Some(camera) = sys.resources.get_mut::<EditorCamera>() {
-        camera.enabled = true;
-        camera.focus(center, radius);
-    }
-}
-
-fn add_kind(kind: Kind) -> AddKind {
-    match kind {
-        Kind::Empty => AddKind::Empty,
-        Kind::Cube => AddKind::Cube,
-        Kind::Sphere => AddKind::Sphere,
-        Kind::Plane => AddKind::Plane,
-        Kind::DirectionalLight => AddKind::DirectionalLight,
-        Kind::PointLight => AddKind::PointLight,
-        Kind::Camera => AddKind::Camera,
-    }
-}
-
-fn selection_of(world: &mut World, t: &Tools) -> Selection {
-    let Some(primary) = t.state.selected else {
-        return Selection::default();
-    };
-    let ids = t
-        .state
-        .selection
-        .as_slice()
-        .iter()
-        .filter_map(|&e| ensure_stable_id(world, e))
-        .map(|id| id.to_string())
-        .collect();
-    // Rounded: the host shows it, and a resting body should not count as moving.
-    let round = |v: f32| (v * 1000.0).round() / 1000.0;
-    let position = world
-        .get::<&Transform>(primary)
-        .map(|transform| transform.translation.to_array().map(round).to_vec())
-        .unwrap_or_default();
-    Selection {
-        ids,
-        name: display_name(world, primary),
-        position,
-    }
+    target(request).is_some_and(|this| next.and_then(target) == Some(this))
 }

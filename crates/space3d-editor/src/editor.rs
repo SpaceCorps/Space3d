@@ -197,6 +197,11 @@ impl EditorState {
         !self.layout_reads.is_empty() || self.layout_save_at.is_some() || !self.other_writes.is_empty()
     }
 
+    /// Whether the menu, the toolbar and the docks are drawn.
+    pub fn shows_panels(&self) -> bool {
+        self.visible && !self.bare
+    }
+
     /// Scenes come from and go to a host page: what is about local files is put away.
     pub(crate) fn set_hosted(&mut self) {
         self.hosted = true;
@@ -337,11 +342,7 @@ struct MeshPrint {
 }
 
 /// Rebuild GPU meshes whose [`MeshSource`] changed (edits, undo/redo).
-fn sync_mesh_sources(
-    world: &mut World,
-    assets: Option<&mut RenderAssets>,
-    prints: &mut HashMap<Entity, MeshPrint>,
-) {
+fn sync_mesh_sources(world: &mut World, assets: Option<&mut RenderAssets>, prints: &mut HashMap<Entity, MeshPrint>) {
     let Some(assets) = assets else { return };
     let mut seen = HashMap::with_capacity(prints.len());
     let mut stale = Vec::new();
@@ -365,7 +366,8 @@ fn sync_mesh_sources(
         seen.insert(e, print);
     }
     // Whatever had its mesh from a source and has none any more is not drawn as if it had.
-    let gone = |e: &Entity| !seen.contains_key(e) && world.satisfies::<&Mesh3d>(*e) && !world.satisfies::<&MeshSource>(*e);
+    let gone =
+        |e: &Entity| !seen.contains_key(e) && world.satisfies::<&Mesh3d>(*e) && !world.satisfies::<&MeshSource>(*e);
     stale.extend(prints.keys().copied().filter(gone));
     for e in stale {
         // The mesh itself stays: an undo step may hold it.
@@ -1654,7 +1656,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
         t.state.panel_rects.clear();
 
         let mut viewport = ctx.content_rect();
-        let show_panels = t.state.visible && !t.state.bare;
+        let show_panels = t.state.shows_panels();
         if show_panels {
             let mut actions = Vec::new();
             EguiContext::with_root_ui(sys, |ui, sys| {

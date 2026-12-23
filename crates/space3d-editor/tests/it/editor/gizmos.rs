@@ -82,7 +82,10 @@ fn rotate_ring_drag_rotates_the_cube_and_ctrl_z_restores_it() {
         angle.to_degrees()
     );
     assert!(axis.z > 0.99, "around +Z: {axis}");
-    assert_eq!(app.resources.expect::<EditorHistory>().undo_label(), Some("Rotate Cube"));
+    assert_eq!(
+        app.resources.expect::<EditorHistory>().undo_label(),
+        Some("Rotate Cube")
+    );
 
     shortcut(&mut app, KeyCode::KeyZ);
     let r = app.world.get::<&Transform>(cube).unwrap().rotation;

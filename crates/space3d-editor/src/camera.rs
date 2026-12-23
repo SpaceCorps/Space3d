@@ -10,6 +10,7 @@ use crate::viewport::{ViewCamera, primary_camera};
 use space3d_core::glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{App, GlobalTransform, Resources, Stage, SystemCtx, Transform};
+use space3d_placement::Place;
 use space3d_render::{Camera3d, Mesh3d, Projection, RenderAssets, RenderTarget, Renderer};
 
 /// Render order of the editor camera: above game cameras, so it also wins in a frame rendered
@@ -344,7 +345,12 @@ pub fn selection_bounds(world: &World, assets: Option<&RenderAssets>, selected: 
         }
     };
     for &e in selected {
-        let Ok(g) = world.get::<&GlobalTransform>(e).map(|g| g.0) else {
+        // (Its `GlobalTransform` is as old as the last frame, and what is new has none.)
+        let g = if world.satisfies::<&Transform>(e) {
+            Place::of(world, e).matrix
+        } else if let Ok(g) = world.get::<&GlobalTransform>(e) {
+            g.0
+        } else {
             continue;
         };
         let aabb = world
