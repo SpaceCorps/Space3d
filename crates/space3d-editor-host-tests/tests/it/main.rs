@@ -7,7 +7,7 @@ use space3d_editor::{
     EditorCamera, EditorPlugin, EditorState, GizmoMode, GizmoSpace, HostTransport, SimControl, connect_host,
 };
 use space3d_level::{RuntimeOnly, Tags};
-use space3d_platform::{Input, InputPlugin, KeyCode};
+use space3d_platform::{Input, InputPlugin, KeyCode, KeyEvent, LogicalKey, ModifiersState, NamedKey};
 use space3d_render::Camera3d;
 use space3d_ui::{UiPlugin, UiTheme};
 use std::sync::{Arc, Mutex};
@@ -383,6 +383,36 @@ fn ctrl_s_saves_to_the_page() {
     let messages = editor.take();
     let saved = Editor::last(&messages, "saved");
     assert_eq!(saved["path"], "assets/scene.ron");
+}
+
+/// A page that draws slowly gets the whole shortcut between two frames.
+#[test]
+fn ctrl_s_within_one_frame_saves() {
+    let mut editor = Editor::loaded();
+    let input = editor.app.resources.expect_mut::<Input>();
+    let ctrl = LogicalKey::Named(NamedKey::Control);
+    input.inject_key_event(KeyEvent::press(COMMAND_KEY, ctrl.clone()));
+    input.inject_key_tap_logical(KeyCode::KeyS, LogicalKey::Character("s".into()));
+    input.inject_key_event(KeyEvent::release(COMMAND_KEY, ctrl));
+    editor.frames(1);
+    Editor::last(&editor.take(), "saved");
+}
+
+/// Ctrl went down while the page around the frame had the keyboard: the browser only says so
+/// along with the S.
+#[test]
+fn ctrl_held_since_before_the_frame_had_the_keyboard_saves() {
+    let mut editor = Editor::loaded();
+    let held = if cfg!(any(target_os = "macos", target_os = "ios")) {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    let input = editor.app.resources.expect_mut::<Input>();
+    input.inject_key_down_logical(KeyCode::KeyS, LogicalKey::Character("s".into()));
+    input.inject_modifiers(held);
+    editor.frames(1);
+    Editor::last(&editor.take(), "saved");
 }
 
 #[test]

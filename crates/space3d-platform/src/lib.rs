@@ -87,8 +87,8 @@ pub use background::{background_mode, set_background_mode};
 pub use ime::{ENV_NO_IME, ImeArea, ImeEvent};
 pub use input::{
     ActionMap, ActionState, ActionValue, Binding, ButtonState, Gamepad, GamepadAxis, GamepadButton, GamepadChange,
-    Input, InputPlugin, KeyCode, KeyEvent, MouseButton, MouseButtonCause, MouseButtonEvent, Touch, TouchGesture,
-    TouchPhase,
+    Input, InputPlugin, KeyCode, KeyEvent, ModifiersState, MouseButton, MouseButtonCause, MouseButtonEvent, Touch,
+    TouchGesture, TouchPhase,
 };
 pub use layout::{
     KeyLabel, KeyLabelSource, KeyLocation, KeyboardLayout, LogicalKey, NamedKey, english_key_name,

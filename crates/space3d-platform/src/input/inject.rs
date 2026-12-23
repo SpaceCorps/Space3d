@@ -20,8 +20,15 @@ impl Input {
     /// physical key, appends the text of presses to [`Self::text`], records the event in
     /// [`Self::key_events`] and learns the key's label (see [`crate::layout`]; not while the
     /// labels are pinned: [`KeyboardLayout::set_pinned`]).
+    ///
+    /// A press that is no repeat of a key held already is a new press: its release was lost
+    /// (a browser on a Mac sends none for a key let go while Cmd is down, so Cmd+Z, Z, Z is
+    /// three presses in a row).
     pub fn inject_key_event(&mut self, event: KeyEvent) {
         if event.pressed {
+            if !event.repeat {
+                self.keys.release(event.physical);
+            }
             self.keys.press(event.physical);
             if let Some(text) = &event.text {
                 self.text.push_str(text);
@@ -48,6 +55,51 @@ impl Input {
     pub fn inject_key_tap_logical(&mut self, key: KeyCode, logical: LogicalKey) {
         self.inject_key_down_logical(key, logical.clone());
         self.inject_key_up_logical(key, logical);
+    }
+
+    /// The modifiers the system says are down, for the ones no key event told of: a web page
+    /// in a frame never hears of a Ctrl that went down while the page around it had the
+    /// keyboard, but the browser sends the modifiers along with every key and pointer event.
+    /// A missing modifier is pressed (its left key); once the system no longer names it, it is
+    /// released. Keys that went down with an event of their own stay as they are, and no
+    /// [`KeyEvent`] is recorded.
+    pub fn inject_modifiers(&mut self, held: ModifiersState) {
+        use KeyCode as K;
+        for (down, left, right) in [
+            (held.shift_key(), K::ShiftLeft, K::ShiftRight),
+            (held.control_key(), K::ControlLeft, K::ControlRight),
+            (held.alt_key(), K::AltLeft, K::AltRight),
+            (held.super_key(), K::SuperLeft, K::SuperRight),
+        ] {
+            if !down {
+                if self.told_modifiers.remove(&left) {
+                    self.keys.release(left);
+                }
+            } else if !self.any_pressed([left, right]) {
+                self.keys.press(left);
+                self.told_modifiers.insert(left);
+            }
+        }
+    }
+
+    /// Release every held key that is no modifier: what a browser on a Mac forgets to tell
+    /// when Cmd comes up (see [`Self::inject_key_event`]).
+    pub fn release_plain_keys(&mut self) {
+        use KeyCode as K;
+        let modifiers = [
+            K::ShiftLeft,
+            K::ShiftRight,
+            K::ControlLeft,
+            K::ControlRight,
+            K::AltLeft,
+            K::AltRight,
+            K::SuperLeft,
+            K::SuperRight,
+        ];
+        let held: Vec<KeyCode> = self.keys.iter_pressed().filter(|k| !modifiers.contains(k)).collect();
+        for key in held {
+            self.keys.release(key);
+        }
     }
 
     /// Learn what a pressed key types: the modifier-free key where the platform reports it,
@@ -258,6 +310,7 @@ impl Input {
     /// releases are cancels ([`MouseButtonCause::FocusLost`] in [`Self::mouse_button_events`]).
     pub fn release_all(&mut self) {
         self.keys.release_all();
+        self.told_modifiers.clear();
         let mut held: Vec<MouseButton> = self.mouse.iter_pressed().collect();
         held.sort_by_key(|b| b.order());
         for b in held {

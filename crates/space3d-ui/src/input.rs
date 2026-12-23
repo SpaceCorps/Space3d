@@ -15,6 +15,12 @@
 //! egui (`key_pressed(egui::Key::M)`) therefore fire on the key labelled M; to compare them
 //! with physical-key bindings, translate with [`physical_key_for_egui_key`].
 //!
+//! **Modifiers.** A key event carries the modifiers held when it happened, from the order of
+//! [`Input::key_events`], not those left at the end of the frame: a shortcut whose keys all go
+//! down and up between two frames (a page that draws slowly) is still that shortcut, and types
+//! nothing. Keys pressed without an event (`inject_key_down`) have no order; they get what is
+//! held at the end of the frame.
+//!
 //! **Pointer.** Mouse buttons are sent in the order they happened
 //! ([`Input::mouse_button_events`]), each where the cursor was at the time: egui's pointer first
 //! moves there (so a release after a move beyond egui's click distance is no click), then the
@@ -153,13 +159,13 @@ pub fn pointer_cancelled_this_frame(ctx: &egui::Context) -> bool {
         .is_some_and(|c| c.0.iter().any(Option::is_some))
 }
 
-/// Modifier state derived from held keys.
-pub(crate) fn modifiers(input: &Input) -> egui::Modifiers {
+/// Modifier state derived from the keys `held` says are down.
+fn modifiers(held: impl Fn(KeyCode) -> bool) -> egui::Modifiers {
     use KeyCode as K;
-    let shift = input.any_pressed([K::ShiftLeft, K::ShiftRight]);
-    let ctrl = input.any_pressed([K::ControlLeft, K::ControlRight]);
-    let alt = input.any_pressed([K::AltLeft, K::AltRight]);
-    let sup = input.any_pressed([K::SuperLeft, K::SuperRight]);
+    let shift = held(K::ShiftLeft) || held(K::ShiftRight);
+    let ctrl = held(K::ControlLeft) || held(K::ControlRight);
+    let alt = held(K::AltLeft) || held(K::AltRight);
+    let sup = held(K::SuperLeft) || held(K::SuperRight);
     let mac = cfg!(any(target_os = "macos", target_os = "ios"));
     egui::Modifiers {
         alt,
@@ -176,12 +182,93 @@ pub(crate) fn modifiers(input: &Input) -> egui::Modifiers {
     }
 }
 
+/// The modifiers held at one moment of a frame.
+#[derive(Clone, Copy)]
+struct Held {
+    mods: egui::Modifiers,
+    /// [`altgr_held`].
+    altgr: bool,
+}
+
+impl Held {
+    fn new(held: impl Fn(KeyCode) -> bool) -> Self {
+        let mods = modifiers(&held);
+        Self {
+            mods,
+            altgr: altgr_held(&held, mods),
+        }
+    }
+
+    /// At the end of the frame.
+    fn now(input: &Input) -> Self {
+        Self::new(|key| input.pressed(key))
+    }
+
+    /// Right after event `i` of the frame's [`Input::key_events`]: what is held at the frame's
+    /// end, with the modifier keys' later events undone. A shortcut that goes down and up
+    /// between two frames (a page that draws slowly, a fast tap) has left no modifier held at
+    /// the end of the frame it is read in: read there, Ctrl+S would be a plain S.
+    fn after_event(input: &Input, i: usize) -> Self {
+        let later = &input.key_events()[i + 1..];
+        Self::new(|key| match later.iter().find(|e| e.physical == key) {
+            Some(e) => !e.pressed || e.repeat,
+            None => input.pressed(key),
+        })
+    }
+
+    /// At the frame's last press (or release) of `key`; the end of the frame when it came
+    /// without an event ([`Input::inject_key_down`]).
+    fn at(input: &Input, key: KeyCode, pressed: bool) -> Self {
+        let event = |e: &space3d_platform::KeyEvent| e.physical == key && e.pressed == pressed && !e.repeat;
+        match input.key_events().iter().rposition(event) {
+            Some(i) => Self::after_event(input, i),
+            None => Self::now(input),
+        }
+    }
+
+    /// What egui gets with a key event ([`key_modifiers`]).
+    fn for_keys(self) -> egui::Modifiers {
+        key_modifiers(self.mods, self.altgr)
+    }
+
+    /// A shortcut's modifiers: its keys type no text (the AltGr layer does, see [`altgr_held`]).
+    fn chord(self) -> bool {
+        !self.altgr && (self.mods.command || self.mods.ctrl)
+    }
+}
+
+/// The text typed this frame, without what the keys of a shortcut would type.
+fn typed_text(input: &Input) -> String {
+    let chord_now = Held::now(input).chord();
+    let mut typed = String::new();
+    let mut rest = input.text();
+    for (i, e) in input.key_events().iter().enumerate() {
+        let Some(text) = e.text.as_deref().filter(|t| e.pressed && !t.is_empty()) else {
+            continue;
+        };
+        let Some(at) = rest.find(text) else { continue };
+        // (what lies between came from no key: an on-screen keyboard, a script)
+        if !chord_now {
+            typed.push_str(&rest[..at]);
+        }
+        if !Held::after_event(input, i).chord() {
+            typed.push_str(text);
+        }
+        rest = &rest[at + text.len()..];
+    }
+    if !chord_now {
+        typed.push_str(rest);
+    }
+    typed.retain(printable);
+    typed
+}
+
 /// Whether the AltGr layer is held: Ctrl and Alt together, and no Super key. Windows reports AltGr as Ctrl+Alt (a browser on Windows
 /// does too: `ctrlKey` and `altKey`, and winit's web input holds both `ControlLeft` and `AltRight`), and it maps Ctrl+Alt of either Alt
 /// to the AltGr layer, so what the platform delivers as text under it (`$ @ { } [ ] \ ~ €` and the letters of the Estonian, Polish or
 /// Hungarian layouts) is typed text and not a shortcut. A chord with Ctrl alone, or with Cmd or the Windows key, stays one.
-fn altgr_held(input: &Input, mods: egui::Modifiers) -> bool {
-    mods.ctrl && mods.alt && !input.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
+fn altgr_held(held: impl Fn(KeyCode) -> bool, mods: egui::Modifiers) -> bool {
+    mods.ctrl && mods.alt && !held(KeyCode::SuperLeft) && !held(KeyCode::SuperRight)
 }
 
 /// The modifiers egui gets with a key event. Under AltGr the Ctrl is the fake one that comes with it, so the key event carries Alt and Shift and no Ctrl and no Command: egui's text
@@ -315,9 +402,8 @@ impl InputTranslator {
         out: &mut Vec<egui::Event>,
     ) -> bool {
         let to_points = |p: Vec2| egui::pos2(p.x / ppp, p.y / ppp);
-        let mods = modifiers(input);
-        let altgr = altgr_held(input, mods);
-        let key_mods = key_modifiers(mods, altgr);
+        let now = Held::now(input);
+        let mods = now.mods;
         if mods != self.last_modifiers {
             out.push(egui::Event::ModifiersChanged(mods));
             self.last_modifiers = mods;
@@ -417,7 +503,8 @@ impl InputTranslator {
             };
             let Some(key) = key else { continue };
             // (Ctrl+Alt is no clipboard shortcut: it is AltGr, and AltGr+C, +X and +V type "&", "#" and "@" on a Hungarian layout.)
-            if down && mods.command && !altgr {
+            let press = Held::at(input, code, true);
+            if down && press.mods.command && !press.altgr {
                 match key {
                     egui::Key::C => {
                         out.push(egui::Event::Copy);
@@ -438,22 +525,22 @@ impl InputTranslator {
             }
             for pressed in [true, false] {
                 if (pressed && down) || (!pressed && up) {
+                    let held = if pressed { press } else { Held::at(input, code, false) };
                     out.push(egui::Event::Key {
                         key,
                         physical_key,
                         pressed,
                         repeat: false,
-                        modifiers: key_mods,
+                        modifiers: held.for_keys(),
                     });
                 }
             }
         }
 
-        self.key_repeats(input, time, key_mods, out);
+        self.key_repeats(input, time, now.for_keys(), out);
 
-        // Typed text (not while a command shortcut is held; the AltGr layer is typed text, see `altgr_held`).
-        let text: String = input.text().chars().filter(|&c| printable(c)).collect();
-        if !text.is_empty() && (altgr || !(mods.command || mods.ctrl)) {
+        let text = typed_text(input);
+        if !text.is_empty() {
             out.push(egui::Event::Text(text));
         }
 

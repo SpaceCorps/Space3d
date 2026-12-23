@@ -5608,6 +5608,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-platform-tests"
+version = "0.1.0"
+dependencies = [
+ "space3d-platform",
+]
+
+[[package]]
 name = "space3d-render"
 version = "0.1.0"
 dependencies = [
@@ -5950,6 +5957,15 @@ dependencies = [
  "tracing-subscriber",
  "tracing-wasm",
  "web-time",
+]
+
+[[package]]
+name = "space3d-ui-tests"
+version = "0.1.0"
+dependencies = [
+ "space3d-core",
+ "space3d-platform",
+ "space3d-ui",
 ]
 
 [[package]]

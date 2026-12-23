@@ -1,0 +1,11 @@
+[package]
+name = "space3d-platform-tests"
+description = "Tests of space3d-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+space3d-platform.workspace = true
