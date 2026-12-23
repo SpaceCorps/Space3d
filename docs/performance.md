@@ -46,6 +46,11 @@ ctx.world.spawn((InstancedMesh { mesh, material, instances: buffer },));
 
 Any `Pod` struct with an `InstanceLayout` works; the shader is generated for its layout.
 
+Many meshes can share one buffer: with an `InstanceRange { first, count }` beside it an
+`InstancedMesh` draws only that part. Prefer this to a small buffer for each mesh, because GPU
+culling takes two compute passes and two barriers for every buffer it reads, however little is in
+it (around 20 µs a frame for each on an RTX 4090).
+
 **GPU-driven culling.** On adapters with compute + indirect draws, a compute pass frustum-culls
 instances (64 per workgroup, compacted inside the workgroup) and writes indirect draw arguments;
 batches become one `multi_draw_indexed_indirect(_count)` per pipeline run. The chosen path is in

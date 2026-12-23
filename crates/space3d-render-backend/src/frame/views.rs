@@ -612,9 +612,11 @@ impl FrameState {
                 }
                 SourceBuffer::Explicit(slot) => {
                     // Visible runs of culling blocks become one draw each, offset into
-                    // the instance buffer (no `first_instance` needed).
+                    // the instance buffer (no `first_instance` needed) and cut to the
+                    // instances that the source draws.
+                    let (first, last) = (s.first as usize, (s.first + s.count) as usize);
                     let mut draw = |f: &mut FrameState, start: usize, end: usize| {
-                        let end = end.min(s.count as usize);
+                        let (start, end) = (start.max(first), end.min(last));
                         f.draws.push(DrawCmd {
                             vb: VertexSource::Explicit(slot),
                             vb_offset: (start * s.stride as usize) as u64,
@@ -647,13 +649,14 @@ impl FrameState {
                     match bounds {
                         Some(CullBounds::User(aabb)) => {
                             if seen(&aabb, 1.0) {
-                                draw(f, 0, s.count as usize);
+                                draw(f, first, last);
                             }
                         }
                         Some(CullBounds::Blocks { total, blocks }) => {
                             if seen(&total.0, total.1) {
                                 let mut start = None;
-                                for (b, (aabb, scale)) in blocks.iter().enumerate() {
+                                let touched = first / CULL_BLOCK..last.div_ceil(CULL_BLOCK);
+                                for (b, (aabb, scale)) in touched.clone().zip(&blocks[touched]) {
                                     if seen(aabb, *scale) {
                                         start.get_or_insert(b);
                                     } else if let Some(a) = start.take() {
@@ -661,11 +664,11 @@ impl FrameState {
                                     }
                                 }
                                 if let Some(a) = start {
-                                    draw(f, a * CULL_BLOCK, s.count as usize);
+                                    draw(f, a * CULL_BLOCK, last);
                                 }
                             }
                         }
-                        None => draw(f, 0, s.count as usize),
+                        None => draw(f, first, last),
                     }
                 }
             }

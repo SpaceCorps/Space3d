@@ -303,6 +303,145 @@ fn culling_dispatches_scale_with_buffers_not_views() {
     }
 }
 
+/// Meshes that draw ranges of one buffer draw what they draw from buffers of their own, on
+/// every draw path, and nothing of what lies between the ranges. The GPU culls them all with
+/// the dispatches of one buffer; the CPU culls each block of the buffer that a range touches.
+#[test]
+fn ranges_of_one_buffer_draw_like_buffers_of_their_own() {
+    use crate::components::srgb_to_linear;
+    use crate::{Camera3d, InstanceBuffer, InstanceRange, InstanceTransformColor, InstancedMesh, RenderStats};
+    use space3d_core::{MeshData, Transform};
+    let Some(mut app) = headless_app(96, 64) else { return };
+    let best = app.resources.expect::<Renderer>().capabilities().best_draw_path;
+    let block = crate::instance::CULL_BLOCK;
+    // Each row is what one mesh draws. The second has a whole culling block of its own.
+    let rows = [30, 2 * block + 700, 1, 10];
+    let meshes = {
+        let a = app.resources.expect_mut::<RenderAssets>();
+        [
+            a.add_mesh(MeshData::cube(0.6)),
+            a.add_mesh(MeshData::sphere(0.35, 16, 8)),
+            a.add_mesh(MeshData::cube(0.4)),
+            a.add_mesh(MeshData::sphere(0.3, 8, 6)),
+        ]
+    };
+    let instance = |p: Vec3, rgb: [u8; 3]| {
+        let color = Vec3::from(rgb.map(|c| srgb_to_linear(c as f32 / 255.0))).extend(1.0);
+        InstanceTransformColor::new(Mat4::from_translation(p), color)
+    };
+    // The first and the last instance of a row are in view, each in a color of its own.
+    let color = |row: usize, last: bool| [60 * row as u8, 255, if last { 200 } else { 80 }];
+    let row = |row: usize| {
+        let n = rows[row];
+        (0..n).map(move |i| match i {
+            0 => instance(Vec3::new(row as f32 - 1.5, 0.8, 0.0), color(row, false)),
+            _ if i == n - 1 => instance(Vec3::new(row as f32 - 1.5, -0.8, 0.0), color(row, true)),
+            _ => instance(Vec3::new(0.0, -1000.0 - i as f32, 0.0), [255, 255, 255]),
+        })
+    };
+    // In view as well, but in no row.
+    let between = |n: usize| (0..n).map(move |i| instance(Vec3::new(i as f32 - 1.5, 0.0, 0.0), [255, 0, 0]));
+    app.world.spawn((
+        Transform::from_xyz(0.0, 0.0, 5.0),
+        Camera3d::default().with_clear_color(Vec4::new(0.0, 0.0, 1.0, 1.0)),
+    ));
+    let paths: Vec<_> = paths_up_to(best).collect();
+    let mut draw = |own: bool| {
+        let mut parts = Vec::new();
+        if own {
+            parts.extend((0..rows.len()).map(|r| (r, row(r).collect::<Vec<_>>(), None)));
+        } else {
+            let mut all: Vec<_> = between(3).collect();
+            let mut ranges = Vec::new();
+            for (r, &count) in rows.iter().enumerate() {
+                ranges.push((all.len() as u32, count as u32));
+                all.extend(row(r));
+                if r + 1 < rows.len() {
+                    all.extend(between(2));
+                }
+            }
+            // The last one asks for more than there is, two others have nothing to draw.
+            ranges.last_mut().unwrap().1 = u32::MAX;
+            ranges.extend([(all.len() as u32, 5), (0, 0)]);
+            parts.push((usize::MAX, all, Some(ranges)));
+        }
+        let mut entities = Vec::new();
+        for (r, data, ranges) in parts {
+            let instances = app
+                .resources
+                .expect_mut::<InstanceBuffers>()
+                .insert(InstanceBuffer::from_vec(data, crate::BufferUsage::Static));
+            let mesh = |r: usize| InstancedMesh {
+                mesh: meshes[r % meshes.len()],
+                material: Material::unlit(Vec4::ONE),
+                instances,
+            };
+            match ranges {
+                None => entities.push(app.world.spawn((mesh(r),))),
+                Some(ranges) => entities.extend(
+                    ranges
+                        .into_iter()
+                        .enumerate()
+                        .map(|(r, (first, count))| app.world.spawn((mesh(r), InstanceRange { first, count }))),
+                ),
+            }
+        }
+        let pictures: Vec<_> = paths
+            .iter()
+            .map(|&path| {
+                set_path(&mut app, path);
+                let picture = crate::render_to_image(&mut app).expect("capture");
+                assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0, "{path:?}");
+                (picture, app.resources.expect::<RenderStats>().clone())
+            })
+            .collect();
+        for e in entities {
+            app.world.despawn(e).unwrap();
+        }
+        pictures
+    };
+    let (own, shared) = (draw(true), draw(false));
+    let all: usize = rows.iter().sum();
+    for (i, path) in paths.iter().enumerate() {
+        let ((a, a_stats), (b, b_stats)) = (&own[i], &shared[i]);
+        for (what, picture) in [("own buffers", a), ("ranges", b)] {
+            let d = differing_px(&own[0].0, picture);
+            assert_eq!(d, 0, "{path:?}: {what} differ in {d} px");
+        }
+        assert_eq!(
+            (a_stats.instances, b_stats.instances),
+            (all as u64, all as u64),
+            "{path:?}"
+        );
+        if path.gpu_culling() {
+            let compact = u32::from(*path == DrawPath::GpuMultiDrawCount);
+            assert_eq!(
+                a_stats.compute_dispatches,
+                2 * rows.len() as u32 + 1 + compact,
+                "{path:?}"
+            );
+            assert_eq!(b_stats.compute_dispatches, 2 + 1 + compact, "{path:?}");
+        } else {
+            assert_eq!(
+                (a_stats.culled, b_stats.culled),
+                (block as u64, block as u64),
+                "{path:?}"
+            );
+        }
+    }
+    let count = |rgb: [u8; 3]| {
+        let is = |p: &[u8]| p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 2);
+        own[0].0.pixels.chunks(4).filter(|p| is(p)).count()
+    };
+    for (r, &n) in rows.iter().enumerate() {
+        for last in [false, true] {
+            let seen = count(color(r, last));
+            assert_eq!(seen >= 6, n > 1 || !last, "row {r}, last {last}: {seen} px");
+        }
+    }
+    assert_eq!(count([255, 0, 0]), 0, "what lies between the rows is not drawn");
+}
+
 /// Viewport rects are whole pixels with rounded edges (neighbours share edges exactly);
 /// scissors are their part within the target, at least one pixel.
 #[test]

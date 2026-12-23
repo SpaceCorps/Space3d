@@ -233,6 +233,9 @@ Additions made by the foundation since F2 (additive):
     compiled at the same time on worker threads, not one after the other as the passes come to
     them; `Renderer::prewarm` does the same, and with `background` it does not wait.
     ([frame.md](frame.md#compiling-pipelines))
+  * `InstanceRange { first, count }`, a component beside an `InstancedMesh`: it draws only that
+    part of its instance buffer, so many meshes can share one
+    ([performance.md](../performance.md#draw-many-things-with-few-draw-calls)).
   * Pipelines kept between runs (Vulkan): the resource `PipelineCacheFolder`, off without it;
     `Renderer::open_pipeline_cache(folder)` and `save_pipeline_cache()` do the same by hand;
     `pipeline_cache::of(device)` for pipelines of render nodes. `Renderer::wanted_features()`

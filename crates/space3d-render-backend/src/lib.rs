@@ -75,7 +75,7 @@ pub use frame::RenderSettings;
 pub use handles::{InstanceBufferHandle, MeshHandle, ShaderHandle, TextureHandle};
 pub use instance::{
     BufferUsage, CullFloat, CullSource, InstanceAttribute, InstanceBuffer, InstanceBuffers, InstanceCompact,
-    InstanceData, InstanceHalf, InstanceLayout, InstancePacked, InstanceSemantic, InstanceTransform,
+    InstanceData, InstanceHalf, InstanceLayout, InstancePacked, InstanceRange, InstanceSemantic, InstanceTransform,
     InstanceTransformColor, InstancedMesh, MAX_INSTANCE_LOCATIONS, ScaleKind, f16_to_f32, f32_to_f16,
 };
 pub use overlay::{
