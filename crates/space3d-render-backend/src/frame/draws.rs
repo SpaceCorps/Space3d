@@ -43,6 +43,13 @@ pub(crate) struct DrawCmd {
     pub(super) kind: DrawKind,
 }
 
+impl DrawCmd {
+    /// Whether there is nothing to draw. (Indirect draws take their counts from the args buffer.)
+    pub(super) fn is_empty(&self) -> bool {
+        self.index_count == 0 && matches!(self.kind, DrawKind::Direct { .. })
+    }
+}
+
 /// What selects a draw's forward pipeline besides the pass's signature (format, samples,
 /// output encoding): (instance layout, class, texture kinds, custom shader and its version).
 pub(super) type PipelineState = (u16, u8, u8, Option<(ShaderHandle, u32)>);
@@ -259,6 +266,82 @@ impl FrameState {
             .get(self.scene.materials.set_of(material) as usize)?;
         set.bind_group.as_ref().map(|(bg, _, _)| (bg, set.kinds))
     }
+
+    /// The G-buffer pass that camera view `i` (`view`) gets this frame, if its effects need one.
+    pub(super) fn gbuffer_pass(&self, i: usize, view: &ViewData) -> Option<PassKind> {
+        if view.work & super::nodes::work::SCREEN_FX == 0 {
+            return None;
+        }
+        let group = self.post_groups.iter().find(|p| p.view == Some(i) && p.fx.any())?;
+        let sun = |p: &super::plan::FramePostGroup| p.camera == view.camera && p.fx.rt_shadow;
+        group.fx.gbuffer().then(|| {
+            if self.post_groups.iter().any(sun) {
+                PassKind::GBufferSun
+            } else {
+                PassKind::GBuffer
+            }
+        })
+    }
+
+    /// Ask for every pipeline the draws of this frame need, so that those it misses are compiled
+    /// at the same time and not one after the other where the passes come to use them. (Asking
+    /// for one that exists is a lookup, and the draws are sorted by what selects it.)
+    pub(super) fn request_pipelines(&self, device: &wgpu::Device, pipelines: &mut Pipelines) {
+        let materials = &self.scene.materials;
+        for (v, view) in self.views.iter().enumerate() {
+            let (format, samples, output) = self.view_pass(v);
+            let gbuffer = self.gbuffer_pass(v, view);
+            let mut last = None;
+            for (i, cmd) in (view.draws.start..).zip(&self.draws[view.draws.clone()]) {
+                let Some(set) = materials.sets.get(materials.set_of(cmd.material) as usize) else {
+                    continue;
+                };
+                if cmd.is_empty() || (cmd.class & CLASS_EXT != 0 && materials.ext_buffer.is_none()) {
+                    continue;
+                }
+                let state: PipelineState = (cmd.layout, cmd.class, set.kinds, cmd.shader);
+                let gbuffer = gbuffer.filter(|_| i < view.opaque_end);
+                if last == Some((state, gbuffer)) {
+                    continue;
+                }
+                last = Some((state, gbuffer));
+                let key = PipelineKey {
+                    layout: cmd.layout,
+                    class: cmd.class,
+                    format,
+                    samples,
+                    output,
+                    kinds: set.kinds,
+                    shader: cmd.shader,
+                    pass: PassKind::Forward,
+                    globals: materials.globals,
+                };
+                pipelines.request(device, key);
+                if let Some(pass) = gbuffer {
+                    pipelines.request(
+                        device,
+                        PipelineKey {
+                            format: crate::post::GBUFFER_FORMAT,
+                            samples: 1,
+                            output: OutputEncoding::Linear,
+                            pass,
+                            ..key
+                        },
+                    );
+                }
+            }
+        }
+        for d in &self.depth_views {
+            let mut last = None;
+            for cmd in self.draws[d.draws.clone()].iter().filter(|cmd| !cmd.is_empty()) {
+                let Some(key) = self.depth_key(cmd) else { continue };
+                if last != Some(key) {
+                    last = Some(key);
+                    pipelines.request_depth(device, key, d.bias);
+                }
+            }
+        }
+    }
 }
 
 impl Renderer {
@@ -314,11 +397,10 @@ impl Renderer {
         #[cfg(test)]
         let mut max_direct_base_vertex = self.frame.max_direct_base_vertex;
         for cmd in &f.draws[range] {
-            // (Indirect draws take their counts from the args buffer.)
-            let direct = matches!(cmd.kind, DrawKind::Direct { .. });
-            if direct && cmd.index_count == 0 {
+            if cmd.is_empty() {
                 continue;
             }
+            let direct = matches!(cmd.kind, DrawKind::Direct { .. });
             if cmd.material != last_material {
                 let Some(set) = f
                     .scene
@@ -357,7 +439,17 @@ impl Renderer {
                     pass: pass_kind,
                     globals,
                 };
-                pass.set_pipeline(self.pipelines.forward(&self.device, key));
+                let pipeline = if self.frame.wait_for_pipelines {
+                    self.pipelines.forward(&self.device, key)
+                } else {
+                    let ready = self.pipelines.ready(key);
+                    let Some(p) = ready.or_else(|| self.pipelines.stand_in(key)) else {
+                        // Drawn from the frame on that has its pipeline.
+                        continue;
+                    };
+                    p
+                };
+                pass.set_pipeline(pipeline);
                 self.stats.pipeline_switches += 1;
                 last_pipeline = Some((cmd.layout, cmd.class, kinds, cmd.shader));
             }

@@ -14,6 +14,7 @@ use super::views::{ViewData, ViewTarget};
 use crate::node::{FrameInfo, FrameKind, FrameMode, PassTarget, SceneDepthRef, SceneReads, ViewRole};
 use crate::output::{OutputEncoding, Tonemapper};
 use crate::overlay::{OverlayScene, OverlayStage, OverlayTarget, OverlayTargetKind, lock_overlay};
+use crate::pipeline::PassKind;
 use crate::post::{PostEncode, PostGroupInput};
 use crate::renderer::Renderer;
 use glam::Vec4;
@@ -371,10 +372,10 @@ impl Renderer {
             self.frame.post_depths.resize(n, None);
             let offset = self.frame.view_infos[i].view_offset;
             self.frame.post_depths[pg] = depth_1x.clone().map(|d| (d, view.bind_group, offset));
-            if self.frame.post_groups[pg].fx.gbuffer()
+            if let Some(kind) = self.frame.gbuffer_pass(i, view)
                 && let Some(depth) = &depth_1x
             {
-                self.encode_gbuffer(encoder, view, depth);
+                self.encode_gbuffer(encoder, view, depth, kind);
             }
         }
         if view.work & work::DISTORTION != 0
@@ -389,17 +390,19 @@ impl Renderer {
         depth_1x
     }
 
-    /// The SSR G-buffer-lite pass of a scene view (`PassKind::GBuffer`): its opaque draws again,
-    /// depth-tested read-only against the view's single-sample scene depth `depth`, writing
-    /// normal, roughness and F0 into the camera's G-buffer.
-    fn encode_gbuffer(&mut self, encoder: &mut wgpu::CommandEncoder, view: &ViewData, depth: &wgpu::TextureView) {
+    /// The SSR G-buffer-lite pass of a scene view (`kind`, see [`FrameState::gbuffer_pass`]): its
+    /// opaque draws again, depth-tested read-only against the view's single-sample scene depth
+    /// `depth`, writing normal, roughness and F0 into the camera's G-buffer.
+    fn encode_gbuffer(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &ViewData,
+        depth: &wgpu::TextureView,
+        kind: PassKind,
+    ) {
         let camera = self.frame.cameras[view.camera].id;
         let extent = extent(depth);
-        let sun = self
-            .frame
-            .post_groups
-            .iter()
-            .any(|p| p.camera == view.camera && p.fx.rt_shadow);
+        let sun = kind == PassKind::GBufferSun;
         let (target, sun_target) = {
             let Renderer {
                 device,
@@ -471,11 +474,7 @@ impl Renderer {
             crate::post::GBUFFER_FORMAT,
             1,
             OutputEncoding::Linear,
-            if sun_target.is_some() {
-                crate::pipeline::PassKind::GBufferSun
-            } else {
-                crate::pipeline::PassKind::GBuffer
-            },
+            kind,
         );
         drop(pass);
         self.stats.render_passes += 1;
@@ -1269,7 +1268,10 @@ impl Renderer {
         self.size_offscreen(self.frame.last_primary_size);
         // Re-recorded passes are not new draws: keep the frame's pass counters.
         let stats = self.stats.clone();
+        // A capture has another format than the window: it waits for the pipelines that takes.
+        let wait = std::mem::replace(&mut self.frame.wait_for_pipelines, true);
         self.encode_views(encoder, None, true);
+        self.frame.wait_for_pipelines = wait;
         self.stats = stats;
     }
 }

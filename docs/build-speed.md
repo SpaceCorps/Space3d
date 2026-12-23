@@ -123,7 +123,12 @@ Levers looked at and not taken:
   idle for 20–47 minutes on main (a wgpu device that never answers). The GL-backend tests
   `gl_blend_modes_composite_exactly`, `cube_on_gl_is_texture_cube_map` and
   `gl_instant_converges_frame_1` fail on main on this PC. The nextest slow-timeout now ends such a
-  hang. The root cause is not investigated.
+  hang. One cause is known from the call stacks of a test program that hung (NVIDIA driver on
+  Windows): a thread that ends holds the lock of the system's loader and waits for one of the
+  driver, which tidies up after it, while another one is in `request_device`, holds the driver's
+  and waits for the loader's, because the driver loads a library there. The thread that ended was
+  that of a test that was over, so run device tests with `--test-threads=1`. (wgpu's own thread
+  for WGL ends too, when an instance with the GL backend goes.)
 - Cold builds are still dominated by dependencies (wgpu, naga, egui, rapier, image, gltf). sccache
   (`E:/cache/sccache` here, `Swatinem/rust-cache` in CI) is the lever for those, not this repo.
 
@@ -197,6 +202,7 @@ on the frame driver.
 | `space3d-render-geometry` | Mesh arena, CPU culling bounds and instance buffers |
 | `space3d-ibl` | Environment baking, lighting compute shaders and BRDF lookup table |
 | `space3d-render-pipeline` | Pipeline cache, shader generation and validation, forward and depth WGSL |
+| `space3d-pipeline-cache` | The file that keeps compiled pipelines between runs |
 | `space3d-render-resources` | GPU assets and textures, cubemap uploads, device capabilities, render-node contracts, output and ray tracing |
 | `space3d-render-extract` | Instance uploads, ECS sorting and batching, material caching |
 | `space3d-render-post` | Bloom, exposure, grading, distortion, FXAA, screen effects and pooled textures |

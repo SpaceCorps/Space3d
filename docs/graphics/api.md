@@ -74,7 +74,7 @@ the game.
 
 | hub | area | contents |
 |---|---|---|
-| `settings.rs` | frame (F) | `FrameSettings`, `CameraFrame`, `HdrMode`, `DownlevelOverride`, `RenderTargetDesc`, `RenderTargetFormat`, `UploadBudget` |
+| `settings.rs` | frame (F) | `FrameSettings`, `CameraFrame`, `HdrMode`, `DownlevelOverride`, `RenderTargetDesc`, `RenderTargetFormat`, `UploadBudget`, `PipelineBuilds` |
 | `caps.rs` | F | `GraphicsCaps` |
 | `output.rs` | F | `OutputEncoding`, `Tonemapper`, `OUTPUT_WGSL` |
 | `node.rs` | F | the render-node API (`RenderNode`, `RenderNodes`, contexts, `PassTarget`, `FrameLayouts`, `VIEW_WGSL`, `scene_wgsl`, `FULLSCREEN_WGSL`) |
@@ -227,6 +227,12 @@ Additions made by the foundation since F2 (additive):
     ECS path draws an entity while its mesh has a GPU copy, the test the `InstancedMesh` path
     already made; a mesh or texture replaced before its upload is queued once, at its first
     place. ([frame.md](frame.md#asset-uploads-and-the-upload-budget))
+  * Compiling pipelines: the `PipelineBuilds` resource (`background`, `headless`;
+    `PipelineBuilds::background()`), inserted by `RenderPlugin`, off by default;
+    `RenderStats::pending_pipelines`. Behaviour-only: the mesh pipelines a frame misses are
+    compiled at the same time on worker threads, not one after the other as the passes come to
+    them; `Renderer::prewarm` does the same, and with `background` it does not wait.
+    ([frame.md](frame.md#compiling-pipelines))
   * Dynamic resolution: the `DynamicResolution` resource (`enabled`, `target_fps`, `min_scale`,
     `probe_secs`; `on(fps)`, `scale()`, `frame(ms)`), inserted by `RenderPlugin`, off by
     default, with the system `render::dynamic_resolution` in the Render stage. On, it

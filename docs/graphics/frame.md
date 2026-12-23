@@ -340,8 +340,48 @@ that one frame.
   until the upload).
 
 The budget bounds the copies the renderer makes. It does not bound what `add_mesh` itself
-does on the caller's thread (bounds, extension vertices), nor pipelines built at first draw
-(`Renderer::prewarm`).
+does on the caller's thread (bounds, extension vertices), nor the compiling of pipelines (next
+section).
+
+## Compiling pipelines
+
+```rust
+app.insert_resource(PipelineBuilds::background());              // no frame waits for the driver
+let left = app.resources.expect::<RenderStats>().pending_pipelines;
+```
+
+The driver compiles a pipeline for every combination of shader, instance layout, material class,
+texture kinds and pass that a scene draws with, 50 ms to several seconds of one processor for
+each. Before a frame records its passes it asks for all of them, and those that are missing are
+compiled at the same time, each on a thread of its own (as many as there are processors besides
+the frame's, at most 12). These are threads of the renderer, not `rayon`'s: work that a frame
+hands to that pool would otherwise wait behind a compiler. They stay when they have nothing to
+do, because a thread that ends can block a graphics driver on Windows (`docs/build-speed.md`,
+"Not solved").
+
+* **By default the frame waits** for what it misses, so it is complete. The first frame of a
+  scene, or the one in which a new kind of material appears, takes as long as the slowest
+  pipeline instead of all of them together.
+* **`PipelineBuilds { background, headless }`** (resource). With `background: true` no frame
+  waits. A draw whose pipeline is still being compiled is left out, in the color pass as in the
+  G-buffer and the shadow maps, and drawn from the first frame on that has it.
+* **Frame-wide options** are part of every forward pipeline: `LightingSettings::shading` and
+  `normal_maps`, and the filter of the casting light's shadow (none, when no light casts any
+  more). When one changes, everything is drawn with the pipelines it had until the new ones
+  are there, instead of not at all.
+* **`RenderStats::pending_pipelines`** counts what was still being compiled at the end of the
+  frame. A loading screen that waits for 0 (after a frame that had the scene in it) shows a
+  complete scene.
+* **Headless.** A headless renderer waits unless `headless: true`, so captures show the whole
+  scene. A windowed capture that draws the views again waits too.
+* **Where there are no threads for it.** On GL one context does everything, and in the browser
+  pipelines are handed to the browser, which compiles them on its own: `background` changes
+  nothing there, and `Renderer::prewarm` on a loading screen is the way.
+* Only pipelines of meshes are compiled like this. Those of post-processing, lighting bakes,
+  particles and render nodes are built where they are first used.
+
+A custom shader that does not build is reported from the frame that collects its first pipeline
+(`Renderer::shader_error`), and each of its pipelines is replaced by the built-in one.
 
 `lod::simplify(&data, &extras, cell)` makes the coarser mesh by vertex clustering: the vertices
 inside each cube of side `cell` become one (the one nearest their middle, with their normals
@@ -844,7 +884,7 @@ cost nothing while no subscriber takes trace spans.
 
 | name | part of `render::render_frame` |
 |---|---|
-| `render.prepare` | extraction and everything uploaded for the frame; its parts are `render.prepare.extract`, `.views`, `.nodes`, `.upload`, `.bind_groups`; the particles' share of the nodes is `render.prepare.nodes.particles` |
+| `render.prepare` | extraction and everything uploaded for the frame; its parts are `render.prepare.extract`, `.views`, `.nodes`, `.upload`, `.bind_groups`, `.pipelines` (waiting for the pipelines the frame misses); the particles' share of the nodes is `render.prepare.nodes.particles` |
 | `render.compute` | encoding the GPU culling compute pass |
 | `render.depth_views` | encoding the depth views (shadow maps) |
 | `render.views` | encoding the camera views and the post groups |

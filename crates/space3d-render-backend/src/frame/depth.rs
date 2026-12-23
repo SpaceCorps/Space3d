@@ -17,7 +17,7 @@
 //! by the lighting's resource key and the views buffer's generation.
 
 use super::FrameState;
-use super::draws::{DrawKind, VertexSource, direct_vertex_base};
+use super::draws::{DrawCmd, DrawKind, VertexSource, direct_vertex_base};
 use super::views::SourceCounts;
 use super::{ARGS_SIZE, uniform_binding};
 use crate::arena::VERTEX_SIZE;
@@ -300,6 +300,26 @@ impl FrameState {
         total
     }
 
+    /// The depth pipeline of a depth view's draw (`None`: masked, and its material is not bound).
+    pub(super) fn depth_key(&self, cmd: &DrawCmd) -> Option<PipelineKey> {
+        let pass = self.caster_pass(cmd.class);
+        let kinds = match pass {
+            PassKind::DepthMask => self.material_bind_group(cmd.material)?.1,
+            _ => 0,
+        };
+        Some(PipelineKey {
+            layout: cmd.layout,
+            class: cmd.class,
+            format: crate::pipeline::DEPTH_FORMAT,
+            samples: 1,
+            output: crate::output::OutputEncoding::Linear,
+            kinds,
+            shader: None,
+            pass,
+            globals: 0,
+        })
+    }
+
     /// The depth pipeline kind of a caster of pipeline class `class`
     /// ([`super::extract::caster_pass`]; the `crate::testing` override first).
     fn caster_pass(&self, class: u8) -> PassKind {
@@ -354,41 +374,35 @@ impl Renderer {
         pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
         let material_stride = f.material_stride() as u32;
         let base_vertex_supported = self.caps.base_vertex;
-        let mut last_pipeline: Option<(u16, u8, u8, PassKind)> = None;
+        let mut last_pipeline: Option<PipelineKey> = None;
         let mut last_material = u32::MAX;
         let mut last_vb: Option<(VertexSource, u64)> = None;
         let mut slot0: Option<u32> = None;
         for cmd in &f.draws[d.draws.clone()] {
-            let direct = matches!(cmd.kind, DrawKind::Direct { .. });
-            if direct && cmd.index_count == 0 {
+            if cmd.is_empty() {
                 continue;
             }
-            let kind = self.frame.caster_pass(cmd.class);
-            let mut kinds = 0;
-            if kind == PassKind::DepthMask {
-                let Some((bg, k)) = f.material_bind_group(cmd.material) else {
-                    continue;
+            let direct = matches!(cmd.kind, DrawKind::Direct { .. });
+            let Some(key) = f.depth_key(cmd) else { continue };
+            if last_pipeline != Some(key) {
+                let pipeline = if f.wait_for_pipelines {
+                    self.pipelines.depth(&self.device, key, d.bias)
+                } else {
+                    let Some(p) = self.pipelines.ready_depth(key, d.bias) else {
+                        // Casts its shadow from the frame on that has its pipeline.
+                        continue;
+                    };
+                    p
                 };
-                if cmd.material != last_material {
-                    pass.set_bind_group(1, bg, &[cmd.material * material_stride]);
-                    last_material = cmd.material;
-                }
-                kinds = k;
+                pass.set_pipeline(pipeline);
+                last_pipeline = Some(key);
             }
-            if last_pipeline != Some((cmd.layout, cmd.class, kinds, kind)) {
-                let key = PipelineKey {
-                    layout: cmd.layout,
-                    class: cmd.class,
-                    format: crate::pipeline::DEPTH_FORMAT,
-                    samples: 1,
-                    output: crate::output::OutputEncoding::Linear,
-                    kinds,
-                    shader: None,
-                    pass: kind,
-                    globals: 0,
-                };
-                pass.set_pipeline(self.pipelines.depth(&self.device, key, d.bias));
-                last_pipeline = Some((cmd.layout, cmd.class, kinds, kind));
+            if key.pass == PassKind::DepthMask
+                && cmd.material != last_material
+                && let Some((bg, _)) = f.material_bind_group(cmd.material)
+            {
+                pass.set_bind_group(1, bg, &[cmd.material * material_stride]);
+                last_material = cmd.material;
             }
             let (first_vertex, base_vertex) = direct_vertex_base(cmd.base_vertex, direct, base_vertex_supported);
             if slot0 != Some(first_vertex) {

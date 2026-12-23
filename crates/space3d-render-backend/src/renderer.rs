@@ -1613,7 +1613,9 @@ impl Renderer {
     /// forward pipeline gets the class bits it has on each layout, its maps' texture kinds (as
     /// the last frame resolved them; single-layer for maps no frame has drawn yet) and the last
     /// frame's frame-wide overrides (shading model, normal maps, the casting light's filter);
-    /// casters also get their depth pipeline when the last frame drew a shadow.
+    /// casters also get their depth pipeline when the last frame drew a shadow. The mesh
+    /// pipelines compile at the same time; with [`crate::PipelineBuilds::background`] this does
+    /// not wait for them ([`crate::RenderStats::pending_pipelines`] counts what is missing).
     pub fn prewarm(&mut self, request: &PrewarmRequest) {
         self.prewarm_pipelines(request);
     }

@@ -418,7 +418,9 @@ and `tests/environment.rs` with `WGPU_BACKEND=gl`, `tests/gl_materials.rs` (GL v
 
 ## Prewarm
 
-Pipelines are built on first use; on WebGL2 each program link takes 50–150 ms. Call
+Pipelines are built on first use ([frame.md](frame.md#compiling-pipelines): those a frame misses
+at the same time, on worker threads where the platform has them); on WebGL2 each program link
+takes 50–150 ms. Call
 `Renderer::prewarm` on a loading screen, after one frame of the scene (so the frame's pass
 signatures, texture kinds and frame-wide settings are known), with the materials the game will
 spawn:
@@ -433,7 +435,9 @@ instance layout (blend mode, double-sided, the extension stream where the layout
 maps' texture kinds as the last frame resolved them (single-layer for maps no frame has drawn)
 and the last frame's frame-wide settings (shading model, normal maps, the casting light's
 filter); casters also get their depth pipeline when the last frame drew a shadow. A frame after
-the prewarm builds no pipeline for them (`prewarm_builds_what_materials_draw_with`). Changing
+the prewarm builds no pipeline for them (`prewarm_builds_what_materials_draw_with`). With
+`PipelineBuilds::background` the call only asks for them, and
+`RenderStats::pending_pipelines` says when they are there. Changing
 `ShadingModel`, `normal_maps` or the shadow filter re-specializes every lit pipeline once.
 
 ## Performance

@@ -2911,3 +2911,87 @@ fn prewarm_builds_what_materials_draw_with() {
     assert!(counts.0 <= 30 && counts.1 <= 6, "{counts:?}");
     assert_eq!(r.gpu_error_count(), 0);
 }
+
+/// With `PipelineBuilds::background` a frame goes on without what it has no pipeline for, and
+/// says so; once the pipelines are there the picture is the one of a renderer that waited. When
+/// frame-wide options change that are compiled into every pipeline, the scene stays as it was
+/// until the new ones are there.
+#[test]
+fn frames_go_on_while_their_pipelines_compile() {
+    use crate::{Camera3d, DirectionalLight, Mesh3d, PipelineBuilds, RenderStats};
+    use crate::{DirectionalShadow, LightingSettings, ShadingModel};
+    use space3d_core::{MeshData, Transform};
+    let scene = |builds: PipelineBuilds| {
+        let mut app = headless_app(64, 64)?;
+        app.insert_resource(builds);
+        app.insert_resource(LightingSettings {
+            shading: ShadingModel::Standard,
+            ..Default::default()
+        });
+        let cube = app.resources.expect_mut::<RenderAssets>().add_mesh(MeshData::cube(1.0));
+        let camera = Camera3d::default().with_clear_color(Vec4::new(0.0, 0.0, 1.0, 1.0));
+        app.world.spawn((Transform::from_xyz(0.0, 0.5, 4.0), camera));
+        let sun = Transform::IDENTITY.looking_at(Vec3::new(-0.3, -1.0, -0.4), Vec3::Y);
+        app.world
+            .spawn((sun, DirectionalLight::default(), DirectionalShadow::new()));
+        for (x, color) in [(-0.7, [0.9, 0.2, 0.1]), (0.7, [0.1, 0.8, 0.2])] {
+            let material = Material {
+                metallic: 0.8,
+                roughness: 0.3,
+                ..Material::srgb(color[0], color[1], color[2])
+            };
+            app.world
+                .spawn((Transform::from_xyz(x, 0.0, 0.0), Mesh3d(cube), material));
+        }
+        Some(app)
+    };
+    let picture = |app: &mut space3d_core::App| crate::render_to_image(app).expect("capture");
+    let stats = |app: &space3d_core::App| {
+        let s = app.resources.expect::<RenderStats>();
+        (s.pending_pipelines, s.draw_calls)
+    };
+    let shade = |app: &mut space3d_core::App, shading| {
+        app.resources.expect_mut::<LightingSettings>().shading = shading;
+    };
+
+    // A headless renderer waits all the same, unless it is told not to.
+    let background = PipelineBuilds::background();
+    let Some(mut waits) = scene(background) else { return };
+    waits.resources.expect_mut::<Renderer>().pipelines.hold_builds();
+    let whole = picture(&mut waits);
+    let (pending, draws) = stats(&waits);
+    assert!(pending == 0 && draws > 0, "{pending} pending, {draws} draws");
+    shade(&mut waits, ShadingModel::default());
+    let other = picture(&mut waits);
+    assert!(differing_px(&whole, &other) > 0, "the shading models differ");
+
+    let Some(mut app) = scene(PipelineBuilds {
+        headless: true,
+        ..background
+    }) else {
+        return;
+    };
+    app.resources.expect_mut::<Renderer>().pipelines.hold_builds();
+    let empty = picture(&mut app);
+    assert_eq!(stats(&app), (2, 0), "one for the color pass, one for the shadow map");
+    assert!(
+        empty.pixels.chunks(4).all(|p| p == [0, 0, 255, 255]),
+        "only the background"
+    );
+    let finish = |app: &mut space3d_core::App| {
+        let r = app.resources.expect_mut::<Renderer>();
+        let device = r.device.clone();
+        r.pipelines.finish(&device);
+    };
+    finish(&mut app);
+    assert_eq!(differing_px(&whole, &picture(&mut app)), 0, "now it is complete");
+    assert_eq!(stats(&app).0, 0);
+
+    app.resources.expect_mut::<Renderer>().pipelines.hold_builds();
+    shade(&mut app, ShadingModel::default());
+    assert_eq!(differing_px(&whole, &picture(&mut app)), 0, "drawn as before meanwhile");
+    assert_eq!(stats(&app).0, 1);
+    finish(&mut app);
+    assert_eq!(differing_px(&other, &picture(&mut app)), 0, "and then with the new one");
+    assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
+}

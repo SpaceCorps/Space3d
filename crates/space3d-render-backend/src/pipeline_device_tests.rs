@@ -223,3 +223,168 @@ fn material_pipelines_build_on_the_device() {
     assert_eq!(built, 5 * (2 + 1) * 4 * 2 * 2);
     assert_eq!(r.gpu_error_count(), 0);
 }
+
+/// Forward keys of two instance layouts, every texture kind and two outputs.
+fn some_keys(r: &mut crate::Renderer, shader: Option<(ShaderHandle, u32)>) -> Vec<PipelineKey> {
+    let layouts = [InstanceTransform::LAYOUT, InstanceCompact::LAYOUT].map(|l| r.pipelines.layout_id(l));
+    let mut keys = Vec::new();
+    for layout in layouts {
+        for kinds in 0..4u8 {
+            for output in [OutputEncoding::Linear, OutputEncoding::Tonemapped] {
+                keys.push(PipelineKey {
+                    layout,
+                    class: 0,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    samples: 1,
+                    output,
+                    kinds,
+                    shader,
+                    pass: PassKind::Forward,
+                    globals: 0,
+                });
+            }
+        }
+    }
+    keys
+}
+
+/// Pipelines that are asked for are on their way until they are collected, each of them once,
+/// and `ready` says which can draw.
+#[test]
+fn requested_pipelines_are_ready_when_they_are_done() {
+    let Ok(mut r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
+        eprintln!("skipping GPU test: no adapter available");
+        return;
+    };
+    let device = r.device.clone();
+    let keys = some_keys(&mut r, None);
+    let depth = PipelineKey {
+        pass: PassKind::Depth,
+        ..keys[0]
+    };
+    let p = &mut r.pipelines;
+    p.hold_builds();
+    for _ in 0..2 {
+        for &key in &keys {
+            p.request(&device, key);
+        }
+        p.request_depth(&device, depth, Default::default());
+    }
+    assert_eq!(p.building(), keys.len() + 1);
+    p.collect(&device);
+    assert_eq!(p.building(), keys.len() + 1, "held");
+    assert!(
+        keys.iter()
+            .all(|&key| p.ready(key).is_none() && p.stand_in(key).is_none())
+    );
+    assert!(p.ready_depth(depth, Default::default()).is_none());
+
+    p.finish(&device);
+    assert_eq!(p.building(), 0);
+    assert!(keys.iter().all(|&key| p.ready(key).is_some()));
+    assert!(p.ready_depth(depth, Default::default()).is_some());
+    assert_eq!(p.pipeline_counts(), (keys.len(), 1));
+
+    // Other frame-wide overrides: the pipelines of the old ones stand in, and only for what
+    // was drawn before.
+    let globals = GLOBAL_SHADING_STANDARD;
+    p.hold_builds();
+    for &key in &keys {
+        p.request(&device, PipelineKey { globals, ..key });
+    }
+    let other = |key: &PipelineKey| PipelineKey { globals, ..*key };
+    assert!(keys.iter().all(|key| p.ready(other(key)).is_none()));
+    assert!(keys.iter().all(|key| p.stand_in(other(key)).is_some()));
+    let never = PipelineKey {
+        class: CLASS_BLEND,
+        ..other(&keys[0])
+    };
+    assert!(p.stand_in(never).is_none());
+
+    // Without waiting they arrive too, whatever their order.
+    p.finish(&device);
+    let samples = 4;
+    for &key in &keys {
+        p.request(&device, PipelineKey { samples, ..key });
+    }
+    for _ in 0..60_000 {
+        p.collect(&device);
+        if p.building() == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(
+        keys.iter()
+            .all(|&key| p.ready(PipelineKey { samples, ..key }).is_some())
+    );
+    assert_eq!(r.gpu_error_count(), 0);
+}
+
+/// Every pipeline of a custom shader that does not build gets the built-in one of its key, and
+/// the reason is reported once for all of them, although they fail on several threads.
+#[test]
+fn pipelines_of_a_broken_custom_shader_fall_back_together() {
+    let Ok(mut r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
+        eprintln!("skipping GPU test: no adapter available");
+        return;
+    };
+    let device = r.device.clone();
+    let mut assets = crate::RenderAssets::default();
+    let broken = CustomShader::new(
+        "broken",
+        "fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> { return nonsense; }",
+    );
+    let handle = assets.add_shader(broken.clone());
+    r.pipelines.sync_custom(handle, 0, &Arc::new(broken));
+    let keys = some_keys(&mut r, Some((handle, 0)));
+    let p = &mut r.pipelines;
+    for &key in &keys {
+        p.request(&device, key);
+    }
+    p.finish(&device);
+    assert_eq!(p.building(), 0);
+    for &key in &keys {
+        let built_in = p.ready(PipelineKey { shader: None, ..key });
+        assert!(built_in.is_some() && p.ready(key) == built_in, "{key:?}");
+    }
+    let error = p.custom_error(handle).expect("reported");
+    assert!(error.contains("nonsense"), "{error}");
+    assert_eq!(r.gpu_error_count(), 0);
+}
+
+/// What a removed or replaced custom shader still had on its way is not waited for.
+#[test]
+fn pipelines_of_a_removed_custom_shader_are_not_compiled() {
+    let Ok(mut r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
+        eprintln!("skipping GPU test: no adapter available");
+        return;
+    };
+    let device = r.device.clone();
+    let mut assets = crate::RenderAssets::default();
+    let source = Arc::new(CustomShader::new("fixture", FIXTURES[0]));
+    let handle = assets.add_shader(CustomShader::clone(&source));
+    r.pipelines.sync_custom(handle, 0, &source);
+    let (own, built_in) = (some_keys(&mut r, Some((handle, 0))), some_keys(&mut r, None));
+    let p = &mut r.pipelines;
+    p.hold_builds();
+    for &key in own.iter().chain(&built_in[..1]) {
+        p.request(&device, key);
+    }
+    assert_eq!(p.building(), own.len() + 1);
+    p.sync_custom(handle, 1, &source);
+    assert_eq!(p.building(), 1, "the old version is not needed any more");
+    p.request(
+        &device,
+        PipelineKey {
+            shader: Some((handle, 1)),
+            ..own[0]
+        },
+    );
+    p.retain_custom(|_| false);
+    assert_eq!(p.building(), 1, "the shader is gone");
+    p.finish(&device);
+    assert!(p.ready(built_in[0]).is_some());
+    assert_eq!(p.custom_counts(), (0, 0));
+    assert_eq!(r.gpu_error_count(), 0);
+}

@@ -8,15 +8,19 @@ use bytemuck::{Pod, Zeroable};
 use std::borrow::Cow;
 use std::sync::Arc;
 
+mod build;
 mod depth;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
 #[cfg(feature = "test-support")]
-pub use forward::{GLOBAL_SHADOW_SHIFT, forward_shader, gles3_translation_error};
+pub use forward::{GLOBAL_SHADING_STANDARD, GLOBAL_SHADOW_SHIFT, forward_shader, gles3_translation_error};
 mod forward;
 mod instance;
 mod view;
+#[cfg(not(target_arch = "wasm32"))]
+mod workers;
 
+use build::{Builds, Job, Outcome, SharedModule, Target};
 pub use forward::{GpuMaterial, SUN_FORMAT, lighting_globals};
 pub use instance::ext_fits;
 pub use view::{GpuDirLight, GpuPointLight, GpuView, MAX_DIR_LIGHTS, MAX_POINT_LIGHTS, VIEW_STRUCTS};
@@ -275,6 +279,15 @@ struct Blit {
     layout: wgpu::PipelineLayout,
 }
 
+/// A forward pipeline of the cache.
+enum Forward {
+    /// Being compiled, or waiting for a thread to do it.
+    Building,
+    Ready(wgpu::RenderPipeline),
+    /// Its custom shader does not build: the built-in pipeline of the same key draws instead.
+    BuiltIn,
+}
+
 /// Bind group layouts, shaders and cached pipelines.
 pub struct Pipelines {
     pub view_bgl: wgpu::BindGroupLayout,
@@ -282,8 +295,13 @@ pub struct Pipelines {
     /// `texture_2d` or `texture_2d_array`).
     material_bgls: [wgpu::BindGroupLayout; 4],
     layouts_by_texture: [wgpu::PipelineLayout; 4],
-    shaders: FastMap<ModuleKey, wgpu::ShaderModule>,
-    forward: FastMap<PipelineKey, wgpu::RenderPipeline>,
+    shaders: FastMap<ModuleKey, SharedModule>,
+    forward: FastMap<PipelineKey, Forward>,
+    /// The `PipelineKey::globals` that forward pipelines were compiled for, newest last (see
+    /// [`Self::stand_in`]).
+    globals: Vec<u8>,
+    /// Pipelines that are being compiled.
+    builds: Builds,
     /// Sources of the custom shaders drawn so far: (version, source).
     custom: FastMap<ShaderHandle, (u32, Arc<CustomShader>)>,
     /// First build error of a custom shader version.
@@ -313,8 +331,8 @@ pub struct Pipelines {
     /// Layout of `PassKind::Depth` pipelines: group 0 (the view) only.
     depth_layout: wgpu::PipelineLayout,
     /// Depth-only pipelines of depth views (see [`Self::depth`]): by key and depth bias
-    /// (constant, slope scale bits, clamp bits).
-    depth: FastMap<(PipelineKey, [u32; 3]), wgpu::RenderPipeline>,
+    /// (constant, slope scale bits, clamp bits). `None` while one is being compiled.
+    depth: FastMap<(PipelineKey, [u32; 3]), Option<wgpu::RenderPipeline>>,
     /// The device clamps depth bias (`DownlevelFlags::DEPTH_BIAS_CLAMP`); without it a
     /// requested clamp is dropped (a non-zero clamp would fail validation).
     pub depth_bias_clamp: bool,
@@ -539,6 +557,8 @@ impl Pipelines {
             layouts_by_texture,
             shaders: FastMap::default(),
             forward: FastMap::default(),
+            globals: Vec::new(),
+            builds: Builds::new(device),
             custom: FastMap::default(),
             custom_errors: FastMap::default(),
             custom_warnings: FastMap::default(),
@@ -595,6 +615,7 @@ impl Pipelines {
                 self.shaders.retain(|k, _| k.4.is_none_or(|(h, _)| h != handle));
                 self.custom_errors.remove(&handle);
                 self.pending.retain(|p| p.key.shader.is_none_or(|(h, _)| h != handle));
+                self.forget_builds();
             }
             None => {}
         }
@@ -618,6 +639,16 @@ impl Pipelines {
         self.pending.retain(|p| p.key.shader.is_none_or(|(h, _)| live(h)));
         self.forward.retain(|k, _| k.shader.is_none_or(|(h, _)| live(h)));
         self.shaders.retain(|k, _| k.4.is_none_or(|(h, _)| live(h)));
+        self.forget_builds();
+    }
+
+    /// Do not start compiling what [`Self::sync_custom`] or [`Self::retain_custom`] dropped.
+    fn forget_builds(&mut self) {
+        let forward = &self.forward;
+        self.builds.retain(|target| match target {
+            Target::Forward(key) => forward.contains_key(key),
+            Target::Depth(..) => true,
+        });
     }
 
     /// Custom shaders with cached state, and forward pipelines built for custom shaders.
@@ -653,52 +684,145 @@ impl Pipelines {
         self.custom_warnings.insert(handle, (version, warning));
     }
 
-    /// Get or build the forward pipeline for `key`. A custom shader that fails to build (or is
-    /// unknown) is reported once and replaced by the built-in pipeline for that key.
+    /// The forward pipeline for `key`, compiled now if nobody asked for it before. A custom
+    /// shader that fails to build (or is unknown) is reported once and replaced by the built-in
+    /// pipeline for that key.
     pub fn forward(&mut self, device: &wgpu::Device, key: PipelineKey) -> &wgpu::RenderPipeline {
-        if !self.forward.contains_key(&key) {
-            let pipeline = match key.shader {
-                None => self.build_forward(device, key, None).expect("built-in shader builds").0,
-                Some((handle, version)) => {
-                    let source = self
-                        .custom
-                        .get(&handle)
-                        .filter(|(v, _)| *v == version)
-                        .map(|(_, s)| s.clone());
-                    let built = match &source {
-                        Some(s) => self.build_forward(device, key, Some(s)),
-                        None => Err("shader not registered".to_string()),
-                    };
-                    match built {
-                        Ok((p, pending)) => {
-                            if let Some((module_key, error)) = pending {
-                                self.pending.push(PendingPipeline { key, module_key, error });
-                            }
-                            p
-                        }
-                        Err(e) => self.custom_failed(device, key, e),
-                    }
-                }
-            };
-            self.forward.insert(key, pipeline);
+        if self.ready(key).is_none() {
+            self.request(device, key);
+            self.finish(device);
         }
-        &self.forward[&key]
+        self.ready(key).expect("compiled above")
     }
 
-    /// Report a custom-shader pipeline that failed (`key.shader` is set) and return the
-    /// built-in pipeline drawn in its place.
-    fn custom_failed(&mut self, device: &wgpu::Device, key: PipelineKey, error: String) -> wgpu::RenderPipeline {
-        let layout = self.layouts[key.layout as usize].name;
-        if let Some((handle, version)) = key.shader {
-            let name = self.custom.get(&handle).map_or("?", |(_, s)| s.name.as_str());
-            tracing::error!(
-                shader = name,
-                layout,
-                "custom shader failed to build; drawing with the built-in shader:\n{error}"
-            );
-            self.custom_errors.entry(handle).or_insert((version, error));
+    /// [`Self::forward`] if it is compiled already.
+    pub fn ready(&self, key: PipelineKey) -> Option<&wgpu::RenderPipeline> {
+        match self.forward.get(&key)? {
+            Forward::Ready(p) => Some(p),
+            Forward::Building => None,
+            Forward::BuiltIn => match self.forward.get(&PipelineKey { shader: None, ..key })? {
+                Forward::Ready(p) => Some(p),
+                _ => None,
+            },
         }
-        self.forward(device, PipelineKey { shader: None, ..key }).clone()
+    }
+
+    /// A compiled pipeline that may draw in place of `key` while that one is on its way: one
+    /// that differs in the frame-wide overrides only (shading model, normal maps, the filter of
+    /// the casting light's shadow). Those change for every material at once, and without a
+    /// stand-in the whole scene would be gone until its new pipelines are there.
+    pub fn stand_in(&self, key: PipelineKey) -> Option<&wgpu::RenderPipeline> {
+        self.globals
+            .iter()
+            .rev()
+            .filter(|&&globals| globals != key.globals)
+            .find_map(|&globals| self.ready(PipelineKey { globals, ..key }))
+    }
+
+    /// Have [`Self::forward`] compiled on a worker thread, unless it is or is on its way: ask
+    /// for everything a frame needs, then either [`Self::finish`] (they compile at the same
+    /// time) or go on and take them with [`Self::collect`] when they are done. (On GL and in
+    /// the browser this compiles it right here.)
+    pub fn request(&mut self, device: &wgpu::Device, key: PipelineKey) {
+        match self.forward.get(&key) {
+            None => {}
+            Some(Forward::BuiltIn) => return self.request(device, PipelineKey { shader: None, ..key }),
+            Some(_) => return,
+        }
+        let custom = match key.shader {
+            None => None,
+            Some((handle, version)) => match self.custom.get(&handle) {
+                Some((v, source)) if *v == version => Some(source.clone()),
+                _ => return self.custom_failed(device, key, "shader not registered".to_string()),
+            },
+        };
+        self.forward.insert(key, Forward::Building);
+        self.builds.add(Job {
+            target: Target::Forward(key),
+            device: device.clone(),
+            layout: self.layouts[key.layout as usize],
+            pipeline_layout: self.layouts_by_texture[(key.kinds & (KIND_COLOR_LAYERED | KIND_DATA_LAYERED)) as usize]
+                .clone(),
+            module: self.shaders.entry(key.module_key()).or_default().clone(),
+            custom,
+            glsl_es_300: self.glsl_es_300,
+        });
+    }
+
+    /// Take the requested pipelines that are done by now.
+    pub fn collect(&mut self, device: &wgpu::Device) {
+        while let Some((target, outcome)) = self.builds.next(false) {
+            self.built(device, target, outcome);
+        }
+    }
+
+    /// Wait until every requested pipeline is done.
+    pub fn finish(&mut self, device: &wgpu::Device) {
+        while let Some((target, outcome)) = self.builds.next(true) {
+            self.built(device, target, outcome);
+        }
+    }
+
+    /// Pipelines still being compiled.
+    pub fn building(&self) -> usize {
+        self.builds.len()
+    }
+
+    /// Start no requested pipeline until the next [`Self::finish`] (tests: a frame that cannot
+    /// have its pipelines yet, however fast the driver is).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_builds(&mut self) {
+        self.builds.held = true;
+    }
+
+    /// Put a compiled pipeline in its place.
+    fn built(&mut self, device: &wgpu::Device, target: Target, outcome: Outcome) {
+        let key = match target {
+            Target::Forward(key) => key,
+            Target::Depth(key, bias) => {
+                let built = outcome.unwrap_or_else(|e| panic!("depth pipeline: {e}"));
+                self.depth.insert((key, depth::bias_key(bias)), Some(built.pipeline));
+                return;
+            }
+        };
+        // Dropped since (`sync_custom`, `retain_custom`): nobody draws with it any more.
+        if !matches!(self.forward.get(&key), Some(Forward::Building)) {
+            return;
+        }
+        match outcome {
+            Ok(built) => {
+                if let Some(warning) = built.warning {
+                    self.custom_warned(key, warning);
+                }
+                if let Some(error) = built.error {
+                    let module_key = key.module_key();
+                    self.pending.push(PendingPipeline { key, module_key, error });
+                }
+                self.globals.retain(|g| *g != key.globals);
+                self.globals.push(key.globals);
+                self.forward.insert(key, Forward::Ready(built.pipeline));
+            }
+            Err(e) => {
+                self.shaders.remove(&key.module_key());
+                self.custom_failed(device, key, e);
+            }
+        }
+    }
+
+    /// Report a custom-shader pipeline that failed and have the built-in pipeline compiled that
+    /// draws in its place.
+    fn custom_failed(&mut self, device: &wgpu::Device, key: PipelineKey, error: String) {
+        let layout = self.layouts[key.layout as usize].name;
+        let (handle, version) = key.shader.expect("built-in shaders build");
+        let name = self.custom.get(&handle).map_or("?", |(_, s)| s.name.as_str());
+        tracing::error!(
+            shader = name,
+            layout,
+            "custom shader failed to build; drawing with the built-in shader:\n{error}"
+        );
+        self.custom_errors.entry(handle).or_insert((version, error));
+        self.forward.insert(key, Forward::BuiltIn);
+        self.request(device, PipelineKey { shader: None, ..key });
     }
 
     /// Resolve custom-shader pipelines whose error scope answered since the last frame (only
@@ -726,8 +850,7 @@ impl Pipelines {
                 && current
             {
                 self.shaders.remove(&module_key);
-                let fallback = self.custom_failed(device, key, e);
-                self.forward.insert(key, fallback);
+                self.custom_failed(device, key, e);
             }
         }
     }

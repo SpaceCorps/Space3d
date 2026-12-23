@@ -228,6 +228,8 @@ pub(crate) struct FrameState {
     /// Every view renders with this output encoding, linear exposure and tonemapper.
     #[cfg(test)]
     pub(crate) force_output: Option<(crate::output::OutputEncoding, f32, crate::output::Tonemapper)>,
+    /// Draws wait for the pipelines they miss (`PipelineBuilds`); otherwise they are left out.
+    pub(crate) wait_for_pipelines: bool,
     /// Depth-view passes recorded so far (tests: capture replays record none).
     #[cfg(test)]
     pub(crate) depth_passes_encoded: u64,
@@ -344,6 +346,7 @@ impl FrameState {
             simulate_occluded: false,
             #[cfg(test)]
             force_output: None,
+            wait_for_pipelines: true,
             #[cfg(test)]
             depth_passes_encoded: 0,
         }
@@ -570,6 +573,9 @@ impl Renderer {
                 }
             }
         }
+        if f.wait_for_pipelines {
+            pipelines.finish(device);
+        }
     }
 
     /// Extract the world, cull, upload and draw one frame. Normally called by the
@@ -643,6 +649,11 @@ impl Renderer {
             .filter(|b| b.headless || !headless)
             .and_then(|b| b.bytes);
         self.upload_assets_into(&mut encoder, &mut assets, upload_budget);
+        let builds = resources
+            .get::<crate::settings::PipelineBuilds>()
+            .copied()
+            .unwrap_or_default();
+        self.frame.wait_for_pipelines = !builds.background || (headless && !builds.headless);
         // Cubemap conversion and image-based-lighting bakes (spec §1.4 step 4).
         let lighting_settings = resources
             .get::<crate::lighting::api::LightingSettings>()
@@ -1131,7 +1142,7 @@ impl Renderer {
         f.upload(device, encoder, up, out_cursor, wg_word, &mut cpu_reallocs);
         post.flush(device, encoder, up);
         drop(span);
-        let _span = crate::timing::part("render.prepare.bind_groups");
+        let span = crate::timing::part("render.prepare.bind_groups");
 
         // Custom-shader pipelines whose (asynchronous, browser) validation failed since the
         // last frame fall back to the built-in shader before anything is drawn with them.
@@ -1140,6 +1151,15 @@ impl Renderer {
         f.prepare_feedback(device, assets, frame_index);
         f.prepare_material_bind_groups(device, assets, pipelines, white, white_sampler);
         f.prepare_cull_bind_groups(device, pipelines, frame_index);
+        drop(span);
+        let _span = crate::timing::part("render.prepare.pipelines");
+        f.request_pipelines(device, pipelines);
+        if f.wait_for_pipelines {
+            pipelines.finish(device);
+        } else {
+            pipelines.collect(device);
+        }
+        stats.pending_pipelines = pipelines.building() as u32;
 
         let caps_after = f.capacities();
         cpu_reallocs += caps_before
@@ -1187,11 +1207,11 @@ impl FrameState {
             pass: crate::pipeline::PassKind::Forward,
             globals: self.scene.materials.globals,
         };
-        pipelines.forward(device, key);
+        pipelines.request(device, key);
         if material_casts(m) {
             let pass = caster_pass(class);
             for d in &self.depth_views {
-                pipelines.depth(
+                pipelines.request_depth(
                     device,
                     crate::pipeline::PipelineKey {
                         pass,
