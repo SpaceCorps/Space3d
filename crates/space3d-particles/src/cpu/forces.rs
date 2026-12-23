@@ -55,10 +55,9 @@ fn attract(center: Vec3, x: Vec3, strength: f32, radius: f32, falloff: Falloff) 
         return Vec3::ZERO;
     }
     let k = match falloff {
-        Falloff::Constant => 1.0,
         Falloff::Linear if radius > 0.0 => 1.0 - dist / radius,
-        Falloff::Linear => 1.0,
         Falloff::InverseSquare => 1.0 / (dist * dist).max(0.01),
+        _ => 1.0,
     };
     d * (strength * k / dist)
 }
@@ -115,6 +114,7 @@ pub(super) fn forces(s: &LayerSim, x: Vec3, row: &XformRow, time: f32, world: &[
                 frequency,
                 speed,
             } => curl_noise(x * frequency + Vec3::splat(time * speed)) * strength,
+            _ => Vec3::ZERO,
         };
     }
     if s.world_forces != 0 {

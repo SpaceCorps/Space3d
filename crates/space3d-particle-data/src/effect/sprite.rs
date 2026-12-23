@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use space3d_core::glam::Vec3;
-use space3d_render::{BlendMode, TextureHandle};
+use space3d_render_data::{handles::TextureHandle, material::BlendMode};
 
 /// How a sprite layer is drawn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

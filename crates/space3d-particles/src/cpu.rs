@@ -140,8 +140,6 @@ fn sample_shape(s: &LayerSim, seed: u32, scale: f32, outward: bool) -> (Vec3, Ve
         rnd(seed, stream::SHAPE_C),
     );
     match s.shape {
-        EmitShape::Point if !outward => (Vec3::ZERO, Vec3::NEG_Z),
-        EmitShape::Point => (Vec3::ZERO, uniform_dir(u, v)),
         EmitShape::Sphere { radius, inner } => {
             let d = uniform_dir(u, v);
             let i3 = inner.clamp(0.0, 1.0).powi(3);
@@ -172,6 +170,9 @@ fn sample_shape(s: &LayerSim, seed: u32, scale: f32, outward: bool) -> (Vec3, Ve
             (p, out)
         }
         EmitShape::Line { length } => (Vec3::new((u - 0.5) * length * scale, 0.0, 0.0), Vec3::NEG_Z),
+        // Point emission is also the GPU fallback for a shape unknown to this runtime.
+        _ if !outward => (Vec3::ZERO, Vec3::NEG_Z),
+        _ => (Vec3::ZERO, uniform_dir(u, v)),
     }
 }
 
@@ -423,11 +424,11 @@ fn spawn_particle(
     if moving {
         let fixed = matches!(s.direction, EmitDirection::Fixed(_));
         let mut dir = match s.direction {
-            EmitDirection::Shape => outward,
             EmitDirection::Fixed(_) => s.fixed_dir.0,
             EmitDirection::Random => uniform_dir(rnd(seed, stream::DIR_A), rnd(seed, stream::DIR_B)),
             EmitDirection::Inward => -outward,
             EmitDirection::Tangent => Vec3::Y.cross(outward).try_normalize().unwrap_or(Vec3::X),
+            _ => outward,
         };
         if s.flatten > 0.0 {
             dir = flat(dir).try_normalize().unwrap_or(dir);
