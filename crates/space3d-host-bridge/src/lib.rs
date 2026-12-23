@@ -65,9 +65,15 @@ impl Parent {
 
     /// Post a message, given as JSON, to the parent page.
     pub fn post(&mut self, json: &str) {
-        #[cfg(target_arch = "wasm32")]
-        web::post(json);
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = json;
+        post(json);
     }
+}
+
+/// Post a message, given as JSON, to the parent page, if there is one: for who cannot reach the
+/// [`Parent`], such as a panic hook.
+pub fn post(json: &str) {
+    #[cfg(target_arch = "wasm32")]
+    web::post(json);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = json;
 }

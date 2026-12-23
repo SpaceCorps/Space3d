@@ -288,6 +288,10 @@ fn host_app(
 /// fills the frame.
 pub fn editor_app(config: &EditorConfig) -> App {
     let parent = space3d_host_bridge::Parent::connect();
+    #[cfg(target_arch = "wasm32")]
+    if parent.is_some() {
+        host::tell_the_page_of_a_crash();
+    }
     let mut app = host_app(
         &config.title,
         (config.width, config.height),

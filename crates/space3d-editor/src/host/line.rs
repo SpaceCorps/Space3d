@@ -38,7 +38,7 @@ impl Line {
     pub(super) fn surely(&mut self, message: impl Into<String>) {
         let message = cut(message.into());
         self.errors.insert(message.clone());
-        self.send(Event::Error { message });
+        self.send(Event::Error { message, fatal: false });
     }
 
     /// Tell an error, but the same one only once a frame, and not without end.
@@ -63,7 +63,7 @@ impl Line {
     }
 }
 
-fn cut(mut message: String) -> String {
+pub(super) fn cut(mut message: String) -> String {
     if let Some((end, _)) = message.char_indices().nth(LONGEST_ERROR) {
         message.truncate(end);
         message.push('…');

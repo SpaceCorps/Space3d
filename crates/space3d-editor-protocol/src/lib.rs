@@ -199,6 +199,14 @@ fn yes() -> bool {
     true
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// A step of the way into a component's value.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged, expecting = "a path has names and whole numbers only")]
@@ -290,6 +298,8 @@ pub enum Event {
     Ready {
         /// [`PROTOCOL`].
         protocol: u32,
+        /// Fingers can turn, slide and zoom the view.
+        touch: bool,
     },
     /// A scene was loaded.
     #[serde(rename = "space3d:loaded")]
@@ -298,16 +308,18 @@ pub enum Event {
         path: String,
         /// How many entities the scene has.
         entities: usize,
-        /// Fingers can turn, slide and zoom the view.
-        touch: bool,
     },
-    /// The person saved.
+    /// The scene to write to its file.
     #[serde(rename = "space3d:saved")]
     Saved {
         /// The path the scene was loaded from.
         path: String,
         /// The whole file.
         text: String,
+        /// `false`: nobody asked for it. A key in the frame starts the game, and what was changed goes
+        /// to the host first. (Only said then.)
+        #[serde(skip_serializing_if = "is_true")]
+        asked: bool,
     },
     /// Something in [`State`] changed.
     #[serde(rename = "space3d:state")]
@@ -336,6 +348,9 @@ pub enum Event {
     Error {
         /// What, for a person.
         message: String,
+        /// `true`: the editor stopped, and answers nothing any more. (Only said then.)
+        #[serde(skip_serializing_if = "is_false")]
+        fatal: bool,
     },
 }
 
@@ -444,6 +459,11 @@ pub struct Inspect {
     /// The values that are not the same in all of them, as JSON pointers with the component's name
     /// first (`"/Transform/translation/0"`).
     pub mixed: Vec<String>,
+    /// The value of each of the entities, in the order of [`Selection::ids`], for each of
+    /// [`Self::mixed`]. Not said for a single one, not for more than 200, and not of long values such as
+    /// the points of a mesh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<BTreeMap<String, Vec<Value>>>,
 }
 
 /// A component of an entity.
@@ -461,11 +481,6 @@ pub struct Component {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Selection {
     /// Their stable ids, the primary one first.
-    /// The value of each of the entities, in the order of [`Selection::ids`], for each of
-    /// [`Self::mixed`]. Not said for a single one, not for more than 200, and not of long values such as
-    /// the points of a mesh.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub values: Option<BTreeMap<String, Vec<Value>>>,
     pub ids: Vec<String>,
     /// The name of the primary one.
     pub name: String,

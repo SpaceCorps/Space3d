@@ -357,7 +357,8 @@ fn events_are_written_as_the_contract_says() {
     assert_eq!(
         wire(Event::Saved {
             path: "assets/scene.ron".into(),
-            text: "(entities: [])\n".into()
+            text: "(entities: [])\n".into(),
+            asked: true,
         }),
         json!({"type": "space3d:saved", "path": "assets/scene.ron", "text": "(entities: [])\n"})
     );
@@ -412,12 +413,12 @@ fn events_are_written_as_the_contract_says() {
             }],
             addable: vec!["Tags".into()],
             mixed: vec!["/Transform/translation/0".into()],
+            values: Some([("/Transform/translation/0".into(), vec![json!(1), json!(2.5)])].into()),
         })),
         json!({"type": "space3d:inspect", "id": "a", "count": 2,
                "components": [{"name": "Name", "value": "sun", "fixed": true}],
                "addable": ["Tags"], "mixed": ["/Transform/translation/0"],
                "values": {"/Transform/translation/0": [1, 2.5]}})
-            values: Some([("/Transform/translation/0".into(), vec![json!(1), json!(2.5)])].into()),
     );
     assert_eq!(
         wire(Event::Inspect(Inspect::default())),
@@ -440,8 +441,21 @@ fn events_are_written_as_the_contract_says() {
         json!({"type": "space3d:selection", "ids": [], "name": "", "position": []})
     );
     assert_eq!(
-        wire(Event::Error { message: "no".into() }),
-        json!({"type": "space3d:error", "message": "no"})
+        wire(Event::Saved {
+            path: "a.ron".into(),
+            text: "()".into(),
+            asked: false,
+        }),
+        json!({"type": "space3d:saved", "path": "a.ron", "text": "()", "asked": false})
+    );
+    let error = |fatal: bool| Event::Error {
+        message: "no".into(),
+        fatal,
+    };
+    assert_eq!(wire(error(false)), json!({"type": "space3d:error", "message": "no"}));
+    assert_eq!(
+        wire(error(true)),
+        json!({"type": "space3d:error", "message": "no", "fatal": true})
     );
 }
 

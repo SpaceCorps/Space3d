@@ -4,10 +4,12 @@
 //! [`Host`] acts on the messages, once a frame after the editor's own systems, and tells the page
 //! what changed. Its parts: `file` loads and saves, `edit` changes the scene, `add` puts new things
 //! into it, `view` is the camera and the grid, `keys` the keyboard, `told` what the page is told,
-//! `line` how, `ids` finds the entities that the page means, `words` names undo steps, and `frame` is
-//! the web page that the editor is in.
+//! `line` how, `ids` finds the entities that the page means, `words` names undo steps, `frame` is the web
+//! page that the editor is in, and `crash` tells the page around it when the editor stops for good.
 
 mod add;
+#[cfg(target_arch = "wasm32")]
+mod crash;
 mod edit;
 mod file;
 #[cfg(target_arch = "wasm32")]
@@ -19,6 +21,8 @@ mod told;
 mod view;
 mod words;
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) use crash::tell_the_page_of_a_crash;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use frame::fill_frame;
 pub(crate) use keys::{Pressed, read_keys};
@@ -66,14 +70,14 @@ impl HostTransport for space3d_host_bridge::Parent {
 const HOST_ORDER: i32 = 1_000;
 /// So many messages are acted on in one frame; the others wait for the next.
 const MESSAGES_A_FRAME: usize = 256;
-
-/// Put an editor app (with its `EditorPlugin` added and the game content set up) in host mode:
-/// the scene comes from and goes back to `transport` instead of files, the editor camera is on
-/// and the game is paused until Play. [`crate::editor_app`] does this in a framed web page.
 const READY: Event = Event::Ready {
     protocol: PROTOCOL,
     touch: true,
 };
+
+/// Put an editor app (with its `EditorPlugin` added and the game content set up) in host mode:
+/// the scene comes from and goes back to `transport` instead of files, the editor camera is on
+/// and the game is paused until Play. [`crate::editor_app`] does this in a framed web page.
 pub fn connect_host(app: &mut App, transport: impl HostTransport) {
     if let Some(state) = app.resources.get_mut::<EditorState>() {
         state.set_hosted();
@@ -201,7 +205,12 @@ impl Host {
     fn act_on_keys(&mut self, sys: &mut SystemCtx, t: &mut Tools) {
         for pressed in std::mem::take(&mut t.state.pressed) {
             match pressed {
-                Pressed::Command(command) => self.command(sys, t, command),
+                Pressed::Command(command) => {
+                    if command == Command::Play && !t.state.is_playing() {
+                        self.save_before_play(sys, t);
+                    }
+                    self.command(sys, t, command);
+                }
                 Pressed::Hide => self.edit(sys, t, |_, sys, t| {
                     edit::toggle_hidden(sys, t);
                     Ok(())
@@ -386,8 +395,10 @@ impl Host {
             }
             Command::Add { kind, path, parent, at } => {
                 let parent = parent.map(|id| ids::one(sys.world, &id)).transpose()?;
+                let dropped = at.is_some();
                 let added = add::add(sys, t, add::Wanted::new(kind, path, parent, at)?)?;
                 self.place_last(sys.world, &[added]);
+                self.view.show(sys, added, dropped);
             }
             Command::Rename { id, name } => {
                 let e = ids::one(sys.world, &id)?;
@@ -415,10 +426,8 @@ impl Host {
             }
         }
     }
-                let dropped = at.is_some();
 
     fn select(&mut self, world: &World, t: &mut Tools, wanted: &[String]) {
-                self.view.show(sys, added, dropped);
         let (mut entities, unknown) = ids::look_up(world, wanted);
         if !unknown.is_empty() {
             self.line.error(ids::missing(&unknown));

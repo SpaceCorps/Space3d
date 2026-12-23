@@ -102,6 +102,15 @@ impl Host {
         }
     }
 
+    /// A key in the frame starts the game: the page gets what was changed first, since it only asks for
+    /// it a while after a change, and not while the game runs.
+    pub(super) fn save_before_play(&mut self, sys: &mut SystemCtx, t: &mut Tools) {
+        self.settle(sys, t);
+        if t.history.revision() != self.saved && self.broken.is_none() {
+            self.hand_over(sys, t, false);
+        }
+    }
+
     pub(super) fn save(&mut self, sys: &mut SystemCtx, t: &mut Tools) {
         self.save_waits = false;
         if let Some(broken) = &self.broken {
@@ -112,13 +121,17 @@ impl Host {
         }
         // A scene never holds where the running game left things.
         t.stop(sys);
+        self.hand_over(sys, t, true);
+    }
+
+    fn hand_over(&mut self, sys: &mut SystemCtx, t: &mut Tools, asked: bool) {
         self.unfinished.end(t);
         let path = self.path.clone().unwrap_or_else(|| t.state.scene_path.clone());
         match self.write(sys, &path) {
             Ok((text, session_only)) => {
                 self.saved = t.history.revision();
                 t.state.set_status(format!("saved {path}"));
-                self.line.send(Event::Saved { path, text });
+                self.line.send(Event::Saved { path, text, asked });
                 if session_only > 0 {
                     self.line.surely(format!(
                         "{session_only} entities have a mesh or texture that is not in the file \
@@ -164,7 +177,11 @@ fn spawn(sys: &mut SystemCtx, path: &str, text: &str) -> Result<(Scene, Vec<Enti
     // The next save would take it out of the file.
     let registry = sys.resources.get::<ComponentRegistry>();
     if let Some(Unknown { at, what }) = registry.and_then(|registry| unknown(text, format, &scene, registry)) {
-        let at = if at.is_empty() { at } else { format!("{}: ", shortened(&at)) };
+        let at = if at.is_empty() {
+            at
+        } else {
+            format!("{}: ", shortened(&at))
+        };
         return Err(format!("{at}this editor does not know `{}`", shortened(&what)));
     }
     let spawned = with_registry(sys, |world, registry, resources| {
