@@ -8,7 +8,7 @@ use space3d_core::glam::Vec3;
 /// points that do not exist are passed over.
 pub fn ray_mesh(mesh: &MeshData, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
     let mut nearest: Option<(f32, Vec3)> = None;
-    for corners in mesh.indices.chunks_exact(3) {
+    for corners in mesh.indices.as_chunks::<3>().0 {
         let point = |i: usize| mesh.positions.get(corners[i] as usize).copied().map(Vec3::from);
         let (Some(a), Some(b), Some(c)) = (point(0), point(1), point(2)) else {
             continue;

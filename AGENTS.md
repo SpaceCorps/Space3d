@@ -50,6 +50,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-physics` | rigid bodies, colliders, raycasts |
 | `space3d-scene` | scene/prefab serialization (RON), save/load |
 | `space3d-level` | what a game needs to load `assets/scene.ron`: render component reprs, `MeshSource`, `Tags`, `RuntimeOnly`, `load_level` (re-exported as `space3d::level`) |
+| `space3d-level-assets` | shows the models and pictures that a level names by path (re-exported as `space3d::level_assets`); see docs/level-assets.md |
 | `space3d-graph` | visual scripting: node graphs (RON) on entities, deterministic fixed-tick interpreter with a step budget, node library, `graph_node!`; see docs/visual-scripting.md |
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
 | `space3d-ui` | egui integration, debug overlay, profiler |
