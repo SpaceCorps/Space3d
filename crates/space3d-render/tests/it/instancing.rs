@@ -1215,11 +1215,10 @@ fn more_than_half_dirty_uploads_the_whole_buffer() {
     );
 }
 
-/// Uploads of 1 MiB or more are copied into staging memory by several rayon workers. Every
-/// instance of a 3.2 MB buffer must arrive: each one covers exactly one pixel of an
-/// orthographic view, so a misplaced or missing chunk leaves background pixels.
+/// Every instance of a 3.2 MB buffer must arrive: each one covers exactly one pixel of an
+/// orthographic view, so a misplaced or missing piece of the upload leaves background pixels.
 #[test]
-fn parallel_staging_copies_deliver_every_instance() {
+fn a_large_upload_delivers_every_instance() {
     let (w, h) = (400u32, 250u32);
     let Some(mut app) = headless_app(w, h) else { return };
     set_path(&mut app, DrawPath::CpuDirect);

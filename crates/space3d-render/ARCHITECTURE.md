@@ -637,10 +637,13 @@ bounded instead of following the GPU's backlog (Metal accepts 4096 command buffe
 frees a chunk and creates one of exactly the request size whenever a write is larger than every
 chunk it has, so a growing upload leaked one mapped chunk per frame. `queue.write_buffer_with`
 was rejected: it allocates a fresh staging buffer per call in wgpu-core and runs before the
-encoder's copies.) Copies ≥ 1 MiB are split across rayon workers on native
-(`copy_to_staging`, disjoint `WriteOnly` sub-slices; checked byte for byte without a GPU in
-`gpu::tests::parallel_staging_copies_are_exact` and pixel for pixel — one instance per pixel
-of a 3.2 MB buffer — in `tests/instancing.rs::parallel_staging_copies_deliver_every_instance`).
+encoder's copies.) The calling thread copies the data itself, except for uploads ≥ 32 MiB,
+which are split across rayon workers on native: whoever hands work to the pool waits until a
+worker is free and awake, which takes longer than the copy on a machine with other work
+(`docs/performance.md`). (`copy_in_parallel`, disjoint `WriteOnly` sub-slices, checked byte for
+byte without a GPU in `gpu::tests::parallel_staging_copies_are_exact`. That every instance of a
+large buffer arrives is checked pixel for pixel — one instance per pixel of a 3.2 MB buffer — in
+`tests/instancing.rs::a_large_upload_delivers_every_instance`.)
 
 ### Change detection
 * **User buffers** — explicit dirty ranges (`DirtyRanges`: sorted, merged when adjacent or within
@@ -765,7 +768,7 @@ order, `sources`, `cameras`, `views`, `draws`, `jobs`, `dispatches`, culling mas
 parallel diff's per-chunk runs) lives in `FrameState` or its buffers and is cleared, not
 dropped. Asset and instance registries are moved out of the resource map with `mem::take`, and
 `render_system` borrows the `Renderer` with `Resources::scope`, which moves its existing Box
-out and back (no re-boxing). Large staging copies, ECS gathers and diffs, block-bounds
+out and back (no re-boxing). Huge staging copies, ECS gathers and diffs, block-bounds
 refreshes and large CPU culling batches use rayon parallel iterators, whose `join`-based jobs
 live on the stack (`scope.spawn` would box every task). `RenderStats::cpu_reallocations`
 counts scratch growth and is asserted to be 0 on steady frames

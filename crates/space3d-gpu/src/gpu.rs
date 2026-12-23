@@ -3,7 +3,7 @@
 //! * [`Uploader`] is a staging ring: equally sized mapped chunks that are only reused once the
 //!   GPU has consumed them (frame-in-flight safe, no write-after-read hazards, no per-frame
 //!   staging allocations in the steady state). Data is written straight into mapped staging
-//!   memory; large copies are split across rayon workers on native.
+//!   memory; the copies of a huge upload are split across rayon workers on native.
 //! * [`GrowBuffer`] is a persistent GPU buffer with amortized growth (1.5x, 256-byte aligned).
 //! * [`TrackedBuffer`] adds a CPU shadow copy; writes are diffed against it so only changed
 //!   byte ranges are uploaded (e.g. unchanged camera → 0 bytes).
@@ -13,7 +13,15 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Copies at or above this size are parallelized (native only).
+/// Uploads at or above this size are copied by the rayon workers (native only).
+///
+/// The calling thread copies everything smaller by itself, although it could have help: whoever
+/// hands work to the pool sleeps until a worker is free and awake, and that takes longer than
+/// some frames when all of them are busy or other programs need the processor. A whole staging
+/// chunk takes one thread about 0.25 ms.
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_UPLOAD: usize = 32 << 20;
+/// Pieces of such an upload below this size are not worth splitting.
 #[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_COPY_THRESHOLD: usize = 1 << 20;
 
@@ -143,6 +151,14 @@ impl Uploader {
         parts: impl IntoIterator<Item = &'a [u8]>,
     ) {
         debug_assert!(offset.is_multiple_of(4) && total.is_multiple_of(4), "unaligned upload");
+        #[cfg(not(target_arch = "wasm32"))]
+        let copy = if total >= PARALLEL_UPLOAD {
+            copy_in_parallel
+        } else {
+            copy_to_staging
+        };
+        #[cfg(target_arch = "wasm32")]
+        let copy = copy_to_staging;
         let mut parts = parts.into_iter();
         let mut cur: &[u8] = &[];
         let mut done = 0;
@@ -168,7 +184,7 @@ impl Uploader {
                     continue;
                 }
                 let n = cur.len().min(size - filled);
-                copy_to_staging(view.slice(filled..filled + n), &cur[..n]);
+                copy(view.slice(filled..filled + n), &cur[..n]);
                 cur = &cur[n..];
                 filled += n;
             }
@@ -310,41 +326,45 @@ impl Uploader {
     }
 }
 
-/// memcpy into write-combined staging memory, split across threads for large copies.
+/// memcpy into write-combined staging memory.
 pub fn copy_to_staging(mut dst: wgpu::WriteOnly<'_, [u8]>, src: &[u8]) {
-    // The parallel path constructs raw subslices, so this must hold in release too.
-    assert_eq!(dst.len(), src.len());
-    #[cfg(not(target_arch = "wasm32"))]
-    if src.len() >= PARALLEL_COPY_THRESHOLD {
-        /// Raw pointer into the mapped range, handed to exactly one worker.
-        struct SendPtr(std::ptr::NonNull<u8>);
-        // SAFETY: each task writes a disjoint sub-range of `dst`, which stays borrowed (and
-        // therefore mapped and valid for writes) until `for_each` returns.
-        unsafe impl Send for SendPtr {}
-        // SAFETY: only used to derive the per-task pointers above; never dereferenced shared.
-        unsafe impl Sync for SendPtr {}
-
-        use rayon::prelude::*;
-        let threads = rayon::current_num_threads().clamp(1, 8);
-        let chunk = src.len().div_ceil(threads).next_multiple_of(4096);
-        let base = SendPtr(dst.as_raw_element_ptr());
-        let base = &base;
-        // A parallel iterator splits with `join` (stack-allocated jobs), unlike `scope.spawn`,
-        // which boxes every task: no heap allocation per frame.
-        src.par_chunks(chunk).enumerate().for_each(|(i, part)| {
-            // SAFETY: `i * chunk + part.len() <= dst.len()` because `src.len() == dst.len()`;
-            // the range is exclusively owned by this task and stays mapped (see `SendPtr`).
-            let mut w = unsafe {
-                wgpu::WriteOnly::<[u8]>::new(std::ptr::NonNull::slice_from_raw_parts(
-                    base.0.add(i * chunk),
-                    part.len(),
-                ))
-            };
-            w.copy_from_slice(part);
-        });
-        return;
-    }
     dst.copy_from_slice(src);
+}
+
+/// [`copy_to_staging`], split across threads for large copies.
+#[cfg(not(target_arch = "wasm32"))]
+fn copy_in_parallel(mut dst: wgpu::WriteOnly<'_, [u8]>, src: &[u8]) {
+    // Raw subslices are constructed below, so this must hold in release too.
+    assert_eq!(dst.len(), src.len());
+    if src.len() < PARALLEL_COPY_THRESHOLD {
+        return copy_to_staging(dst, src);
+    }
+    /// Raw pointer into the mapped range, handed to exactly one worker.
+    struct SendPtr(std::ptr::NonNull<u8>);
+    // SAFETY: each task writes a disjoint sub-range of `dst`, which stays borrowed (and
+    // therefore mapped and valid for writes) until `for_each` returns.
+    unsafe impl Send for SendPtr {}
+    // SAFETY: only used to derive the per-task pointers above; never dereferenced shared.
+    unsafe impl Sync for SendPtr {}
+
+    use rayon::prelude::*;
+    let threads = rayon::current_num_threads().clamp(1, 8);
+    let chunk = src.len().div_ceil(threads).next_multiple_of(4096);
+    let base = SendPtr(dst.as_raw_element_ptr());
+    let base = &base;
+    // A parallel iterator splits with `join` (stack-allocated jobs), unlike `scope.spawn`,
+    // which boxes every task: no heap allocation per frame.
+    src.par_chunks(chunk).enumerate().for_each(|(i, part)| {
+        // SAFETY: `i * chunk + part.len() <= dst.len()` because `src.len() == dst.len()`;
+        // the range is exclusively owned by this task and stays mapped (see `SendPtr`).
+        let mut w = unsafe {
+            wgpu::WriteOnly::<[u8]>::new(std::ptr::NonNull::slice_from_raw_parts(
+                base.0.add(i * chunk),
+                part.len(),
+            ))
+        };
+        w.copy_from_slice(part);
+    });
 }
 
 /// Persistent GPU buffer with amortized growth.
@@ -792,7 +812,7 @@ mod tests {
         ] {
             let src: Vec<u8> = (0..len).map(|i| (i * 7 + i / 4093) as u8).collect();
             let mut dst = vec![0u8; len];
-            copy_to_staging(wgpu::WriteOnly::from_mut(&mut dst[..]), &src);
+            copy_in_parallel(wgpu::WriteOnly::from_mut(&mut dst[..]), &src);
             let first_bad = dst.iter().zip(&src).position(|(a, b)| a != b);
             assert_eq!(first_bad, None, "len {len}");
         }
