@@ -122,9 +122,10 @@ pub fn add_entity(sys: &mut SystemCtx, history: &mut EditorHistory, kind: AddKin
     e
 }
 
-/// The colour of new things.
+/// The colour of new things: a gray that shows their shape in the light of a lamp nearby too, where a
+/// bright one would be white all over.
 pub(crate) fn new_material() -> Material {
-    Material::srgb(0.8, 0.8, 0.8)
+    Material::srgb(0.55, 0.55, 0.55)
 }
 
 /// Record already spawned entities as one undoable "spawn" step.

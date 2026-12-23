@@ -61,6 +61,8 @@ fn a_scene_is_in_view_when_it_is_opened() {
     assert!(in_view(&editor, "near") && in_view(&editor, "far"));
     let distance = editor.camera().distance;
     assert!(distance < 120.0, "not from the end of the world: {distance}");
+    let pitch = editor.camera().pitch.to_degrees();
+    assert!((-40.0..-25.0).contains(&pitch), "a little from above: {pitch}");
 
     // Opened again, because someone else wrote the file: the person stays where they are.
     editor.app.resources.expect_mut::<EditorCamera>().distance = 7.0;

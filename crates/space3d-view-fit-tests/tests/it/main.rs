@@ -1,5 +1,5 @@
 use glam::{EulerRot, Quat, Vec3};
-use space3d_view_fit::{Fit, Lens, fit};
+use space3d_view_fit::{Fit, Lens, fit, sees};
 
 /// Where a point is in the view, from -1 to 1 to each side.
 fn seen(view: &Fit, rotation: Quat, lens: Lens, point: Vec3) -> (f32, f32) {
@@ -68,6 +68,27 @@ fn it_is_in_the_middle_of_what_it_shows() {
     let points = corners(Vec3::new(9.0, 0.0, -1.0), Vec3::new(11.0, 2.0, 1.0));
     let view = fit(points, Quat::IDENTITY, lens(60.0, 1.0), 0.0).unwrap();
     assert!(view.target.distance(Vec3::new(10.0, 1.0, 0.0)) < 1e-4, "{view:?}");
+}
+
+#[test]
+fn what_is_fitted_is_seen_and_what_is_behind_or_cut_off_is_not() {
+    let points = corners(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 3.0, 1.0));
+    let rotation = Quat::from_euler(EulerRot::YXZ, 0.6, -0.5, 0.0);
+    for lens in [lens(60.0, 1.78), lens(60.0, 0.4), Lens::Flat { aspect: 1.5 }] {
+        let view = fit(points, rotation, lens, 0.2).unwrap();
+        let sees = |view: &Fit, margin: f32| sees(points, view, rotation, lens, margin);
+        assert!(sees(&view, 0.19), "{lens:?}");
+        assert!(!sees(&view, 0.21), "{lens:?}: nearer to the edge than that");
+        let from_the_middle = Fit { distance: 0.0, ..view };
+        assert!(!sees(&from_the_middle, 0.0), "{lens:?}: half of it is behind");
+        let elsewhere = Fit {
+            target: view.target + rotation * Vec3::X * 50.0,
+            ..view
+        };
+        assert!(!sees(&elsewhere, 0.0), "{lens:?}");
+    }
+    let view = fit(points, rotation, lens(60.0, 1.0), 0.0).unwrap();
+    assert!(!sees([Vec3::NAN], &view, rotation, lens(60.0, 1.0), 0.0));
 }
 
 #[test]

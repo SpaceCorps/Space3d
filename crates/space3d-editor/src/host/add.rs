@@ -19,6 +19,8 @@ use std::collections::HashSet;
 /// The ground is looked for so far away, or this many times as far as what the camera looks at.
 const GROUND_LEAST: f32 = 100.0;
 const GROUND_TIMES: f32 = 20.0;
+/// A surface that points up as much as this (1: straight up) is one to stand on.
+const STANDS: f32 = 0.7;
 
 /// What the page asked for, looked up.
 pub(super) struct Wanted {
@@ -26,8 +28,8 @@ pub(super) struct Wanted {
     /// The model's file, for one.
     path: Option<String>,
     parent: Option<Entity>,
-    /// From 0 to 1 from the top left.
-    at: Vec2,
+    /// From 0 to 1 from the top left; `None`: where the camera looks.
+    at: Option<Vec2>,
 }
 
 impl Wanted {
@@ -52,8 +54,7 @@ impl Wanted {
             Some(at) if !at.iter().all(inside) => {
                 return Err(format!("{}, {} is not in the view (0 to 1)", at[0], at[1]));
             }
-            Some([x, y]) => Vec2::new(x as f32, y as f32),
-            None => Vec2::splat(0.5),
+            at => at.map(|[x, y]| Vec2::new(x as f32, y as f32)),
         };
         let kind = match kind {
             Kind::Empty | Kind::Model => AddKind::Empty,
@@ -114,24 +115,23 @@ fn fresh_name(world: &World, label: &str) -> String {
 }
 
 /// Where in the world a new one goes: onto what is seen at `at`, or on the ground there, or in front
-/// of the camera.
-fn placed(sys: &SystemCtx, kind: AddKind, at: Vec2) -> Transform {
+/// of the camera. Without `at` it stands upright, on what the camera looks at or beside it.
+fn placed(sys: &SystemCtx, kind: AddKind, at: Option<Vec2>) -> Transform {
     let start = kind.starting_place();
     let camera = sys.resources.get::<EditorCamera>();
     let Some(shown) = shown_camera(sys.world, camera, screen_aspect(sys.resources)) else {
         return start;
     };
-    let (origin, dir) = shown.ray(at, Vec2::ONE);
+    let (origin, dir) = shown.ray(at.unwrap_or(Vec2::splat(0.5)), Vec2::ONE);
     if !origin.is_finite() || !dir.is_normalized() {
         return start;
     }
     let away = camera.map_or(10.0, |camera| camera.distance);
-    let assets = sys.resources.get::<RenderAssets>();
-    let met = first_surface(sys.world, assets, sys.resources.get::<LevelAssets>(), origin, dir);
-    let found = met.map(|met| (met.point, met.normal)).or_else(|| {
-        let ground = ray_ground(origin, dir, GROUND_LEAST.max(away * GROUND_TIMES));
-        ground.map(|point| (point, Vec3::Y))
-    });
+    let most = GROUND_LEAST.max(away * GROUND_TIMES);
+    let mut found = surface(sys, origin, dir, most);
+    if at.is_none() {
+        found = found.map(|(point, normal)| upright(sys, point, normal, most));
+    }
     let (point, normal, free) = match found {
         Some((point, normal)) => (point, normal, false),
         // (The ray starts a little in front of the camera.)
@@ -154,5 +154,29 @@ fn placed(sys: &SystemCtx, kind: AddKind, at: Vec2) -> Transform {
         translation: Vec3::new(round(middle.x), round(middle.y), round(middle.z)),
         rotation,
         scale: Vec3::ONE,
+    }
+}
+
+/// The first thing that a ray meets, or the ground: where, and which way it points there.
+fn surface(sys: &SystemCtx, origin: Vec3, dir: Vec3, most: f32) -> Option<(Vec3, Vec3)> {
+    let (assets, files) = (sys.resources.get::<RenderAssets>(), sys.resources.get::<LevelAssets>());
+    let met = first_surface(sys.world, assets, files, origin, dir).map(|met| (met.point, met.normal));
+    met.or_else(|| Some((ray_ground(origin, dir, most)?, Vec3::Y)))
+}
+
+/// Where something of a usual size stands when the camera looks at a surface there: on it, or, when that
+/// is the side of something, at the foot of it, in front.
+fn upright(sys: &SystemCtx, point: Vec3, normal: Vec3, most: f32) -> (Vec3, Vec3) {
+    if normal.y >= STANDS {
+        return (point, Vec3::Y);
+    }
+    let Some(out) = Vec3::new(normal.x, 0.0, normal.z).try_normalize() else {
+        // The underside of something.
+        return (point, normal);
+    };
+    let beside = resting_on(point, out, Vec3::splat(0.51));
+    match surface(sys, beside, Vec3::NEG_Y, most) {
+        Some((foot, up)) if up.y >= STANDS => (foot, Vec3::Y),
+        _ => (point, normal),
     }
 }

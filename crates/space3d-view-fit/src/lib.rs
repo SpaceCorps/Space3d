@@ -1,13 +1,16 @@
-//! Where a camera has to stand so that points are in its view: [`fit`], as near as they allow.
+//! Where a camera has to stand so that points are in its view: [`fit`], as near as they allow, and
+//! whether they are when it stands somewhere: [`sees`].
 //!
 //! ```
 //! use glam::{Quat, Vec3};
-//! use space3d_view_fit::{Lens, fit};
+//! use space3d_view_fit::{Lens, fit, sees};
 //!
 //! // Two points at the height of the eyes, seen with a right angle from side to side.
 //! let lens = Lens::Perspective { across: 1.0, up: 0.5 };
 //! let view = fit([Vec3::new(-2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)], Quat::IDENTITY, lens, 0.0).unwrap();
 //! assert_eq!((view.target, view.distance), (Vec3::ZERO, 2.0));
+//! assert!(sees([Vec3::X], &view, Quat::IDENTITY, lens, 0.0));
+//! assert!(!sees([Vec3::Y * 2.0], &view, Quat::IDENTITY, lens, 0.0));
 //! ```
 #![warn(missing_docs)]
 
@@ -93,4 +96,20 @@ pub fn fit(points: impl IntoIterator<Item = Vec3>, rotation: Quat, lens: Lens, m
         height,
     };
     (found.target.is_finite() && found.distance.is_finite() && found.height.is_finite()).then_some(found)
+}
+
+/// Whether all `points` are in the view of a camera that stands as `view` says, turned by `rotation`,
+/// and leave `margin` (0 to 1) of it empty around them.
+pub fn sees(points: impl IntoIterator<Item = Vec3>, view: &Fit, rotation: Quat, lens: Lens, margin: f32) -> bool {
+    let back = rotation.inverse();
+    let eye = view.target + rotation * Vec3::Z * view.distance;
+    let room = 1.0 - margin.clamp(0.0, 1.0);
+    points.into_iter().all(|point| {
+        let p = back * (point - eye);
+        let (across, up) = match lens {
+            Lens::Perspective { across, up } => (across * -p.z, up * -p.z),
+            Lens::Flat { aspect } => (view.height * 0.5 * aspect, view.height * 0.5),
+        };
+        p.z < 0.0 && p.x.abs() <= across * room && p.y.abs() <= up * room
+    })
 }

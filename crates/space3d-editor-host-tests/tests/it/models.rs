@@ -97,6 +97,28 @@ fn a_model_is_added_from_its_file() {
 }
 
 #[test]
+fn a_large_model_that_is_added_is_in_view_once_it_is_there() {
+    let files = files();
+    let mut editor = editor(&files, "(entities: [])");
+    editor.app.resources.expect_mut::<EditorCamera>().distance = 3.0;
+    editor.frames(1);
+    editor.done(json!({"command": "add", "kind": "model", "path": "assets/tower.obj"}));
+    editor.until("tower", |editor| shows(editor, "tower"));
+    editor.frames(2);
+    assert!(editor.camera().distance > 10.0, "{}", editor.camera().distance);
+
+    // Not when the person looked elsewhere in the meantime.
+    editor.done(json!({"command": "undo"}));
+    editor.app.resources.expect_mut::<EditorCamera>().distance = 3.0;
+    editor.post_command(json!({"command": "add", "kind": "model", "path": "assets/tower.obj"}));
+    editor.frames(1);
+    editor.app.resources.expect_mut::<EditorCamera>().distance = 4.0;
+    editor.until("tower", |editor| shows(editor, "tower"));
+    editor.frames(2);
+    assert_eq!(editor.camera().distance, 4.0);
+}
+
+#[test]
 fn a_loaded_model_is_in_view_and_in_focus() {
     let files = files();
     let mut editor = editor(&files, LEVEL);

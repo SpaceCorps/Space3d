@@ -395,8 +395,10 @@ impl Host {
             }
         }
     }
+                let dropped = at.is_some();
 
     fn select(&mut self, world: &World, t: &mut Tools, wanted: &[String]) {
+                self.view.show(sys, added, dropped);
         let (mut entities, unknown) = ids::look_up(world, wanted);
         if !unknown.is_empty() {
             self.line.error(ids::missing(&unknown));
