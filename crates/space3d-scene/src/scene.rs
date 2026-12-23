@@ -78,10 +78,16 @@ pub fn compose_transforms(parent: &Transform, child: &Transform) -> Transform {
     }
 }
 
-/// Save every entity that has at least one registered, serializable component.
+/// Save every entity that has at least one registered, serializable component
+/// ([`saved_entities`]).
 ///
 /// Entities without a [`StableId`] get a fresh one in the scene (the world is not modified).
 pub fn save_world(world: &World, registry: &ComponentRegistry) -> Result<Scene, SceneError> {
+    save_entities(world, registry, &saved_entities(world, registry))
+}
+
+/// The entities that [`save_world`] saves, in its order. Nothing is serialized for it.
+pub fn saved_entities(world: &World, registry: &ComponentRegistry) -> Vec<Entity> {
     let mut entities: Vec<Entity> = world
         .iter()
         .map(|e| e.entity())
@@ -93,7 +99,7 @@ pub fn save_world(world: &World, registry: &ComponentRegistry) -> Result<Scene, 
         })
         .collect();
     entities.sort_unstable_by_key(|e| (e.id(), e.to_bits()));
-    save_entities(world, registry, &entities)
+    entities
 }
 
 /// Save the given entities (in the given order).

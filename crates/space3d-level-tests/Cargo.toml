@@ -13,3 +13,4 @@ space3d-core.workspace = true
 space3d-scene.workspace = true
 space3d-render.workspace = true
 serde.workspace = true
+serde_json.workspace = true

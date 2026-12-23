@@ -86,7 +86,7 @@ impl MeshSource {
     }
 
     /// Whether the mesh can be drawn: indices of inline data name existing vertices.
-    fn is_drawable(&self) -> bool {
+    pub fn is_drawable(&self) -> bool {
         match self {
             MeshSource::Data(m) => m.indices.iter().all(|&i| (i as usize) < m.positions.len()),
             _ => true,

@@ -285,6 +285,23 @@ impl ComponentRegistry {
         self.by_type.contains_key(&TypeId::of::<T>())
     }
 
+    /// Component `name` of `entity` as a scene file holds it. `None` when it is not there, or not
+    /// written to scenes.
+    pub fn value(&self, world: &World, entity: Entity, name: &str) -> Option<Result<ComponentValue, SceneError>> {
+        let ids = HashMap::new();
+        let serde = self.by_name(name)?.serde.as_ref()?;
+        (serde.save)(world, entity, &SaveContext { ids: &ids, world })
+    }
+
+    /// Take the component `name` from `entity`. `false` when it is not registered or not there.
+    pub fn remove(&self, world: &mut World, entity: Entity, name: &str) -> bool {
+        let Some(entry) = self.by_name(name).filter(|entry| (entry.has)(world, entity)) else {
+            return false;
+        };
+        (entry.remove)(world, entity);
+        true
+    }
+
     /// Registered names, in registration order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|e| e.name.as_str())

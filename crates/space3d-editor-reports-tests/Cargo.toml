@@ -1,0 +1,13 @@
+[package]
+name = "space3d-editor-reports-tests"
+description = "Tests of space3d-editor-reports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+space3d-editor-reports.workspace = true
+space3d-editor-protocol.workspace = true
+serde_json.workspace = true

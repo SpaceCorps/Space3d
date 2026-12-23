@@ -5,7 +5,7 @@ use space3d_core::{Name, Resources, SystemCtx, Transform};
 use space3d_level::{
     MeshSource, RuntimeOnly, Tags, changed_tags, load_level, names, register_level_components, shorten_floats,
 };
-use space3d_render::{Material, Mesh3d, RenderAssets};
+use space3d_render::{Camera3d, Material, Mesh3d, Projection, RenderAssets, Visibility};
 use space3d_scene::{ComponentRegistry, Scene, SceneError, StableId, save_world};
 
 const LEVEL: &str = r#"(entities: [
@@ -178,5 +178,66 @@ fn level_names_are_the_keys_of_the_file() {
     }
     for name in [names::RUNTIME_ONLY, "Mesh3d", "Nothing"] {
         assert!(!registry.is_serializable(name), "{name}");
+    }
+}
+
+/// One entity with `components`, written and read back.
+fn written(components: impl space3d_core::hecs::DynamicBundle, name: &str) -> serde_json::Value {
+    let mut registry = ComponentRegistry::default();
+    register_level_components(&mut registry);
+    let mut world = World::new();
+    world.spawn(components);
+    let mut scene = save_world(&world, &registry).unwrap();
+    shorten_floats(&mut scene);
+    scene.entities[0].components[name].clone()
+}
+
+/// The components of the only entity of a level that says `component`.
+fn read(component: &str) -> Result<World, SceneError> {
+    let level = format!(
+        r#"(entities: [(id: "00000000-0000-0000-0000-000000000001", components: {{{component}}})])"#
+    );
+    let (world, loaded) = load(&level, false);
+    loaded.map(|_| world)
+}
+
+#[test]
+fn visibility_is_a_word_and_older_levels_still_load() {
+    assert_eq!(written((Visibility::Hidden,), "Visibility"), "Hidden");
+    assert_eq!(written((Visibility::Visible,), "Visibility"), "Visible");
+    for (text, expected) in [
+        (r#""Hidden""#, Visibility::Hidden),
+        (r#""Visible""#, Visibility::Visible),
+        ("false", Visibility::Hidden),
+        ("true", Visibility::Visible),
+    ] {
+        let world = read(&format!(r#""Visibility": {text}"#)).unwrap();
+        let read: Vec<Visibility> = world.query::<&Visibility>().iter().copied().collect();
+        assert_eq!(read, [expected], "{text}");
+    }
+    for bad in [r#""hidden""#, "0", "[]"] {
+        let Err(why) = read(&format!(r#""Visibility": {bad}"#)) else {
+            panic!("{bad} was read");
+        };
+        assert!(why.to_string().contains(r#""Visible" or "Hidden""#), "{why}");
+    }
+}
+
+#[test]
+fn an_angle_is_written_as_it_was() {
+    for degrees in [60.0_f32, 45.0, 47.3, 90.0, 0.5, 119.9999] {
+        let projection = Projection::Perspective {
+            fov_y: degrees.to_radians(),
+            near: 0.1,
+            far: 500.0,
+        };
+        let camera = Camera3d {
+            projection,
+            ..Default::default()
+        };
+        let value = written((camera,), "Camera3d");
+        let text = value["projection"]["Perspective"]["fov_y_degrees"].to_string();
+        assert_eq!(text.parse::<f32>().unwrap(), degrees, "{text}");
+        assert!(text.len() <= 8, "{text}");
     }
 }

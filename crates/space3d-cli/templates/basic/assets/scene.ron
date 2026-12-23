@@ -324,7 +324,7 @@
                     "projection": {
                         "Perspective": {
                             "far": 1000.0,
-                            "fov_y_degrees": 60.000004,
+                            "fov_y_degrees": 60.0,
                             "near": 0.1,
                         },
                     },

@@ -37,7 +37,10 @@ mod snapshot;
 pub use commands::{SceneCommands, SceneLoadId, SceneLoadStatus, SceneLoaded, spawn_loaded_scenes};
 pub use error::SceneError;
 pub use registry::{ComponentRegistry, ComponentValue, LoadContext, PARENT, SaveContext, StableId, TRANSFORM};
-pub use scene::{Prefab, Scene, SceneEntity, SceneFormat, SpawnOptions, compose_transforms, save_entities, save_world};
+pub use scene::{
+    Prefab, Scene, SceneEntity, SceneFormat, SpawnOptions, compose_transforms, save_entities, save_world,
+    saved_entities,
+};
 pub use snapshot::WorldSnapshot;
 
 pub use ron;

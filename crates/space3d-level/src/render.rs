@@ -2,7 +2,7 @@
 
 use crate::names;
 use choices::{ANTI_ALIASING, HDR_MODES, SHADOW_FILTERS, TONEMAPPERS};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use space3d_render::{
     Aabb, AutoExposure, BlendMode, Bloom, BloomComposite, Camera3d, CameraFrame, ChromaticAberration, ColorGrading,
     DirectionalLight, DirectionalShadow, Distortion, DistortionResolution, EnvironmentLight, FilmGrain, Material,
@@ -75,6 +75,45 @@ struct MaterialRepr {
     shadows: ShadowModeRepr,
     #[serde(default)]
     render_order: i16,
+}
+
+/// `"Visible"` or `"Hidden"`. Older scenes have `true` or `false`, which are still read.
+struct VisibilityRepr(Visibility);
+
+impl Serialize for VisibilityRepr {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self.0 {
+            Visibility::Visible => "Visible",
+            Visibility::Hidden => "Hidden",
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for VisibilityRepr {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "expected \"Visible\" or \"Hidden\"")]
+        enum Written {
+            Named(Named),
+            Older(bool),
+        }
+        #[derive(Deserialize)]
+        enum Named {
+            Visible,
+            Hidden,
+        }
+        Ok(Self(match Written::deserialize(deserializer)? {
+            Written::Named(Named::Visible) | Written::Older(true) => Visibility::Visible,
+            Written::Named(Named::Hidden) | Written::Older(false) => Visibility::Hidden,
+        }))
+    }
+}
+
+/// An angle in degrees as a person would write it (`60`, not `60.000004`) when that is the same.
+fn degrees(radians: f32) -> f32 {
+    let exact = radians.to_degrees();
+    let short = (exact * 1e4).round() / 1e4;
+    if short.to_radians() == radians { short } else { exact }
 }
 
 fn half() -> f32 {
@@ -735,7 +774,7 @@ pub(crate) fn register(r: &mut ComponentRegistry) {
                 Some(CameraRepr {
                     projection: match c.projection {
                         Projection::Perspective { fov_y, near, far } => ProjectionRepr::Perspective {
-                            fov_y_degrees: fov_y.to_degrees(),
+                            fov_y_degrees: degrees(fov_y),
                             near,
                             far,
                         },
@@ -745,7 +784,7 @@ pub(crate) fn register(r: &mut ComponentRegistry) {
                         // XR eye cameras (set per frame by the runtime): saved as the symmetric
                         // perspective of the same vertical field of view.
                         p @ Projection::Asymmetric { near, far, .. } => ProjectionRepr::Perspective {
-                            fov_y_degrees: p.fov_y().unwrap_or(1.0).to_degrees(),
+                            fov_y_degrees: degrees(p.fov_y().unwrap_or(1.0)),
                             near,
                             far,
                         },
@@ -782,10 +821,10 @@ pub(crate) fn register(r: &mut ComponentRegistry) {
         );
     }
     if !r.is_registered::<Visibility>() {
-        r.register_mapped::<Visibility, bool>(
+        r.register_mapped::<Visibility, VisibilityRepr>(
             names::VISIBILITY,
-            |v, _| Some(*v == Visibility::Visible),
-            |b, _| Some(if b { Visibility::Visible } else { Visibility::Hidden }),
+            |v, _| Some(VisibilityRepr(*v)),
+            |v, _| Some(v.0),
         );
     }
     if !r.is_registered::<CameraFrame>() {
