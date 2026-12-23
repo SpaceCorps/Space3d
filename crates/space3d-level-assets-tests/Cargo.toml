@@ -1,0 +1,21 @@
+[package]
+name = "space3d-level-assets-tests"
+description = "Tests of space3d-level-assets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+space3d-level-assets.workspace = true
+space3d-level.workspace = true
+space3d-core.workspace = true
+space3d-assets.workspace = true
+space3d-render.workspace = true
+space3d-scene.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -36,11 +36,11 @@ pub enum MeshSource {
     },
     /// Inline mesh data (e.g. from the model editor).
     Data(MeshData),
-    /// A model file (OBJ, glTF, GLB; all meshes of the file merged), saved by path. Only the
-    /// editor loads it (`space3d_editor::EditorAssetsPlugin`), in the background: the entity
-    /// gets its `Mesh3d` once the file is read and decoded.
+    /// A model file (GLB, glTF, OBJ), saved by path. `space3d_level_assets::LevelAssetsPlugin`
+    /// loads it in the background and shows it with the materials of the file, or in the entity's
+    /// own `Material` when it has one.
     File {
-        /// File path (as given; relative paths resolve against the working directory).
+        /// File path from the project's folder, such as `assets/models/tree.glb`.
         path: String,
     },
 }
@@ -61,7 +61,7 @@ impl MeshSource {
                 (*stacks).clamp(2, MAX_SEGMENTS),
             ),
             MeshSource::Data(m) => m.clone(),
-            // Resolved asynchronously (by the editor); never read on the frame.
+            // Loaded in the background (`space3d_level_assets`); never read on the frame.
             MeshSource::File { .. } => MeshData::default(),
         }
     }
@@ -95,19 +95,20 @@ impl MeshSource {
 }
 
 /// The image file of an entity's material base-color texture, saved by path (the GPU
-/// `TextureHandle` is session-local). Only the editor loads it
-/// (`space3d_editor::EditorAssetsPlugin`), in the background, and sets
-/// `Material::base_color_texture` (adding a default `Material` if the entity has none).
+/// `TextureHandle` is session-local). `space3d_level_assets::LevelAssetsPlugin` loads it in the
+/// background and sets `Material::base_color_texture` (adding a default `Material` if the entity
+/// has none).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextureSource {
-    /// Image file path (PNG, JPEG, ...).
+    /// Image file path (PNG, JPEG, WebP) from the project's folder, such as `assets/wood.png`.
     pub path: String,
 }
 
 /// Give every entity with a [`MeshSource`] but no `Mesh3d` its mesh (and a default material).
 /// Does nothing without render assets (a server).
 ///
-/// [`MeshSource::File`] entities are skipped: the editor reads their files in the background.
+/// [`MeshSource::File`] entities are skipped: `space3d_level_assets` reads their files in the
+/// background.
 pub fn resolve_mesh_sources(world: &mut World, assets: Option<&mut RenderAssets>) {
     let Some(assets) = assets else { return };
     let pending: Vec<(Entity, MeshSource, bool)> = world

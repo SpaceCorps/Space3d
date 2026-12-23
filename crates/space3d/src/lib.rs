@@ -45,6 +45,7 @@
 //! | `particles` | particle effects, `.pfx.ron` loader (own prelude: `space3d::particles::prelude`) | `particles` (no) |
 //! | `scene` | scenes, prefabs, snapshots | `scene` (yes) |
 //! | `level` | a game's `assets/scene.ron`: `load_level`, `Tags`, `MeshSource` | `level` (yes) |
+//! | `level_assets` | the models and pictures a level names by path: `LevelAssetsPlugin` | `level-assets` (yes) |
 //! | `net` | HTTP/WebSocket clients + native servers | `net` (yes) |
 //! | `db` | SQLite / localStorage stores | `db` (yes) |
 //! | `ui` | egui integration, debug overlay | `ui` (yes) |
@@ -100,6 +101,8 @@ pub use space3d_editor as editor;
 pub use space3d_github as github;
 #[cfg(feature = "level")]
 pub use space3d_level as level;
+#[cfg(feature = "level-assets")]
+pub use space3d_level_assets as level_assets;
 #[cfg(feature = "net")]
 pub use space3d_net as net;
 #[cfg(feature = "particles")]

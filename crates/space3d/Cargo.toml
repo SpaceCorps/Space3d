@@ -12,7 +12,7 @@ keywords = ["gamedev", "engine", "3d", "wgpu", "ecs"]
 categories = ["game-engines", "graphics", "wasm"]
 
 [features]
-default = ["render", "platform", "assets", "audio", "physics", "scene", "level", "net", "db", "ui"]
+default = ["render", "platform", "assets", "audio", "physics", "scene", "level", "level-assets", "net", "db", "ui"]
 ## Native Vulkan DLSS Super Resolution (requires NVIDIA and Vulkan SDKs).
 dlss = ["render", "space3d-render/dlss"]
 ## wgpu renderer (meshes, materials, lights, instancing, headless capture, post, render nodes).
@@ -30,6 +30,9 @@ scene = ["dep:space3d-scene"]
 ## Levels: `space3d::level`, which loads a game's `assets/scene.ron` (the file the editor edits).
 ## Implies `render` and `scene`.
 level = ["render", "scene", "dep:space3d-level"]
+## `space3d::level_assets`: loads and shows the models and pictures a level names by path. Implies
+## `level` and `assets`.
+level-assets = ["level", "assets", "dep:space3d-level-assets"]
 ## HTTP + WebSocket clients (and native servers).
 net = ["dep:space3d-net"]
 ## SQLite (native) / localStorage (web): KV, save slots, leaderboards.
@@ -75,6 +78,7 @@ space3d-audio = { workspace = true, optional = true }
 space3d-physics = { workspace = true, optional = true }
 space3d-scene = { workspace = true, optional = true }
 space3d-level = { workspace = true, optional = true }
+space3d-level-assets = { workspace = true, optional = true }
 space3d-net = { workspace = true, optional = true }
 space3d-db = { workspace = true, optional = true }
 space3d-ui = { workspace = true, optional = true }

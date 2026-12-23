@@ -5,6 +5,10 @@
 //! their [`Tags`], with [`changed_tags`]. The editor (`space3d editor`, Studio's Scene mode)
 //! edits the same file, and never saves what code spawned and marked [`RuntimeOnly`].
 //!
+//! A level names models and pictures by path ([`MeshSource::File`], [`TextureSource`]). Loading
+//! them is the job of the crate `space3d-level-assets`; a game adds it beside its scene:
+//! `app.add_plugin(space3d::level_assets::LevelAssetsPlugin::default())`.
+//!
 //! ```
 //! use space3d_core::prelude::*;
 //! use space3d_level::{changed_tags, load_level};
@@ -57,6 +61,11 @@ use space3d_scene::ComponentRegistry;
 /// The editor never saves them or their children, and keeps them when it loads a scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RuntimeOnly;
+
+/// Resource: something loads the files a level names (`space3d_level_assets::LevelAssetsPlugin`
+/// inserts it). Without it [`load_level`] warns about a level that names files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FilesAreLoaded;
 
 /// Marks the root of a prefab instance: the prefab file it was spawned from (saved by the
 /// editor as `"PrefabInstance"`).

@@ -1,7 +1,7 @@
 //! [`load_level`].
 
 use crate::mesh::{MeshSource, TextureSource, resolve_mesh_sources};
-use crate::register_level_components;
+use crate::{FilesAreLoaded, register_level_components};
 use space3d_core::SystemCtx;
 use space3d_core::hecs::{Entity, World};
 use space3d_render::RenderAssets;
@@ -24,7 +24,9 @@ pub fn load_level(ctx: &mut SystemCtx, ron: &str) -> Result<Vec<Entity>, SceneEr
     register_level_components(registry);
     skip_unknown(&mut scene, registry);
     let spawned = scene.spawn_into(ctx.world, registry)?;
-    warn_about_files(ctx.world, &spawned);
+    if !ctx.resources.contains::<FilesAreLoaded>() {
+        warn_about_files(ctx.world, &spawned);
+    }
     resolve_mesh_sources(ctx.world, ctx.resources.get_mut::<RenderAssets>());
     Ok(spawned)
 }
@@ -46,7 +48,7 @@ fn skip_unknown(scene: &mut Scene, registry: &ComponentRegistry) {
     }
 }
 
-/// Files a level names are loaded by the editor only; say so rather than show nothing.
+/// Nothing in this app loads the files a level names; say so rather than show nothing.
 fn warn_about_files(world: &World, spawned: &[Entity]) {
     let named = spawned
         .iter()
@@ -55,6 +57,9 @@ fn warn_about_files(world: &World, spawned: &[Entity]) {
         })
         .count();
     if named > 0 {
-        tracing::warn!("level: {named} entities name a mesh or texture file; only the editor loads those");
+        tracing::warn!(
+            "level: {named} entities name a model or picture file, which only show with \
+             `app.add_plugin(space3d::level_assets::LevelAssetsPlugin::default())`"
+        );
     }
 }
