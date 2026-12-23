@@ -12,6 +12,7 @@ pub(crate) struct ModelToUpload {
     model: PreparedModel,
     min: Vec3,
     max: Vec3,
+    shape: MeshData,
 }
 
 /// A model the renderer has.
@@ -19,6 +20,8 @@ pub(crate) struct Model {
     /// A mesh that draws nothing and has the bounds of the model.
     pub bounds: MeshHandle,
     pub parts: Vec<Part>,
+    /// All its triangles, when they are kept.
+    pub shape: Option<MeshData>,
     textures: Vec<TextureHandle>,
 }
 
@@ -44,7 +47,19 @@ pub(crate) fn prepare(model: ModelData) -> Result<ModelToUpload, String> {
         model: prepare_model(&merged, &ModelUploadOptions::default()),
         min,
         max,
+        shape: shape(parts.iter().map(|part| &part.mesh)),
     })
+}
+
+/// The triangles of all `parts` as one mesh, without what is only for drawing them.
+fn shape<'a>(parts: impl Iterator<Item = &'a MeshData>) -> MeshData {
+    let mut all = MeshData::default();
+    for part in parts {
+        let first = all.positions.len() as u32;
+        all.positions.extend(&part.positions);
+        all.indices.extend(part.indices.iter().map(|index| first + index));
+    }
+    all
 }
 
 /// `model` with all its nodes merged: one mesh, with one primitive per material. (Tangents are left
@@ -107,7 +122,7 @@ fn by_material(model: ModelData) -> ModelData {
 
 impl ModelToUpload {
     /// Hand it to the renderer (which uploads it with its next frame).
-    pub(crate) fn upload(self, assets: &mut RenderAssets) -> Model {
+    pub(crate) fn upload(self, assets: &mut RenderAssets, keep_shape: bool) -> Model {
         let bounds = assets.add_mesh(bounds_mesh(self.min, self.max));
         let model = self.model.upload(assets);
         let part = |part: RenderPart| Part {
@@ -120,6 +135,7 @@ impl ModelToUpload {
         };
         Model {
             bounds,
+            shape: keep_shape.then_some(self.shape),
             parts: model.parts.into_iter().map(part).collect(),
             textures: model.textures,
         }

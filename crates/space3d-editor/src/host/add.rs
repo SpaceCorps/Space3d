@@ -1,16 +1,17 @@
 //! Adding things to the scene where the page says ([`add`]).
 
-use crate::asset_browser::{AssetJobs, is_model};
+use crate::asset_browser::is_model;
 use crate::camera::{EditorCamera, screen_aspect, shown_camera};
 use crate::components::{EditorInternal, MeshSource, ensure_stable_id, shortened};
 use crate::editor::Tools;
 use crate::files::is_beside_the_page;
-use crate::scene_ops::{AddKind, new_material, record_spawn, resolve_mesh_sources};
+use crate::scene_ops::{AddKind, record_spawn, resolve_mesh_sources};
 use crate::viewport::ray_aabb;
 use space3d_core::glam::{Mat4, Quat, Vec2, Vec3};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{GlobalTransform, MeshData, Name, Parent, SystemCtx, Transform};
 use space3d_editor_protocol::Kind;
+use space3d_level_assets::{LevelAssets, ModelPart};
 use space3d_placement::{Place, ray_ground, ray_mesh, resting_on};
 use space3d_render::{Mesh3d, RenderAssets, Visibility};
 use std::borrow::Cow;
@@ -85,10 +86,12 @@ pub(super) fn add(sys: &mut SystemCtx, t: &mut Tools, wanted: Wanted) -> Result<
     let name = fresh_name(sys.world, label);
     let e = kind.spawn(sys.world, &name, local);
     if let Some(path) = path {
-        if let Some(jobs) = sys.resources.get_mut::<AssetJobs>() {
-            jobs.retry(&path);
+        if let Some(files) = sys.resources.get_mut::<LevelAssets>() {
+            // It may be another file by that name now.
+            files.reload(&path);
         }
-        let _ = sys.world.insert(e, (MeshSource::File { path }, new_material()));
+        // (Without a material it has the colours of the file.)
+        let _ = sys.world.insert_one(e, MeshSource::File { path });
     }
     if let Some(parent) = parent {
         ensure_stable_id(sys.world, parent);
@@ -125,7 +128,7 @@ fn placed(sys: &SystemCtx, kind: AddKind, at: Vec2) -> Transform {
     }
     let away = camera.map_or(10.0, |camera| camera.distance);
     let assets = sys.resources.get::<RenderAssets>();
-    let found = surface(sys.world, assets, sys.resources.get::<AssetJobs>(), origin, dir).or_else(|| {
+    let found = surface(sys.world, assets, sys.resources.get::<LevelAssets>(), origin, dir).or_else(|| {
         let ground = ray_ground(origin, dir, GROUND_LEAST.max(away * GROUND_TIMES));
         ground.map(|point| (point, Vec3::Y))
     });
@@ -168,7 +171,7 @@ struct Near<'a> {
 fn surface(
     world: &World,
     assets: Option<&RenderAssets>,
-    jobs: Option<&AssetJobs>,
+    files: Option<&LevelAssets>,
     origin: Vec3,
     dir: Vec3,
 ) -> Option<(Vec3, Vec3)> {
@@ -180,7 +183,11 @@ fn surface(
         Option<&'a Visibility>,
         Option<&'a MeshSource>,
     );
-    let mut meshes = world.query::<Seen>().without::<&EditorInternal>();
+    // (What draws a model from a file is no thing of its own: the model has its shape.)
+    let mut meshes = world
+        .query::<Seen>()
+        .without::<&EditorInternal>()
+        .without::<&ModelPart>();
     let mut near: Vec<Near> = Vec::new();
     for (entity, mesh, global, visibility, source) in meshes.iter() {
         let Some(aabb) = assets.mesh_aabb(mesh.0) else { continue };
@@ -209,7 +216,7 @@ fn surface(
         if first.is_some_and(|(along, _)| along <= one.along) {
             break;
         }
-        let met = match mesh_of(one.source, jobs) {
+        let met = match mesh_of(one.source, files) {
             Some(mesh) => {
                 let back = one.to_world.inverse();
                 ray_mesh(&mesh, back.transform_point3(origin), back.transform_vector3(dir))
@@ -228,10 +235,10 @@ fn surface(
     point.is_finite().then_some((point, normal))
 }
 
-fn mesh_of<'a>(source: Option<&'a MeshSource>, jobs: Option<&'a AssetJobs>) -> Option<Cow<'a, MeshData>> {
+fn mesh_of<'a>(source: Option<&'a MeshSource>, files: Option<&'a LevelAssets>) -> Option<Cow<'a, MeshData>> {
     match source? {
         MeshSource::Data(mesh) => Some(Cow::Borrowed(mesh)),
-        MeshSource::File { path } => jobs?.mesh(path).map(Cow::Borrowed),
+        MeshSource::File { path } => files?.shape(path).map(Cow::Borrowed),
         shape => Some(Cow::Owned(shape.mesh())),
     }
 }

@@ -17,6 +17,7 @@ mod entities;
 mod hostile;
 mod inspect;
 mod keys;
+mod models;
 mod save;
 mod view;
 
@@ -120,6 +121,16 @@ impl Editor {
     fn quiet(&mut self) {
         self.frames(20);
         self.take();
+    }
+
+    /// Go on until `done`, which waits for a file.
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let since = std::time::Instant::now();
+        while !done(self) {
+            assert!(since.elapsed().as_secs() < 30, "no {what} in 30 seconds");
+            self.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
     }
 
     fn frames(&mut self, n: u64) {

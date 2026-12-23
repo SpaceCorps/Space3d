@@ -17,6 +17,7 @@ egui.workspace = true
 space3d-assets.workspace = true
 space3d-scene.workspace = true
 space3d-level.workspace = true
+space3d-level-assets.workspace = true
 space3d-component-values.workspace = true
 space3d-scene-outline.workspace = true
 space3d-placement.workspace = true

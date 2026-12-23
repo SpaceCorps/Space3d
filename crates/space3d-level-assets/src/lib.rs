@@ -43,7 +43,7 @@ use files::Files;
 use model::Model;
 use space3d_assets::{AssetApp, AssetServer};
 use space3d_core::hecs::World;
-use space3d_core::{App, Plugin, Resources, Stage, SystemCtx};
+use space3d_core::{App, MeshData, Plugin, Resources, Stage, SystemCtx};
 use space3d_level::FilesAreLoaded;
 #[cfg(doc)]
 use space3d_level::{MeshSource, TextureSource};
@@ -90,6 +90,7 @@ impl Plugin for LevelAssetsPlugin {
             models: Files::default(),
             pictures: Files::default(),
             replaced: Vec::new(),
+            keeps_shapes: false,
             source: load::Source {
                 unread,
                 max_bytes: self.max_file_bytes,
@@ -116,6 +117,8 @@ pub struct LevelAssets {
     pictures: Files<TextureHandle, load::PictureFile>,
     /// Models that a newer version of their file took the place of; freed when nothing shows them.
     replaced: Vec<Arc<Model>>,
+    /// See [`LevelAssets::keep_shapes`].
+    keeps_shapes: bool,
     source: load::Source,
 }
 
@@ -142,6 +145,18 @@ impl LevelAssets {
         self.pictures.reload(path);
     }
 
+    /// Keep the triangles of the models that are loaded from now on, for [`Self::shape`]. Editors do
+    /// this; a game that does not ask what a ray hits saves the memory.
+    pub fn keep_shapes(&mut self) {
+        self.keeps_shapes = true;
+    }
+
+    /// The triangles of the whole model at `path` (positions and indices, nothing else), once it is
+    /// loaded and if [they are kept](Self::keep_shapes).
+    pub fn shape(&self, path: &str) -> Option<&MeshData> {
+        self.models.shown(path)?.shape.as_ref()
+    }
+
     fn update(&mut self, world: &mut World, resources: &mut Resources) {
         // (The app may have no `AssetsPlugin` that does this.)
         resources.scope::<AssetServer, _>(|resources, server| server.process(resources));
@@ -149,7 +164,7 @@ impl LevelAssets {
         pictures::name(world, &mut self.pictures);
 
         for (file, new) in self.models.finish(resources) {
-            let model = new.upload(resources.expect_mut::<RenderAssets>());
+            let model = new.upload(resources.expect_mut::<RenderAssets>(), self.keeps_shapes);
             self.replaced.extend(file.ready.replace(Arc::new(model)));
         }
         for (file, new) in self.pictures.finish(resources) {

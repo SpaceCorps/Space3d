@@ -276,3 +276,29 @@ fn without_a_renderer_nothing_is_read() {
     assert!(folder.reads().is_empty());
     assert!(app.world.satisfies::<&MeshSource>(e) && !app.world.satisfies::<&Mesh3d>(e));
 }
+
+#[test]
+fn an_editor_can_ask_for_the_triangles_of_a_model() {
+    let shape_of = |keep: bool| {
+        let mut app = game(Folder::default().with("models/two.glb", glb(5.0)));
+        if keep {
+            app.resources.expect_mut::<LevelAssets>().keep_shapes();
+        }
+        let e = app.world.spawn((Transform::IDENTITY, file("assets/models/two.glb")));
+        settle(&mut app);
+        assert!(bounds(&app, e).is_some());
+        let files = app.resources.expect::<LevelAssets>();
+        assert!(files.shape("assets/models/none.glb").is_none());
+        files.shape("models/two.glb").cloned()
+    };
+    assert!(shape_of(false).is_none(), "a game does not keep them");
+
+    let shape = shape_of(true).expect("kept");
+    // All nodes at their places, whatever their material: the box is that of the whole model.
+    let corner = |pick: fn(Vec3, Vec3) -> Vec3, from: Vec3| {
+        shape.indices.iter().fold(from, |at, &i| pick(at, Vec3::from(shape.positions[i as usize])))
+    };
+    assert_eq!(corner(Vec3::min, Vec3::INFINITY), Vec3::ZERO);
+    assert_eq!(corner(Vec3::max, Vec3::NEG_INFINITY), Vec3::new(11.0, 6.0, 0.0));
+    assert_eq!(shape.indices.len() % 3, 0);
+}

@@ -1,7 +1,6 @@
 //! What a framed editor shows of the scene ([`View`]): where its camera stands, how far it sees, and
 //! the grid on the ground.
 
-use crate::asset_browser::AssetJobs;
 use crate::camera::{EditorCamera, screen_aspect, selection_bounds};
 use crate::components::{EditorInternal, MeshSource};
 use space3d_core::glam::Vec3;
@@ -9,6 +8,7 @@ use space3d_core::hecs::{Entity, World};
 use space3d_core::{SystemCtx, Transform};
 use space3d_editor_protocol::Axis;
 use space3d_ground_grid::GroundGrid;
+use space3d_level_assets::LevelAssets;
 use space3d_placement::Place;
 use space3d_render::{
     Camera3d, DirectionalLight, Mesh3d, PointLight, Projection, RenderAssets, RenderTarget, Visibility,
@@ -77,7 +77,7 @@ impl View {
             return;
         }
         unfinished.wait = unfinished.wait.saturating_sub(1);
-        let busy = sys.resources.get::<AssetJobs>().is_some_and(AssetJobs::busy);
+        let busy = sys.resources.get::<LevelAssets>().is_some_and(LevelAssets::is_loading);
         if unfinished.wait == 0 && !busy {
             self.unfinished = None;
             frame_all(sys);

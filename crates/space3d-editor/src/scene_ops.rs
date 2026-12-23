@@ -15,6 +15,7 @@ use space3d_core::hecs::{Entity, World};
 use space3d_core::{Name, Parent, SystemCtx, Transform};
 pub use space3d_level::resolve_mesh_sources;
 use space3d_level::{RuntimeOnly, shorten_floats};
+use space3d_level_assets::ModelPart;
 use space3d_render::{
     Camera3d, DirectionalLight, Material, Mesh3d, MeshHandle, PointLight, RenderAssets, TextureHandle,
 };
@@ -143,13 +144,14 @@ pub fn subtree(world: &World, e: Entity) -> Vec<Entity> {
     subtrees(world, &[e])
 }
 
-/// `roots` and all their descendants, each once (parents first).
+/// `roots` and all their descendants, each once (parents first). Not what draws a model from a file:
+/// that comes and goes with the model by itself.
 pub(crate) fn subtrees(world: &World, roots: &[Entity]) -> Vec<Entity> {
     if roots.is_empty() {
         return Vec::new();
     }
     let mut below: HashMap<Entity, Vec<Entity>> = HashMap::new();
-    for (child, parent) in world.query::<(Entity, &Parent)>().iter() {
+    for (child, parent) in world.query::<(Entity, &Parent)>().without::<&ModelPart>().iter() {
         below.entry(parent.0).or_default().push(child);
     }
     let mut seen = HashSet::new();
@@ -351,7 +353,8 @@ fn despawn_scene(
         {
             local.insert(id, l);
         }
-        if world.satisfies::<&MeshSource>(e)
+        // (The mesh of a model from a file is not the editor's: all that show the file share it.)
+        if world.get::<&MeshSource>(e).is_ok_and(|s| s.file_path().is_none())
             && let Ok(m) = world.get::<&Mesh3d>(e)
         {
             editor_meshes.push(m.0);

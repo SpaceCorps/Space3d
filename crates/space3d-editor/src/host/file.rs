@@ -1,13 +1,14 @@
 //! The scene's file, which the page holds: loading what it sends and saving to it.
 
 use super::{Host, now};
-use crate::asset_browser::AssetJobs;
+use crate::asset_browser::retry_failed;
 use crate::components::{find_all_by_id, short_name};
 use crate::editor::{Tools, with_registry};
 use crate::scene_ops;
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Parent, SystemCtx};
 use space3d_editor_protocol::Event;
+use space3d_level_assets::LevelAssets;
 use space3d_render::RenderAssets;
 use space3d_scene::{Scene, SceneFormat, StableId};
 use space3d_scene_outline::{FileOrder, outline};
@@ -57,8 +58,8 @@ impl Host {
         let found = find_all_by_id(sys.world, kept.iter().copied());
         t.state.select_all(kept.iter().filter_map(|id| found.get(id).copied()));
         t.free_unused_textures(sys);
-        if let Some(jobs) = sys.resources.get_mut::<AssetJobs>() {
-            jobs.retry_failed();
+        if let Some(files) = sys.resources.get_mut::<LevelAssets>() {
+            retry_failed(files);
         }
         if !same {
             self.view.open(sys);

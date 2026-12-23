@@ -1,5 +1,5 @@
-//! Asset browser: a folder grid with thumbnails, drag-and-drop of assets, and the background
-//! resolution of file-backed assets ([`MeshSource::File`], [`TextureSource`], prefab jobs).
+//! Asset browser: a folder grid with thumbnails, drag-and-drop of assets, and the background work
+//! of prefabs. (`space3d-level-assets` loads the models and pictures that entities name.)
 //!
 //! * [`AssetBrowser`] — UI state: root folder, current folder, a background directory scan,
 //!   a thumbnail cache. [`AssetBrowser::ui`] draws a breadcrumb, a search box and a grid of
@@ -7,21 +7,23 @@
 //! * [`spawn_asset`] — what to do with a dropped / double-clicked asset (mesh → new entity,
 //!   texture → material of a target entity, prefab → instance), undoable.
 //! * [`EditorAssetsPlugin`] / [`poll_editor_assets`] — per-frame (`PreUpdate`) completion of
-//!   the background work: file meshes, file textures, prefab reads and writes.
+//!   the background work: prefab reads and writes, and word of files that cannot be shown.
 //!
 //! Directory scans, file reads and decoding run on the `space3d_tasks` compute pool; the
-//! frame only polls. On the web there is no local file system: scans and file loads report a
-//! clear "not supported on the web" error.
+//! frame only polls. On the web there is no local file system: scans report a clear "not supported
+//! on the web" error.
 
 mod panel;
 
 use crate::components::{MeshSource, TextureSource, ensure_stable_id};
-use crate::files::{IoJobs, read_asset_with, read_file_with};
+use crate::files::{IoJobs, is_beside_the_page, read_file_with};
 use crate::history::{EditCommand, EditorHistory};
 use crate::prefab::{PREFAB_SUFFIX, PrefabJob, path_string};
+use space3d_assets::AssetServer;
 use space3d_core::hecs::Entity;
-use space3d_core::{App, ImageData, MeshData, Name, Parent, Plugin, Stage, SystemCtx, Transform};
-use space3d_render::{Material, Mesh3d, RenderAssets, TextureHandle};
+use space3d_core::{App, ImageData, Name, Parent, Plugin, Stage, SystemCtx, Transform};
+use space3d_level_assets::{FileState, LevelAssets, LevelAssetsPlugin};
+use space3d_render::RenderAssets;
 use space3d_scene::{ComponentRegistry, Prefab};
 use space3d_tasks::Task;
 use std::collections::HashMap;
@@ -468,19 +470,12 @@ impl AssetBrowser {
     }
 }
 
-/// Pending background work of file-backed assets (resource, added by [`EditorAssetsPlugin`];
-/// created on demand by [`spawn_asset`] and the prefab functions).
+/// Pending background work of prefabs, and what there is to tell about files (resource, added by
+/// [`EditorAssetsPlugin`]; created on demand by the prefab functions).
 #[derive(Default)]
 pub struct AssetJobs {
-    meshes: HashMap<String, Task<Result<MeshData, String>>>,
-    mesh_cache: HashMap<String, MeshData>,
-    mesh_applied: HashMap<Entity, String>,
-    textures: HashMap<String, Task<Result<ImageData, String>>>,
-    /// Decoded images waiting for `RenderAssets`.
-    uploads: Vec<(String, ImageData)>,
-    texture_cache: HashMap<String, TextureHandle>,
-    texture_applied: HashMap<Entity, (String, TextureHandle)>,
-    failed: HashMap<String, String>,
+    /// The files that cannot be shown, and why, as the last messages said.
+    told: HashMap<String, String>,
     pub(crate) prefab_reads: Vec<(PrefabJob, Task<Result<Prefab, String>>)>,
     pub(crate) writes: IoJobs<String>,
     pub(crate) messages: Vec<String>,
@@ -490,15 +485,11 @@ pub struct AssetJobs {
 impl std::fmt::Debug for AssetJobs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AssetJobs")
-            .field("meshes", &self.meshes.len())
-            .field("textures", &self.textures.len())
             .field("prefab_reads", &self.prefab_reads.len())
-            .field("failed", &self.failed.len())
+            .field("told", &self.told.len())
             .finish()
     }
 }
-
-const MESH_CACHE_CAP: usize = 32;
 
 impl AssetJobs {
     /// Status / error lines since the last call (show them in the status bar).
@@ -512,40 +503,24 @@ impl AssetJobs {
         std::mem::take(&mut self.spawned)
     }
 
-    /// Whether any background work is in flight.
+    /// Whether prefabs are being read or written.
     pub fn busy(&self) -> bool {
-        !self.meshes.is_empty() || !self.textures.is_empty() || !self.prefab_reads.is_empty() || !self.writes.is_empty()
+        !self.prefab_reads.is_empty() || !self.writes.is_empty()
     }
+}
 
-    /// Files that failed to load (path → error). They are not retried until
-    /// [`Self::reload`] / [`Self::retry_failed`].
-    pub fn failed(&self) -> &HashMap<String, String> {
-        &self.failed
+/// Load the files again that could not be shown: they may be there now.
+pub(crate) fn retry_failed(files: &mut LevelAssets) {
+    let failed: Vec<String> = files.failures().map(|(name, _)| name.to_owned()).collect();
+    for name in failed {
+        files.reload(&name);
     }
+}
 
-    /// Retry every failed file.
-    pub fn retry_failed(&mut self) {
-        self.failed.clear();
-    }
-
-    /// Try `path` again if it failed: something new asks for it.
-    pub(crate) fn retry(&mut self, path: &str) {
-        self.failed.remove(path);
-    }
-
-    /// The mesh of the model `path`, once it is loaded.
-    pub(crate) fn mesh(&self, path: &str) -> Option<&MeshData> {
-        self.mesh_cache.get(path)
-    }
-
-    /// Forget the cached mesh / texture of `path` so entities using it load it again (after
-    /// the file changed on disk).
-    pub fn reload(&mut self, path: &str) {
-        self.failed.remove(path);
-        self.mesh_cache.remove(path);
-        self.mesh_applied.retain(|_, p| p != path);
-        self.texture_cache.remove(path);
-        self.texture_applied.retain(|_, (p, _)| p != path);
+/// [`retry_failed`] for the one file at `path`.
+pub(crate) fn retry(files: &mut LevelAssets, path: &str) {
+    if let Some(FileState::Failed(_)) = files.state(path) {
+        files.reload(path);
     }
 }
 
@@ -559,75 +534,10 @@ pub(crate) fn is_model(path: &str) -> bool {
     matches!(model_extension(path).as_str(), "obj" | "gltf" | "glb")
 }
 
-const GLTF: space3d_assets::GltfLoader = space3d_assets::GltfLoader { load_images: false };
-
-/// The files a glTF model keeps its buffers in, by their addresses from where it is.
-fn model_parts(path: &str, bytes: &[u8]) -> Vec<String> {
-    use space3d_assets::AssetLoader;
-    if !matches!(model_extension(path).as_str(), "gltf" | "glb") {
-        return Vec::new();
-    }
-    GLTF.dependencies(bytes, &space3d_assets::LoadContext::new(path))
-        .unwrap_or_default()
-}
-
-/// Read an OBJ / glTF / GLB file and the files it consists of, and parse them, in the background:
-/// from the working directory, or on the web from beside the page.
-fn read_model(path: String) -> Task<Result<MeshData, String>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        read_file_with(path, |path, bytes| {
-            let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-            let read = |uri: String| std::fs::read(dir.join(&uri)).ok().map(|bytes| (uri, bytes));
-            let parts = model_parts(path, &bytes).into_iter().filter_map(read).collect();
-            parse_model(path, &bytes, parts)
-        })
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        space3d_tasks::spawn(async move {
-            let bytes = crate::files::fetch_asset(&path, None).await?;
-            let mut parts = Vec::new();
-            for uri in model_parts(&path, &bytes) {
-                if let Ok(bytes) = crate::files::fetch_asset(&path, Some(&uri)).await {
-                    parts.push((uri, bytes));
-                }
-            }
-            parse_model(&path, &bytes, parts)
-        })
-    }
-}
-
-/// Parse an OBJ / glTF / GLB file into one merged mesh, with the bytes of its `parts`
-/// ([`model_parts`]). Blocking.
-fn parse_model(path: &str, bytes: &[u8], parts: Vec<(String, Vec<u8>)>) -> Result<MeshData, String> {
-    use space3d_assets::AssetLoader;
-    let mut ctx = space3d_assets::LoadContext::new(path);
-    for (uri, bytes) in parts {
-        ctx = ctx.with_dependency(&uri, bytes);
-    }
-    let model = match model_extension(path).as_str() {
-        "obj" => space3d_assets::loaders::load_obj(bytes, &ctx, false),
-        "gltf" | "glb" => GLTF.load(bytes, &ctx),
-        _ => return Err(format!("{path}: unsupported model format (obj, gltf, glb)")),
-    }
-    .map_err(|e| format!("{path}: {e}"))?;
-    let mesh = model.merged_mesh();
-    if mesh.positions.is_empty() {
-        return Err(format!("{path}: no geometry"));
-    }
-    Ok(mesh)
-}
-
-fn decode_texture(path: &str, bytes: &[u8]) -> Result<ImageData, String> {
-    let ext = Path::new(path).extension().and_then(|e| e.to_str());
-    space3d_assets::edit::texture::decode_image_with_hint(bytes, ext).map_err(|e| format!("{path}: {e}"))
-}
-
 /// Spawn / apply a dropped (or double-clicked) asset, undoable through `history`:
 ///
 /// * mesh file → a new entity at `at` with [`MeshSource::File`] (child of `target`, if
-///   given); its `Mesh3d` arrives once the file is loaded in the background.
+///   given), which shows once the file is loaded in the background, in the file's own colours.
 /// * texture file → `target`'s material gets the texture: records a [`TextureSource`] on
 ///   `target` (required); the image loads in the background.
 /// * prefab file → queues [`crate::instantiate_prefab`] at `at` (child of `target`); the
@@ -643,7 +553,7 @@ pub fn spawn_asset(
     at: Transform,
     target: Option<Entity>,
 ) -> Result<Vec<Entity>, String> {
-    let path = path_string(&drag.path);
+    let path = path_string(&in_the_project(sys, &drag.path));
     let target = target.filter(|t| sys.world.contains(*t));
     match drag.kind {
         AssetKind::Mesh => {
@@ -651,12 +561,7 @@ pub fn spawn_asset(
                 .path
                 .file_stem()
                 .map_or_else(|| "Mesh".to_owned(), |s| s.to_string_lossy().into_owned());
-            let e = sys.world.spawn((
-                Name(name.clone()),
-                at,
-                MeshSource::File { path },
-                Material::srgb(0.8, 0.8, 0.8),
-            ));
+            let e = sys.world.spawn((Name(name.clone()), at, MeshSource::File { path }));
             if let Some(p) = target {
                 ensure_stable_id(sys.world, p);
                 let _ = sys.world.insert_one(e, Parent(p));
@@ -682,26 +587,39 @@ pub fn spawn_asset(
     }
 }
 
+/// `path` as a scene names it: from the project's folder, when it is in the assets folder there.
+fn in_the_project(sys: &SystemCtx, path: &Path) -> PathBuf {
+    let root = sys.resources.get::<AssetServer>();
+    let inside = root
+        .and_then(|server| server.default_source().local_root())
+        .and_then(|root| Some(Path::new("assets").join(path.strip_prefix(root).ok()?)));
+    inside
+        .filter(|_| path.is_absolute())
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 /// Adds [`AssetJobs`] and the `PreUpdate` system that runs [`poll_editor_assets`] every
-/// frame. Uses the app's `ComponentRegistry`, `RenderAssets` and `EditorHistory` when present.
+/// frame, and [`LevelAssetsPlugin`] (unless the app has it), which shows the models and pictures
+/// that entities name. Uses the app's `ComponentRegistry`, `RenderAssets` and `EditorHistory` when
+/// present.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EditorAssetsPlugin;
 
 impl Plugin for EditorAssetsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AssetJobs>();
+        app.add_plugin(LevelAssetsPlugin::default());
+        if let Some(files) = app.resources.get_mut::<LevelAssets>() {
+            // To put things on models, and to tell what of them is clicked.
+            files.keep_shapes();
+        }
         app.add_system_named(Stage::PreUpdate, "editor::assets", poll_editor_assets);
     }
 }
 
-/// Per-frame completion of file-backed assets (never blocks):
-///
-/// * finished prefab reads → instantiate / apply / revert (recorded in the `EditorHistory`
-///   resource), finished writes → status messages;
-/// * entities with [`MeshSource::File`] get their `Mesh3d` once the file is loaded (cached by
-///   path; a changed path loads the new file into the same mesh);
-/// * entities with [`TextureSource`] get `Material::base_color_texture` (a removed
-///   `TextureSource`, e.g. undone, clears the texture it set).
+/// Per-frame completion of background work (never blocks): finished prefab reads → instantiate /
+/// apply / revert (recorded in the `EditorHistory` resource), finished writes and files that cannot
+/// be shown → status messages.
 pub fn poll_editor_assets(sys: &mut SystemCtx) {
     let Some(mut jobs) = sys.resources.remove::<AssetJobs>() else {
         return;
@@ -713,13 +631,30 @@ pub fn poll_editor_assets(sys: &mut SystemCtx) {
             Err(err) => format!("{label}: {err}"),
         });
     }
-    poll_loads(&mut jobs);
-    // Liveness pruning.
-    jobs.mesh_applied.retain(|e, _| sys.world.contains(*e));
+    if let Some(files) = sys.resources.get::<LevelAssets>() {
+        tell_failures(&mut jobs, files);
+    }
     crate::scene_ops::resolve_mesh_sources(sys.world, sys.resources.get_mut::<RenderAssets>());
-    resolve_file_meshes(sys, &mut jobs);
-    resolve_textures(sys, &mut jobs);
     sys.resources.insert(jobs);
+}
+
+/// A message for each file that cannot be shown, once (and again when it was tried again).
+fn tell_failures(jobs: &mut AssetJobs, files: &LevelAssets) {
+    let failures: HashMap<String, String> = files
+        .failures()
+        .map(|(name, why)| (name.to_owned(), why.to_owned()))
+        .collect();
+    let mut new: Vec<String> = failures
+        .iter()
+        .filter(|(name, why)| jobs.told.get(*name) != Some(why))
+        .map(|(name, why)| match is_beside_the_page(name) {
+            true => format!("assets/{name}: {why}"),
+            false => format!("{name}: {why}"),
+        })
+        .collect();
+    new.sort();
+    jobs.messages.extend(new);
+    jobs.told = failures;
 }
 
 fn poll_prefab_jobs(sys: &mut SystemCtx, jobs: &mut AssetJobs) {
@@ -756,158 +691,6 @@ fn poll_prefab_jobs(sys: &mut SystemCtx, jobs: &mut AssetJobs) {
     }
     sys.resources.insert(history);
     sys.resources.insert(registry);
-}
-
-fn poll_loads(jobs: &mut AssetJobs) {
-    let mut finished = Vec::new();
-    jobs.meshes.retain(|path, task| match task.poll() {
-        Some(r) => {
-            finished.push((path.clone(), r));
-            false
-        }
-        None => task.state() == space3d_tasks::TaskState::Pending,
-    });
-    for (path, r) in finished {
-        match r {
-            Ok(mesh) => {
-                if jobs.mesh_cache.len() >= MESH_CACHE_CAP
-                    && let Some(k) = jobs.mesh_cache.keys().next().cloned()
-                {
-                    jobs.mesh_cache.remove(&k);
-                }
-                jobs.mesh_cache.insert(path, mesh);
-            }
-            Err(err) => {
-                jobs.messages.push(err.clone());
-                jobs.failed.insert(path, err);
-            }
-        }
-    }
-    let mut decoded = Vec::new();
-    jobs.textures.retain(|path, task| match task.poll() {
-        Some(r) => {
-            decoded.push((path.clone(), r));
-            false
-        }
-        None => task.state() == space3d_tasks::TaskState::Pending,
-    });
-    // Uploading needs `RenderAssets`: keep decoded images until `resolve_textures`.
-    for (path, r) in decoded {
-        match r {
-            Ok(img) => jobs.uploads.push((path, img)),
-            Err(err) => {
-                jobs.messages.push(err.clone());
-                jobs.failed.insert(path, err);
-            }
-        }
-    }
-}
-
-fn resolve_file_meshes(sys: &mut SystemCtx, jobs: &mut AssetJobs) {
-    let wanted: Vec<(Entity, String, Option<Mesh3d>, bool)> = sys
-        .world
-        .query::<(Entity, &MeshSource, Option<&Mesh3d>, Option<&Material>)>()
-        .iter()
-        .filter_map(|(e, s, m, mat)| Some((e, s.file_path()?.to_owned(), m.copied(), mat.is_some())))
-        .collect();
-    if wanted.is_empty() {
-        return;
-    }
-    let Some(assets) = sys.resources.get_mut::<RenderAssets>() else {
-        return;
-    };
-    for (e, path, mesh, has_material) in wanted {
-        let applied = jobs.mesh_applied.get(&e);
-        if mesh.is_some() && applied == Some(&path) {
-            continue;
-        }
-        if mesh.is_some() && applied.is_none() {
-            // Restored with its mesh (undo, snapshot): already up to date.
-            jobs.mesh_applied.insert(e, path);
-            continue;
-        }
-        if let Some(data) = jobs.mesh_cache.get(&path) {
-            match mesh {
-                Some(m) => {
-                    assets.update_mesh(m.0, data.clone());
-                }
-                None => {
-                    let h = assets.add_mesh(data.clone());
-                    let _ = sys.world.insert_one(e, Mesh3d(h));
-                    if !has_material {
-                        let _ = sys.world.insert_one(e, Material::srgb(0.8, 0.8, 0.8));
-                    }
-                }
-            }
-            jobs.mesh_applied.insert(e, path);
-        } else if !path.is_empty() && !jobs.failed.contains_key(&path) && !jobs.meshes.contains_key(&path) {
-            let task = read_model(path.clone());
-            jobs.meshes.insert(path, task);
-        }
-    }
-}
-
-fn resolve_textures(sys: &mut SystemCtx, jobs: &mut AssetJobs) {
-    let Some(assets) = sys.resources.get_mut::<RenderAssets>() else {
-        return;
-    };
-    for (path, img) in std::mem::take(&mut jobs.uploads) {
-        let h = assets.add_image(img);
-        jobs.texture_cache.insert(path, h);
-    }
-    // Sources that went away (removed, undone, entity despawned) or name no picture any more: clear
-    // what we set.
-    let shown = |e: Entity| {
-        let source = sys.world.get::<&TextureSource>(e);
-        source.is_ok_and(|s| !s.path.is_empty() && !jobs.failed.contains_key(&s.path))
-    };
-    let gone: Vec<Entity> = jobs.texture_applied.keys().copied().filter(|&e| !shown(e)).collect();
-    for e in gone {
-        if let Some((_, h)) = jobs.texture_applied.remove(&e)
-            && let Ok(mut m) = sys.world.get::<&mut Material>(e)
-            && m.base_color_texture == Some(h)
-        {
-            m.base_color_texture = None;
-        }
-    }
-    let wanted: Vec<(Entity, String)> = sys
-        .world
-        .query::<(Entity, &TextureSource)>()
-        .iter()
-        .map(|(e, s)| (e, s.path.clone()))
-        .collect();
-    for (e, path) in wanted {
-        let up_to_date = jobs.texture_applied.get(&e).is_some_and(|(p, _)| *p == path)
-            && sys
-                .world
-                .get::<&Material>(e)
-                .is_ok_and(|m| m.base_color_texture.is_some());
-        if up_to_date {
-            continue;
-        }
-        if let Some(&h) = jobs.texture_cache.get(&path) {
-            let has_material = sys.world.satisfies::<&Material>(e);
-            if has_material {
-                if let Ok(mut m) = sys.world.get::<&mut Material>(e) {
-                    m.base_color_texture = Some(h);
-                }
-            } else {
-                let m = Material {
-                    base_color_texture: Some(h),
-                    ..Default::default()
-                };
-                let _ = sys.world.insert_one(e, m);
-            }
-            jobs.texture_applied.insert(e, (path, h));
-        } else if !path.is_empty()
-            && !jobs.failed.contains_key(&path)
-            && !jobs.textures.contains_key(&path)
-            && !jobs.uploads.iter().any(|(p, _)| *p == path)
-        {
-            let task = read_asset_with(path.clone(), |p, bytes| decode_texture(p, &bytes));
-            jobs.textures.insert(path, task);
-        }
-    }
 }
 
 /// Drive `app` frame by frame (with short sleeps for the background pool) until `done`.

@@ -88,6 +88,11 @@ impl<T, A: Outcome> Files<T, A> {
         self.0.get(name)?.ready.as_ref()
     }
 
+    /// What is shown of the file at `path`, once it is there.
+    pub(crate) fn shown(&self, path: &str) -> Option<&T> {
+        self.ready(&name_of(path))
+    }
+
     /// What is shown of all files that are there.
     pub(crate) fn all_ready(&self) -> impl Iterator<Item = &T> {
         self.0.values().filter_map(|file| file.ready.as_ref())

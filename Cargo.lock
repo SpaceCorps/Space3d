@@ -5387,6 +5387,7 @@ dependencies = [
  "space3d-ground-grid",
  "space3d-host-bridge",
  "space3d-level",
+ "space3d-level-assets",
  "space3d-placement",
  "space3d-platform",
  "space3d-render",
@@ -5408,14 +5409,17 @@ name = "space3d-editor-host-tests"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "space3d-assets",
  "space3d-core",
  "space3d-editor",
  "space3d-level",
+ "space3d-level-assets",
  "space3d-placement",
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
  "space3d-ui",
+ "tempfile",
 ]
 
 [[package]]

@@ -53,6 +53,8 @@ that a model names itself outside the folder.
 * The resource `LevelAssets` tells and does the rest: `state(path)` (`Loading`, `Ready`,
   `Failed(why)`), `is_loading()` for a loading screen, `failures()`, and `reload(path)` after a file
   changed or appeared. What was shown stays until the new file is there.
+* An editor asks for `keep_shapes()` before anything is loaded; `shape(path)` then holds the triangles of
+  the whole model, to find where a ray meets it. A game that does not ask for it saves the memory.
 
 ## Limits
 

@@ -8,6 +8,7 @@ use crate::history::{EditCommand, EditorHistory};
 use space3d_core::glam::{Mat4, Quat, Vec2, Vec3};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{GlobalTransform, Parent, Transform};
+use space3d_level_assets::ModelPart;
 use space3d_render::{Camera3d, DirectionalLight, Mesh3d, PointLight, RenderAssets, RenderTarget, Visibility};
 use space3d_scene::StableId;
 
@@ -87,6 +88,8 @@ pub fn pick(world: &World, assets: Option<&RenderAssets>, origin: Vec3, dir: Vec
         for (e, g, mesh, vis) in world
             .query::<(Entity, &GlobalTransform, &Mesh3d, Option<&Visibility>)>()
             .without::<&EditorInternal>()
+            // (Its model has a mesh with the bounds of all of it.)
+            .without::<&ModelPart>()
             .iter()
         {
             if vis == Some(&Visibility::Hidden) {

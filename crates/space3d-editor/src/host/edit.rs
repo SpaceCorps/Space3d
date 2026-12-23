@@ -2,6 +2,7 @@
 //! or nothing: an error says why not.
 
 use super::words::{in_words, label_of_set};
+use crate::asset_browser::retry;
 use crate::components::{MeshSource, ensure_stable_id, find_all_by_id, names, names_of, short_name, shortened};
 use crate::editor::{Tools, selection_roots, with_registry};
 use crate::history::{EditCommand, Move, Under};
@@ -10,6 +11,7 @@ use space3d_component_values::{accept_all, pointer, put, starting_value};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Name, Parent, SystemCtx, Transform};
 use space3d_editor_protocol::PathStep;
+use space3d_level_assets::LevelAssets;
 use space3d_placement::Place;
 use space3d_render::{Material, Mesh3d, Visibility};
 use space3d_scene::{ComponentRegistry, ComponentValue, PARENT, StableId, TRANSFORM};
@@ -266,9 +268,22 @@ pub(super) fn set(
     let of = names_of(sys.world, entities);
     let shown = after.first().and_then(Option::as_ref).filter(|_| steps.is_empty());
     let label = label_of_set(component, path, shown, &of);
+    // A model from a file has the materials of the file.
+    let from_file = |value: &Option<ComponentValue>| value.as_ref().is_some_and(|value| value.get("File").is_some());
+    let shapes: Vec<Entity> = entities
+        .iter()
+        .zip(&after)
+        .filter(|(_, value)| !from_file(value))
+        .map(|(&e, _)| e)
+        .collect();
+    if let Some(files) = sys.resources.get_mut::<LevelAssets>() {
+        for path in after.iter().filter_map(|value| file_of(component, value.as_ref()?)) {
+            retry(files, path);
+        }
+    }
     let zip = |values: Vec<Option<ComponentValue>>| ids.iter().copied().zip(values).collect::<Vec<_>>();
     let mut command = EditCommand::set_values(label.clone(), component, zip(before), zip(after));
-    if let Some(material) = material_too(sys.world, entities, component) {
+    if let Some(material) = material_too(sys.world, &shapes, component) {
         command = EditCommand::group(label.clone(), vec![material, command]);
     }
     execute(sys, t, command.merge_key(key));
@@ -277,6 +292,16 @@ pub(super) fn set(
     }
     end(t);
     Ok(())
+}
+
+/// The file that a component's value names.
+fn file_of<'a>(component: &str, value: &'a ComponentValue) -> Option<&'a str> {
+    let named = match component {
+        names::MESH_SOURCE => value.get("File")?,
+        names::TEXTURE_SOURCE => value,
+        _ => return None,
+    };
+    named.get("path")?.as_str()
 }
 
 type Values = Vec<Option<ComponentValue>>;
@@ -333,6 +358,9 @@ fn material_too(world: &mut World, entities: &[Entity], component: &str) -> Opti
     };
     let has = |world: &World, e: Entity| world.satisfies::<&Material>(e);
     let without: Vec<Entity> = entities.iter().copied().filter(|&e| !has(world, e)).collect();
+    if entities.is_empty() {
+        return None;
+    }
     let (without, all) = (ids_of(world, &without), ids_of(world, entities));
     Some(EditCommand::new(
         "Material",
@@ -411,7 +439,11 @@ fn values_for(ids: &[StableId], value: Option<&ComponentValue>) -> Vec<(StableId
 
 /// Whether an entity needs a component, which can then not be taken away.
 pub(super) fn is_fixed(world: &World, e: Entity, component: &str) -> bool {
-    let has_mesh = || world.satisfies::<&Mesh3d>(e) || world.satisfies::<&MeshSource>(e);
+    // (Without one a model from a file has the materials of the file.)
+    let has_mesh = || match world.get::<&MeshSource>(e) {
+        Ok(source) => source.file_path().is_none(),
+        Err(_) => world.satisfies::<&Mesh3d>(e),
+    };
     match component {
         "Name" => true,
         TRANSFORM => true,

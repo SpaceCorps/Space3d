@@ -352,11 +352,9 @@ fn sync_mesh_sources(world: &mut World, assets: Option<&mut RenderAssets>, print
             from_file: source.file_path().is_some(),
         };
         if let Some(old) = prints.get(&e).filter(|old| old.source != print.source) {
-            if print.from_file {
-                // (From one file to another: the mesh is replaced once that is loaded.)
-                if !old.from_file {
-                    stale.push(e);
-                }
+            if print.from_file || old.from_file {
+                // `space3d-level-assets` puts up and takes down what comes from files. (Their
+                // meshes are shared.)
             } else if source.is_drawable() {
                 assets.update_mesh(mesh.0, source.mesh());
             } else {
