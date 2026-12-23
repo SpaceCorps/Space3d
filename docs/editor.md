@@ -25,12 +25,15 @@ The same on the desktop and in a page, while the editor's own camera looks (not 
 | | |
 | --- | --- |
 | Click | select what is under the pointer; Shift, Ctrl or Cmd adds it or takes it away |
+| Drag an arrow of the gizmo | move, turn or scale what is selected; Escape puts it back |
 | Drag from anywhere but the gizmo | select all that the box touches; Shift, Ctrl or Cmd adds, Escape gives up. A thing that is larger than the box and all around it, as a floor is, stays out |
 | Right drag, with W A S D, Q and E | look around and fly; Shift is faster, the wheel changes the speed |
 | Alt with left drag, or middle drag | orbit |
 | Shift with middle drag | pan |
 | Wheel, two fingers, pinch | zoom towards what is under the pointer |
 | Click on an end of the axes in the top right corner | look along that axis |
+| One finger | turn around the middle of the view; a tap selects, and on an arrow of the gizmo it moves |
+| Two fingers on a touch screen | slide the view and zoom |
 
 What is selected has an orange outline, also behind other things, what hangs under it a fainter one,
 and what is under the pointer a light one. Lights, cameras and empty things have icons that can be
@@ -54,15 +57,15 @@ editor posts to `window.parent` with `"*"` and acts only on messages whose `sour
 
 | Editor to page | |
 | --- | --- |
-| `{type:"space3d:ready", protocol:1}` | running; also the answer to `studio:hello`, after which it tells everything below again |
+| `{type:"space3d:ready", protocol:1, touch:true}` | running, and fingers can move the view; also the answer to `studio:hello`, after which it tells everything below again |
 | `{type:"space3d:loaded", path, entities}` | a scene was loaded, and how many entities it has |
-| `{type:"space3d:saved", path, text}` | saved (command, Ctrl+S or menu): the whole file |
+| `{type:"space3d:saved", path, text}` | saved (command, Ctrl+S or menu): the whole file. With `asked:false` nobody saved: a key in the frame is about to start the game, and these are the changes until then |
 | `{type:"space3d:state", playing, paused, dirty, canUndo, canRedo, undo, redo, tool, space, snap, snapStep, grid}` | when any of them changes; `undo` and `redo` say what they would do (`"Move crate"`) |
 | `{type:"space3d:entities", entities:[{id, name, parent, kind, hidden}]}` | everything in the scene, in the order of the file, new things last; at most 5 a second. `kind`: `camera`, `light`, `mesh`, `model`, `empty` |
 | `{type:"space3d:selection", ids, name, position}` | on selection change (and as it moves, while the game is not running); the primary one is first |
-| `{type:"space3d:inspect", id, count, components:[{name, value, fixed}], addable, mixed}` | the components of the primary selected entity, with the values that the scene file holds; at most 20 a second. With several selected: those that all of them have, and in `mixed` JSON pointers to the values that differ |
-| `{type:"space3d:shortcut", key}` | a shortcut of the page's was pressed in the frame: `k`, `b`, `1` to `4` (with Ctrl or Cmd), `?` |
-| `{type:"space3d:error", message}` | a bad scene file, or a command that was refused |
+| `{type:"space3d:inspect", id, count, components:[{name, value, fixed}], addable, mixed, values}` | the components of the primary selected entity, with the values that the scene file holds; at most 20 a second. With several selected: those that all of them have, and in `mixed` JSON pointers to the values that differ. `values` has for each of these pointers the value of every selected one, in the order of `ids` in `space3d:selection`; it is left out for a single one and for more than 200, and a value that is very long is left out of it |
+| `{type:"space3d:shortcut", key}` | a shortcut of the page's was pressed in the frame: `k`, `b`, `1` to `4` (with Ctrl or Cmd), `?`, `F2` (to rename what is selected) |
+| `{type:"space3d:error", message}` | a bad scene file, or a command that was refused. With `fatal:true` the editor crashed and answers nothing any more: load the frame again |
 
 | Page to editor | |
 | --- | --- |
@@ -78,40 +81,49 @@ editor posts to `window.parent` with `"*"` and acts only on messages whose `sour
 | `snap-step` | `step` | of the current tool: units (0.001 to 1000), degrees (0.1 to 180) or a factor (0.001 to 100) |
 | `focus`, `frame-all` | | point the camera at the selection, or at everything |
 | `view` | `axis` | `front`, `back`, `left`, `right`, `top`, `bottom` |
-| `add` | `kind`, `path`, `parent`, `at` | `empty`, `cube`, `sphere`, `plane`, `directional-light`, `point-light`, `camera`, or `model` with a `path` beside the page. `at`: a place in the frame, `[x, y]` from 0 to 1; without it, where the camera looks |
+| `add` | `kind`, `path`, `parent`, `at` | `empty`, `cube`, `sphere`, `plane`, `directional-light`, `point-light`, `camera`, or `model` with a `path` beside the page. `at`: a place in the frame, `[x, y]` from 0 to 1; without it, on what is under the middle of the view, or on the ground there |
 | `delete`, `duplicate` | | the selection |
 | `select` | `ids` | the first is the primary one |
 | `rename` | `id`, `name` | |
 | `parent` | `ids`, `parent` | they stay where they are in the world; `null` is the top level |
 | `hide` | `ids`, `hidden` | sets `Visibility`, which hides the entity itself and not what is under it |
 | `set` | `ids`, `component`, `path`, `value`, `final` | one value of a component; `path` leads to it (`["translation", 0]`) |
+| `set-each` | `component`, `path`, `values`, `final` | as `set`, with a value for each: `values` is `[{id, value}]` |
 | `add-component`, `remove-component` | `ids`, `component` | |
 
 What a page can rely on:
 
 - **All or nothing.** A command with an unknown id or a value that cannot be read changes nothing
   and is answered with `space3d:error`. (`select` selects those that are there.)
-- **One undo step** for each command, and for a drag: every `set` of the same value of the same
-  entities up to the one with `final: true`. `add-component` with a `set` of the whole value right
+- **One undo step** for each command, and for a drag: every `set` or `set-each` of the
+  same value of the same entities up to the one with `final: true`. `add-component` with a `set` of the whole value right
   after it is one step, and so is `remove-component` with `add-component` of the same (a reset).
+- **`dirty` is true from the first move of a drag** in the view, and false again when Escape gives it up.
 - **A `save` in the middle of a drag waits** for its end; for a `final` that never comes, 3 seconds.
 - **While the game runs or is paused** nothing in the scene can be changed, since Stop puts it back:
   such commands, undo and redo too, are answered with `space3d:error`. Saving stops the game first.
 - **A file that cannot be loaded is not overwritten.** The error starts with its path, and saving is
-  refused until a good load. A file whose parents form a ring loads without the ring, with an error
+  refused until a good load. So is a file with a component or a field that this editor does not know,
+  which a save would drop; the error names it. A file whose parents form a ring loads without the ring, with an error
   after `space3d:loaded`.
-- **The same path again** keeps the camera and the selection; another path shows everything.
+- **The same path again** keeps the camera and the selection; another path shows everything, from a little
+  above, and again when the frame changes its size before the person moved the camera.
+- **What is added can be seen.** The camera goes to where all of it is in view, once a model has loaded
+  too, unless it is well in view already, was dropped where only a part of it shows, or the person moved
+  the camera in the meantime.
 - **Errors** are at most 300 characters and 16 a frame, then how many more there were. 256 messages
   are acted on in a frame, the others in the next ones.
 
 The canvas (`canvas#space3d` when the page has one) fills the frame, and file menu entries about
-local files are hidden. Play shows the game through its own camera. The keys are the page's too, so
-it does not matter which of the two has the focus:
+local files are hidden. Play shows the game through its own camera. In a frame neither the editor nor a
+game takes the keyboard by itself: a press on the canvas gives it to them, and so does the page when it
+focuses the frame. The keys are the page's too, so it does not matter which of the two has the focus:
 
 | Key | |
 | --- | --- |
 | W, E, R, X, F | move, rotate, scale, local or world, look at the selection |
-| H, Delete or Backspace, Escape | hide or show, delete, select nothing |
+| H | hide what is selected and all that is under it, or show it when the first selected one is hidden |
+| Delete or Backspace, Escape | delete, select nothing |
 | Space | play, or go on after a pause |
 | Shift+Space, `.` | stop, one tick (while the game is paused) |
 | Ctrl or Cmd with Z, Shift+Z or Y, D, S | undo, redo, duplicate, save |
