@@ -5378,17 +5378,23 @@ dependencies = [
  "serde",
  "serde_json",
  "space3d-assets",
+ "space3d-component-values",
  "space3d-core",
  "space3d-editor-protocol",
+ "space3d-editor-reports",
  "space3d-graph",
+ "space3d-ground-grid",
  "space3d-host-bridge",
  "space3d-level",
+ "space3d-placement",
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
+ "space3d-scene-outline",
  "space3d-stories",
  "space3d-tasks",
  "space3d-ui",
+ "space3d-view-fit",
  "tempfile",
  "tracing",
  "wasm-bindgen",
@@ -5423,6 +5429,23 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "space3d-editor-protocol",
+]
+
+[[package]]
+name = "space3d-editor-reports"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "space3d-editor-protocol",
+]
+
+[[package]]
+name = "space3d-editor-reports-tests"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "space3d-editor-protocol",
+ "space3d-editor-reports",
 ]
 
 [[package]]
@@ -5473,6 +5496,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-ground-grid"
+version = "0.1.0"
+dependencies = [
+ "space3d-core",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-ground-grid-tests"
+version = "0.1.0"
+dependencies = [
+ "pollster",
+ "space3d-core",
+ "space3d-ground-grid",
+ "space3d-render",
+]
+
+[[package]]
 name = "space3d-host-bridge"
 version = "0.1.0"
 dependencies = [
@@ -5519,6 +5560,7 @@ name = "space3d-level-tests"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "space3d-core",
  "space3d-level",
  "space3d-render",
@@ -5899,6 +5941,15 @@ dependencies = [
  "space3d-render",
  "space3d-scene",
  "space3d-scene-outline",
+]
+
+[[package]]
+name = "space3d-scene-tests"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "space3d-core",
+ "space3d-scene",
 ]
 
 [[package]]
