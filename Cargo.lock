@@ -5583,6 +5583,7 @@ dependencies = [
  "space3d-level-assets",
  "space3d-render",
  "space3d-scene",
+ "space3d-test",
  "tempfile",
  "tracing",
  "tracing-subscriber",

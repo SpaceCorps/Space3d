@@ -1,3 +1,4 @@
+mod drawn;
 mod failures;
 mod files;
 mod game;

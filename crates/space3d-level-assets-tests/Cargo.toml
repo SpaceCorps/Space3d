@@ -14,6 +14,7 @@ space3d-core.workspace = true
 space3d-assets.workspace = true
 space3d-render.workspace = true
 space3d-scene.workspace = true
+space3d-test.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
 serde_json.workspace = true
 tempfile.workspace = true
