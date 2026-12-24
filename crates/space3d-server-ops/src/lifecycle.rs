@@ -20,6 +20,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+// Keep existing per-module RUST_LOG filters working across the crate boundary.
+const LOG_TARGET: &str = "space3d_server::lifecycle";
+
 /// Lifecycle phase.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,7 +81,7 @@ pub fn install_signal_handlers(handle: LifecycleHandle) {
         let mut term = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
             Ok(s) => Some(s),
             Err(e) => {
-                tracing::warn!(error = %e, "cannot listen for SIGTERM");
+                tracing::warn!(target: LOG_TARGET, error = %e, "cannot listen for SIGTERM");
                 None
             }
         };
@@ -96,9 +99,9 @@ pub fn install_signal_handlers(handle: LifecycleHandle) {
             let Some(name) = got else { break };
             handle.drain();
             if handle.requests() >= 2 {
-                tracing::warn!(signal = name, "second signal: forced stop");
+                tracing::warn!(target: LOG_TARGET, signal = name, "second signal: forced stop");
             } else {
-                tracing::info!(signal = name, "signal received: draining");
+                tracing::info!(target: LOG_TARGET, signal = name, "signal received: draining");
             }
         }
     });
@@ -175,13 +178,13 @@ impl space3d_core::Plugin for LifecyclePlugin {
             match handle.phase() {
                 Phase::Starting => handle.set_phase(Phase::Ready),
                 Phase::Ready if requests >= 1 => {
-                    tracing::info!(timeout_ms = drain_ms, "draining");
+                    tracing::info!(target: LOG_TARGET, timeout_ms = drain_ms, "draining");
                     state.drain_started_ms = Some(now);
                     handle.set_phase(Phase::Draining);
                 }
                 Phase::Ready => {}
                 Phase::Draining | Phase::Stopping if requests >= 2 => {
-                    tracing::warn!("forced stop");
+                    tracing::warn!(target: LOG_TARGET, "forced stop");
                     ctx.resources.insert(ExitStatus(1));
                     handle.set_phase(Phase::Stopped);
                 }
@@ -189,7 +192,7 @@ impl space3d_core::Plugin for LifecyclePlugin {
                     let started = *state.drain_started_ms.get_or_insert(now);
                     let gates = ctx.resources.expect::<DrainGates>();
                     if gates.all_idle() || now.saturating_sub(started) >= drain_ms {
-                        tracing::info!("drain finished; stopping");
+                        tracing::info!(target: LOG_TARGET, "drain finished; stopping");
                         state.stop_started_ms = Some(now);
                         handle.set_phase(Phase::Stopping);
                     }
@@ -199,7 +202,7 @@ impl space3d_core::Plugin for LifecyclePlugin {
                     let gates = ctx.resources.expect::<DrainGates>();
                     if gates.all_flushed() || now.saturating_sub(started) >= flush_ms {
                         if !gates.all_flushed() {
-                            tracing::warn!("stop flush timed out");
+                            tracing::warn!(target: LOG_TARGET, "stop flush timed out");
                         }
                         handle.set_phase(Phase::Stopped);
                     }

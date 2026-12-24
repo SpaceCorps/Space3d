@@ -5804,6 +5804,7 @@ dependencies = [
  "space3d-replication",
  "space3d-scene",
  "space3d-server",
+ "space3d-server-ops",
  "space3d-tasks",
  "tempfile",
  "thiserror 2.0.21",
@@ -5812,6 +5813,18 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "space3d-server-ops"
+version = "0.2.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "space3d-core",
+ "space3d-net",
+ "space3d-tasks",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
