@@ -5672,6 +5672,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-particle-data"
+version = "0.2.0"
+dependencies = [
+ "ron",
+ "serde",
+ "space3d-core",
+ "space3d-render-data",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "space3d-particles"
 version = "0.2.0"
 dependencies = [
@@ -5681,13 +5692,11 @@ dependencies = [
  "naga",
  "pollster",
  "proptest",
- "ron",
- "serde",
  "space3d-assets",
  "space3d-core",
+ "space3d-particle-data",
  "space3d-render",
  "space3d-test",
- "thiserror 2.0.21",
  "tracing",
 ]
 

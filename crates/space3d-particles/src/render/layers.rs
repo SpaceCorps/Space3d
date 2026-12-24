@@ -104,6 +104,7 @@ fn shape_params(shape: &SpriteShape) -> (u32, [f32; 4]) {
         SpriteShape::Smoke { breakup, hot_core } => (3, [breakup, hot_core.clamp(0.0, 1.0), 0.0, 0.0]),
         SpriteShape::Vortex { arms, twist } => (4, [arms, twist, 0.0, 0.0]),
         SpriteShape::Texture(_) => (SHAPE_TEXTURE, [0.0; 4]),
+        _ => (0, [0.0; 4]), // The same soft glow as a missing texture.
     }
 }
 
@@ -143,6 +144,7 @@ impl RenderLayers {
                 }
                 None
             }
+            _ => None,
         }
     }
 
@@ -176,9 +178,9 @@ impl RenderLayers {
             (kind, shape)
         };
         let (facing, stretch) = match r.facing {
-            Facing::Camera => (0, [0.0, 1.0, 1.0]),
             Facing::VelocityStretched { scale, min, max } => (1, [scale.max(0.0), min.max(0.0), max.max(min.max(0.0))]),
             Facing::Plane { .. } | Facing::EmitterPlane => (2, [0.0, 1.0, 1.0]),
+            _ => (0, [0.0, 1.0, 1.0]),
         };
         let layers = match texture {
             Some(TexKey::Builtin(b)) => builtin_layers(b),
@@ -191,6 +193,7 @@ impl RenderLayers {
                     FlipbookMode::Fps(fps) => (2.0, fps.max(0.0)),
                     FlipbookMode::Random => (3.0, 0.0),
                     FlipbookMode::RandomStartFps(fps) => (4.0, fps.max(0.0)),
+                    _ => (0.0, 0.0),
                 };
                 let age = crate::runtime::layer::packs_age(layer);
                 (
@@ -261,7 +264,7 @@ impl RenderLayers {
         let id = self.params.len() as u32;
         let (facing, normal) = match s.facing {
             RibbonFacing::Plane { normal } => (1, normal.normalize_or(space3d_core::glam::Vec3::Y)),
-            RibbonFacing::Camera => (0, space3d_core::glam::Vec3::ZERO),
+            _ => (0, space3d_core::glam::Vec3::ZERO),
         };
         let layers = match texture {
             Some(TexKey::Builtin(b)) => builtin_layers(b),

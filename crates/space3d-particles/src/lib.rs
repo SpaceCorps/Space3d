@@ -40,8 +40,6 @@
 mod asset;
 mod components;
 mod cpu;
-mod curve;
-mod effect;
 mod gpu;
 mod pack;
 mod registry;
@@ -66,11 +64,13 @@ pub use effect::{
     RibbonProfile, RibbonUv, SimulationSpace, SortMode, Spawn, SpriteRender, SpriteShape, SpriteTarget, SpriteTexture,
     ThrottleResponse,
 };
-pub use registry::{EffectError, EffectHandle, ParticleEffects, builtin};
+pub use registry::{EffectHandle, ParticleEffects, builtin};
 pub use runtime::ParticleRuntime;
+pub use space3d_particle_data::EffectError;
 pub use stats::{EffectState, ParticleStats};
 
 use space3d_core::{App, Events, Plugin, Resources, Stage, SystemCtx, Time};
+use space3d_particle_data::{curve, effect};
 use space3d_render::{FrameSettings, GraphicsQuality, RenderNodes, Renderer, RendererDevice};
 
 /// Adds the particle resources, the fixed-tick emission system and the `"space3d/particles"`
