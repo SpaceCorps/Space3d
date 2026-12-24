@@ -1,0 +1,16 @@
+[package]
+name = "space3d-server-ops"
+description = "Space3d server lifecycle, health probes, process clock and metrics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+space3d-core.workspace = true
+space3d-net.workspace = true
+space3d-tasks.workspace = true
+parking_lot.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tracing.workspace = true
