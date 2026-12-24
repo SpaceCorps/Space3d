@@ -423,7 +423,11 @@ fn gizmo_camera_is_display_view() {
         c.order = 10;
     }
     let img = render(&mut app);
-    assert_eq!(img.get(W / 2, H / 2), [188, 188, 188, 255], "unlit 0.5, not tonemapped");
+    let got = img.get(W / 2, H / 2);
+    assert!(
+        rounds_to(got, [188, 188, 188, 255]),
+        "unlit 0.5, not tonemapped: {got:?}"
+    );
     assert_eq!(img.get(1, 1), [0, 0, 0, 255], "outside the quad: the composite");
     assert_eq!((stats(&app).views, stats(&app).post_groups), (2, 1));
 }
@@ -450,7 +454,8 @@ fn pip_post_camera_overwrites_rect() {
     let img = render(&mut app);
     assert_eq!(stats(&app).post_groups, 2);
     assert_eq!(img.get(8, 8)[0], srgb8(0.25), "full camera");
-    assert_eq!(img.get(W - 8, H - 4)[0], srgb8(0.5), "PiP camera (+1 stop)");
+    let (pip, half) = (img.get(W - 8, H - 4), srgb8(0.5));
+    assert!(rounds_to(pip, [half, half, half, 255]), "PiP camera (+1 stop): {pip:?}");
 }
 
 /// Render scale 0.5 without post: the Ldr passthrough group renders into a half-size scene

@@ -512,5 +512,7 @@ fn soft_clip_applies_at_every_render_scale_without_post() {
         }
     }
     // With post and no tonemapper the scene is clamped (post decides; no soft clip).
-    assert_eq!(&centers[2][..3], &[255, 255, srgb(0.5)], "{:?}", centers[2]);
+    // Linear 0.5 is 187.52 in sRGB: hardware stores 188, Mesa lavapipe 187.
+    assert_eq!(centers[2][..2], [255, 255], "{:?}", centers[2]);
+    assert!(centers[2][2].abs_diff(srgb(0.5)) <= 1, "{:?}", centers[2]);
 }
