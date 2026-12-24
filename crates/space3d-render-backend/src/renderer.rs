@@ -515,6 +515,9 @@ impl Renderer {
             label: Some("space3d device"),
             required_features: (adapter.features() & wanted) | rt_features,
             required_limits,
+            // Memory is taken in blocks of up to 64 MB instead of 256. Buffers, images and host memory
+            // have blocks of their own, and what stays empty in them is of no use to anybody else.
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         };
         if !rt_features.is_empty() {
