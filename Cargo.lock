@@ -5410,6 +5410,7 @@ dependencies = [
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
+ "space3d-scene-ids",
  "space3d-scene-loss",
  "space3d-scene-outline",
  "space3d-selection-outline",
@@ -5992,6 +5993,22 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "space3d-scene-ids"
+version = "0.2.0"
+dependencies = [
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-scene-ids-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-scene",
+ "space3d-scene-ids",
 ]
 
 [[package]]

@@ -27,6 +27,7 @@ use space3d_core::{App, Name, Parent, Plugin, Stage, SystemCtx, TickRate, Time, 
 use space3d_level_assets::LevelAssets;
 use space3d_render::{Material, Mesh3d, RenderAssets, TextureHandle};
 use space3d_scene::{ComponentRegistry, Scene, SceneFormat, ScenePlugin, WorldSnapshot};
+use space3d_scene_ids::renew_repeated;
 use space3d_ui::{Console, DebugOverlay, EguiContext, Profiler, UiPlugin, set_tool_dock_area};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -586,7 +587,9 @@ impl Tools<'_> {
     fn poll_io(&mut self, sys: &mut SystemCtx) {
         for (path, loaded) in self.state.scene_reads.poll() {
             match loaded {
-                Ok(scene) => {
+                Ok(mut scene) => {
+                    // Everything here goes by ids: it would delete the other one.
+                    let renewed = renew_repeated(&mut scene);
                     let result = with_registry(sys, |w, r, res| {
                         scene_ops::load_scene(w, r, res.get_mut::<RenderAssets>(), &scene)
                     });
@@ -595,8 +598,14 @@ impl Tools<'_> {
                             self.history.clear();
                             self.state.select(None);
                             self.free_unused_textures(sys);
-                            self.state
-                                .set_status(format!("loaded {path} ({} entities)", spawned.len()));
+                            let mut status = format!("loaded {path} ({} entities)", spawned.len());
+                            if let Some(one) = renewed.first() {
+                                status += &format!(" · {}", scene_ops::renewed(sys.world, &spawned, one));
+                            }
+                            if renewed.len() > 1 {
+                                status += &format!(" · and {} more like that", renewed.len() - 1);
+                            }
+                            self.state.set_status(status);
                         }
                         Some(Err(e)) => self.state.set_status(format!("load failed: {e}")),
                         None => self.state.set_status("no component registry"),

@@ -8,7 +8,7 @@
 //! [`StableId`] — but a scene file opened in a new session cannot restore them
 //! ([`session_only_render_state`] counts such entities).
 
-use crate::components::{EditorInternal, MeshSource, TextureSource, ensure_stable_id, names_of};
+use crate::components::{EditorInternal, MeshSource, TextureSource, ensure_stable_id, names_of, short_name};
 use crate::history::{EditCommand, EditorHistory, EntitySnapshot};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
@@ -20,6 +20,7 @@ use space3d_render::{
     Camera3d, DirectionalLight, Material, Mesh3d, MeshHandle, PointLight, RenderAssets, TextureHandle,
 };
 use space3d_scene::{ComponentRegistry, Scene, SceneError, StableId, save_entities, saved_entities};
+use space3d_scene_ids::Renewed;
 use std::collections::{HashMap, HashSet};
 
 /// Things the "Add" menu can create.
@@ -437,6 +438,15 @@ pub fn load_scene(
         free_unused_meshes(world, assets, editor_meshes);
     }
     result
+}
+
+/// What to tell about an entity that had the id of another one in the file. `spawned` are the file's.
+pub(crate) fn renewed(world: &World, spawned: &[Entity], one: &Renewed) -> String {
+    let [first, other] = [one.entity, one.other].map(|i| short_name(world, spawned[i]));
+    format!(
+        "{first} and {other} had the same id ({}), and the first has a new one now",
+        one.id
+    )
 }
 
 /// Despawn all scene entities (see [`scene_entities`]) and free the meshes the editor created

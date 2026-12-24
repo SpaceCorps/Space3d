@@ -11,6 +11,7 @@ use space3d_editor_protocol::Event;
 use space3d_level_assets::LevelAssets;
 use space3d_render::RenderAssets;
 use space3d_scene::{ComponentRegistry, Scene, SceneFormat, StableId};
+use space3d_scene_ids::{Renewed, renew_repeated};
 use space3d_scene_loss::{Unknown, unknown};
 use space3d_scene_outline::{FileOrder, outline};
 use std::collections::HashSet;
@@ -36,7 +37,7 @@ impl Host {
         }
         let id = |&e: &Entity| sys.world.get::<&StableId>(e).ok().map(|id| *id);
         let selected: Vec<StableId> = t.state.selection.as_slice().iter().filter_map(id).collect();
-        let (scene, spawned) = match spawn(sys, &path, text) {
+        let (scene, spawned, renewed) = match spawn(sys, &path, text) {
             Ok(loaded) => loaded,
             Err(err) => {
                 let error = format!("{path}: {err}");
@@ -79,6 +80,10 @@ impl Host {
         for name in rings {
             self.line
                 .error(format!("{path}: {name} was inside itself and is at the top level now"));
+        }
+        for one in renewed {
+            let why = scene_ops::renewed(sys.world, &spawned, &one);
+            self.line.error(format!("{path}: {why}"));
         }
     }
 
@@ -170,10 +175,10 @@ impl Host {
 }
 
 /// Put the scene of a file into the world instead of the one that is there. Nothing changes when it
-/// cannot be read, or not all of it.
-fn spawn(sys: &mut SystemCtx, path: &str, text: &str) -> Result<(Scene, Vec<Entity>), String> {
+/// cannot be read, or not all of it. Entities that had the id of another one have a new one.
+fn spawn(sys: &mut SystemCtx, path: &str, text: &str) -> Result<(Scene, Vec<Entity>, Vec<Renewed>), String> {
     let format = SceneFormat::from_path(path);
-    let scene = Scene::from_bytes(text.as_bytes(), format).map_err(|err| err.to_string())?;
+    let mut scene = Scene::from_bytes(text.as_bytes(), format).map_err(|err| err.to_string())?;
     // The next save would take it out of the file.
     let registry = sys.resources.get::<ComponentRegistry>();
     if let Some(Unknown { at, what }) = registry.and_then(|registry| unknown(text, format, &scene, registry)) {
@@ -184,12 +189,14 @@ fn spawn(sys: &mut SystemCtx, path: &str, text: &str) -> Result<(Scene, Vec<Enti
         };
         return Err(format!("{at}this editor does not know `{}`", shortened(&what)));
     }
+    // The editor goes by ids: it would delete the other one.
+    let renewed = renew_repeated(&mut scene);
     let spawned = with_registry(sys, |world, registry, resources| {
         scene_ops::load_scene(world, registry, resources.get_mut::<RenderAssets>(), &scene)
     })
     .ok_or("no component registry")?
     .map_err(|err| err.to_string())?;
-    Ok((scene, spawned))
+    Ok((scene, spawned, renewed))
 }
 
 /// Take the first of each ring of parents out of it: nothing else could be done with them. Returns

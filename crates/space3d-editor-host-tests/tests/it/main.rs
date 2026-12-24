@@ -20,6 +20,7 @@ mod inspect;
 mod keys;
 mod models;
 mod pointer;
+mod repeated_ids;
 mod save;
 mod view;
 

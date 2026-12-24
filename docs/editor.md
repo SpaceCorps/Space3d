@@ -105,7 +105,8 @@ What a page can rely on:
 - **A file that cannot be loaded is not overwritten.** The error starts with its path, and saving is
   refused until a good load. So is a file with a component or a field that this editor does not know,
   which a save would drop; the error names it. A file whose parents form a ring loads without the ring, with an error
-  after `space3d:loaded`.
+  after `space3d:loaded`. So does a file in which entities have the same id: the last of them keeps it, and
+  what refers to it goes on meaning that one, as in the game. The others get new ids, and the error names both.
 - **The same path again** keeps the camera and the selection; another path shows everything, from a little
   above, and again when the frame changes its size before the person moved the camera.
 - **What is added can be seen.** The camera goes to where all of it is in view, once a model has loaded
