@@ -13,9 +13,13 @@
 //! ```
 //! The renderer is created asynchronously (WebGPU when available, WebGL2 otherwise) and
 //! inserted as soon as it is ready; frames before that run simulation only.
+//!
+//! In a page of its own the canvas has the keyboard from the start. In a frame it does not take it from
+//! the page around: it gets it with a press on the canvas, or when that page focuses the frame.
 
 use tracing_subscriber::layer::SubscriberExt;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use web_sys::HtmlCanvasElement;
 use winit::platform::web::{WindowAttributesExtWebSys, WindowExtWebSys};
 use winit::window::{Window, WindowAttributes};
@@ -49,6 +53,7 @@ thread_local! {
 
 pub(crate) fn register_window(w: &std::sync::Arc<Window>) {
     WINDOW.with(|c| *c.borrow_mut() = Some(w.clone()));
+    follow_focus_of_the_frame(w);
 }
 
 /// Pause (`true`) or resume (`false`) the frame loop. While paused no frame is requested, so
@@ -97,11 +102,53 @@ pub(crate) fn window_attributes(attrs: WindowAttributes, canvas_id: Option<&str>
         c
     });
     let append = canvas.is_none();
+    // (winit focuses the canvas of an active window as soon as it is made.)
+    let attrs = if is_framed() { attrs.with_active(false) } else { attrs };
     attrs
         .with_canvas(canvas)
         .with_append(append)
         .with_focusable(true)
         .with_prevent_default(true)
+}
+
+/// Whether another page has this one in a frame.
+fn is_framed() -> bool {
+    web_sys::window().is_some_and(|window| {
+        let parent = window.parent().ok().flatten();
+        parent.is_some_and(|parent| parent != window)
+    })
+}
+
+/// In a frame: when the page around it focuses the frame, the keys go to the canvas.
+fn follow_focus_of_the_frame(window: &Window) {
+    let (Some(page), Some(canvas)) = (web_sys::window(), canvas_of(window)) else {
+        return;
+    };
+    if !is_framed() {
+        return;
+    }
+    let focus = move || {
+        // (Not away from a text field of the page's.)
+        let document = web_sys::window().and_then(|page| page.document());
+        let free = document.is_some_and(|document| {
+            let active = document.active_element();
+            active.is_none_or(|active| active.tag_name().eq_ignore_ascii_case("body"))
+        });
+        if free {
+            let _ = canvas.focus();
+        }
+    };
+    // It has it already when the person clicked into the frame while the game was loading.
+    if page
+        .document()
+        .is_some_and(|document| document.has_focus().unwrap_or(false))
+    {
+        focus();
+    }
+    let focus = Closure::<dyn FnMut()>::new(focus);
+    let _ = page.add_event_listener_with_callback("focus", focus.as_ref().unchecked_ref());
+    // The listener lives as long as the page.
+    focus.forget();
 }
 
 /// The canvas backing a winit window.

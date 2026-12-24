@@ -1,15 +1,43 @@
 use super::*;
+use space3d_tasks::Task;
 
 impl Tools<'_> {
-    pub(super) fn undo(&mut self, sys: &mut SystemCtx) {
+    /// Whether [`Self::undo`] has a step to take. Hosted and playing, the edits from before
+    /// Play are not offered: undone now, Stop would bring them back without their undo steps.
+    pub(crate) fn can_undo(&self) -> bool {
+        let floor = match &self.state.play {
+            Some(session) if self.state.hosted => session.history.len,
+            _ => 0,
+        };
+        self.history.undo_len() > floor
+    }
+
+    /// Whether [`Self::redo`] has a step to take (hosted, not while playing).
+    pub(crate) fn can_redo(&self) -> bool {
+        self.history.can_redo() && !(self.state.hosted && self.state.is_playing())
+    }
+
+    /// Undo one step. `false` when there is none to take.
+    pub(crate) fn undo(&mut self, sys: &mut SystemCtx) -> bool {
+        if !self.can_undo() {
+            self.state.set_status(if self.history.can_undo() {
+                "stop to undo the edits made before Play"
+            } else {
+                "nothing to undo"
+            });
+            return false;
+        }
         let label = with_registry(sys, |w, r, _| self.history.undo(w, r)).flatten();
         match label {
-            Some(l) => self.state.set_status(format!("undo: {l}")),
-            None => self.state.set_status("nothing to undo"),
+            Some(l) => {
+                self.state.set_status(format!("undo: {l}"));
+                true
+            }
+            None => false,
         }
     }
 
-    pub(super) fn redo(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn redo(&mut self, sys: &mut SystemCtx) {
         let label = with_registry(sys, |w, r, _| self.history.redo(w, r)).flatten();
         match label {
             Some(l) => self.state.set_status(format!("redo: {l}")),
@@ -18,8 +46,22 @@ impl Tools<'_> {
     }
 
     /// Serialize the scene now (it needs the world) and encode + write it in the background.
+    /// Hosted, the host system sends it to the page instead.
     pub(super) fn save_scene(&mut self, sys: &mut SystemCtx) {
+        if self.state.hosted {
+            self.state.save_requested = true;
+            return;
+        }
         let path = self.state.scene_path.clone();
+        if self.state.is_reading() {
+            self.state.save_requested = true;
+            self.state.set_status(format!("reading {path} before it is saved..."));
+            return;
+        }
+        if let Some(why) = self.state.refuse_save.get(&path).cloned() {
+            self.state.set_status(why);
+            return;
+        }
         let result = with_registry(sys, |w, r, _| {
             scene_ops::save_scene(w, r).map(|scene| (scene, scene_ops::session_only_render_state(w, r)))
         });
@@ -47,13 +89,58 @@ impl Tools<'_> {
 
     /// Read + parse the scene file in the background; [`Self::poll_io`] swaps it in.
     pub(super) fn open_scene(&mut self, sys: &mut SystemCtx) {
+        if self.state.hosted {
+            self.state.set_status("the page around the editor opens scenes");
+            return;
+        }
         self.stop(sys);
         let path = self.state.scene_path.clone();
         self.state.set_status(format!("loading {path}..."));
-        let task = read_file_with(path.clone(), |path, bytes| {
-            Scene::from_bytes(&bytes, SceneFormat::from_path(path)).map_err(|e| format!("{path}: {e}"))
+        self.state.scene_reads.push(path.clone(), read_scene(path));
+    }
+
+    /// After the game's own start: it loads its scene without the editor, which goes by ids and will
+    /// write the file anew. So it gives every entity an id of its own, and reads the file that the scene
+    /// is saved to, to know what of it is not there.
+    pub(super) fn look_at_the_start(&mut self, sys: &mut SystemCtx) {
+        if std::mem::replace(&mut self.state.started, true) {
+            return;
+        }
+        let told = scene_ops::renew_repeated_in(sys.world);
+        if !told.is_empty() {
+            self.state.set_status(in_a_line(&told));
+        }
+        // (A page sends its file.)
+        if !self.state.hosted {
+            let path = self.state.scene_path.clone();
+            self.state.start_reads.push(path.clone(), read_scene(path));
+        }
+    }
+
+    /// The file that the game's scene is from was read.
+    fn compare_with_the_start(&mut self, sys: &mut SystemCtx, path: String, file: SceneFile) {
+        let result = with_registry(sys, |w, r, _| {
+            let (scene, renewed) = file.checked(r)?;
+            scene_ops::mended_by_the_game(w, r, &scene, &renewed).map_err(|e| e.to_string())
         });
-        self.state.scene_reads.push(path, task);
+        match result {
+            Some(Ok(mended)) if mended.is_empty() => {}
+            Some(Ok(mended)) => self.state.set_status(format!("{path}: {}", in_a_line(&mended))),
+            Some(Err(e)) => {
+                self.refuse_to_save(&path, &e);
+                self.state.set_status(format!("{path} cannot be saved: {e}"));
+            }
+            None => {}
+        }
+    }
+
+    /// Not all that is in the file is in the scene: saving there would lose it.
+    fn refuse_to_save(&mut self, path: &str, why: &str) {
+        let why = format!(
+            "not saved: {path}: {why}, and saving would replace the file. Mend it and open it again, or save to \
+             another one"
+        );
+        self.state.refuse_save.insert(path.to_owned(), why);
     }
 
     pub(super) fn new_scene(&mut self, sys: &mut SystemCtx) {
@@ -69,7 +156,7 @@ impl Tools<'_> {
 
     /// Free editor-uploaded textures no material uses (only valid right after the undo history
     /// was cleared: history entries may reference textures).
-    fn free_unused_textures(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn free_unused_textures(&mut self, sys: &mut SystemCtx) {
         let used: HashSet<TextureHandle> = sys
             .world
             .query::<&Material>()
@@ -96,26 +183,47 @@ impl Tools<'_> {
     }
 
     pub(super) fn poll_io(&mut self, sys: &mut SystemCtx) {
+        for (path, read) in self.state.start_reads.poll() {
+            match read {
+                Ok(file) => self.compare_with_the_start(sys, path, file),
+                // The first save makes it.
+                Err(e) => tracing::debug!("editor: no scene file: {e}"),
+            }
+        }
         for (path, loaded) in self.state.scene_reads.poll() {
             match loaded {
-                Ok(scene) => {
+                Ok(file) => {
                     let result = with_registry(sys, |w, r, res| {
-                        scene_ops::load_scene(w, r, res.get_mut::<RenderAssets>(), &scene)
+                        let (scene, renewed) = file.checked(r)?;
+                        let spawned = scene_ops::load_scene(w, r, res.get_mut::<RenderAssets>(), &scene)
+                            .map_err(|e| e.to_string())?;
+                        Ok::<_, String>((spawned.len(), scene_ops::mended(w, r, &scene, &spawned, &renewed)))
                     });
                     match result {
-                        Some(Ok(spawned)) => {
+                        Some(Ok((entities, mended))) => {
                             self.history.clear();
                             self.state.select(None);
                             self.free_unused_textures(sys);
-                            self.state
-                                .set_status(format!("loaded {path} ({} entities)", spawned.len()));
+                            self.state.refuse_save.remove(&path);
+                            let mut status = format!("loaded {path} ({entities} entities)");
+                            if !mended.is_empty() {
+                                status += &format!(" · {}", in_a_line(&mended));
+                            }
+                            self.state.set_status(status);
                         }
-                        Some(Err(e)) => self.state.set_status(format!("load failed: {e}")),
+                        Some(Err(e)) => {
+                            self.refuse_to_save(&path, &e);
+                            self.state.set_status(format!("load failed: {path}: {e}"));
+                        }
                         None => self.state.set_status("no component registry"),
                     }
                 }
                 Err(e) => self.state.set_status(format!("load failed: {e}")),
             }
+        }
+        if !self.state.hosted && self.state.save_requested && !self.state.is_reading() {
+            self.state.save_requested = false;
+            self.save_scene(sys);
         }
         for (note, result) in self.state.scene_writes.poll() {
             let msg = match result {
@@ -237,6 +345,9 @@ impl Tools<'_> {
             if let Some(m) = messages.last() {
                 self.state.set_status(m.clone());
             }
+            if self.state.hosted {
+                self.state.problems.extend(messages);
+            }
             if !spawned.is_empty() {
                 self.state.selection.set(spawned);
                 self.state.selected = self.state.selection.primary();
@@ -284,6 +395,10 @@ impl Tools<'_> {
     }
 
     pub(super) fn create_prefab(&mut self, sys: &mut SystemCtx, e: Entity) {
+        if self.state.hosted {
+            self.state.set_status("prefabs cannot be saved in this editor");
+            return;
+        }
         let dir = std::path::PathBuf::from(&self.state.project.asset_dir);
         match crate::prefab::create_prefab(sys, self.history, e, &dir) {
             Ok(path) => {
@@ -297,7 +412,7 @@ impl Tools<'_> {
     // ----- play mode -----
 
     /// Play: from edit mode, remember the world first (Stop restores it).
-    fn play(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn play(&mut self, sys: &mut SystemCtx) {
         self.begin_session(sys);
         if let Some(sim) = sys.resources.get_mut::<SimControl>() {
             sim.play();
@@ -310,13 +425,13 @@ impl Tools<'_> {
             return;
         }
         self.history.end_merge();
-        let history_len = self.history.undo_len();
+        let history = self.history.mark();
         if let Some(snapshot) = with_registry(sys, |w, r, _| WorldSnapshot::capture(w, r)) {
-            self.state.play = Some(PlaySession { snapshot, history_len });
+            self.state.play = Some(PlaySession { snapshot, history });
         }
     }
 
-    fn pause(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn pause(&mut self, sys: &mut SystemCtx) {
         if let Some(sim) = sys.resources.get_mut::<SimControl>() {
             sim.pause();
         }
@@ -327,7 +442,7 @@ impl Tools<'_> {
         if paused { self.play(sys) } else { self.pause(sys) }
     }
 
-    pub(super) fn step(&mut self, sys: &mut SystemCtx, n: u64) {
+    pub(crate) fn step(&mut self, sys: &mut SystemCtx, n: u64) {
         self.begin_session(sys);
         if let Some(sim) = sys.resources.get_mut::<SimControl>() {
             sim.step(n);
@@ -336,7 +451,7 @@ impl Tools<'_> {
 
     /// Stop: pause and bring the world back to how it was when Play was pressed. Edits made
     /// while playing are dropped from the undo history.
-    pub(super) fn stop(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn stop(&mut self, sys: &mut SystemCtx) {
         if let Some(sim) = sys.resources.get_mut::<SimControl>() {
             sim.pause();
         }
@@ -344,15 +459,14 @@ impl Tools<'_> {
             return;
         };
         with_registry(sys, |w, r, _| session.snapshot.restore(w, r));
-        self.history.truncate(session.history_len);
-        self.state.selection.retain_alive(sys.world);
-        self.state.selected = self.state.selection.primary();
+        self.history.forget_since(session.history);
+        self.state.drop_gone(sys.world);
         self.state.set_status("stopped: scene restored");
     }
 
     // ----- scene edits -----
 
-    pub(super) fn add(&mut self, sys: &mut SystemCtx, kind: AddKind, parent: Option<Entity>) {
+    pub(crate) fn add(&mut self, sys: &mut SystemCtx, kind: AddKind, parent: Option<Entity>) {
         let e = scene_ops::add_entity(sys, self.history, kind, parent);
         self.state.select(Some(e));
         self.state.set_status(format!("added {}", kind.label()));
@@ -371,16 +485,9 @@ impl Tools<'_> {
         if targets.is_empty() {
             return;
         }
-        let start = self.history.undo_len();
-        for &e in &targets {
-            scene_ops::delete_entity(sys, self.history, e);
-        }
+        scene_ops::delete_entities(sys, self.history, &targets);
         let n = targets.len();
-        if n > 1 {
-            self.history.squash_since(start, format!("Delete {n} entities"));
-        }
-        self.state.selection.retain_alive(sys.world);
-        self.state.selected = self.state.selection.primary();
+        self.state.drop_gone(sys.world);
         self.state.set_status(if n > 1 {
             format!("deleted {n}")
         } else {
@@ -389,29 +496,20 @@ impl Tools<'_> {
     }
 
     fn duplicate(&mut self, sys: &mut SystemCtx, targets: Vec<Entity>) {
-        let start = self.history.undo_len();
-        let copies: Vec<Entity> = targets
-            .iter()
-            .filter_map(|&e| scene_ops::duplicate_entity(sys, self.history, e))
-            .collect();
+        let copies = scene_ops::duplicate_entities(sys, self.history, &targets);
         if copies.is_empty() {
             return;
         }
-        if copies.len() > 1 {
-            self.history
-                .squash_since(start, format!("Duplicate {} entities", copies.len()));
-        }
-        self.state.selection.set(copies.iter().copied());
-        self.state.selected = self.state.selection.primary();
+        self.state.select_all(copies);
         self.state.set_status("duplicated");
     }
 
-    pub(super) fn delete_selected(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn delete_selected(&mut self, sys: &mut SystemCtx) {
         let targets = selection_roots(sys.world, self.state.selection.as_slice());
         self.delete(sys, targets);
     }
 
-    pub(super) fn duplicate_selected(&mut self, sys: &mut SystemCtx) {
+    pub(crate) fn duplicate_selected(&mut self, sys: &mut SystemCtx) {
         let targets = selection_roots(sys.world, self.state.selection.as_slice());
         self.duplicate(sys, targets);
     }
@@ -553,5 +651,26 @@ impl Tools<'_> {
         scene_ops::record_spawn(sys, self.history, "Add model", &[e]);
         self.state.select(Some(e));
         self.state.set_status("model added to scene");
+    }
+}
+
+/// Read a scene file in the background.
+fn read_scene(path: String) -> Task<Result<SceneFile, String>> {
+    read_file_with(path, |path, bytes| {
+        Ok(SceneFile::parse(bytes, SceneFormat::from_path(path)))
+    })
+}
+
+/// The first of them for the status, which is one line, and the others in the console.
+fn in_a_line(told: &[String]) -> String {
+    let Some((first, others)) = told.split_first() else {
+        return String::new();
+    };
+    for other in others {
+        tracing::warn!("editor: {other}");
+    }
+    match others.len() {
+        0 => first.clone(),
+        n => format!("{first} · and {n} more, see the console"),
     }
 }

@@ -51,7 +51,7 @@ use space3d_core::{App, Plugin, Stage};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
-pub use winit::keyboard::KeyCode;
+pub use winit::keyboard::{KeyCode, ModifiersState};
 
 /// Upper bound on [`Input::key_events`] kept per frame (a frame never sees this many; it only
 /// bounds memory when `end_frame` is not called).
@@ -507,6 +507,8 @@ pub struct Input {
     mouse_button_events: Vec<MouseButtonEvent>,
     /// Buttons whose current press the window runner delivered from the OS (not injected).
     os_pressed: HashSet<MouseButton>,
+    /// Modifier keys held only because the system named them (`Input::inject_modifiers`).
+    told_modifiers: HashSet<KeyCode>,
 }
 
 impl Input {

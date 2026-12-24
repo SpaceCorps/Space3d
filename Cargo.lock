@@ -5230,6 +5230,8 @@ dependencies = [
  "space3d-db",
  "space3d-editor",
  "space3d-github",
+ "space3d-level",
+ "space3d-level-assets",
  "space3d-net",
  "space3d-particles",
  "space3d-physics",
@@ -5294,6 +5296,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-axis-widget"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+]
+
+[[package]]
+name = "space3d-box-select"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+]
+
+[[package]]
 name = "space3d-cli"
 version = "0.2.0"
 dependencies = [
@@ -5310,6 +5327,27 @@ dependencies = [
  "space3d-tasks",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "space3d-component-values"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-component-values-tests"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-component-values",
+ "space3d-level",
+ "space3d-scene",
 ]
 
 [[package]]
@@ -5349,6 +5387,7 @@ dependencies = [
 name = "space3d-editor"
 version = "0.2.0"
 dependencies = [
+ "console_error_panic_hook",
  "egui",
  "js-sys",
  "pollster",
@@ -5356,19 +5395,89 @@ dependencies = [
  "serde",
  "serde_json",
  "space3d-assets",
+ "space3d-axis-widget",
+ "space3d-box-select",
+ "space3d-component-values",
  "space3d-core",
+ "space3d-editor-protocol",
+ "space3d-editor-reports",
  "space3d-graph",
+ "space3d-ground-grid",
+ "space3d-host-bridge",
+ "space3d-level",
+ "space3d-level-assets",
+ "space3d-placement",
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
+ "space3d-scene-ids",
+ "space3d-scene-loss",
+ "space3d-scene-outline",
+ "space3d-selection-outline",
  "space3d-stories",
  "space3d-tasks",
  "space3d-ui",
+ "space3d-view-fit",
+ "space3d-view-guides",
+ "space3d-view-icons",
  "tempfile",
  "tracing",
  "wasm-bindgen",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "space3d-editor-host-tests"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "serde_json",
+ "space3d-assets",
+ "space3d-axis-widget",
+ "space3d-core",
+ "space3d-editor",
+ "space3d-level",
+ "space3d-level-assets",
+ "space3d-placement",
+ "space3d-platform",
+ "space3d-render",
+ "space3d-scene",
+ "space3d-ui",
+ "tempfile",
+]
+
+[[package]]
+name = "space3d-editor-protocol"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "space3d-editor-protocol-tests"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d-editor-protocol",
+]
+
+[[package]]
+name = "space3d-editor-reports"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d-editor-protocol",
+]
+
+[[package]]
+name = "space3d-editor-reports-tests"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d-editor-protocol",
+ "space3d-editor-reports",
 ]
 
 [[package]]
@@ -5419,6 +5528,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-ground-grid"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-ground-grid-tests"
+version = "0.2.0"
+dependencies = [
+ "pollster",
+ "space3d-core",
+ "space3d-ground-grid",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-host-bridge"
+version = "0.2.0"
+dependencies = [
+ "js-sys",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "space3d-ibl"
 version = "0.2.0"
 dependencies = [
@@ -5437,6 +5574,60 @@ dependencies = [
  "glam 0.34.3",
  "space3d-render-math",
  "wgpu-types",
+]
+
+[[package]]
+name = "space3d-level"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "space3d-core",
+ "space3d-render",
+ "space3d-scene",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-level-assets"
+version = "0.2.0"
+dependencies = [
+ "gltf",
+ "parking_lot 0.13.0",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-level-assets-tests"
+version = "0.2.0"
+dependencies = [
+ "image",
+ "serde_json",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-level",
+ "space3d-level-assets",
+ "space3d-render",
+ "space3d-scene",
+ "space3d-test",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "space3d-level-tests"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
 ]
 
 [[package]]
@@ -5522,6 +5713,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-placement"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-placement-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-placement",
+]
+
+[[package]]
 name = "space3d-platform"
 version = "0.2.0"
 dependencies = [
@@ -5549,6 +5756,14 @@ dependencies = [
  "web-time",
  "windows-sys 0.101.0",
  "winit",
+]
+
+[[package]]
+name = "space3d-platform-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-platform",
 ]
 
 [[package]]
@@ -5781,6 +5996,91 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-scene-ids"
+version = "0.2.0"
+dependencies = [
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-scene-ids-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-scene",
+ "space3d-scene-ids",
+]
+
+[[package]]
+name = "space3d-scene-loss"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "space3d-core",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-scene-loss-tests"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-level",
+ "space3d-scene",
+ "space3d-scene-loss",
+]
+
+[[package]]
+name = "space3d-scene-outline"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-scene-outline-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+ "space3d-scene-outline",
+]
+
+[[package]]
+name = "space3d-scene-tests"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d-core",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-selection-outline"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "space3d-core",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-selection-outline-tests"
+version = "0.2.0"
+dependencies = [
+ "pollster",
+ "space3d-core",
+ "space3d-render",
+ "space3d-selection-outline",
+]
+
+[[package]]
 name = "space3d-server"
 version = "0.2.0"
 dependencies = [
@@ -5907,6 +6207,58 @@ dependencies = [
  "tracing-subscriber",
  "tracing-wasm",
  "web-time",
+]
+
+[[package]]
+name = "space3d-ui-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-platform",
+ "space3d-ui",
+]
+
+[[package]]
+name = "space3d-view-fit"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.3",
+]
+
+[[package]]
+name = "space3d-view-fit-tests"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.3",
+ "space3d-view-fit",
+]
+
+[[package]]
+name = "space3d-view-guides"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-view-icons"
+version = "0.2.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
+name = "space3d-view-tools-tests"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-axis-widget",
+ "space3d-box-select",
+ "space3d-core",
+ "space3d-render",
+ "space3d-view-guides",
+ "space3d-view-icons",
 ]
 
 [[package]]

@@ -5,6 +5,14 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, pa
     egui::Panel::top("space3d_editor_menu").frame(frame).show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
+                if t.state.hosted {
+                    // The page holds the file: only saving makes sense here.
+                    if ui.button("Save").clicked() {
+                        t.save_scene(sys);
+                        ui.close();
+                    }
+                    return;
+                }
                 if ui.button("New scene").clicked() {
                     t.new_scene(sys);
                     ui.close();
@@ -36,7 +44,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, pa
                     .undo_label()
                     .map(|l| format!("Undo {l}"))
                     .unwrap_or("Undo".into());
-                if ui.add_enabled(t.history.can_undo(), egui::Button::new(undo)).clicked() {
+                if ui.add_enabled(t.can_undo(), egui::Button::new(undo)).clicked() {
                     t.undo(sys);
                     ui.close();
                 }
@@ -45,7 +53,7 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, pa
                     .redo_label()
                     .map(|l| format!("Redo {l}"))
                     .unwrap_or("Redo".into());
-                if ui.add_enabled(t.history.can_redo(), egui::Button::new(redo)).clicked() {
+                if ui.add_enabled(t.can_redo(), egui::Button::new(redo)).clicked() {
                     t.redo(sys);
                     ui.close();
                 }
@@ -66,9 +74,10 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, pa
                     t.delete_selected(sys);
                     ui.close();
                 }
-                if ui
-                    .add_enabled(has_sel, egui::Button::new("Create prefab from selection"))
-                    .clicked()
+                if !t.state.hosted
+                    && ui
+                        .add_enabled(has_sel, egui::Button::new("Create prefab from selection"))
+                        .clicked()
                 {
                     if let Some(e) = t.state.selected {
                         t.create_prefab(sys, e);
@@ -91,7 +100,9 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, pa
             ui.menu_button("Window", |ui| {
                 let console = sys.resources.contains::<Console>();
                 for (id, title, area) in BUILTIN_TABS {
-                    if id == builtin::CONSOLE && !console {
+                    if (id == builtin::CONSOLE && !console)
+                        || (t.state.hosted && matches!(id, builtin::PROJECT | builtin::ASSETS))
+                    {
                         continue;
                     }
                     let mut open = t.state.layout.is_open(id);
@@ -113,6 +124,9 @@ pub(super) fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools, pa
                     t.state.layout = default_layout();
                     for p in &panels.panels {
                         t.state.layout.ensure(p.id(), p.default_area());
+                    }
+                    if t.state.hosted {
+                        t.state.close_file_tabs();
                     }
                     t.state.apply_sizes = true;
                     ui.close();
@@ -187,12 +201,10 @@ pub(super) fn toolbar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
     });
 }
 
-pub(super) fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools, panels: &EditorPanels) {
-    if ctx.egui_wants_keyboard_input() {
-        return;
-    }
+/// The keys of the panels, which work wherever the pointer is: a panel's own (F6: the script graph),
+/// F2 renames the selection in the hierarchy, F1 hides them all.
+pub(super) fn panel_keys(ctx: &egui::Context, sys: &SystemCtx, t: &mut Tools, panels: &EditorPanels) {
     use egui::{Key, KeyboardShortcut, Modifiers};
-    // Panel toggles (e.g. F6: the script graph).
     for p in &panels.panels {
         if let Some(sc) = p.shortcut()
             && ctx.input_mut(|i| i.consume_shortcut(&sc))
@@ -201,11 +213,31 @@ pub(super) fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools,
             t.state.layout.set_open(p.id(), open, p.default_area());
         }
     }
-    // Ctrl+S / Ctrl+O / F1 / F2 work everywhere; the rest belong to an added panel under the
-    // pointer (a graph canvas has its own Delete, Space and undo).
-    let over_panel = ctx
-        .pointer_hover_pos()
-        .is_some_and(|p| t.state.panel_rects.iter().any(|r| r.contains(p)));
+    let pressed = |k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, k)));
+    if pressed(Key::F2)
+        && let Some(e) = t.state.selected
+    {
+        t.state.rename.start(sys.world, e);
+        t.state.layout.open(builtin::HIERARCHY, DockArea::Left);
+    }
+    if pressed(Key::F1) {
+        t.state.visible = !t.state.visible;
+    }
+}
+
+/// Whether the pointer is over an added panel: Delete, Space, undo and the like are its own there (a
+/// graph canvas has them all).
+pub(super) fn over_a_panel(ctx: &egui::Context, state: &EditorState) -> bool {
+    ctx.pointer_hover_pos()
+        .is_some_and(|p| state.panel_rects.iter().any(|r| r.contains(p)))
+}
+
+pub(super) fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools, panels: &EditorPanels) {
+    use egui::{Key, KeyboardShortcut, Modifiers};
+    if ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    panel_keys(ctx, sys, t, panels);
     let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
     if pressed(Modifiers::COMMAND, Key::S) {
         t.save_scene(sys);
@@ -213,16 +245,7 @@ pub(super) fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools,
     if pressed(Modifiers::COMMAND, Key::O) {
         t.open_scene(sys);
     }
-    if pressed(Modifiers::NONE, Key::F2)
-        && let Some(e) = t.state.selected
-    {
-        t.state.rename.start(sys.world, e);
-        t.state.layout.open(builtin::HIERARCHY, DockArea::Left);
-    }
-    if pressed(Modifiers::NONE, Key::F1) {
-        t.state.visible = !t.state.visible;
-    }
-    if over_panel {
+    if over_a_panel(ctx, t.state) {
         return;
     }
     if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
@@ -248,4 +271,19 @@ pub(super) fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools,
     if pressed(Modifiers::NONE, Key::Period) {
         t.step(sys, 1);
     }
+}
+
+/// While the game runs in a framed editor the keyboard is the game's: Space, Escape, WASD and
+/// the other plain or Shift keys do not drive the editor (no widget sees them either). Ctrl/Cmd
+/// shortcuts, F1 and typing into a text field still work.
+pub(super) fn leave_keys_to_the_game(ctx: &egui::Context, sys: &SystemCtx) {
+    let running = sys.resources.get::<SimControl>().is_some_and(|s| !s.is_paused());
+    if !running || ctx.text_edit_focused() {
+        return;
+    }
+    ctx.input_mut(|i| {
+        i.events.retain(|event| {
+            !matches!(event, egui::Event::Key { key, modifiers, .. } if !modifiers.command && *key != egui::Key::F1)
+        });
+    });
 }

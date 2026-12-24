@@ -119,7 +119,8 @@ Environment switches understood by both:
 
 ## 6. Cargo features of `space3d`
 
-Default: `render`, `platform`, `assets`, `audio`, `physics`, `scene`, `net`, `db`, `ui`.
+Default: `render`, `platform`, `assets`, `audio`, `physics`, `scene`, `level`, `level-assets`,
+`net`, `db`, `ui`.
 Optional: `editor`, `github`, `stories`, `test` (generated projects enable `stories` and
 `editor`, plus `test` for their tests; `stories` holds the engine's UI stories, so it builds
 egui even without `ui`). The engine crates of features you leave off stay out of your

@@ -4,8 +4,7 @@
 //! every other component registered in the scene `ComponentRegistry`. All edits are undoable.
 
 use crate::components::{
-    ANTI_ALIASING, HDR_MODES, MeshSource, SHADOW_FILTERS, TONEMAPPERS, can_remove, component_values, ensure_stable_id,
-    names, remove_component, set_component_value,
+    MeshSource, can_remove, component_values, ensure_stable_id, names, remove_component, set_component_value,
 };
 use crate::history::{EditCommand, EditorHistory};
 use crate::widgets::{
@@ -14,6 +13,8 @@ use crate::widgets::{
 use space3d_core::glam::{EulerRot, Quat, Vec3, Vec4};
 use space3d_core::hecs::{Component, Entity, World};
 use space3d_core::{Name, Parent, Transform};
+use space3d_level::Tags;
+use space3d_level::choices::{ANTI_ALIASING, HDR_MODES, SHADOW_FILTERS, TONEMAPPERS};
 use space3d_render::{
     Camera3d, CameraFrame, DirectionalLight, DirectionalShadow, EnvironmentLight, Material, Mesh3d, PointLight,
     PostProcess, Projection, RenderAssets, RenderTarget, Skybox, Visibility,
@@ -52,7 +53,7 @@ const TYPED: [&str; 12] = [
 ];
 
 /// Not offered in "Add component".
-const HIDDEN: [&str; 3] = ["StableId", "GlobalTransform", "Mesh3d"];
+const HIDDEN: [&str; 4] = ["StableId", "GlobalTransform", "Mesh3d", names::RUNTIME_ONLY];
 
 /// Did an edit gesture end (drag released, text field left, click)?
 fn gesture_ended(r: &egui::Response) -> bool {
@@ -744,6 +745,7 @@ fn insert_default(world: &mut World, e: Entity, name: &str) -> bool {
         names::CAMERA_FRAME => world.insert_one(e, CameraFrame::default()),
         names::POST_PROCESS => world.insert_one(e, PostProcess::default()),
         names::DIRECTIONAL_SHADOW => world.insert_one(e, DirectionalShadow::default()),
+        names::TAGS => world.insert_one(e, Tags::default()),
         _ => return false,
     };
     r.is_ok()
@@ -761,6 +763,8 @@ fn add_component_ui(
     let present = component_values(world, registry, e).unwrap_or_default();
     let options: Vec<String> = registry
         .names()
+        // Only what a scene file can hold: not what is registered for Play and Stop alone.
+        .filter(|n| registry.is_serializable(n))
         .filter(|n| !HIDDEN.contains(n) && !present.contains_key(*n) && *n != space3d_scene::PARENT)
         .map(str::to_owned)
         .collect();

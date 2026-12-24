@@ -118,6 +118,8 @@ Frame:  Startup (once) → PreUpdate (task completions, input, network inbox)
 | [`space3d-physics`](crates/space3d-physics) | rapier integration |
 | [`space3d-audio`](crates/space3d-audio) | kira integration |
 | [`space3d-scene`](crates/space3d-scene) | scenes, prefabs, snapshots |
+| [`space3d-level`](crates/space3d-level) | a game's `assets/scene.ron`: its components, `load_level`, `Tags` |
+| [`space3d-level-assets`](crates/space3d-level-assets) | the models and pictures a level names by path ([docs](docs/level-assets.md)) |
 | [`space3d-ui`](crates/space3d-ui) | egui integration, debug tools |
 | [`space3d-editor`](crates/space3d-editor) | scene inspector, texture and model editors |
 | [`space3d-stories`](crates/space3d-stories) | storybook |

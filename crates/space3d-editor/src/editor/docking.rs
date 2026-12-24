@@ -161,9 +161,7 @@ fn history_ui(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
             }
         });
     if let Some(n) = target {
-        while t.history.undo_len() > n && t.history.can_undo() {
-            t.undo(sys);
-        }
+        while t.history.undo_len() > n && t.undo(sys) {}
         while t.history.undo_len() < n && t.history.can_redo() {
             t.redo(sys);
         }

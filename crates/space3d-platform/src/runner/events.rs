@@ -145,6 +145,16 @@ impl ApplicationHandler for WinitRunner {
                         };
                         // Presses/releases the physical key, appends the text, learns the label.
                         self.input().inject_key_event(key_event);
+                        // A browser on a Mac tells nothing of the keys let go while Cmd was down.
+                        #[cfg(target_arch = "wasm32")]
+                        if !pressed
+                            && matches!(
+                                code,
+                                winit::keyboard::KeyCode::SuperLeft | winit::keyboard::KeyCode::SuperRight
+                            )
+                        {
+                            self.input().release_plain_keys();
+                        }
                     }
                     PhysicalKey::Unidentified(_) => {
                         // Android: Back is a key of no place (winit 0.30: `Unidentified`, logical
@@ -166,6 +176,10 @@ impl ApplicationHandler for WinitRunner {
                     }
                 }
             }
+            // The web: a frame that gets the keyboard while Ctrl is down saw no key event of it
+            // (the page around it did), but the first key or click says it is.
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::ModifiersChanged(modifiers) => self.input().inject_modifiers(modifiers.state()),
             WindowEvent::MouseInput { state, button, .. } => {
                 let b = MouseButton::from(button);
                 // macOS: the strip under the title bar drags the window; neither that press

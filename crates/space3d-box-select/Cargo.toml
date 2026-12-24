@@ -1,0 +1,11 @@
+[package]
+name = "space3d-box-select"
+description = "Space3d editors: what a rectangle drawn on the screen selects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
