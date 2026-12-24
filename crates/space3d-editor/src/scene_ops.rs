@@ -19,7 +19,7 @@ use space3d_level_assets::ModelPart;
 use space3d_render::{
     Camera3d, DirectionalLight, Material, Mesh3d, MeshHandle, PointLight, RenderAssets, TextureHandle,
 };
-use space3d_scene::{ComponentRegistry, Scene, SceneError, StableId, save_entities, saved_entities};
+use space3d_scene::{ComponentRegistry, PARENT, Scene, SceneError, StableId, save_entities, saved_entities};
 use space3d_scene_ids::Renewed;
 use std::collections::{HashMap, HashSet};
 
@@ -440,13 +440,27 @@ pub fn load_scene(
     result
 }
 
-/// What to tell about an entity that had the id of another one in the file. `spawned` are the file's.
-pub(crate) fn renewed(world: &World, spawned: &[Entity], one: &Renewed) -> String {
-    let [first, other] = [one.entity, one.other].map(|i| short_name(world, spawned[i]));
-    format!(
-        "{first} and {other} had the same id ({}), and the first has a new one now",
-        one.id
-    )
+/// What is not as the file of `scene` says, now that it was loaded, and what the next save changes in
+/// it: ids that were there twice, and parents that are not there. `spawned` are its entities.
+pub(crate) fn mended(world: &World, scene: &Scene, spawned: &[Entity], renewed: &[Renewed]) -> Vec<String> {
+    let name = |i: usize| short_name(world, spawned[i]);
+    let ids = renewed.iter().map(|one| {
+        let (first, other) = (name(one.entity), name(one.other));
+        format!(
+            "{first} and {other} had the same id ({}), and the first has a new one now",
+            one.id
+        )
+    });
+    let parents = scene.entities.iter().enumerate().filter_map(|(i, saved)| {
+        let parent = saved.components.get(PARENT)?.as_str()?;
+        (!world.satisfies::<&Parent>(spawned[i])).then(|| {
+            format!(
+                "{} was in something that is not in the file ({parent}), and is at the top level now",
+                name(i)
+            )
+        })
+    });
+    ids.chain(parents).collect()
 }
 
 /// Despawn all scene entities (see [`scene_entities`]) and free the meshes the editor created

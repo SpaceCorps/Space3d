@@ -12,7 +12,8 @@ pub struct ProjectSettings {
     pub tick_hz: f64,
     /// Scene the game opens first.
     pub startup_scene: String,
-    /// Folder the asset browser shows.
+    /// Folder the asset browser shows. Models and pictures get into a scene only from the assets
+    /// folder of the game (the root of its `AssetsPlugin`), or from a folder in it.
     pub asset_dir: String,
     /// Window size of the game.
     pub window_size: (u32, u32),

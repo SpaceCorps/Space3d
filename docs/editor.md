@@ -43,6 +43,8 @@ selected. A selected light shows where it shines or how far, a selected camera w
 Models and pictures that a scene names by path (`MeshSource::File`, `Material` textures) are loaded by
 `space3d-level-assets` as in the game: from the assets folder, on the web from beside the page. A new
 model needs no new build of the editor. One that cannot be read is told once and draws nothing.
+"Asset folder" in the project settings says which folder the Assets tab shows; a model or a picture from
+outside the game's assets folder is not taken into the scene, since the game would not find it there.
 
 The parts are crates of their own that know nothing of the editor: `space3d-selection-outline`,
 `space3d-box-select`, `space3d-axis-widget`, `space3d-view-icons`, `space3d-view-guides`.
@@ -107,6 +109,9 @@ What a page can rely on:
   which a save would drop; the error names it. A file whose parents form a ring loads without the ring, with an error
   after `space3d:loaded`. So does a file in which entities have the same id: the last of them keeps it, and
   what refers to it goes on meaning that one, as in the game. The others get new ids, and the error names both.
+  And so does a file in which a `Parent` is not there: the error names the entity, which is at the top level now.
+- **A save writes the file anew**, from what is in the scene: comments in it are gone after the first save,
+  and so is its layout. The order of the entities stays.
 - **The same path again** keeps the camera and the selection; another path shows everything, from a little
   above, and again when the frame changes its size before the person moved the camera.
 - **What is added can be seen.** The camera goes to where all of it is in view, once a model has loaded

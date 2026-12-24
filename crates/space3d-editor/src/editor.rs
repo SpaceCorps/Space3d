@@ -599,11 +599,12 @@ impl Tools<'_> {
                             self.state.select(None);
                             self.free_unused_textures(sys);
                             let mut status = format!("loaded {path} ({} entities)", spawned.len());
-                            if let Some(one) = renewed.first() {
-                                status += &format!(" · {}", scene_ops::renewed(sys.world, &spawned, one));
+                            let mended = scene_ops::mended(sys.world, &scene, &spawned, &renewed);
+                            if let Some(first) = mended.first() {
+                                status += &format!(" · {first}");
                             }
-                            if renewed.len() > 1 {
-                                status += &format!(" · and {} more like that", renewed.len() - 1);
+                            if mended.len() > 1 {
+                                status += &format!(" · and {} more like that", mended.len() - 1);
                             }
                             self.state.set_status(status);
                         }

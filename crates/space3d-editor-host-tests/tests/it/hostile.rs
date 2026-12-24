@@ -140,6 +140,37 @@ fn a_file_with_parents_in_a_ring_loads_without_the_ring() {
     assert!(Editor::all(&editor.take(), "error").is_empty());
 }
 
+#[test]
+fn a_file_with_a_parent_that_is_not_there_loads_and_says_who_was_in_it() {
+    let nobody = id(77);
+    // (`a` was in `b`.)
+    let text = RINGS.replacen(&id(2), &nobody, 1);
+    let text = text.replace(&format!("\"c\", \"Parent\": \"{}\"", id(3)), "\"c\"");
+    let mut editor = Editor::new();
+    editor.take();
+    editor.load(&text);
+    let messages = editor.take();
+    assert_eq!(Editor::last(&messages, "loaded")["entities"], 4);
+    let errors = Editor::all(&messages, "error");
+    let says: Vec<&str> = errors.iter().map(|e| e["message"].as_str().unwrap()).collect();
+    assert_eq!(
+        says,
+        [format!(
+            "assets/scene.ron: a was in something that is not in the file ({nobody}), and is at the top level now"
+        )]
+    );
+    let place = |kind: &str| messages.iter().position(|m| m["type"] == kind).unwrap();
+    assert!(place("space3d:loaded") < place("space3d:error"), "the file did load");
+    assert_eq!(editor.listed("a")["parent"], json!(null));
+    assert_eq!(editor.listed("b")["parent"], json!(id(1)));
+
+    // The save is as the page was told, and there is nothing to say about it.
+    let text = editor.save();
+    assert!(!text.contains(&nobody), "{text}");
+    editor.load(&text);
+    assert!(Editor::all(&editor.take(), "error").is_empty());
+}
+
 /// A game's code can do that too, while the editor looks on.
 #[test]
 fn a_ring_that_code_made_hangs_nothing() {

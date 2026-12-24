@@ -11,7 +11,7 @@ use space3d_editor_protocol::Event;
 use space3d_level_assets::LevelAssets;
 use space3d_render::RenderAssets;
 use space3d_scene::{ComponentRegistry, Scene, SceneFormat, StableId};
-use space3d_scene_ids::{Renewed, renew_repeated};
+use space3d_scene_ids::renew_repeated;
 use space3d_scene_loss::{Unknown, unknown};
 use space3d_scene_outline::{FileOrder, outline};
 use std::collections::HashSet;
@@ -37,7 +37,7 @@ impl Host {
         }
         let id = |&e: &Entity| sys.world.get::<&StableId>(e).ok().map(|id| *id);
         let selected: Vec<StableId> = t.state.selection.as_slice().iter().filter_map(id).collect();
-        let (scene, spawned, renewed) = match spawn(sys, &path, text) {
+        let (scene, spawned, mended) = match spawn(sys, &path, text) {
             Ok(loaded) => loaded,
             Err(err) => {
                 let error = format!("{path}: {err}");
@@ -81,9 +81,8 @@ impl Host {
             self.line
                 .error(format!("{path}: {name} was inside itself and is at the top level now"));
         }
-        for one in renewed {
-            let why = scene_ops::renewed(sys.world, &spawned, &one);
-            self.line.error(format!("{path}: {why}"));
+        for what in mended {
+            self.line.error(format!("{path}: {what}"));
         }
     }
 
@@ -175,8 +174,8 @@ impl Host {
 }
 
 /// Put the scene of a file into the world instead of the one that is there. Nothing changes when it
-/// cannot be read, or not all of it. Entities that had the id of another one have a new one.
-fn spawn(sys: &mut SystemCtx, path: &str, text: &str) -> Result<(Scene, Vec<Entity>, Vec<Renewed>), String> {
+/// cannot be read, or not all of it. Also returns what is not as the file says.
+fn spawn(sys: &mut SystemCtx, path: &str, text: &str) -> Result<(Scene, Vec<Entity>, Vec<String>), String> {
     let format = SceneFormat::from_path(path);
     let mut scene = Scene::from_bytes(text.as_bytes(), format).map_err(|err| err.to_string())?;
     // The next save would take it out of the file.
@@ -196,7 +195,8 @@ fn spawn(sys: &mut SystemCtx, path: &str, text: &str) -> Result<(Scene, Vec<Enti
     })
     .ok_or("no component registry")?
     .map_err(|err| err.to_string())?;
-    Ok((scene, spawned, renewed))
+    let mended = scene_ops::mended(sys.world, &scene, &spawned, &renewed);
+    Ok((scene, spawned, mended))
 }
 
 /// Take the first of each ring of parents out of it: nothing else could be done with them. Returns

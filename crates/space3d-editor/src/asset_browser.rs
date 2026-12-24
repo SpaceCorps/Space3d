@@ -545,7 +545,8 @@ pub(crate) fn is_model(path: &str) -> bool {
 ///   reported by [`AssetJobs::take_spawned`].
 ///
 /// Returns the entities created now: the mesh entity, `target` for textures, and nothing for
-/// prefabs (queued). Scenes, folders and other files are rejected.
+/// prefabs (queued). Scenes, folders and other files are rejected, and so are meshes and textures
+/// outside the folder of the app's `AssetsPlugin`, which the game would not find.
 pub fn spawn_asset(
     sys: &mut SystemCtx,
     history: &mut EditorHistory,
@@ -553,10 +554,11 @@ pub fn spawn_asset(
     at: Transform,
     target: Option<Entity>,
 ) -> Result<Vec<Entity>, String> {
-    let path = path_string(&in_the_project(sys, &drag.path));
+    let path = path_string(&drag.path);
     let target = target.filter(|t| sys.world.contains(*t));
     match drag.kind {
         AssetKind::Mesh => {
+            let path = in_assets(sys, &drag.path)?;
             let name = drag
                 .path
                 .file_stem()
@@ -571,6 +573,7 @@ pub fn spawn_asset(
         }
         AssetKind::Texture => {
             let t = target.ok_or("drop a texture on an entity to set its material texture")?;
+            let path = in_assets(sys, &drag.path)?;
             let id = ensure_stable_id(sys.world, t).ok_or("entity no longer exists")?;
             let before = sys.world.get::<&TextureSource>(t).ok().map(|s| (*s).clone());
             let after = TextureSource { path };
@@ -587,15 +590,23 @@ pub fn spawn_asset(
     }
 }
 
-/// `path` as a scene names it: from the project's folder, when it is in the assets folder there.
-fn in_the_project(sys: &SystemCtx, path: &Path) -> PathBuf {
+/// The file at `path` as a scene names it. An error when it is not in the assets folder (the root of
+/// the app's `AssetServer`): neither the game nor this editor would find it there.
+fn in_assets(sys: &SystemCtx, path: &Path) -> Result<String, String> {
     let root = sys.resources.get::<AssetServer>();
-    let inside = root
-        .and_then(|server| server.default_source().local_root())
-        .and_then(|root| Some(Path::new("assets").join(path.strip_prefix(root).ok()?)));
-    inside
-        .filter(|_| path.is_absolute())
-        .unwrap_or_else(|| path.to_path_buf())
+    let Some(root) = root.and_then(|server| server.default_source().local_root()) else {
+        return Ok(path_string(path));
+    };
+    // (Without looking at the disk. It fails only for an empty path.)
+    let full = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match full(path).strip_prefix(full(&root)) {
+        Ok(inside) => Ok(path_string(&Path::new("assets").join(inside))),
+        Err(_) => Err(format!(
+            "{}: a scene can only use files in the assets folder ({}): copy it there first",
+            path_string(path),
+            path_string(&root)
+        )),
+    }
 }
 
 /// Adds [`AssetJobs`] and the `PreUpdate` system that runs [`poll_editor_assets`] every

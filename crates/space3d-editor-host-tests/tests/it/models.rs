@@ -5,11 +5,12 @@ use serde_json::{Value, json};
 use space3d_assets::{AssetServer, FileSource};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::Entity;
-use space3d_core::{ImageData, Transform};
-use space3d_editor::EditorCamera;
+use space3d_core::{ImageData, SystemCtx, Transform};
 use space3d_editor::viewport::pick;
+use space3d_editor::{AssetDrag, EditorCamera, EditorHistory, MeshSource, TextureSource, spawn_asset};
 use space3d_level_assets::ModelPart;
 use space3d_render::{Material, Mesh3d, RenderAssets};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// A model far from the middle.
@@ -233,6 +234,59 @@ fn a_shape_becomes_a_model_and_back() {
     editor.done(json!({"command": "undo"}));
     assert_eq!(height(&editor), 1.0);
     assert!(parts(&editor).is_empty());
+}
+
+/// What the desktop editor does with a file that is dropped into the view.
+#[test]
+fn only_files_of_the_assets_folder_go_into_a_scene() {
+    let (files, elsewhere) = (files(), files());
+    let mut editor = editor(&files, "(entities: [])");
+    let box_ = editor.app.world.spawn((Transform::IDENTITY, Material::default()));
+    let mut history = EditorHistory::default();
+    let mut drop = |editor: &mut Editor, path: PathBuf| {
+        let mut sys = SystemCtx {
+            world: &mut editor.app.world,
+            resources: &mut editor.app.resources,
+        };
+        let drag = AssetDrag::from_path(path);
+        spawn_asset(&mut sys, &mut history, &drag, Transform::IDENTITY, Some(box_))
+    };
+    let count = |editor: &Editor| editor.app.world.len();
+
+    // (`.` as a person may write it in the settings.)
+    let model = drop(&mut editor, files.path().join(".").join("roof.obj")).unwrap()[0];
+    drop(&mut editor, files.path().join("brick.png")).unwrap();
+    let source = editor
+        .app
+        .world
+        .get::<&MeshSource>(model)
+        .unwrap()
+        .file_path()
+        .unwrap()
+        .to_owned();
+    assert_eq!(source, "assets/roof.obj");
+    assert_eq!(
+        editor.app.world.get::<&TextureSource>(box_).unwrap().path,
+        "assets/brick.png"
+    );
+    editor.until("roof", |editor| shows(editor, "roof"));
+
+    let before = count(&editor);
+    for name in ["tower.obj", "brick.png"] {
+        let file = elsewhere.path().join(name);
+        let slashes = |path: &Path| path.to_str().unwrap().replace('\\', "/");
+        let error = drop(&mut editor, file.clone()).unwrap_err();
+        let (file, folder) = (slashes(&file), slashes(files.path()));
+        assert_eq!(
+            error,
+            format!("{file}: a scene can only use files in the assets folder ({folder}): copy it there first")
+        );
+    }
+    assert_eq!(count(&editor), before);
+    assert_eq!(
+        editor.app.world.get::<&TextureSource>(box_).unwrap().path,
+        "assets/brick.png"
+    );
 }
 
 #[test]
