@@ -36,6 +36,27 @@ impl StorybookTestOptions {
             None => self.compare,
         }
     }
+
+    /// [`compare_for`](Self::compare_for), widened for scenes on a software rasterizer: the
+    /// goldens come from hardware, and lavapipe differs from them by a constant amount (texture
+    /// filtering, sub-pixel edges, additive rounding; at most 0.31 % of pixels by more than 16
+    /// levels, SSIM ≥ 0.993). UI stories (tag `ui`) match there as they are and stay strict, and
+    /// so does a comparison the caller chose.
+    fn compare_on(&self, story: &Story, software: bool) -> CompareOptions {
+        let compare = self.compare_for(story);
+        if !software || story.has_tag("ui") || self.compare != CompareOptions::default() {
+            return compare;
+        }
+        let wide = compare
+            .channel_tolerance(16)
+            .max_diff_fraction(compare.max_diff_fraction.max(0.005));
+        // A story that sets its own tolerance decides alone how much may differ.
+        if story.tolerance.is_some() {
+            wide
+        } else {
+            wide.min_ssim(0.99)
+        }
+    }
 }
 
 /// Result of one story's golden comparison.
@@ -78,6 +99,7 @@ fn record_story_failure(golden: &GoldenDir, id: &str, message: &str) {
 /// Screenshot-test every selected story against `<golden.dir>/<story id>.png` without
 /// panicking. Stories are rendered with default knobs after [`Story::ticks`] ticks.
 pub fn check_storybook(book: &Storybook, golden: &GoldenDir, options: &StorybookTestOptions) -> Vec<StoryCheck> {
+    let software = space3d_test::gpu_info().is_ok_and(|gpu| gpu.is_software());
     book.select(options.filter.as_deref())
         .into_iter()
         .map(|story| {
@@ -97,7 +119,7 @@ pub fn check_storybook(book: &Storybook, golden: &GoldenDir, options: &Storybook
                             golden,
                             &story.id,
                             captured,
-                            &options.compare_for(story),
+                            &options.compare_on(story, software),
                             &options.policy,
                         ) {
                             Ok(o) => StoryCheckOutcome::Passed(o),
@@ -211,6 +233,25 @@ mod tests {
         assert_eq!(o.compare_for(&loose).max_diff_fraction, 0.05f32 as f64);
         let strict = Story::new("b", |_, _| {});
         assert_eq!(o.compare_for(&strict), CompareOptions::default());
+    }
+
+    #[test]
+    fn only_scenes_are_widened_on_software_gpus() {
+        let o = StorybookTestOptions {
+            policy: GoldenPolicy::default(),
+            ..Default::default()
+        };
+        let scene = Story::new("a", |_, _| {});
+        let ui = Story::new("b", |_, _| {}).tag("ui");
+        assert_eq!(o.compare_on(&scene, false), CompareOptions::default());
+        assert_eq!(o.compare_on(&ui, true), CompareOptions::default());
+        let wide = o.compare_on(&scene, true);
+        assert_eq!((wide.channel_tolerance, wide.min_ssim), (16, Some(0.99)));
+        let exact = StorybookTestOptions {
+            compare: CompareOptions::exact(),
+            ..o
+        };
+        assert_eq!(exact.compare_on(&scene, true), CompareOptions::exact());
     }
 
     #[test]
