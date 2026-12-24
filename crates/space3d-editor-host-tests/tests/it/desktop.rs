@@ -180,6 +180,17 @@ fn a_parent_that_is_not_there_is_told_at_the_start() {
 }
 
 #[test]
+fn the_status_says_when_there_is_more() {
+    let level = TREES.replace(
+        r#""Name": "oak","#,
+        r#""Name": "oak", "Parent": "00000000-0000-0000-0000-000000000009","#,
+    );
+    let desktop = Desktop::started(level.leak());
+    let says = format!("{}: {SAYS} · and 1 more, see the console", desktop.file.display());
+    assert_eq!(desktop.status(), says);
+}
+
+#[test]
 fn a_file_of_another_scene_says_nothing_of_this_one() {
     let mut desktop = Desktop::new(TREES_APART, Some(&adrift()));
     desktop.settle();

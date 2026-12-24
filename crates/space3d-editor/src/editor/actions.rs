@@ -661,11 +661,16 @@ fn read_scene(path: String) -> Task<Result<SceneFile, String>> {
     })
 }
 
-/// The first of them, and how many more there are: the status is one line.
+/// The first of them for the status, which is one line, and the others in the console.
 fn in_a_line(told: &[String]) -> String {
-    let first = told.first().cloned().unwrap_or_default();
-    match told.len() {
-        0 | 1 => first,
-        n => format!("{first} · and {} more like that", n - 1),
+    let Some((first, others)) = told.split_first() else {
+        return String::new();
+    };
+    for other in others {
+        tracing::warn!("editor: {other}");
+    }
+    match others.len() {
+        0 => first.clone(),
+        n => format!("{first} · and {n} more, see the console"),
     }
 }
