@@ -167,7 +167,6 @@ fn set_each(component: &str, path: Value, values: Value, last: bool) -> Value {
 #[test]
 fn each_of_them_gets_its_own_value_in_one_step() {
     let mut editor = Editor::with(&shapes());
-    editor.done(json!({"command": "add-component", "ids": [id(5)], "component": "Material"}));
     editor.done(set(
         json!([id(5)]),
         "Material",
