@@ -658,7 +658,8 @@ pub fn apply(input: &mut Input, actions: &[PointerAction]) {
 #[derive(Clone, Debug)]
 pub struct TouchMouse {
     /// Whether fingers move the mouse and make gestures. Off: [`Self::touch`] only records
-    /// the touch ([`Input::touches`]).
+    /// the touch ([`Input::touches`]), and a mouse that rests is taken out of the window by a
+    /// finger that goes down, until it moves again.
     pub enabled: bool,
     /// The state machine and its thresholds (but the slop: see [`Self::scale`]).
     pub pointer: TouchPointer,
@@ -699,11 +700,15 @@ impl TouchMouse {
     /// [`Self::touch`] at `now` seconds (a test's own clock, shared with [`Self::frame_at`]).
     pub fn touch_at(&mut self, input: &mut Input, id: u64, phase: TouchPhase, p: Vec2, now: f64) {
         // The mouse first: the UI takes a finger for its pointer only while there is no mouse.
+        let buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
         if self.enabled {
             let mut actions = Vec::new();
             self.pointer.config.slop = TouchPointerConfig::SLOP_POINTS * self.scale.max(1.0);
             self.pointer.touch(id, phase, p, now, &mut actions);
             apply(input, &actions);
+        } else if phase == TouchPhase::Started && !buttons.iter().any(|&b| input.mouse_pressed(b)) {
+            // Whoever has both, as on a laptop with a touch screen, uses the finger now.
+            input.inject_mouse_left();
         }
         input.inject_touch(id, phase, p);
     }

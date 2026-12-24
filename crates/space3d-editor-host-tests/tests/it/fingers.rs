@@ -5,6 +5,7 @@ use serde_json::json;
 use space3d_core::Transform;
 use space3d_core::glam::{Vec2, Vec3};
 use space3d_editor::EditorCamera;
+use space3d_platform::touch_pointer::TouchMouse;
 use space3d_platform::{Input, TouchPhase};
 
 const SCREEN: Vec2 = Vec2::new(1280.0, 720.0);
@@ -12,7 +13,7 @@ const SCREEN: Vec2 = Vec2::new(1280.0, 720.0);
 fn touch(editor: &mut Editor, fingers: &[(u64, Vec2)], phase: TouchPhase) {
     let input = editor.app.resources.expect_mut::<Input>();
     for &(finger, at) in fingers {
-        input.inject_touch(finger, phase, at);
+        TouchMouse::default().touch(input, finger, phase, at);
     }
     editor.frames(1);
 }
@@ -73,6 +74,17 @@ fn one_finger_turns_the_camera_around_its_middle() {
     let everything = editor.everything();
     assert_eq!(Editor::last(&everything, "selection")["ids"], json!([id(1)]), "no box");
     assert_eq!(Editor::last(&everything, "state")["canUndo"], false);
+}
+
+#[test]
+fn a_finger_turns_also_after_the_mouse_was_used() {
+    let mut editor = before_the_player();
+    let input = editor.app.resources.expect_mut::<Input>();
+    input.inject_mouse_move(SCREEN * 0.6);
+    editor.frames(2);
+    let before = stand(&editor);
+    swipe(&mut editor, EMPTY, EMPTY + Vec2::new(100.0, 0.0));
+    assert!((stand(&editor).1 - before.1).abs() > 0.1);
 }
 
 #[test]
