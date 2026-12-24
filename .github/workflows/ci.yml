@@ -64,7 +64,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: screenshot-diffs-${{ matrix.os }}
-          path: "**/__screenshots__/**/*.{actual,diff}.png"
+          path: |
+            **/__screenshots__/**/*.actual.png
+            **/__screenshots__/**/*.diff.png
           if-no-files-found: ignore
 
   wasm:
