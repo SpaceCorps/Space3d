@@ -121,6 +121,8 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 
 //#OUTPUT
 
+//#CLIP
+
 fn quat_to_mat3(q_in: vec4<f32>) -> mat3x3<f32> {
     let q = normalize(q_in);
     let x2 = q.x + q.x;
@@ -183,7 +185,9 @@ fn vs_main(v: VertexInput, inst: InstanceInput) -> VsOut {
     let n = cof * v.normal * select(1.0, -1.0, det < 0.0);
 
     var out: VsOut;
-    out.clip = view.view_proj * world;
+    // The instance first: its translation and the camera are both far from the origin, what is
+    // left of them and the mesh is not.
+    out.clip = s3d_clip_from_eye(mat3x3<f32>(a, b, c) * v.position + (model[3].xyz - view.camera_pos.xyz));
     out.world_pos = world.xyz;
     out.normal = n;
     let rect = instance_uv_rect(inst);

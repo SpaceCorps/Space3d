@@ -26,6 +26,11 @@
 /// Prefix your own helper functions (e.g. `my_`) to avoid clashes with the template; every name
 /// the engine adds is prefixed `s3d_` / `S3D_`.
 ///
+/// A `vertex_hook` that moves a vertex sets `out.world_pos` and `out.clip = s3d_clip(out.world_pos)`.
+/// The built-in shader places vertices relative to the camera in the same way, so surfaces close
+/// behind each other keep their order at any distance from the origin; `view.view_proj * world`
+/// rounds differently for every camera position and makes them flicker while the camera moves.
+///
 /// The `view` uniform is the shared `View` of `VIEW_WGSL`: besides `view_proj`,
 /// `camera_pos`, `ambient` and the lights it has `view`, `proj`, `inv_view_proj`, `inv_proj`,
 /// `inv_proj_rot` (the inverse of `proj` times the view's rotation only, computed in `f64`:

@@ -39,7 +39,7 @@ struct VOut {
 fn sh_out(local: vec3<f32>, nl: vec3<f32>) -> VOut {
     var o: VOut;
     let w = sh.model * vec4<f32>(local, 1.0);
-    o.clip = view.view_proj * w;
+    o.clip = s3d_clip(w.xyz);
     o.local = local;
     o.nl = nl;
     o.wpos = w.xyz;
@@ -290,7 +290,7 @@ fn sh_additive(c: vec3<f32>) -> vec4<f32> {
     let right = vec3<f32>(view.view[0][0], view.view[1][0], view.view[2][0]);
     let up = vec3<f32>(view.view[0][1], view.view[1][1], view.view[2][1]);
     let wp = p + (right * c.x + up * c.y) * 0.5 * i.c.w * (1.0 - 0.5 * t);   // c.w is the diameter
-    o.clip = select(vec4<f32>(0.0, 0.0, -2.0, 1.0), view.view_proj * vec4<f32>(wp, 1.0), alive);
+    o.clip = select(vec4<f32>(0.0, 0.0, -2.0, 1.0), s3d_clip(wp), alive);
     o.uv = c;
     o.col = i.c.rgb;
     o.k = (1.0 - t) * (1.0 - t) * smoothstep(0.0, 0.05, max(age, 0.0));
@@ -313,7 +313,7 @@ fn sh_additive(c: vec3<f32>) -> vec4<f32> {
     var side = cross(i.b.xyz, to_cam);
     let sl = length(side);
     side = select(vec3<f32>(1.0, 0.0, 0.0), side / sl, sl > 1e-6);
-    o.clip = view.view_proj * vec4<f32>(mid + side * c.x * i.c.w, 1.0);
+    o.clip = s3d_clip(mid + side * c.x * i.c.w);
     o.uv = vec2<f32>(c.x, along);
     o.col = i.c.rgb;
     o.k = 1.0;

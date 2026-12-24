@@ -573,13 +573,30 @@ on average for an eye drifting 0.03 units per frame) as the eye drifts, and the 
 follows that rotation faithfully. For a camera far from the origin build the rotation from
 yaw/pitch (as `tests/sky_precision.rs` does) or from an offset relative to a local origin.
 
-**What this does not fix: depth.** Geometry is still transformed in absolute `f32` world space
-(`clip = view_proj · model · position` in `forward.wgsl` and `depth.wgsl`), so at ~430 000 units
-the product carries ~0.03 clip units of rounding that changes with every camera pose, and the
-Depth32Float compare picks different winners for surfaces a few units apart (z-fighting of thin
-plates, station pops). Camera-relative rendering (subtracting the camera position from model
-translations in `f64`/split floats) is planned next; until it lands, scenes that need fine depth
-resolution should still sit near the origin (`migration.md` §12).
+**Depth.** Camera views place vertices relative to the camera, too
+(`shaders/common/clip.wgsl`):
+
+```text
+offset = mat3(model) · position + (model translation − camera_pos)
+clip   = proj · (mat3(view) · offset, 1)
+```
+
+The product `view_proj · world` it replaces rounds clip z and clip w each by itself, by something
+else for every camera pose: 1e-4 two kilometres from the origin, 0.03 at 430 000 units. Divided by
+a near plane of 0.1 that is worth centimetres of depth a few units away, and the Depth32Float
+compare picked different winners for surfaces close behind each other whenever the camera moved
+(a poster on a wall, plates on a hull). `crates/space3d-render/tests/it/depth_precision.rs` holds
+two planes 2 mm apart, 2.1 km from the origin, for 200 frames of a moving camera: with the old
+product 60 of them had wrong pixels, a quarter of all pixels in all; now none has.
+
+Sprites, strips and distortion meshes go the same way, and hooks, nodes and overlays call
+`s3d_clip(world)` or `s3d_clip_from_eye(offset)` (in `VIEW_WGSL` and in every forward shader).
+Depth views (`depth.wgsl`, shadow maps) still use their light matrix.
+
+What stays: world positions are `f32`, so at 430 000 units a model or the camera moves in steps of
+0.03, all of them alike for one camera pose; and the depth buffer runs from 0 at the near plane
+to 1 at the far one, so two surfaces need `6e-8 · distance² / near` between them to be told apart
+(0.6 mm at 32 units with near 0.1, 6 mm at 100). Reversed Z would lift the second limit.
 
 **How it is guarded.** `crates/space3d-render/tests/sky_precision.rs` renders a high-frequency
 procedural star/nebula cubemap (512² faces: nebula noise, grain and single-texel stars, so there

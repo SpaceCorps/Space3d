@@ -10,6 +10,9 @@ pub const MAX_POINT_LIGHTS: usize = 16;
 /// The `View` struct declarations shared by the forward shader (`//#VIEW`) and `VIEW_WGSL`.
 pub const VIEW_STRUCTS: &str = include_str!("../shaders/common/view.wgsl");
 
+/// `s3d_clip` and `s3d_clip_from_eye`, for shaders that declare `view`.
+pub const CLIP_WGSL: &str = include_str!("../shaders/common/clip.wgsl");
+
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
 pub struct GpuDirLight {

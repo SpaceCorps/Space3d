@@ -23,7 +23,7 @@ mod workers;
 use build::{Builds, Job, Outcome, SharedModule, Target};
 pub use forward::{GpuMaterial, SUN_FORMAT, lighting_globals};
 pub use instance::ext_fits;
-pub use view::{GpuDirLight, GpuPointLight, GpuView, MAX_DIR_LIGHTS, MAX_POINT_LIGHTS, VIEW_STRUCTS};
+pub use view::{CLIP_WGSL, GpuDirLight, GpuPointLight, GpuView, MAX_DIR_LIGHTS, MAX_POINT_LIGHTS, VIEW_STRUCTS};
 
 /// Depth buffer format used by every pass.
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;

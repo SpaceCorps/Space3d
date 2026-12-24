@@ -5,8 +5,9 @@
 use super::build::{Built, Job, Outcome};
 use super::instance::{instance_attributes, instance_locations, instance_wgsl};
 use super::{
-    CLASS_BLEND, CLASS_DOUBLE_SIDED, DEPTH_FORMAT, KIND_COLOR_LAYERED, KIND_DATA_LAYERED, PipelineKey, Pipelines,
-    VIEW_STRUCTS, output_constants, parse_and_validate, sampled_view_dimension, texture_entry, uniform_entry,
+    CLASS_BLEND, CLASS_DOUBLE_SIDED, CLIP_WGSL, DEPTH_FORMAT, KIND_COLOR_LAYERED, KIND_DATA_LAYERED, PipelineKey,
+    Pipelines, VIEW_STRUCTS, output_constants, parse_and_validate, sampled_view_dimension, texture_entry,
+    uniform_entry,
 };
 use crate::arena::{EXT_VERTEX_SIZE, VERTEX_ATTRIBUTES, VERTEX_SIZE, ext_attributes};
 use crate::instance::InstanceLayout;
@@ -153,6 +154,7 @@ pub fn forward_shader(layout: &InstanceLayout, kinds: u8, ext: bool, custom: Opt
     FORWARD_TEMPLATE
         .replace("//#CONSTS", &consts)
         .replace("//#VIEW", VIEW_STRUCTS)
+        .replace("//#CLIP", CLIP_WGSL)
         .replace("//#OUTPUT", OUTPUT_WGSL)
         .replace("//#TEXTURE", &texture_wgsl(color_layered, data_layered))
         .replace("//#EXT_VERTEX", &ext_vertex)

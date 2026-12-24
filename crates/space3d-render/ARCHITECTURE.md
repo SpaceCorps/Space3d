@@ -583,6 +583,11 @@ resource: four floats of its own, read as `view.globals` (a clock for swaying fo
 The engine never reads them; without the resource they are zero. Render nodes and overlays see
 the same member through `VIEW_WGSL`. Shadow and depth passes do not run vertex hooks.
 
+A hook that moves a vertex sets `out.clip = s3d_clip(out.world_pos)`, not `view.view_proj * …`:
+the built-in shader places vertices relative to the camera (`shaders/common/clip.wgsl`), and the
+two differ by the `f32` rounding of absolute coordinates, which changes with every camera pose
+and flickers between surfaces close behind each other. `VIEW_WGSL` has the function too.
+
 Each (instance layout, sRGB mode, texture kind, shader version) gets its own module and
 pipelines, cached like the built-in ones; the material's shader is part of its identity and
 of the batch order. `update_shader` (hot reload) bumps a version that drops the old

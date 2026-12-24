@@ -39,15 +39,16 @@ struct DmOut {
 
 @vertex
 fn vs_distortion(in: DmIn) -> DmOut {
-    let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
-    let world = model * vec4<f32>(in.position, 1.0);
-    let clip = view.view_proj * world;
+    // As the forward shader places its vertices: the instance's translation and the camera first.
+    let turned = mat3x3<f32>(in.m0.xyz, in.m1.xyz, in.m2.xyz) * in.position;
+    let from_eye = turned + (in.m3.xyz - view.camera_pos.xyz);
+    let clip = s3d_clip_from_eye(from_eye);
     var out: DmOut;
     out.pos = clip;
     out.uv = in.uv;
     out.weight = in.color.a;
     out.clip = clip.xyw;
-    out.view_depth = s3d_view_depth_of(world.xyz);
+    out.view_depth = s3d_view_depth_from_eye(from_eye);
     out.params = in.params;
     out.extra = in.extra;
     return out;

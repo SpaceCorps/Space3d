@@ -31,7 +31,7 @@ fn vertex_hook(v: VertexInput, inst: InstanceInput, out: VsOut) -> VsOut {{
         let push = (1.0 - smoothstep(0.12, 0.91, length(d))) * smoothstep(0.0, 0.75, v.position.y);
         o.world_pos += vec3<f32>(d.x, -0.28, d.y) * push;
     }}
-    o.clip = view.view_proj * vec4<f32>(o.world_pos, 1.0);
+    o.clip = s3d_clip(o.world_pos);
     return o;
 }}
 

@@ -30,9 +30,14 @@ fn s3d_view_depth_at(px: vec2<i32>) -> f32 {
     return -v.z / v.w;
 }
 
-// Positive view-space distance of a world position.
+// Positive view-space distance of a world position (counted from the camera, see `s3d_clip`).
 fn s3d_view_depth_of(world: vec3<f32>) -> f32 {
-    return -(view.view * vec4<f32>(world, 1.0)).z;
+    return s3d_view_depth_from_eye(world - view.camera_pos.xyz);
+}
+
+// The same of an offset from the camera (in world axes).
+fn s3d_view_depth_from_eye(offset: vec3<f32>) -> f32 {
+    return -dot(vec3<f32>(view.view[0].z, view.view[1].z, view.view[2].z), offset);
 }
 
 // Soft fade of a fragment at view distance `frag_view_depth` against the scene: 0 on contact,

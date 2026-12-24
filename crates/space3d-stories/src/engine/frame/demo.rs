@@ -271,10 +271,10 @@ impl SoftParticles {
                 let up = vec3<f32>(view.view[0].y, view.view[1].y, view.view[2].y);
                 let world = p.xyz + (right * c.x + up * c.y) * p.w;
                 var out: Out;
-                out.pos = view.view_proj * vec4<f32>(world, 1.0);
+                out.pos = s3d_clip(world);
                 out.uv = c;
                 out.color = COLORS[i];
-                out.view_depth = -(view.view * vec4<f32>(world, 1.0)).z;
+                out.view_depth = s3d_view_depth_of(world);
                 return out;
             }}
             @fragment fn fs(in: Out) -> @location(0) vec4<f32> {{

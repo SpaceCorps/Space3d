@@ -368,6 +368,12 @@ fn custom_shaders_compile_against_every_permutation() {
              o.clip = view.proj * view.view * vec4<f32>(o.world_pos, 1.0);
              return o;
          }",
+        "fn vertex_hook(v: VertexInput, inst: InstanceInput, out: VsOut) -> VsOut {
+             var o = out;
+             o.world_pos += vec3<f32>(0.0, 0.1, 0.0);
+             o.clip = s3d_clip(o.world_pos);
+             return o;
+         }",
     ];
     let shaders: Vec<ShaderHandle> = fixtures
         .iter()

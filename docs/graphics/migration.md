@@ -46,7 +46,7 @@ order (spec D19).
 | [9](#9-loading-screens-prewarm) | map loading | `GraphicsQuality::prewarm_request` |
 | [10](#10-web) | `web/`, settings | Low on WebGL2 |
 | [11](#11-tests-and-performance) | `client/tests` | goldens per backend, `DownlevelOverride::webgl2()`, `GpuTimings` |
-| [12](#12-far-from-the-origin-the-sky-no-longer-cares-depth-still-does) | `docs/DEVELOPMENT.md` layout rule, stage placement | `View::inv_proj_rot` (sky independent of position); depth still needs the origin until camera-relative rendering |
+| [12](#12-far-from-the-origin-sky-and-depth-no-longer-change-with-the-camera) | `docs/DEVELOPMENT.md` layout rule, stage placement, hooks that move vertices | `View::inv_proj_rot` (sky independent of position); vertices placed relative to the camera, `s3d_clip(world)` for hooks |
 
 ## 0. Update the engine
 
@@ -528,7 +528,7 @@ signatures, every node's pipelines (particles, sky) and the post pipelines.
   100k particles, every feature) costs ~1.5 ms GPU at 1080p on an M4 Max
   ([`../performance.md`](../performance.md)).
 
-## 12. Far from the origin: the sky no longer cares, depth still does
+## 12. Far from the origin: sky and depth no longer change with the camera
 
 The game's rule "scenes with a sky stay near the origin" (`docs/DEVELOPMENT.md`; login,
 landing and Skylab backdrops kept near the origin with fitted near planes) was a workaround for two
@@ -550,16 +550,16 @@ different precision problems. The engine fixes them in two steps.
   `Transform::looking_at` far from the origin derives that rotation from `f32` absolute positions
   (quantized by 0.008 units at 85 000: worst case ~0.3 px of sky wobble at 3456 × 2234 for a target 50
   units away; measured with the eye drifting 0.03 units per frame it is ~0.05 px on average). Build the camera's rotation from yaw/pitch (or from a local offset) instead.
-* **Depth: not yet.** Vertex transforms are still done in absolute `f32` world space
-  (`forward.wgsl` and `depth.wgsl`: `clip = view_proj · (model · position)`), so at |world| ~ 430 000
-  the rounding of each product (~0.03 clip units, different for every camera pose) still costs
-  ~4 world units of depth at 1 500 units with near 10, and thin plates a few centimetres above a
-  hull still swap depth winners frame to frame. Until camera-relative rendering lands, keep what
-  needs fine depth resolution (stations with detail plates, the Skylab, anything with coplanar-ish
-  surfaces) near the origin with a near plane fitted to the scene, exactly as the layout rule says.
-  **Camera-relative rendering is planned next** (subtract the camera position from model
-  translations, in `f64` or split floats on the CPU and/or a hi/lo pair on the GPU, with reversed
-  Z as an option); when it lands the rest of the rule can be dropped and this section will say so.
+* **Depth: vertices are placed relative to the camera.** The forward shader subtracts the camera
+  position from the model's translation before it projects, so the rounding no longer changes with
+  the camera's pose and surfaces close behind each other keep their order while it moves
+  ([`frame.md`](frame.md#the-sky-does-not-depend-on-the-cameras-position): the math, the test).
+  **Change your own shaders:** a `vertex_hook`, node or overlay that writes
+  `view.view_proj * vec4<f32>(world, 1.0)` still works, but its vertices no longer lie exactly on
+  those of the built-in shader; write `s3d_clip(world)`. Two limits stay:
+  positions are `f32`, in steps of 0.03 at |world| ~ 430 000, so thin plates a few
+  centimetres above a hull still belong near the origin; and the depth buffer resolves
+  `6e-8 · distance² / near`, so fit the near plane to the scene.
 
 ## Checklist
 

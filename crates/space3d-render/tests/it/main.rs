@@ -10,6 +10,7 @@ mod post_common;
 mod capture_hdr;
 mod city_effects;
 mod custom_shader;
+mod depth_precision;
 mod depth_views;
 mod environment;
 mod footprint;
