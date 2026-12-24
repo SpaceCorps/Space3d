@@ -32,3 +32,10 @@ jobs:
       # nextest does not run doctests.
       - if: ${{ !cancelled() }}
         run: cargo test --workspace --exclude hello_cube_mobile --doc
+      - name: Upload screenshot diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-diffs-lavapipe
+          path: "**/__screenshots__/**/*.{actual,diff}.png"
+          if-no-files-found: ignore
