@@ -42,7 +42,7 @@ windows-sys = { workspace = true, features = [
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5.2"
 objc2-app-kit = { version = "0.2.2", features = ["NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.2.2", features = ["NSGeometry"] }
+objc2-foundation = { version = "0.3.2", features = ["NSGeometry"] }
 
 # Gamepads (src/gamepad.rs). Desktop only: gilrs has no Android or iOS backend (Android pads
 # come through winit's key events, runner.rs), and the web one is not wired yet.

@@ -543,7 +543,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.5",
  "shlex",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -5741,7 +5741,7 @@ dependencies = [
  "objc2 0.5.3",
  "objc2 0.6.5",
  "objc2-app-kit",
- "objc2-foundation 0.2.2",
+ "objc2-foundation 0.3.2",
  "pollster",
  "space3d-core",
  "space3d-render",
