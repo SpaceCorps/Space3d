@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);CS1591;xUnit1051</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <ProjectReference Include="../../src/Space3d.Testing/Space3d.Testing.csproj" />
+    <ProjectReference Include="../../tools/Space3d.Compile/Space3d.Compile.csproj" />
+  </ItemGroup>
+</Project>

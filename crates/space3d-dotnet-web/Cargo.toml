@@ -1,0 +1,17 @@
+[package]
+name = "space3d-dotnet-web"
+description = "The prebuilt engine for the browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+space3d = { path = "../space3d", default-features = false, features = ["render", "platform", "assets", "audio", "physics", "scene", "level", "level-assets", "ui"] }
+space3d-dotnet-host.workspace = true
+space3d-dotnet-wire.workspace = true
+wasm-bindgen.workspace = true

@@ -1,0 +1,69 @@
+// The page of one game: `game.json` names its files. With `?live` it plays each new build at once.
+import * as engine from "./engine.js";
+import { dotnet } from "./_framework/dotnet.js";
+import { load } from "./loader.js";
+
+const status = document.getElementById("status");
+const error = document.getElementById("error");
+let over = false; // nothing can play in this page any more
+const show = (text, isOver = false) => {
+  over ||= isOver;
+  error.textContent = text;
+  error.hidden = !text;
+  if (text) console.error(text);
+};
+/** Something is wrong, and the game plays on. */
+const note = (text) => error.textContent.includes(text) || show([error.textContent, text].filter(Boolean).join("\n"));
+// The engine itself broke, in a frame of its own: nobody else would say it.
+addEventListener("error", ({ error: err }) => {
+  if (err instanceof WebAssembly.RuntimeError) show(`The engine stopped: ${err.message}. The page has to be loaded again.`, true);
+});
+// The page around this one notices when it hangs, see watch.js.
+if (parent !== window) setInterval(() => parent.postMessage({ space3d: "alive" }, "*"), 500);
+
+const game = new URL(new URLSearchParams(location.search).get("game") ?? "game/", location.href);
+const bytes = async (path) => {
+  const answer = await fetch(new URL(path, game));
+  if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
+  return new Uint8Array(await answer.arrayBuffer());
+};
+const have = new Map();
+
+/** Fetch what is new in this build, then start the game. */
+async function play(space3d) {
+  const about = JSON.parse(new TextDecoder().decode(await bytes("game.json")));
+  if (about.bundle !== bundle.id)
+    throw new Error(`This game was compiled for another bundle of the engine (${about.bundle}) than this page has (${bundle.id}). Compile it again, or play it with its own bundle.`);
+  await Promise.all(Object.entries(about.files).map(async ([path, version]) => {
+    if (have.get(path) === version) return;
+    const file = await bytes(`${path}?v=${version}`);
+    have.set(path, version);
+    if (path === about.dll) space3d.dll = file;
+    else if (path === about.lines) space3d.lines = JSON.parse(new TextDecoder().decode(file));
+    else space3d.file(path, file);
+  }));
+  show("");
+  document.title = about.title ?? "Space3d";
+  space3d.play(space3d.dll, about.seed ?? 1, space3d.lines);
+}
+
+let bundle;
+try {
+  bundle = await (await fetch(new URL("bundle.json", import.meta.url))).json();
+  const space3d = await load({ engine, dotnet, onError: show, onProblem: note });
+  window.halves = space3d; // for the tools (`window.space3d` is the canvas)
+  await play(space3d);
+  status.remove();
+  if (new URLSearchParams(location.search).has("live")) {
+    const news = new EventSource("changes");
+    news.onmessage = ({ data }) => {
+      const { ok, messages } = JSON.parse(data);
+      if (ok && over) location.reload();
+      else if (ok) play(space3d).catch((err) => show(String(err.message ?? err)));
+      else show(messages.join("\n")); // the old game plays on
+    };
+  }
+} catch (err) {
+  status.remove();
+  show(String(err.message ?? err));
+}

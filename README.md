@@ -351,6 +351,14 @@ SPACE3D_HEADLESS=1 SPACE3D_EXIT_AFTER_FRAMES=60 cargo run -p hello_cube   # no w
 SPACE3D_HEADLESS=1 cargo run -p graphics_showcase --release   # writes graphics_showcase.png
 ```
 
+## Games in C# (preview)
+
+Games can also be written in C#. They run on the same engine, built once in release mode, so a changed line is on the
+page after a C# compile and without a Rust build. Take C# for small and single-player games; take Rust for online games,
+very many things or the best speed. It is a preview: browser only, a part of the engine, and names may still change.
+Start at [dotnet/README.md](dotnet/README.md); the measurements are in [dotnet/docs/PROOF.md](dotnet/docs/PROOF.md).
+Nobody who writes a game in Rust needs .NET.
+
 ## Dependency policy: latest stable only
 
 Every dependency is pinned to its newest **stable** release (no alpha/beta/rc) in
