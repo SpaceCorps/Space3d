@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import path from "node:path";
 import { tarZst, zip } from "./archive.mjs";
 import { HASH } from "../web/wire.g.js";
-import { artifacts, dotnet, filesIn, references, root } from "./parts.mjs";
+import { artifacts, bundleId, dotnet, filesIn, references, root } from "./parts.mjs";
 
 const out = path.join(artifacts, "bundle");
 mkdirSync(out, { recursive: true });
@@ -45,6 +45,9 @@ const parts = {
     add("page/_framework/", path.join(artifacts, "dotnet/publish/Space3d.Browser/release/wwwroot/_framework"));
     add("references/", references);
     add("", path.join(root, "tools/bundle"), ["game.props"], text);
+    // The page and its games say which library they are made for, and one is not played by the other.
+    files["page/bundle.json"] = Buffer.from(`${JSON.stringify({ id: bundleId() })}\n`);
+    files["game.props"] = Buffer.from(files["game.props"].toString("utf8").replace("@BUNDLE@", bundleId()));
     const template = path.join(root, "templates/basic");
     const own = filesIn(template).filter((name) => !/(^|\/)(bin|obj|space3d)\//.test(name));
     add("template/", template, own, (file) => (file.endsWith(".wav") ? readFileSync(file) : text(file)));

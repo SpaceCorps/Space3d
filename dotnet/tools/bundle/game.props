@@ -23,6 +23,8 @@
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- Which bundle's library the game is compiled against; tools/pack.mjs puts it in. -->
+    <Space3dBundleId>@BUNDLE@</Space3dBundleId>
     <!-- The finished page. Any web server can serve this folder as it is. -->
     <Space3dPage>$(MSBuildProjectDirectory)/bin/page/</Space3dPage>
   </PropertyGroup>
@@ -49,7 +51,7 @@
       <Space3dFiles>@(Space3dHashed->'"%(As)": "%(FileHash)"', ', ')</Space3dFiles>
       <Space3dTitle>$(Title.Replace('\', '\\').Replace('"', '\"'))</Space3dTitle>
     </PropertyGroup>
-    <WriteLinesToFile File="$(Space3dPage)game/game.json" Overwrite="true" Lines="{&quot;title&quot;: &quot;$(Space3dTitle)&quot;, &quot;dll&quot;: &quot;game.dll&quot;, &quot;files&quot;: {$(Space3dFiles)}}" />
+    <WriteLinesToFile File="$(Space3dPage)game/game.json" Overwrite="true" Lines="{&quot;title&quot;: &quot;$(Space3dTitle)&quot;, &quot;bundle&quot;: &quot;$(Space3dBundleId)&quot;, &quot;dll&quot;: &quot;game.dll&quot;, &quot;files&quot;: {$(Space3dFiles)}}" />
     <Message Importance="high" Text="The page of the game: $(Space3dPage)" />
   </Target>
 </Project>
