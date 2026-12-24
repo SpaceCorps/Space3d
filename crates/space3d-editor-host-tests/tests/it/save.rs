@@ -4,7 +4,9 @@ use crate::{Editor, LEVEL, id};
 use serde_json::{Value, json};
 use space3d_core::Transform;
 use space3d_core::glam::{Vec2, Vec3};
+use space3d_core::hecs::Entity;
 use space3d_platform::{Input, KeyCode, MouseButton};
+use space3d_scene::{ComponentRegistry, StableId};
 
 const SIZE: Vec2 = Vec2::new(1280.0, 720.0);
 
@@ -197,6 +199,42 @@ fn a_file_with_something_unknown_is_left_alone() {
     editor.load(LEVEL);
     editor.take();
     editor.save();
+}
+
+/// A component of the game's own that refers to another entity.
+#[derive(Clone)]
+struct Follow(Entity);
+
+#[test]
+fn a_component_that_refers_to_nothing_is_told() {
+    let mut editor = Editor::new();
+    editor
+        .app
+        .resources
+        .expect_mut::<ComponentRegistry>()
+        .register_mapped::<Follow, StableId>(
+            "Follow",
+            |follow, ctx| ctx.stable_id(follow.0),
+            |id, ctx| ctx.entity(id).map(Follow),
+        );
+    let level = |n: u32| {
+        LEVEL.replace(
+            r#""Name": "camera","#,
+            &format!(r#""Name": "camera", "Follow": "{}","#, id(n)),
+        )
+    };
+    editor.quiet();
+    editor.load(&level(1));
+    assert!(Editor::all(&editor.take(), "error").is_empty());
+    assert!(editor.has::<Follow>("camera"));
+
+    editor.load(&level(9));
+    let messages = editor.take();
+    assert_eq!(Editor::last(&messages, "loaded")["entities"], 3);
+    assert_eq!(
+        Editor::last(&messages, "error")["message"],
+        "assets/scene.ron: camera has no Follow any more: it refers to something that is not in the file"
+    );
 }
 
 #[test]

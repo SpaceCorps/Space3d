@@ -13,6 +13,7 @@ use space3d_ui::{UiPlugin, UiTheme};
 use std::sync::{Arc, Mutex};
 
 mod add;
+mod desktop;
 mod entities;
 mod fingers;
 mod hostile;

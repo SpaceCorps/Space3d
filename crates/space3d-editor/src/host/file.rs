@@ -2,17 +2,16 @@
 
 use super::{Host, now};
 use crate::asset_browser::retry_failed;
-use crate::components::{find_all_by_id, short_name, shortened};
+use crate::components::{find_all_by_id, short_name};
 use crate::editor::{Tools, with_registry};
+use crate::scene_file::SceneFile;
 use crate::scene_ops;
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Parent, SystemCtx};
 use space3d_editor_protocol::Event;
 use space3d_level_assets::LevelAssets;
 use space3d_render::RenderAssets;
-use space3d_scene::{ComponentRegistry, Scene, SceneFormat, StableId};
-use space3d_scene_ids::renew_repeated;
-use space3d_scene_loss::{Unknown, unknown};
+use space3d_scene::{Scene, SceneFormat, StableId};
 use space3d_scene_outline::{FileOrder, outline};
 use std::collections::HashSet;
 
@@ -176,27 +175,15 @@ impl Host {
 /// Put the scene of a file into the world instead of the one that is there. Nothing changes when it
 /// cannot be read, or not all of it. Also returns what is not as the file says.
 fn spawn(sys: &mut SystemCtx, path: &str, text: &str) -> Result<(Scene, Vec<Entity>, Vec<String>), String> {
-    let format = SceneFormat::from_path(path);
-    let mut scene = Scene::from_bytes(text.as_bytes(), format).map_err(|err| err.to_string())?;
-    // The next save would take it out of the file.
-    let registry = sys.resources.get::<ComponentRegistry>();
-    if let Some(Unknown { at, what }) = registry.and_then(|registry| unknown(text, format, &scene, registry)) {
-        let at = if at.is_empty() {
-            at
-        } else {
-            format!("{}: ", shortened(&at))
-        };
-        return Err(format!("{at}this editor does not know `{}`", shortened(&what)));
-    }
-    // The editor goes by ids: it would delete the other one.
-    let renewed = renew_repeated(&mut scene);
-    let spawned = with_registry(sys, |world, registry, resources| {
-        scene_ops::load_scene(world, registry, resources.get_mut::<RenderAssets>(), &scene)
+    let file = SceneFile::parse(text.as_bytes().to_vec(), SceneFormat::from_path(path));
+    with_registry(sys, |world, registry, resources| {
+        let (scene, renewed) = file.checked(registry)?;
+        let spawned = scene_ops::load_scene(world, registry, resources.get_mut::<RenderAssets>(), &scene)
+            .map_err(|err| err.to_string())?;
+        let mended = scene_ops::mended(world, registry, &scene, &spawned, &renewed);
+        Ok((scene, spawned, mended))
     })
     .ok_or("no component registry")?
-    .map_err(|err| err.to_string())?;
-    let mended = scene_ops::mended(sys.world, &scene, &spawned, &renewed);
-    Ok((scene, spawned, mended))
 }
 
 /// Take the first of each ring of parents out of it: nothing else could be done with them. Returns

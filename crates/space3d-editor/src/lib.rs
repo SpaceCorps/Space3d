@@ -61,6 +61,7 @@ pub mod panels;
 mod picking;
 mod prefab;
 mod project;
+mod scene_file;
 pub mod scene_ops;
 pub mod sim;
 mod storybook;

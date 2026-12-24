@@ -16,6 +16,7 @@ use crate::panels::{
     DockArea, DockLayout, EditorPanels, PanelCtx, Selection, TabAction, builtin, tab_bar, viewport_drop_zones,
 };
 use crate::project::{ProjectAction, ProjectSettings, project_ui};
+use crate::scene_file::SceneFile;
 use crate::scene_ops::{self, AddKind};
 use crate::sim::{SimControl, SimControlPlugin};
 use crate::texture_editor::TextureEditor;
@@ -26,8 +27,7 @@ use space3d_core::hecs::{Entity, World};
 use space3d_core::{App, Name, Parent, Plugin, Stage, SystemCtx, TickRate, Time, Transform};
 use space3d_level_assets::LevelAssets;
 use space3d_render::{Material, Mesh3d, RenderAssets, TextureHandle};
-use space3d_scene::{ComponentRegistry, Scene, SceneFormat, ScenePlugin, WorldSnapshot};
-use space3d_scene_ids::renew_repeated;
+use space3d_scene::{ComponentRegistry, SceneFormat, ScenePlugin, WorldSnapshot};
 use space3d_ui::{Console, DebugOverlay, EguiContext, Profiler, UiPlugin, set_tool_dock_area};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -75,13 +75,20 @@ pub struct EditorState {
     pub(crate) hosted: bool,
     /// Only the 3D view is drawn, and its grid and gizmo: the page has panels of its own.
     pub(crate) bare: bool,
-    /// The person asked to save while hosted; the host system answers.
+    /// The person asked to save, but not now: hosted the host system answers, else it waits until the
+    /// file was read.
     pub(crate) save_requested: bool,
     /// What the keys pressed in the frame ask of the host system.
     pub(crate) pressed: Vec<Pressed>,
     /// What went wrong while hosted, for the host system to tell the page.
     pub(crate) problems: Vec<String>,
-    scene_reads: IoJobs<Scene>,
+    scene_reads: IoJobs<SceneFile>,
+    /// Whether what the game put up at the start was looked at, and the file it is from.
+    started: bool,
+    start_reads: IoJobs<SceneFile>,
+    /// Files that are not saved to, and what the person is told then: what is on screen is not all that
+    /// is in them.
+    refuse_save: HashMap<String, String>,
     /// Pending scene writes, labelled with a note appended to the status when done.
     scene_writes: IoJobs<String>,
     layout_reads: IoJobs<DockLayout>,
@@ -163,6 +170,9 @@ impl EditorState {
             pressed: Vec::new(),
             problems: Vec::new(),
             scene_reads: IoJobs::default(),
+            started: false,
+            start_reads: IoJobs::default(),
+            refuse_save: HashMap::new(),
             scene_writes: IoJobs::default(),
             layout_reads: IoJobs::default(),
             project_reads: IoJobs::default(),
@@ -189,7 +199,12 @@ impl EditorState {
 
     /// Whether a scene file operation is in flight.
     pub fn io_pending(&self) -> bool {
-        !self.scene_reads.is_empty() || !self.scene_writes.is_empty()
+        self.is_reading() || !self.scene_writes.is_empty()
+    }
+
+    /// Whether the file of the scene is still being read.
+    fn is_reading(&self) -> bool {
+        !self.scene_reads.is_empty() || !self.start_reads.is_empty()
     }
 
     /// Whether a play session is running or paused (Stop restores the scene).
@@ -583,6 +598,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             tex: &mut tex,
             model: &mut model,
         };
+        t.look_at_the_start(sys);
         t.poll_io(sys);
         t.poll_assets(sys);
         // `selected` set from outside (games, tests) selects just that entity.

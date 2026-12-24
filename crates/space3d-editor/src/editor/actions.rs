@@ -1,4 +1,5 @@
 use super::*;
+use space3d_tasks::Task;
 
 impl Tools<'_> {
     /// Whether [`Self::undo`] has a step to take. Hosted and playing, the edits from before
@@ -52,6 +53,15 @@ impl Tools<'_> {
             return;
         }
         let path = self.state.scene_path.clone();
+        if self.state.is_reading() {
+            self.state.save_requested = true;
+            self.state.set_status(format!("reading {path} before it is saved..."));
+            return;
+        }
+        if let Some(why) = self.state.refuse_save.get(&path).cloned() {
+            self.state.set_status(why);
+            return;
+        }
         let result = with_registry(sys, |w, r, _| {
             scene_ops::save_scene(w, r).map(|scene| (scene, scene_ops::session_only_render_state(w, r)))
         });
@@ -86,10 +96,51 @@ impl Tools<'_> {
         self.stop(sys);
         let path = self.state.scene_path.clone();
         self.state.set_status(format!("loading {path}..."));
-        let task = read_file_with(path.clone(), |path, bytes| {
-            Scene::from_bytes(&bytes, SceneFormat::from_path(path)).map_err(|e| format!("{path}: {e}"))
+        self.state.scene_reads.push(path.clone(), read_scene(path));
+    }
+
+    /// After the game's own start: it loads its scene without the editor, which goes by ids and will
+    /// write the file anew. So it gives every entity an id of its own, and reads the file that the scene
+    /// is saved to, to know what of it is not there.
+    pub(super) fn look_at_the_start(&mut self, sys: &mut SystemCtx) {
+        if std::mem::replace(&mut self.state.started, true) {
+            return;
+        }
+        let told = scene_ops::renew_repeated_in(sys.world);
+        if !told.is_empty() {
+            self.state.set_status(in_a_line(&told));
+        }
+        // (A page sends its file.)
+        if !self.state.hosted {
+            let path = self.state.scene_path.clone();
+            self.state.start_reads.push(path.clone(), read_scene(path));
+        }
+    }
+
+    /// The file that the game's scene is from was read.
+    fn compare_with_the_start(&mut self, sys: &mut SystemCtx, path: String, file: SceneFile) {
+        let result = with_registry(sys, |w, r, _| {
+            let (scene, renewed) = file.checked(r)?;
+            scene_ops::mended_by_the_game(w, r, &scene, &renewed).map_err(|e| e.to_string())
         });
-        self.state.scene_reads.push(path, task);
+        match result {
+            Some(Ok(mended)) if mended.is_empty() => {}
+            Some(Ok(mended)) => self.state.set_status(format!("{path}: {}", in_a_line(&mended))),
+            Some(Err(e)) => {
+                self.refuse_to_save(&path, &e);
+                self.state.set_status(format!("{path} cannot be saved: {e}"));
+            }
+            None => {}
+        }
+    }
+
+    /// Not all that is in the file is in the scene: saving there would lose it.
+    fn refuse_to_save(&mut self, path: &str, why: &str) {
+        let why = format!(
+            "not saved: {path}: {why}, and saving would replace the file. Mend it and open it again, or save to \
+             another one"
+        );
+        self.state.refuse_save.insert(path.to_owned(), why);
     }
 
     pub(super) fn new_scene(&mut self, sys: &mut SystemCtx) {
@@ -132,35 +183,47 @@ impl Tools<'_> {
     }
 
     pub(super) fn poll_io(&mut self, sys: &mut SystemCtx) {
+        for (path, read) in self.state.start_reads.poll() {
+            match read {
+                Ok(file) => self.compare_with_the_start(sys, path, file),
+                // The first save makes it.
+                Err(e) => tracing::debug!("editor: no scene file: {e}"),
+            }
+        }
         for (path, loaded) in self.state.scene_reads.poll() {
             match loaded {
-                Ok(mut scene) => {
-                    // Everything here goes by ids: it would delete the other one.
-                    let renewed = renew_repeated(&mut scene);
+                Ok(file) => {
                     let result = with_registry(sys, |w, r, res| {
-                        scene_ops::load_scene(w, r, res.get_mut::<RenderAssets>(), &scene)
+                        let (scene, renewed) = file.checked(r)?;
+                        let spawned = scene_ops::load_scene(w, r, res.get_mut::<RenderAssets>(), &scene)
+                            .map_err(|e| e.to_string())?;
+                        Ok::<_, String>((spawned.len(), scene_ops::mended(w, r, &scene, &spawned, &renewed)))
                     });
                     match result {
-                        Some(Ok(spawned)) => {
+                        Some(Ok((entities, mended))) => {
                             self.history.clear();
                             self.state.select(None);
                             self.free_unused_textures(sys);
-                            let mut status = format!("loaded {path} ({} entities)", spawned.len());
-                            let mended = scene_ops::mended(sys.world, &scene, &spawned, &renewed);
-                            if let Some(first) = mended.first() {
-                                status += &format!(" · {first}");
-                            }
-                            if mended.len() > 1 {
-                                status += &format!(" · and {} more like that", mended.len() - 1);
+                            self.state.refuse_save.remove(&path);
+                            let mut status = format!("loaded {path} ({entities} entities)");
+                            if !mended.is_empty() {
+                                status += &format!(" · {}", in_a_line(&mended));
                             }
                             self.state.set_status(status);
                         }
-                        Some(Err(e)) => self.state.set_status(format!("load failed: {e}")),
+                        Some(Err(e)) => {
+                            self.refuse_to_save(&path, &e);
+                            self.state.set_status(format!("load failed: {path}: {e}"));
+                        }
                         None => self.state.set_status("no component registry"),
                     }
                 }
                 Err(e) => self.state.set_status(format!("load failed: {e}")),
             }
+        }
+        if !self.state.hosted && self.state.save_requested && !self.state.is_reading() {
+            self.state.save_requested = false;
+            self.save_scene(sys);
         }
         for (note, result) in self.state.scene_writes.poll() {
             let msg = match result {
@@ -588,5 +651,21 @@ impl Tools<'_> {
         scene_ops::record_spawn(sys, self.history, "Add model", &[e]);
         self.state.select(Some(e));
         self.state.set_status("model added to scene");
+    }
+}
+
+/// Read a scene file in the background.
+fn read_scene(path: String) -> Task<Result<SceneFile, String>> {
+    read_file_with(path, |path, bytes| {
+        Ok(SceneFile::parse(bytes, SceneFormat::from_path(path)))
+    })
+}
+
+/// The first of them, and how many more there are: the status is one line.
+fn in_a_line(told: &[String]) -> String {
+    let first = told.first().cloned().unwrap_or_default();
+    match told.len() {
+        0 | 1 => first,
+        n => format!("{first} · and {} more like that", n - 1),
     }
 }

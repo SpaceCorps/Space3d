@@ -18,6 +18,12 @@ their `Tags` (`space3d::level::changed_tags`), so what the editor adds behaves t
 `3d` templates do this. The editor never saves entities marked `space3d::level::RuntimeOnly` (mark
 what code spawns), nor anything below them.
 
+On the desktop the game loads its level by itself, and the editor looks at the file right after that.
+Entities that have the same id get ids of their own, since the editor goes by ids, and what the game
+could not take over (a `Parent` that is not there) is told in the status line. A file with something
+that the game skips, a component that is not registered or a field that nobody reads, is not saved to: a
+save would take that out of it. Mend the file and open it again (Ctrl+O), or save to another one.
+
 ## The 3D view
 
 The same on the desktop and in a page, while the editor's own camera looks (not the game's):
@@ -106,10 +112,12 @@ What a page can rely on:
   such commands, undo and redo too, are answered with `space3d:error`. Saving stops the game first.
 - **A file that cannot be loaded is not overwritten.** The error starts with its path, and saving is
   refused until a good load. So is a file with a component or a field that this editor does not know,
-  which a save would drop; the error names it. A file whose parents form a ring loads without the ring, with an error
+  which a save would drop; the error names it, and mending the file (or an editor built from the game's
+  code as it is now) opens it again. The game itself goes on without what it does not know. A file whose parents form a ring loads without the ring, with an error
   after `space3d:loaded`. So does a file in which entities have the same id: the last of them keeps it, and
   what refers to it goes on meaning that one, as in the game. The others get new ids, and the error names both.
   And so does a file in which a `Parent` is not there: the error names the entity, which is at the top level now.
+  A component of the game's own that refers to something that is not there is gone, and the error names it too.
 - **A save writes the file anew**, from what is in the scene: comments in it are gone after the first save,
   and so is its layout. The order of the entities stays.
 - **The same path again** keeps the camera and the selection; another path shows everything, from a little

@@ -8,7 +8,7 @@
 //! [`StableId`] — but a scene file opened in a new session cannot restore them
 //! ([`session_only_render_state`] counts such entities).
 
-use crate::components::{EditorInternal, MeshSource, TextureSource, ensure_stable_id, names_of, short_name};
+use crate::components::{EditorInternal, MeshSource, TextureSource, ensure_stable_id, names_of, short_name, shortened};
 use crate::history::{EditCommand, EditorHistory, EntitySnapshot};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
@@ -397,6 +397,58 @@ fn check_loads(world: &mut World, registry: &ComponentRegistry, scene: &Scene) -
     scene.spawn_into(&mut scratch, registry).map(|_| ())
 }
 
+/// What [`mended`] says of a scene that is in `world` already, because the game loaded it. Nothing when
+/// it is another one that is there. An error when the scene cannot be loaded.
+pub(crate) fn mended_by_the_game(
+    world: &World,
+    registry: &ComponentRegistry,
+    scene: &Scene,
+    renewed: &[Renewed],
+) -> Result<Vec<String>, SceneError> {
+    let in_file: HashSet<StableId> = scene.entities.iter().map(|e| e.id).collect();
+    let mut scratch = World::new();
+    let mut is_there = false;
+    for id in world.query::<&StableId>().iter() {
+        if in_file.contains(id) {
+            is_there = true;
+        } else {
+            scratch.spawn((*id,));
+        }
+    }
+    let spawned = scene.spawn_into(&mut scratch, registry)?;
+    Ok(if is_there {
+        mended(&scratch, registry, scene, &spawned, renewed)
+    } else {
+        Vec::new()
+    })
+}
+
+/// Give entities of the world new ids until no two have the same, as [`space3d_scene_ids`] does for a
+/// file: the last one keeps it. Returns what to tell of it.
+pub(crate) fn renew_repeated_in(world: &mut World) -> Vec<String> {
+    let mut all: Vec<(Entity, StableId)> = world
+        .query::<(Entity, &StableId)>()
+        .iter()
+        .map(|(e, id)| (e, *id))
+        .collect();
+    // A new world numbers them in the order in which they came.
+    all.sort_by_key(|(e, _)| e.id());
+    let last: HashMap<StableId, Entity> = all.iter().map(|&(e, id)| (id, e)).collect();
+    let mut told = Vec::new();
+    for (e, id) in all {
+        let other = last[&id];
+        if other != e {
+            let _ = world.insert_one(e, StableId::new());
+            told.push(had_the_same_id(&short_name(world, e), &short_name(world, other), id));
+        }
+    }
+    told
+}
+
+fn had_the_same_id(first: &str, other: &str, id: StableId) -> String {
+    format!("{first} and {other} had the same id ({id}), and the first has a new one now")
+}
+
 /// Replace the edited scene with `scene` (despawns current scene entities). A scene that
 /// cannot be loaded is an error and leaves the current one as it is.
 ///
@@ -441,16 +493,19 @@ pub fn load_scene(
 }
 
 /// What is not as the file of `scene` says, now that it was loaded, and what the next save changes in
-/// it: ids that were there twice, and parents that are not there. `spawned` are its entities.
-pub(crate) fn mended(world: &World, scene: &Scene, spawned: &[Entity], renewed: &[Renewed]) -> Vec<String> {
+/// it: ids that were there twice, parents that are not there, and components that did not come along
+/// because what they refer to is not there. `spawned` are its entities.
+pub(crate) fn mended(
+    world: &World,
+    registry: &ComponentRegistry,
+    scene: &Scene,
+    spawned: &[Entity],
+    renewed: &[Renewed],
+) -> Vec<String> {
     let name = |i: usize| short_name(world, spawned[i]);
-    let ids = renewed.iter().map(|one| {
-        let (first, other) = (name(one.entity), name(one.other));
-        format!(
-            "{first} and {other} had the same id ({}), and the first has a new one now",
-            one.id
-        )
-    });
+    let ids = renewed
+        .iter()
+        .map(|one| had_the_same_id(&name(one.entity), &name(one.other), one.id));
     let parents = scene.entities.iter().enumerate().filter_map(|(i, saved)| {
         let parent = saved.components.get(PARENT)?.as_str()?;
         (!world.satisfies::<&Parent>(spawned[i])).then(|| {
@@ -460,7 +515,17 @@ pub(crate) fn mended(world: &World, scene: &Scene, spawned: &[Entity], renewed: 
             )
         })
     });
-    ids.chain(parents).collect()
+    let others = scene.entities.iter().enumerate().flat_map(|(i, saved)| {
+        let gone = move |component: &&String| *component != PARENT && !registry.has(world, spawned[i], component);
+        saved.components.keys().filter(gone).map(move |component| {
+            format!(
+                "{} has no {} any more: it refers to something that is not in the file",
+                name(i),
+                shortened(component)
+            )
+        })
+    });
+    ids.chain(parents).chain(others).collect()
 }
 
 /// Despawn all scene entities (see [`scene_entities`]) and free the meshes the editor created

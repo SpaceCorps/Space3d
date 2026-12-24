@@ -285,6 +285,11 @@ impl ComponentRegistry {
         self.by_type.contains_key(&TypeId::of::<T>())
     }
 
+    /// Whether `entity` has the component that is registered as `name`.
+    pub fn has(&self, world: &World, entity: Entity, name: &str) -> bool {
+        self.by_name(name).is_some_and(|entry| (entry.has)(world, entity))
+    }
+
     /// Component `name` of `entity` as a scene file holds it. `None` when it is not there, or not
     /// written to scenes.
     pub fn value(&self, world: &World, entity: Entity, name: &str) -> Option<Result<ComponentValue, SceneError>> {
