@@ -997,6 +997,40 @@
     "crates/space3d-stories/src/engine/showcase/scenes.rs",
     "docs/graphics/frame.md"
    ]
+  },
+  {
+   "id": "render-scale-dynamic-resolution",
+   "example": "space3d-stories",
+   "frame": 0,
+   "size": "1920x1080",
+   "title": "Render scale in Rust: dynamic resolution in Space3d",
+   "tags": [
+    "rendering",
+    "examples"
+   ],
+   "blurb": "FrameSettings::render_scale and DynamicResolution, the Engine/Frame/Render Scale story.",
+   "sources": [
+    "crates/space3d-stories/src/engine/frame.rs",
+    "docs/graphics/frame.md"
+   ],
+   "note": "Posted 2026-12-23 with run_story_headless captures of the storybook story at 1920x1080 with knob values, not the ScreenshotPlugin."
+  },
+  {
+   "id": "split-screen-cameras",
+   "example": "space3d-stories",
+   "frame": 0,
+   "size": "1920x1080",
+   "title": "Split screen in Rust: multiple cameras in Space3d",
+   "tags": [
+    "rendering",
+    "examples"
+   ],
+   "blurb": "Split screen, picture-in-picture, display view and render target, the Engine/Frame/Multi Camera story.",
+   "sources": [
+    "crates/space3d-stories/src/engine/frame.rs",
+    "docs/graphics/frame.md"
+   ],
+   "note": "Posted 2026-12-23 with run_story_headless captures of the storybook story at 1920x1080 with knob values, not the ScreenshotPlugin."
   }
  ]
 }
