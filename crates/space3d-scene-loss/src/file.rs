@@ -44,7 +44,9 @@ impl<'de> Deserialize<'de> for File {
                 Ok(unknown)
             }
         }
-        deserializer.deserialize_struct("Scene", &["entities"], Fields).map(Self)
+        deserializer
+            .deserialize_struct("Scene", &["entities"], Fields)
+            .map(Self)
     }
 }
 
@@ -70,9 +72,7 @@ impl<'de> Deserialize<'de> for Entity {
             }
         }
         let fields = &["id", "components"];
-        deserializer
-            .deserialize_struct("SceneEntity", fields, Fields)
-            .map(Self)
+        deserializer.deserialize_struct("SceneEntity", fields, Fields).map(Self)
     }
 }
 

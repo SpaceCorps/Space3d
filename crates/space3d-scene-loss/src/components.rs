@@ -96,7 +96,9 @@ impl<'a> Component<'a> {
                 None
             }
             ComponentValue::String(word) => {
-                let other = taken.and_then(ComponentValue::as_str).is_some_and(|taken| taken != word);
+                let other = taken
+                    .and_then(ComponentValue::as_str)
+                    .is_some_and(|taken| taken != word);
                 let read = !other || self.is_read(way, Some(word), &[json!("\u{1}")]);
                 (!read).then(|| self.unknown(way, word))
             }
