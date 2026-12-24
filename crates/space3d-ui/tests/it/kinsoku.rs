@@ -328,6 +328,7 @@ fn kinsoku_story() -> Story {
         "Japanese and Traditional Chinese wrapped at three widths by the kinsoku rules of the patched \
          epaint: no line starts with 、。，」）？！ー… or small kana, none ends with 「（【.",
     )
+    .tag("ui")
     .size(640, 440)
     .ticks(3)
     .tolerance(0.01)

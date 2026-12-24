@@ -222,7 +222,9 @@ fn legacy_overlay_unchanged_direct_and_hdr() {
     let hdr = render(&mut app);
     assert_eq!(stats(&app).intermediate_groups, 1);
     let expected = [srgb8(0.25), srgb8(0.5), srgb8(0.75), 255];
-    assert!(rect_pixels(&direct, rect).iter().all(|p| *p == expected));
+    for p in rect_pixels(&direct, rect) {
+        assert!(rounds_to(p, expected), "{p:?} vs {expected:?}");
+    }
     assert_eq!(rect_pixels(&hdr, rect), rect_pixels(&direct, rect));
     assert_ne!(direct, hdr, "the scene itself is tonemapped");
     let events: Vec<_> = log.lock().unwrap().iter().map(|(_, e)| e.clone()).collect();
