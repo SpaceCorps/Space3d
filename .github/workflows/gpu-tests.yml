@@ -22,6 +22,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libdbus-1-dev pkg-config mesa-vulkan-drivers
-      - run: cargo test --workspace --exclude hello_cube_mobile --no-fail-fast
+      # cargo-nextest: every test in its own process. lavapipe can crash the process (SIGSEGV), and
+      # with cargo test one crash loses every test left in that binary (docs/build-speed.md).
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-nextest }
+      - run: cargo nextest run --workspace --exclude hello_cube_mobile --no-fail-fast
         env:
           SPACE3D_PERF_BUDGET_SCALE: "4"
+      # nextest does not run doctests.
+      - if: ${{ !cancelled() }}
+        run: cargo test --workspace --exclude hello_cube_mobile --doc
