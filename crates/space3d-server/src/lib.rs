@@ -28,15 +28,11 @@
 #![warn(missing_docs)]
 
 pub mod admin;
-pub mod clock;
 pub mod config;
 pub mod game;
 pub mod gs;
-pub mod health;
-pub mod lifecycle;
 pub mod loadtest;
 pub mod logging;
-pub mod metrics;
 pub mod ps;
 pub mod security;
 #[cfg(test)]
@@ -46,6 +42,7 @@ pub mod testing;
 
 pub use config::{ConfigError, Role, ServerConfig};
 pub use game::{GameDefinition, NoGame, RecoveryPolicy, RoomSpec};
+pub use space3d_server_ops::{clock, health, lifecycle, metrics};
 
 use clock::UnixClock;
 use gs::checkpoint::{CheckpointStore, LocalCheckpoints, NoCheckpoints, PlayerServiceCheckpoints, RemoteCheckpoints};
