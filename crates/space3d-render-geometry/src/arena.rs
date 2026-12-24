@@ -173,15 +173,21 @@ pub struct Short {
     pub indices: bool,
 }
 
-/// Grow `a` so that `extra` more elements fit in its fresh tail (2x amortized, at least
-/// `min`), clamped to `max` elements. Allocators without capacity get `min` even for 0.
+/// Elements from which on a buffer grows by a quarter instead of doubling. Just after a doubling half
+/// of it is empty, which in a scene with some million vertices is hundreds of megabytes, and copying
+/// it a few times more often costs the GPU only milliseconds.
+const LARGE: u32 = 1 << 20;
+
+/// Grow `a` so that `extra` more elements fit in its fresh tail (amortized: 2x, or a quarter from
+/// [`LARGE`] elements on; at least `min`), clamped to `max` elements. Allocators without capacity get
+/// `min` even for 0.
 fn grow_side(a: &mut RangeAllocator, extra: u32, min: u32, max: u32) {
     let old = a.capacity();
     if extra == 0 && old > 0 {
         return;
     }
-    let want = (old as u64 + extra as u64)
-        .max(old as u64 * 2)
+    let step = if old < LARGE { old } else { old / 4 };
+    let want = (old as u64 + extra.max(step) as u64)
         .max(min as u64)
         .next_multiple_of(64);
     a.grow(want.min(max as u64) as u32);
@@ -454,6 +460,23 @@ mod tests {
                 vertices: true,
                 indices: false
             }
+        );
+    }
+
+    /// Small buffers double, large ones leave at most a fifth empty.
+    #[test]
+    fn large_buffers_grow_by_a_quarter() {
+        let max = u32::MAX as u64;
+        let mut a = MeshArena::default();
+        a.grow_capacity(LARGE / 2, LARGE, max);
+        assert_eq!((a.vertices.capacity(), a.indices.capacity()), (LARGE / 2, LARGE));
+        a.grow_capacity(1, 1, max);
+        assert_eq!((a.vertices.capacity(), a.indices.capacity()), (LARGE, LARGE / 4 * 5));
+        // As much as is needed when that is more.
+        a.grow_capacity(LARGE, 1, max);
+        assert_eq!(
+            (a.vertices.capacity(), a.indices.capacity()),
+            (LARGE * 2, LARGE / 16 * 25)
         );
     }
 
