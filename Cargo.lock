@@ -5752,6 +5752,7 @@ dependencies = [
 name = "space3d-platform-tests"
 version = "0.2.0"
 dependencies = [
+ "space3d-core",
  "space3d-platform",
 ]
 
