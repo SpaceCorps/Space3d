@@ -1031,6 +1031,52 @@
     "docs/graphics/frame.md"
    ],
    "note": "Posted 2026-12-23 with run_story_headless captures of the storybook story at 1920x1080 with knob values, not the ScreenshotPlugin."
+  },
+  {
+   "example": "city_demo",
+   "frame": 300,
+   "size": "1920x1080",
+   "id": "crowd-animation",
+   "title": "Crowd animation in Rust: 3D pedestrians without skinning",
+   "tags": [
+    "animation",
+    "crowd",
+    "instancing",
+    "examples"
+   ],
+   "blurb": "city_demo pedestrians: a baked 24-frame walk cycle swapped per walker by distance walked, outfits as palette textures, umbrellas, signal-gated crosswalks.",
+   "env": {
+    "CITY_FOLLOW": "2"
+   },
+   "sources": [
+    "examples/city_demo/src/people.rs",
+    "examples/city_demo/src/animation.rs",
+    "examples/city_demo/ASSETS.md"
+   ],
+   "capture": "city_demo with CITY_FOLLOW=1 and =2, plus a CITY_CAM street view"
+  },
+  {
+   "example": "city_demo",
+   "frame": 300,
+   "size": "1920x1080",
+   "id": "procedural-city-generation",
+   "title": "Procedural city generation in Rust: blocks to meshes",
+   "tags": [
+    "procedural",
+    "city",
+    "mesh",
+    "examples"
+   ],
+   "blurb": "city_demo/src/city.rs: a 16 by 16 block grid with a seeded Rng, merged into per-chunk meshes built as plain data off the main thread.",
+   "env": {
+    "CITY_CAM": "-150,110,160,0,0,0"
+   },
+   "sources": [
+    "examples/city_demo/src/city.rs",
+    "examples/city_demo/src/city/buildings.rs",
+    "examples/city_demo/src/assembly.rs"
+   ],
+   "capture": "city_demo with CITY_CAM overhead, rooftop and street views"
   }
  ]
 }
