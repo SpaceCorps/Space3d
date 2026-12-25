@@ -1,5 +1,7 @@
 /artifacts/
 /target/
+# The database of a multiplayer server run from here.
+/data/
 bin/
 obj/
 *.binlog

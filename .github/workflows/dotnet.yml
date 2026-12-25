@@ -67,6 +67,9 @@ jobs:
       - name: The desktop player, without a window and in one
         working-directory: dotnet
         run: xvfb-run -a node tools/try-player.mjs --window --player-there
+      - name: A multiplayer game, its server and two players
+        working-directory: dotnet
+        run: node tools/try-multiplayer.mjs --player-there
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -74,6 +77,7 @@ jobs:
           path: |
             dotnet/artifacts/bundle
             dotnet/artifacts/pictures
+            dotnet/artifacts/multiplayer/*.log
             dotnet/artifacts/chrome-*/failed.png
             dotnet/artifacts/chrome-*/console.log
           if-no-files-found: ignore
