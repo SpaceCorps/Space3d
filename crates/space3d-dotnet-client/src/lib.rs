@@ -5,6 +5,9 @@
 //! that show a thing and binds them to it; they move with the thing, smoothed by the engine's interpolation and,
 //! for the player's own thing, predicted with the game's movement function. Once a tick C# samples the input.
 //!
+//! C# names the address of a room itself on the developer's `ws://` path; a server with accounts gives it, with a
+//! ticket, to `space3d-dotnet-online`, which hands it on with [`join`].
+//!
 //! Without this the bridge knows nothing of a network, and a game plays as before.
 
 mod follow;
@@ -16,7 +19,7 @@ use space3d::platform::Input;
 use space3d_dotnet_host::{Bridge, during, extend};
 use space3d_dotnet_schema::{CsInput, MAX_INPUT_BYTES, MovementHost, Protocol, install};
 use space3d_replication::AppReplicationExt;
-use space3d_replication::client::{ClientConfig, ClientReplicationPlugin};
+use space3d_replication::client::{ClientConfig, ClientReplicationPlugin, ConnectTarget, NetClient};
 use std::sync::Arc;
 
 use requests::Requests;
@@ -30,6 +33,25 @@ pub struct Hooks {
     /// Runs the game's movement functions, on the server's ticks that this player predicts.
     pub movement: MovementHost,
     pub input: ReadInput,
+}
+
+/// Join the room at `url` with the ticket that a player service gave for it, in place of the room there is.
+pub fn join(ctx: &mut SystemCtx, url: &str, ticket: &str) {
+    let target = ConnectTarget::Ticket {
+        url: url.to_owned(),
+        ticket: ticket.to_owned(),
+    };
+    requests::connect(ctx, url, target);
+}
+
+/// Leave the room, and forget why an earlier connection ended.
+pub fn leave(ctx: &mut SystemCtx) {
+    if let Some(client) = ctx.resources.get_mut::<NetClient>() {
+        client.disconnect();
+    }
+    if let Some(session) = ctx.resources.get_mut::<Session>() {
+        session.why.clear();
+    }
 }
 
 /// Put the client of the game of `protocol` on an app. Add it before the bridge's plugin, so that C#'s tick

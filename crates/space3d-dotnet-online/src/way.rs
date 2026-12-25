@@ -1,0 +1,347 @@
+//! The way into a room: sign in, quick play, join with the ticket, and again when that is worth it. One step a frame,
+//! nothing waits: the calls are tasks, and a wait is a time to look at again.
+
+use crate::account::TOO_MANY;
+use crate::{Account, Address, Device, Trouble, sign_in};
+use space3d_net::Http;
+use space3d_replication::api::Assignment;
+use space3d_replication::client::{ConnectionState, FailReason};
+use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
+use space3d_tasks::{Task, TaskState};
+use std::time::Duration;
+use web_time::Instant;
+
+/// How long the first join is tried again, when the server says to ask later.
+const FIRST_JOIN: Duration = Duration::from_secs(30);
+/// How long the way back is tried after a link to a room was lost.
+const LOST_LINK: Duration = Duration::from_secs(60);
+/// The wait when the server names none: on the first join, and on the way back.
+const AGAIN: Duration = Duration::from_secs(1);
+const LOST_AGAIN: Duration = Duration::from_secs(2);
+/// Two sign-ins start at least this far apart, however often the game asks.
+const BETWEEN_STARTS: Duration = Duration::from_secs(2);
+
+/// What C# asked for with `NET_SIGN_IN`.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Target {
+    pub url: String,
+    pub name: String,
+    pub profile: String,
+    pub folder: String,
+    pub mode: String,
+}
+
+enum Step {
+    /// Signed out, or the engine's client has it from here on: it says where things stand.
+    Out,
+    /// Waits to start.
+    Start(Instant),
+    SigningIn(Task<Result<Account, Trouble>>),
+    Asking(Task<Result<Assignment, Trouble>>),
+    /// Waits to try again.
+    Waiting(Instant),
+    /// The engine's client joins the room at this address.
+    Joining(String),
+    /// In the room.
+    Joined(String),
+    /// Nothing more is tried.
+    GaveUp,
+}
+
+/// The game and the build that plays it, for quick play.
+pub(crate) struct Build {
+    pub game: String,
+    pub schema_hash: u64,
+}
+
+/// What C# is told of it.
+pub(crate) struct View<'a> {
+    /// The sign-in says where things stand, not the engine's client.
+    pub owns: bool,
+    /// The player was in a room, and is on the way back.
+    pub returning: bool,
+    /// Nothing more is tried.
+    pub gave_up: bool,
+    pub why: &'a str,
+    pub name: &'a str,
+}
+
+/// The sign-in of a game and its way into a room, an engine resource.
+pub(crate) struct Way {
+    /// Filled in the first frame of a sign-in: nothing is registered after that.
+    pub build: Option<Build>,
+    target: Option<(Target, Address)>,
+    step: Step,
+    account: Option<Account>,
+    device: Option<Device>,
+    http: Option<Http>,
+    /// When trying ends: the first join, or the way back.
+    until: Instant,
+    /// The player was in a room, and is on the way back.
+    lost: bool,
+    why: String,
+    /// The last reason to wait that was not being asked too often.
+    told: Option<String>,
+    started: Option<Instant>,
+}
+
+impl Default for Way {
+    fn default() -> Self {
+        Self {
+            build: None,
+            target: None,
+            step: Step::Out,
+            account: None,
+            device: None,
+            http: None,
+            until: Instant::now(),
+            lost: false,
+            why: String::new(),
+            told: None,
+            started: None,
+        }
+    }
+}
+
+impl Way {
+    /// Whether this is being done already, so that asking again changes nothing.
+    pub fn is_going(&self, target: &Target) -> bool {
+        self.target.as_ref().is_some_and(|(going, _)| going == target) && !matches!(self.step, Step::Out | Step::GaveUp)
+    }
+
+    /// Whether a sign-in was asked and not taken back.
+    pub fn is_asked(&self) -> bool {
+        self.target.is_some()
+    }
+
+    /// Sign in at `server`, as soon as the last start is long enough ago.
+    pub fn start(&mut self, target: Target, server: Address) {
+        self.stop();
+        let now = Instant::now();
+        let at = self.started.map_or(now, |started| now.max(started + BETWEEN_STARTS));
+        self.target = Some((target, server));
+        self.step = Step::Start(at);
+    }
+
+    /// Forget what was asked, and drop what is under way: its answer is never looked at.
+    pub fn stop(&mut self) {
+        self.target = None;
+        self.step = Step::Out;
+        self.account = None;
+        self.lost = false;
+        self.why.clear();
+        self.told = None;
+    }
+
+    /// Ask for something that cannot be done.
+    pub fn refuse(&mut self, why: String) {
+        self.stop();
+        self.why = why;
+        self.step = Step::GaveUp;
+    }
+
+    pub fn view(&self) -> View<'_> {
+        View {
+            owns: !matches!(self.step, Step::Out | Step::Joined(_)),
+            returning: self.lost,
+            gave_up: matches!(self.step, Step::GaveUp),
+            why: &self.why,
+            name: self.account.as_ref().map_or("", Account::name),
+        }
+    }
+
+    /// One step, given where the engine's client stands. An assignment to join now is given back.
+    pub fn advance(&mut self, link: &ConnectionState) -> Option<Assignment> {
+        let now = Instant::now();
+        let mut join = None;
+        self.step = match std::mem::replace(&mut self.step, Step::Out) {
+            Step::Start(at) if now >= at => {
+                self.started = Some(now);
+                self.until = now + FIRST_JOIN;
+                self.sign_in(now)
+            }
+            Step::SigningIn(mut task) => match answer(&mut task) {
+                None => Step::SigningIn(task),
+                Some(Ok(account)) => {
+                    self.account = Some(account);
+                    self.ask(now)
+                }
+                Some(Err(trouble)) => self.after(trouble, now),
+            },
+            Step::Asking(mut task) => match answer(&mut task) {
+                None => Step::Asking(task),
+                Some(Ok(assignment)) => match self.target.as_ref().map(|(_, s)| s.room(&assignment.server_url)) {
+                    Some(Ok(())) => {
+                        let room = assignment.server_url.clone();
+                        join = Some(assignment);
+                        Step::Joining(room)
+                    }
+                    Some(Err(why)) => self.give_up(why),
+                    None => Step::Out,
+                },
+                Some(Err(trouble)) => self.after(trouble, now),
+            },
+            Step::Waiting(at) if now >= at => match self.account {
+                Some(_) => self.ask(now),
+                None => self.sign_in(now),
+            },
+            Step::Joining(room) => match link {
+                ConnectionState::Connected => {
+                    self.lost = false;
+                    self.why.clear();
+                    Step::Joined(room)
+                }
+                ConnectionState::Failed(reason) => match again(reason, &room, self.lost) {
+                    Some(trouble) => self.after(trouble, now),
+                    None => Step::Out,
+                },
+                // Left by something else.
+                ConnectionState::Idle => Step::Out,
+                _ => Step::Joining(room),
+            },
+            Step::Joined(room) => match link {
+                ConnectionState::Failed(reason) => self.lose(reason, &room, now),
+                ConnectionState::Idle => Step::Out,
+                _ => Step::Joined(room),
+            },
+            step => step,
+        };
+        join
+    }
+
+    fn sign_in(&mut self, now: Instant) -> Step {
+        let (Some((target, server)), Some(build)) = (&self.target, &self.build) else {
+            return Step::Out;
+        };
+        if !self.device.as_ref().is_some_and(|device| device.is_in(&target.folder)) {
+            self.device = None;
+        }
+        let device = self.device.get_or_insert_with(|| Device::open(&target.folder));
+        let profile = match device.profile(&build.game, server, &target.profile) {
+            Ok(profile) => profile,
+            Err(trouble) => return self.after(trouble, now),
+        };
+        let secret = device.secret(&build.game, server, &profile);
+        let http = self.http.get_or_insert_with(Http::new);
+        Step::SigningIn(sign_in(
+            http,
+            server,
+            secret,
+            &target.name,
+            &build.game,
+            build.schema_hash,
+        ))
+    }
+
+    fn ask(&mut self, now: Instant) -> Step {
+        match (&self.account, &self.target) {
+            (Some(account), Some((target, _))) => Step::Asking(account.quick_play(&target.mode)),
+            _ => self.after(Trouble::Final("there is no account".into()), now),
+        }
+    }
+
+    /// The link to a room that the player was in is gone for good: ask for a place again when that may help.
+    fn lose(&mut self, reason: &FailReason, room: &str, now: Instant) -> Step {
+        let Some(trouble) = again(reason, room, true) else {
+            return Step::Out;
+        };
+        self.lost = true;
+        self.told = None;
+        self.until = now + LOST_LINK;
+        self.why = trouble.why().to_owned();
+        let wait = match trouble {
+            Trouble::Later { after: Some(after), .. } => after,
+            _ => Duration::ZERO,
+        };
+        Step::Waiting(now + wait)
+    }
+
+    /// Try again while that may help and there is time, else give up.
+    fn after(&mut self, trouble: Trouble, now: Instant) -> Step {
+        let wait = match &trouble {
+            Trouble::Later { after, .. } => Some(after.unwrap_or(if self.lost { LOST_AGAIN } else { AGAIN })),
+            Trouble::Network(_) if self.lost => Some(LOST_AGAIN),
+            Trouble::Network(_) | Trouble::Final(_) => None,
+        };
+        match wait {
+            Some(wait) if now + wait <= self.until => {
+                if trouble.why() != TOO_MANY {
+                    self.told = Some(trouble.why().to_owned());
+                }
+                Step::Waiting(now + wait)
+            }
+            // Being asked too often mostly comes of trying again: what came before says more.
+            _ => match (trouble.why(), self.told.take()) {
+                (TOO_MANY, Some(told)) => self.give_up(told),
+                (why, _) => self.give_up(why.to_owned()),
+            },
+        }
+    }
+
+    fn give_up(&mut self, why: String) -> Step {
+        tracing::warn!(%why, "not in a room");
+        self.why = why;
+        Step::GaveUp
+    }
+}
+
+/// The answer of a task, once it is there.
+fn answer<T>(task: &mut Task<Result<T, Trouble>>) -> Option<Result<T, Trouble>> {
+    if task.state() == TaskState::Cancelled {
+        return Some(Err(Trouble::Final("the sign-in stopped".into())));
+    }
+    task.poll()
+}
+
+/// Whether a new place from the player service may help after the engine's client gave up on the room at `room`,
+/// and what to say if none is found in time. `None` leaves it to the engine's client, which says why. `lost`: the
+/// player was in a room before.
+fn again(reason: &FailReason, room: &str, lost: bool) -> Option<Trouble> {
+    match reason {
+        FailReason::Rejected(reject) => {
+            let again = match reject.code {
+                RejectCode::Banned
+                | RejectCode::BadTicket
+                | RejectCode::VersionMismatch
+                | RejectCode::SchemaMismatch
+                | RejectCode::WrongGame
+                | RejectCode::DevAuthDisabled
+                | RejectCode::Malformed => false,
+                RejectCode::RoomFull
+                | RejectCode::RoomNotFound
+                | RejectCode::RoomClosed
+                | RejectCode::ServerDraining
+                | RejectCode::RateLimited
+                | RejectCode::TicketExpired
+                | RejectCode::TicketReused => true,
+                // A resume that came too late, or a failure of the server.
+                _ => lost,
+            };
+            again.then(|| Trouble::Later {
+                after: reject.retry_after_ms.map(|ms| Duration::from_millis(ms.into())),
+                why: match reject.code {
+                    RejectCode::RateLimited => TOO_MANY.into(),
+                    _ => reject.message.clone(),
+                },
+            })
+        }
+        FailReason::Disconnected(code, message) => match code {
+            // Meant: asking for another place would undo it.
+            DisconnectCode::Leave
+            | DisconnectCode::Kicked
+            | DisconnectCode::Banned
+            | DisconnectCode::ProtocolViolation
+            | DisconnectCode::RateLimited
+            | DisconnectCode::Superseded
+            | DisconnectCode::RoomClosed => None,
+            DisconnectCode::SlowConsumer
+            | DisconnectCode::Timeout
+            | DisconnectCode::RoomCrashed
+            | DisconnectCode::ServerShutdown => Some(Trouble::Later {
+                after: None,
+                why: format!("{code:?}: {message}"),
+            }),
+        },
+        FailReason::Unreachable(_) => Some(Trouble::Network(format!("cannot reach {room}"))),
+    }
+}

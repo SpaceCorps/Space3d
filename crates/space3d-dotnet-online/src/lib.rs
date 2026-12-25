@@ -3,13 +3,28 @@
 //! `Net.Connect("https://host")` of a game is a guest account at the server's player service, kept on this device by
 //! a random secret ([`Device`]), and a place in a room by quick play, joined with the ticket that the service gives.
 //! The engine's client of that room is `space3d-dotnet-client`. Nothing here is for the developer's `ws://` address.
+//!
+//! [`add`] answers `NET_SIGN_IN`, `NET_SIGN_OUT` and `NET_ACCOUNT`, and takes one step a frame: nothing waits.
 
 mod account;
 mod address;
 mod device;
 mod name;
+mod requests;
+mod way;
 
 pub use account::{Account, Trouble, sign_in};
 pub use address::Address;
 pub use device::Device;
 pub use name::clean_name;
+
+use space3d_core::{App, Stage};
+use space3d_dotnet_host::extend;
+
+/// Add the sign-in to an app that has the client of `space3d-dotnet-client`, after it.
+pub fn add(app: &mut App) {
+    app.insert_resource(way::Way::default());
+    extend(app, requests::Requests);
+    // After the client took stock of what came from the server.
+    app.add_system_ordered(Stage::PreUpdate, 2, "net::online", requests::drive);
+}

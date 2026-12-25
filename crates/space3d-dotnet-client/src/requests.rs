@@ -32,7 +32,14 @@ impl Extension for Requests {
 
     fn command(&mut self, ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
         match op {
-            wire::NET_CONNECT => connect(ctx, words.text()?, words.text()?),
+            wire::NET_CONNECT => {
+                let (url, name) = (words.text()?, words.text()?);
+                let target = ConnectTarget::Dev {
+                    url: url.to_owned(),
+                    name: name.to_owned(),
+                };
+                connect(ctx, url, target);
+            }
             wire::NET_LEAVE => ctx.resources.get_mut::<NetClient>()?.disconnect(),
             wire::NET_SEND => send(ctx, words.u32()?, words.counted()?),
             wire::NET_BIND => bind(ctx, &mut words)?,
@@ -66,7 +73,8 @@ fn problem(ctx: &mut SystemCtx, text: String) {
     }
 }
 
-fn connect(ctx: &mut SystemCtx, url: &str, name: &str) {
+/// Start a connection to the room at `url`, in place of the one there is.
+pub(crate) fn connect(ctx: &mut SystemCtx, url: &str, target: ConnectTarget) {
     if !(url.starts_with("ws://") || url.starts_with("wss://")) {
         problem(
             ctx,
@@ -80,10 +88,7 @@ fn connect(ctx: &mut SystemCtx, url: &str, name: &str) {
     if *client.state() != ConnectionState::Idle {
         client.disconnect();
     }
-    client.connect(ConnectTarget::Dev {
-        url: url.to_owned(),
-        name: name.to_owned(),
-    });
+    client.connect(target);
 }
 
 fn send(ctx: &mut SystemCtx, index: u32, bytes: &[u8]) {

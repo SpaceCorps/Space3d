@@ -402,6 +402,12 @@ ops! {
     NET_SEND = 11, "message u32, length u32, bytes";
     /// These things are what a networked thing looks like: they move with it from where they stand around `at`.
     NET_BIND = 12, "id u32, at vec3, count u32, count x (slot u32, generation u32)";
+    /// Sign in at a server with accounts (`https://host`), find a room by quick play in the mode and join it. An
+    /// empty name keeps the account's own, an empty profile takes the first that no running copy holds; the folder
+    /// keeps the account on a desktop, and is empty on the web.
+    NET_SIGN_IN = 13, "url text, name text, profile text, folder text, mode text";
+    /// Stop that, and leave the room that it joined.
+    NET_SIGN_OUT = 14, "";
 
     /// What a scene file holds. It can be longer than one answer: ask again from where the last one ended.
     DESCRIBE = 64, "path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))";
@@ -413,6 +419,9 @@ ops! {
     NET_POLL = 67, "-> status u32, more u32, player lo u32, player hi u32, reason text, then records (NET_CAME, NET_WENT, NET_CHANGED, NET_MESSAGE)";
     /// A replicated struct of a networked thing, with entities as the numbers of the network.
     NET_STATE = 68, "id u32, state u32 -> there u32, then the bytes";
+    /// The sign-in of a server with accounts. While `owns` is 1, its status (NET_OFFLINE and the others) and reason
+    /// count, not those of NET_POLL. The name is the player's as the server has it, empty until signed in.
+    NET_ACCOUNT = 69, "-> owns u32, status u32, reason text, name text";
 }
 
 /// A 64-bit number (FNV-1a) over all of the above.

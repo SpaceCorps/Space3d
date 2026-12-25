@@ -9,7 +9,7 @@ use std::time::Duration;
 
 /// A session whose access token ends within this is replaced before a call.
 const SOON_MS: i64 = 60_000;
-const TOO_MANY: &str = "too many tries, wait a moment";
+pub(crate) const TOO_MANY: &str = "too many tries, wait a moment";
 
 /// Why the way into a room failed, and whether asking again may help.
 #[derive(Clone, Debug, PartialEq, Eq)]
