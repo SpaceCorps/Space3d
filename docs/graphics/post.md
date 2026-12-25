@@ -684,8 +684,8 @@ FXAA quality to the tier's (Low, Medium, High) when FXAA is on; the Low tier (We
 Low instead of MSAA (spec §4.4). Cost: one pass, and `L` (8.3 MB at 1080p).
 
 **`L` is dithered.** `L` has 8 bits, so the composite dithers what it writes there (triangular,
-±1 LSB in the encoded space, `PostProcess::dither`, with its own hash of the frame's seeds:
-`post_dither_intermediate`). Until 2026-11 it did not: the composite rounded a smooth dark
+±1 LSB in the encoded space, `PostProcess::dither`, with two seeds of its own that are the same in
+every frame: `post_dither_intermediate`). Until 2026-11 it did not: the composite rounded a smooth dark
 gradient into bands, and the last pass's dither only added noise to values that were whole codes
 already, so every tier with FXAA (Low and Medium, and the higher ones without 4× MSAA) showed
 the bands the tiers without it do not. Where FXAA finds no edge it copies the pixel of `L`, and
@@ -693,7 +693,10 @@ the FXAA pass leaves that pixel as it is (no second dither: it would add nothing
 to 0.7 codes); where it blends, the pixel is fractional again and is dithered as before, and so
 is everything under film grain and in a transparent group. ±1/255 of noise is far under FXAA's
 edge thresholds (the lowest is 1/8 of the local maximum, with a floor of 0.03 in √luma), so it
-finds the same edges. `fxaa_intermediate_is_dithered`: a ramp over 8 dark codes across 256 px in
+finds the same edges. But what it makes of an edge can hang on that ±1: which way it runs, and
+where it ends. With new noise in every frame (until 2026-12) 10 to 30 pixels of a 1280 × 720 room
+jumped by 24 codes or more and back while nothing moved; with a pattern that stays none does
+(`fxaa_keeps_a_still_picture_still`). `fxaa_intermediate_is_dithered`: a ramp over 8 dark codes across 256 px in
 16-px column blocks, each within 0.023 codes of the ramp with the dither (up to 0.19 without),
 and a flat field between two codes has σ 0.498 codes with FXAA against 0.499 without (one dither
 either way). Pure black keeps the sparkle any ±1 LSB dither gives it (one pixel in eight at code

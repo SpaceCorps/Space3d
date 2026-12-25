@@ -953,6 +953,52 @@ pub mod cases {
         assert!(one > 0.4 && two < one * 1.1, "σ {two} with FXAA, {one} without");
     }
 
+    /// A picture in which nothing moves keeps still under FXAA: what the composite writes for it has
+    /// the same dither in every frame, so FXAA decides the same at every edge, and only the last
+    /// pass's dither moves (±1 code). The picture is slanted lines in the dark, as thin as a pixel:
+    /// with new noise in every frame single pixels of them jumped by up to 54 codes.
+    pub fn fxaa_keeps_a_still_picture_still(make: MakeApp) {
+        let Some(mut app) = make(256, 64) else { return };
+        let cam = camera(&mut app, 0.0, BLACK, Some(plain()));
+        let lines = app.resources.expect_mut::<RenderAssets>().add_shader(CustomShader::new(
+            "lines",
+            "fn post_hdr_hook(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+                let p = uv * vec2<f32>(256.0, 64.0);
+                let line = abs(fract((p.y + p.x * 0.11) / 7.0) - 0.5) * 7.0;
+                let post = abs(fract((p.x - p.y * 0.07) / 11.0) - 0.5) * 11.0;
+                return vec3<f32>(0.02 + 0.3 * clamp(1.2 - min(line, post), 0.0, 1.0));
+            }",
+        ));
+        for q in [
+            FxaaQuality::Low,
+            FxaaQuality::Medium,
+            FxaaQuality::High,
+            FxaaQuality::Ultra,
+        ] {
+            let post = PostProcess {
+                dither: true,
+                ..plain()
+            };
+            set_post(
+                &mut app,
+                cam,
+                post.with_fxaa(q).with_color_grading(ColorGrading {
+                    shader: Some(lines),
+                    ..Default::default()
+                }),
+            );
+            let first = render(&mut app);
+            assert_eq!(stats(&app).post_passes, 2, "{q:?}: composite + FXAA");
+            let mut most = 0;
+            for _ in 0..24 {
+                advance_frame(&mut app);
+                most = most.max(max_diff(&render(&mut app), &first));
+            }
+            eprintln!("{q:?}: a pixel of a still picture changes by {most} codes at most");
+            assert!(most <= 2, "{q:?}: {most}");
+        }
+    }
+
     /// Grain, dither and encoding run in the last pass: with FXAA that is the FXAA pass, so the
     /// grain is not smoothed by it. A flat scene with strong 1-pixel grain looks the same with
     /// and without FXAA (within 1 level: FXAA reads the 8-bit intermediate).
