@@ -5561,6 +5561,7 @@ dependencies = [
  "space3d-replication",
  "space3d-server",
  "tracing",
+ "url",
 ]
 
 [[package]]

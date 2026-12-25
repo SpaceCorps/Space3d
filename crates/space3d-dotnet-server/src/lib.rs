@@ -14,9 +14,11 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 pub mod abi;
+mod deploy;
 mod game;
 mod room;
 mod run;
 
+pub use deploy::check_deployment;
 pub use game::CsGame;
 pub use run::DEFAULTS;

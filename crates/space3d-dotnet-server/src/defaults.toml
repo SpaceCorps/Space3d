@@ -1,7 +1,8 @@
 # Built into Space3d.Server (see `crates/space3d-server/deploy/server.example.toml` for every key). Applied under
 # `--config <file>` / `SPACE3D_CONFIG` and the `SPACE3D__SECTION__KEY=value` environment, so a deployment overrides
-# what it needs. As shipped: one process (player service and game server) on loopback, players join with a name
-# (dev auth, which the engine allows only on a loopback address), and the public dev signing key (env = "dev").
+# what it needs. As shipped: one process (player service and game server) on loopback, players have guest accounts or
+# join with only a name (dev auth, which the engine allows only on a loopback address), and the public dev signing key
+# (env = "dev"). On a listener that other machines reach, `Space3d.Server` refuses to start unless env = "production".
 
 role = "all-in-one"
 server_id = "space3d-csharp"
@@ -15,6 +16,8 @@ drain_timeout = "3s"
 [player_service]
 bind = "127.0.0.1:7777"   # one listener with the game
 db_path = "data/players.db"
+# Web pages on another origin that may sign in: here those of `tools/serve.mjs` (dotnet/).
+cors_origins = ["http://localhost:4780", "http://127.0.0.1:4780"]
 
 [admin]
 bind = "127.0.0.1:9090"   # /healthz, /readyz, /metrics, /admin/v1/*

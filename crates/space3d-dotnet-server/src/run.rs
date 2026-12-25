@@ -1,7 +1,7 @@
 //! Run the engine's `ServerMain` with a C# game.
 
-use crate::CsGame;
 use crate::abi::Callbacks;
+use crate::{CsGame, check_deployment};
 use space3d_server::{GameDefinition, NoGame, ServerError, ServerMain};
 
 /// The built-in settings of `Space3d.Server`, under `--config` and `SPACE3D__SECTION__KEY`.
@@ -39,10 +39,26 @@ fn only_asks(args: &[String]) -> bool {
 }
 
 fn serve<G: GameDefinition>(main: Result<ServerMain<G>, ServerError>) -> u8 {
-    match main {
-        Ok(main) => main.run_status(),
+    let main = match main {
+        Ok(main) => main,
         Err(error) => {
             eprintln!("{error}");
+            return 2;
+        }
+    };
+    match check_deployment(main.config()) {
+        Ok(warnings) => {
+            if !warnings.is_empty() {
+                // The engine installs its logs when it runs: now with the same settings, so these are not lost.
+                space3d_server::logging::init(&main.config().log);
+                for warning in &warnings {
+                    tracing::warn!("{warning}");
+                }
+            }
+            main.run_status()
+        }
+        Err(why) => {
+            eprintln!("Space3d.Server: {why}");
             2
         }
     }
