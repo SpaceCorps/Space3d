@@ -12,7 +12,8 @@ type Open = unsafe extern "C" fn();
 static OPEN: OnceLock<Open> = OnceLock::new();
 
 /// Say what the engine's thread calls. C# does this in its activity's `OnCreate`, before `base.OnCreate`, which
-/// starts that thread. `open` returns when the game is over, and then the process ends.
+/// starts that thread. `open` returns when the game is over, or when it cannot start: then the activity is
+/// finished, if it is still there, and the process ends.
 #[unsafe(no_mangle)]
 pub extern "C" fn s3d_android_open(open: Open) {
     let _ = OPEN.set(open);
