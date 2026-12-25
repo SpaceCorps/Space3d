@@ -99,18 +99,18 @@ impl Slots {
 
     /// Read back what C# changed, and only that: physics takes every difference as a teleport.
     pub fn apply(&mut self, world: &mut World, rows: &mut [Row]) {
-        for (slot, row) in rows.iter_mut().enumerate() {
-            let changed = std::mem::take(&mut row.changed);
-            if changed == 0 {
+        // One walk over the world, as `pack` does: a lookup for each changed row costs several times as much when
+        // most things moved.
+        for (entity, slot, transform, velocity) in
+            world.query_mut::<(Entity, &Slot, &mut Transform, Option<&mut Velocity>)>()
+        {
+            let Some(row) = rows.get_mut(slot.0 as usize) else {
+                continue;
+            };
+            if row.changed == 0 || self.list.get(slot.0 as usize) != Some(&Some((entity, row.generation))) {
                 continue;
             }
-            let Some(entity) = self.get(slot as u32, row.generation) else {
-                continue;
-            };
-            let Ok((transform, velocity)) = world.query_one_mut::<(&mut Transform, Option<&mut Velocity>)>(entity)
-            else {
-                continue;
-            };
+            let changed = std::mem::take(&mut row.changed);
             let mut set = |bit: u32, value: [f32; 3], target: &mut Vec3| {
                 if changed & bit == 0 {
                 } else if value.iter().all(|v| v.is_finite()) {
@@ -132,6 +132,12 @@ impl Slots {
                 } else {
                     self.not_finite += 1;
                 }
+            }
+        }
+        // What is still marked was written for a thing that is gone, which `get` counts, or one without a place.
+        for (slot, row) in rows.iter_mut().enumerate() {
+            if std::mem::take(&mut row.changed) != 0 {
+                let _ = self.get(slot as u32, row.generation);
             }
         }
     }
