@@ -176,7 +176,8 @@ try {
   }
   expect(bob, "arena: Reconnecting", 0);
 
-  const codes = await Promise.race([Promise.all(both.map((one) => one.ended)), new Promise((_, failed) => setTimeout(() => failed(new Error("the players did not end")), 120_000).unref())]);
+  // Where pictures are drawn without a graphics card, the frames up to the picture take minutes.
+  const codes = await Promise.race([Promise.all(both.map((one) => one.ended)), new Promise((_, failed) => setTimeout(() => failed(new Error("the players did not end")), 300_000).unref())]);
   for (const [at, one] of both.entries()) {
     const summary = one.said().split("\n").find((line) => /^space3d player: \d+ ticks/.test(line));
     if (codes[at] !== 0 || !summary || /stopped/.test(summary)) throw new Error(`${one.name} ended with ${codes[at]}`);
