@@ -207,10 +207,11 @@ It is the engine's [dedicated server](../docs/design/game-server.md): settings f
 `SPACE3D__SECTION__KEY`, `/healthz`, `/readyz`, `/metrics` and `POST /admin/v1/drain` on the admin address,
 `healthcheck [--ready]` for containers. As shipped it is for developing: it listens on `127.0.0.1:7777` (the player
 service and the rooms, `http://127.0.0.1:7777`; admin on `127.0.0.1:9090`), keeps guest accounts in `data/players.db`
-and also takes players with only a name (`ws://127.0.0.1:7777/play`). Where others reach it, it starts only with
-`SPACE3D__ENV=production`: on an address that other machines reach, behind a proxy named in
-`SPACE3D__SECURITY__TRUSTED_PROXIES`, or with `SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. The
-page of the game is `bin/page`, for any web server.
+and also takes players with only a name (`ws://127.0.0.1:7777/play`). Where others reach it, it does not start like
+that: on an address that other machines reach, behind a proxy named in `SPACE3D__SECURITY__TRUSTED_PROXIES`, or with
+`SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. For players elsewhere it wants
+`SPACE3D__ENV=production` and `SPACE3D__GAME__ALLOW_DEV_AUTH=false`, with two secrets ([put it online](#put-it-online);
+the Docker image sets both settings). The page of the game is `bin/page`, for any web server.
 
 **A Docker image** of the server with the game is made from the Linux zip, without Rust or the .NET SDK in it:
 

@@ -74,6 +74,8 @@ fn a_developing_server_behind_a_proxy_does_not_take_names_alone() {
         why.contains("trusted_proxies") && why.contains("SPACE3D__ENV=production"),
         "{why}"
     );
+    // The engine refuses dev auth in production, so the way there has both.
+    assert!(why.contains("SPACE3D__GAME__ALLOW_DEV_AUTH=false"), "{why}");
 }
 
 #[test]

@@ -37,29 +37,33 @@ pub fn check_deployment(config: &ServerConfig) -> Result<Vec<String>, String> {
         ));
     }
     if config.env != Env::Production {
+        // What to set for a server that others reach: the engine takes `env = "production"` only without dev auth.
+        let production = if config.game.allow_dev_auth {
+            "SPACE3D__ENV=production and SPACE3D__GAME__ALLOW_DEV_AUTH=false (with SPACE3D_KEYS and SPACE3D_ADMIN_TOKENS)"
+        } else {
+            "SPACE3D__ENV=production (with SPACE3D_KEYS and SPACE3D_ADMIN_TOKENS)"
+        };
         if let Some((_, key, bind)) = listeners
             .iter()
             .find(|(runs, _, bind)| *runs && !bind.ip().is_loopback())
         {
             return Err(format!(
                 "{key} = {bind} can be reached from other machines, and env = \"dev\" is for developing only: set \
-                 SPACE3D__ENV=production (with SPACE3D_KEYS and SPACE3D_ADMIN_TOKENS), or listen on 127.0.0.1"
+                 {production}, or listen on 127.0.0.1"
             ));
         }
         // A proxy makes a loopback listener reachable, and the public dev key would then sign for anyone.
         if !config.security.trusted_proxies.is_empty() {
-            return Err(
+            return Err(format!(
                 "security.trusted_proxies names a proxy, which lets others reach this server, and env = \"dev\" is for \
-                 developing only: set SPACE3D__ENV=production (with SPACE3D_KEYS and SPACE3D_ADMIN_TOKENS)"
-                    .to_owned(),
-            );
+                 developing only: set {production}"
+            ));
         }
         // And dev auth would let anyone in.
         if elsewhere && config.game.allow_dev_auth {
             return Err(format!(
                 "game.public_url = {url} is another machine, and dev auth (game.allow_dev_auth) lets whoever connects \
-                 there join with any name: set SPACE3D__ENV=production (with SPACE3D_KEYS and SPACE3D_ADMIN_TOKENS), or \
-                 SPACE3D__GAME__ALLOW_DEV_AUTH=false"
+                 there join with any name: set {production}"
             ));
         }
         return Ok(warnings);
