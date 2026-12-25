@@ -7,7 +7,12 @@ using System.Text.Json;
 namespace Space3d.Player;
 
 /// <summary>What the command line asks for.</summary>
-internal sealed record Options(string Folder, bool Watch, List<Step> Steps, uint? Seed);
+internal sealed record Options(string Folder, bool Watch, List<Step> Steps, uint? Seed)
+{
+    /// <summary>Of a multiplayer game: the server's address, and the player's name.</summary>
+    public string? Server { get; init; }
+    public string? Name { get; init; }
+}
 
 /// <summary>The game in its window: the engine calls <see cref="Start"/>, <see cref="Tick"/> and <see cref="Frame"/>.</summary>
 internal sealed unsafe class Player
@@ -16,8 +21,11 @@ internal sealed unsafe class Player
     readonly string? bundle;
     GCHandle self;
     nint app;
+    Engine? engine;
     Session? session;
     GameFolder? game;
+    /// <summary>What the game shares on the network, when it is a multiplayer game.</summary>
+    NetProtocol? protocol;
     Counts* numbers;
     Counts last;
     readonly List<string> problems = [];
@@ -40,17 +48,42 @@ internal sealed unsafe class Player
         if (game == null && Unattended && !options.Watch) return 2;
         self = GCHandle.Alloc(this);
         var title = Encoding.UTF8.GetBytes(game?.Title ?? "Space3d");
-        fixed (byte* start = title)
-            app = Native.s3d_window(&Start, &Tick, GCHandle.ToIntPtr(self), start, (uint)title.Length);
-        session = new Session(new Engine(Native.s3d_region(app), &Ask));
+        var room = stackalloc byte[1000];
+        uint why = 0;
+        fixed (byte* start = title, description = protocol?.Description)
+        {
+            var network = new NetSetup
+            {
+                Protocol = description,
+                ProtocolLength = (uint)(protocol?.Description.Length ?? 0),
+                Input = &Sample,
+                Movement = &Movement,
+                Context = GCHandle.ToIntPtr(self),
+            };
+            app = Native.s3d_window(&Start, &Tick, GCHandle.ToIntPtr(self), start, (uint)title.Length,
+                protocol == null ? null : &network, room, 1000, &why);
+        }
+        if (app == 0)
+        {
+            self.Free();
+            Console.Error.WriteLine($"space3d player: {Encoding.UTF8.GetString(room, (int)why)}");
+            return 2;
+        }
+        engine = new Engine(Native.s3d_region(app), &Ask)
+        {
+            Networked = protocol != null,
+            Server = options.Server,
+            PlayerName = options.Name,
+        };
+        session = new Session(engine);
         numbers = (Counts*)Native.s3d_numbers(app);
         if (game != null)
         {
             foreach (var (path, bytes) in game.Files) File(0, path, bytes);
+            engine.GameServer = game.Server;
             session.Use(game.Code, options.Seed ?? game.Seed);
             Native.s3d_begin(app);
         }
-        var room = stackalloc byte[1000];
         var length = Native.s3d_run(app, &Frame, GCHandle.ToIntPtr(self), room, 1000);
         app = 0;
         self.Free();
@@ -75,8 +108,14 @@ internal sealed unsafe class Player
         {
             loaded = seen = GameFolder.Stamp(options.Folder);
             var next = GameFolder.Load(options.Folder, bundle);
+            var shared = next.Code.GetTypes().Any(type => type.IsSubclassOf(typeof(NetRoom)) && !type.IsAbstract)
+                ? NetProtocol.Of(next.Code)
+                : null;
+            // The engine's network is made with the window.
+            if (app != 0 && !(shared?.Description ?? []).AsSpan().SequenceEqual(protocol?.Description ?? []))
+                throw new InvalidOperationException("What the game shares on the network changed: start the player again.");
             game?.Context.Unload();
-            (game, error, step) = (next, "", 0);
+            (game, protocol, error, step) = (next, shared, "", 0);
             problems.Clear();
         }
         catch (Exception failed)
@@ -149,6 +188,38 @@ internal sealed unsafe class Player
         catch (Exception) { }
     }
 
+    // The input and the movement of a multiplayer game, which the engine asks for in its own tick.
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    static uint Sample(nint who, byte* to, uint room)
+    {
+        try
+        {
+            return (uint)Of(who).session!.Sample(new Span<byte>(to, (int)room));
+        }
+        catch (Exception failed)
+        {
+            Tell(failed.ToString());
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    static uint Movement(nint who, uint movement, byte* input, uint inputLength, Pose* pose, byte* state, uint stateLength, float dt, byte* error, uint errorRoom)
+    {
+        try
+        {
+            var player = Of(who);
+            player.session!.Move(player.protocol!, movement, new ReadOnlySpan<byte>(input, (int)inputLength), ref *pose,
+                new Span<byte>(state, (int)stateLength), dt);
+            return 0;
+        }
+        catch (Exception thrown)
+        {
+            return NetProtocol.Report(thrown, new Span<byte>(error, (int)errorRoom));
+        }
+    }
+
     static int Ask(uint op, int length) => Native.s3d_call(op, (uint)length);
 
     int Ended(int code)
@@ -209,6 +280,7 @@ internal sealed unsafe class Player
         TryLoad();
         if (game == null || game == before) return false;
         foreach (var (path, bytes) in game.Files) File(mail, path, bytes);
+        engine!.GameServer = game.Server;
         session!.Use(game.Code, options.Seed ?? game.Seed);
         told = "";
         Native.s3d_mail_begin(mail);

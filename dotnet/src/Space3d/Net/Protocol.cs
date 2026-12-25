@@ -33,6 +33,26 @@ internal sealed class NetProtocol
     /// <summary>The protocol of the game in <paramref name="game"/>.</summary>
     public static NetProtocol Of(Assembly game) => read.GetValue(game, Read);
 
+    /// <summary>
+    /// Run a movement function on packed bytes, as the server does for every player's thing, and a player's client
+    /// for its own.
+    /// </summary>
+    public void Move(uint movement, ReadOnlySpan<byte> input, ref Pose pose, Span<byte> state, float dt)
+    {
+        Guard.Begin(5);
+        Movements[movement].Run(input, ref pose, state, dt);
+    }
+
+    /// <summary>Write what a function of the game threw, for the engine to log; its length, never 0.</summary>
+    public static uint Report(Exception thrown, Span<byte> to)
+    {
+        if (thrown is TargetInvocationException { InnerException: { } inner }) thrown = inner;
+        var text = System.Text.Encoding.UTF8.GetBytes(thrown.ToString());
+        var length = Math.Min(text.Length, to.Length);
+        text.AsSpan(0, length).CopyTo(to);
+        return (uint)length;
+    }
+
     public NetState State(Type type) =>
         States.FirstOrDefault(state => state.Type == type)
         ?? throw new InvalidOperationException($"{type.Name} is not marked [Replicated].");

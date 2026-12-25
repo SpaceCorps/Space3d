@@ -7,7 +7,10 @@
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::missing_safety_doc, reason = "one rule for all of them, above")]
 
+mod net;
 mod window;
+
+pub use net::NetSetup;
 
 use space3d::platform::TouchPhase;
 use space3d::prelude::*;

@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -113,9 +112,8 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
         try
         {
             var game = (Hosting)GCHandle.FromIntPtr(context).Target!;
-            Guard.Begin(Seconds);
-            game.Protocol.Movements[movement].Run(
-                new ReadOnlySpan<byte>(input, (int)inputLength), ref *pose, new Span<byte>(state, (int)stateLength), dt);
+            game.Protocol.Move(movement, new ReadOnlySpan<byte>(input, (int)inputLength), ref *pose,
+                new Span<byte>(state, (int)stateLength), dt);
             return 0;
         }
         catch (Exception thrown)
@@ -125,14 +123,7 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
     }
 
     /// <summary>Write what went wrong for the engine to log; its length, never 0.</summary>
-    static uint Report(Exception thrown, byte* to, uint room)
-    {
-        if (thrown is TargetInvocationException { InnerException: { } inner }) thrown = inner;
-        var text = Encoding.UTF8.GetBytes(thrown.ToString());
-        var length = (int)Math.Min((uint)text.Length, room);
-        text.AsSpan(0, length).CopyTo(new Span<byte>(to, length));
-        return (uint)length;
-    }
+    static uint Report(Exception thrown, byte* to, uint room) => NetProtocol.Report(thrown, new Span<byte>(to, (int)room));
 
     /// <summary>One room object, and the engine's context while the engine calls it.</summary>
     sealed class HostedRoom(NetRoom room, NetProtocol protocol) : RoomHost

@@ -12,7 +12,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 space3d = { path = "../space3d", default-features = false, features = ["render", "platform", "assets", "audio", "physics", "scene", "ui"] }
+space3d-dotnet-client.workspace = true
 space3d-dotnet-host.workspace = true
 space3d-dotnet-rows.workspace = true
+space3d-dotnet-schema.workspace = true
 space3d-dotnet-wire.workspace = true
 space3d-dotnet-window.workspace = true

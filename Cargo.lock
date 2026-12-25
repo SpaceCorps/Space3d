@@ -5470,8 +5470,10 @@ name = "space3d-dotnet-native"
 version = "0.2.0"
 dependencies = [
  "space3d",
+ "space3d-dotnet-client",
  "space3d-dotnet-host",
  "space3d-dotnet-rows",
+ "space3d-dotnet-schema",
  "space3d-dotnet-window",
  "space3d-dotnet-wire",
 ]

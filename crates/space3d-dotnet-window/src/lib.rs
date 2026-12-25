@@ -45,8 +45,9 @@ pub struct Mail {
 struct Message(String);
 
 /// An app with a window, files, sound and the bridge to `rules`. The window is not open yet: the game gets its
-/// files through the [`Bridge`], which [`Bridge::begin`] starts with the first frame.
-pub fn new(title: &str, rules: impl Rules) -> App {
+/// files through the [`Bridge`], which [`Bridge::begin`] starts with the first frame. `before` adds what has to come
+/// before the bridge: the network client of a multiplayer game, or nothing.
+pub fn new(title: &str, rules: impl Rules, before: impl FnOnce(&mut App)) -> App {
     let mut plugins = DefaultPlugins::new().window(WindowPlugin {
         title: title.into(),
         ..WindowPlugin::default()
@@ -58,6 +59,7 @@ pub fn new(title: &str, rules: impl Rules) -> App {
     let mut app = App::new();
     app.add_plugin(plugins);
     app.add_plugin(LevelAssetsPlugin::default());
+    before(&mut app);
     app.add_plugin(BridgePlugin::new(rules));
     app
 }

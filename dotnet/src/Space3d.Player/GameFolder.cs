@@ -15,6 +15,8 @@ internal sealed class GameFolder
     public required Assembly Code { get; init; }
     public required AssemblyLoadContext Context { get; init; }
     public required List<(string Path, byte[] Bytes)> Files { get; init; }
+    /// <summary>The address of a multiplayer game's server, if game.json names one.</summary>
+    public string? Server { get; init; }
 
     /// <summary>Read the game in <paramref name="folder"/>. <paramref name="bundle"/> is the player's, if it has one.</summary>
     public static GameFolder Load(string folder, string? bundle)
@@ -42,6 +44,7 @@ internal sealed class GameFolder
             Code = context.LoadFromStream(code),
             Context = context,
             Files = files,
+            Server = Text(root, "server"),
         };
     }
 

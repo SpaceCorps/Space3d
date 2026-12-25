@@ -112,6 +112,8 @@ internal sealed unsafe class World
     }
 
     readonly Engine engine;
+    readonly Assembly game;
+    NetPlay? network;
     readonly Type[] types;
     readonly Dictionary<Type, Class> classes = [];
     readonly Dictionary<string, Blueprint[]> scenes = [];
@@ -139,9 +141,18 @@ internal sealed unsafe class World
     public World(Engine engine, Assembly game, uint seed)
     {
         this.engine = engine;
+        this.game = game;
         types = game.GetTypes();
         Random = new Random32(seed);
     }
+
+    /// <summary>What <see cref="Net"/> keeps, made at its first use.</summary>
+    public NetPlay Network => network ??= engine.Networked
+        ? new NetPlay(this, engine, NetProtocol.Of(game))
+        : throw new InvalidOperationException("Multiplayer works in the desktop player, not here (yet).");
+
+    /// <summary>The same, if the game used it.</summary>
+    public NetPlay? Networked => network;
 
     // ---- the four entries ----------------------------------------------------------------
 
@@ -170,6 +181,7 @@ internal sealed unsafe class World
 
     public void Step()
     {
+        network?.Poll();
         Touches();
         Clocks();
         Doing = "Tick";
@@ -377,6 +389,7 @@ internal sealed unsafe class World
         if (!entity.Alive) return;
         entity.Alive = false;
         foreach (var behaviour in entity.Behaviours) behaviour.Gone = true;
+        network?.Despawned(entity);
         engine.Despawn(entity.Slot, entity.Generation);
         // The row stays readable until the end of the tick; then the slot is free.
         freed.Add(entity);
