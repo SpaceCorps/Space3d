@@ -213,7 +213,13 @@ fn poll(ctx: &mut SystemCtx, reply: &mut Writer) -> Option<()> {
     let (status, why) = match client.state() {
         ConnectionState::Idle => (wire::NET_OFFLINE, session.why.clone()),
         ConnectionState::Connecting { .. } | ConnectionState::Handshaking | ConnectionState::Syncing => {
-            (wire::NET_CONNECTING, session.why.clone())
+            // The whole way back to a room after the link broke is one thing to the game, not a new connection.
+            let status = if session.returning {
+                wire::NET_RECONNECTING
+            } else {
+                wire::NET_CONNECTING
+            };
+            (status, session.why.clone())
         }
         ConnectionState::Connected => (wire::NET_ONLINE, String::new()),
         ConnectionState::Reconnecting { .. } => (wire::NET_RECONNECTING, session.why.clone()),

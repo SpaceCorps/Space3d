@@ -33,6 +33,8 @@ pub(crate) struct Session {
     pub inbox: VecDeque<(u32, Vec<u8>)>,
     /// Why the connection broke or ended, for C#.
     pub why: String,
+    /// The link to a room broke, and the client is on its way back.
+    pub returning: bool,
     readers: Vec<EventReader>,
     connection: EventReader,
 }
@@ -46,6 +48,7 @@ impl Session {
             known: BTreeMap::new(),
             inbox: VecDeque::new(),
             why: String::new(),
+            returning: false,
         }
     }
 
@@ -74,6 +77,9 @@ impl Session {
         };
         for event in self.connection.read(events) {
             match event {
+                // A new connection, or one that never had a room.
+                ConnectionEvent::Connecting => self.returning = false,
+                ConnectionEvent::Reconnecting { .. } => self.returning = true,
                 ConnectionEvent::Connected { player, resumed, .. } => {
                     tracing::info!(player = player.0, resumed, "connected");
                     self.why.clear();
@@ -120,6 +126,7 @@ pub(crate) fn collect(ctx: &mut SystemCtx) {
         client.disconnect();
     }
     let syncing = matches!(client.state(), ConnectionState::Syncing | ConnectionState::Connected);
+    let online = *client.state() == ConnectionState::Connected;
     if let Some(bridge) = ctx.resources.get_mut::<Bridge>()
         && !syncing
     {
@@ -131,6 +138,8 @@ pub(crate) fn collect(ctx: &mut SystemCtx) {
     }
     ctx.resources.scope::<Session, _>(|resources, session| {
         session.read(resources);
+        // Back in the room. (The engine's `Connected` comes at the welcome, before the things did.)
+        session.returning &= !online;
         if !playing {
             session.inbox.clear();
         }

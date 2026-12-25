@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 const SPEED: f32 = 5.0;
 /// The replicated structs, in the order of the description: the one the movement moves, and one it does not.
@@ -99,6 +100,8 @@ struct Game {
     /// Commands for the engine, done after the next tick.
     commands: Vec<(u32, Vec<u8>)>,
     status: u32,
+    /// Each status after another.
+    statuses: Vec<u32>,
     why: String,
     player: u64,
     /// The things it was told of: number, mine, name, look.
@@ -185,7 +188,11 @@ impl Csharp {
 
 /// Take an answer of `NET_POLL`; `true` when there is more. What came is shown by a spawned entity, as C# does.
 fn read(game: &mut Game, mut reply: Reader) -> Option<bool> {
-    game.status = reply.u32()?;
+    let status = reply.u32()?;
+    if status != game.status {
+        game.statuses.push(status);
+    }
+    game.status = status;
     let more = reply.u32()? != 0;
     game.player = u64::from(reply.u32()?) | u64::from(reply.u32()?) << 32;
     game.why = reply.text()?.to_owned();
@@ -438,6 +445,17 @@ fn a_game_in_csharp_is_told_of_the_room_and_moves_in_it() {
     room.until("offline", |game| game.status == wire::NET_OFFLINE);
     room.h.step_ticks(5);
     assert_eq!(room.game().why, "");
+}
+
+#[test]
+fn the_way_back_after_a_broken_link_is_reconnecting_until_online() {
+    let mut room = Room::new("ws://room/play");
+    room.until("online", |game| game.status == wire::NET_ONLINE);
+    room.game().statuses.clear();
+    // Longer than the client waits for the server, much shorter than the server keeps the player.
+    room.h.partition(room.client, Duration::from_secs(7));
+    room.until("back", |game| game.statuses.last() == Some(&wire::NET_ONLINE));
+    assert_eq!(room.game().statuses, [wire::NET_RECONNECTING, wire::NET_ONLINE]);
 }
 
 #[test]
