@@ -146,7 +146,7 @@ start moves those checkpoints into the configured store so rejoining players are
 
 ```sh
 export SPACE3D_KEYS="$(cargo run -q -p space3d-server -- keygen)"   # shared signing key
-export SPACE3D_FLEET_TOKEN=local-fleet-token-0123456789
+export SPACE3D_FLEET_TOKEN="$(openssl rand -hex 24)"                # shared by PS and GSs
 
 # Player service (stock binary, no game code)
 SPACE3D__ROLE=player-service SPACE3D__PLAYER_SERVICE__BIND=127.0.0.1:8080 \
@@ -532,7 +532,7 @@ Tools:
 | `admin.bind` | `127.0.0.1:9090` | Admin API, `/metrics`, `/healthz`, `/readyz`. Keep it private. |
 | `security.signing_kid` | `"k1"` | Key that signs tokens. Every listed key verifies. |
 | `security.keys_env` / `keys_file` | `SPACE3D_KEYS` / none | `k2:<b64>,k1:<b64>` or a TOML file `{ k1 = "<b64>" }`. Rotate by adding k2 everywhere, switching `signing_kid`, and dropping k1 after 30 days. |
-| `security.fleet_token_env` / `_file` | `SPACE3D_FLEET_TOKEN` | Shared by the PS and the GSs. The fleet WebSocket requires it in the upgrade (`Authorization: Bearer …`) and closes connections that do not register within 10 s; `/internal/v1/*` checks it (and the per-IP rate) before reading a request body. |
+| `security.fleet_token_env` / `_file` | `SPACE3D_FLEET_TOKEN` | Shared by the PS and the GSs. The fleet WebSocket requires it in the upgrade (`Authorization: Bearer …`) and closes connections that do not register within 10 s; `/internal/v1/*` checks it (and the per-IP rate) before reading a request body. All-in-one with none set makes a random one; set it to add game servers outside that process. In production a set token must be ≥ 16 characters and not the dev default or a template placeholder, in every role. |
 | `security.admin_token_env` / `_file` | `SPACE3D_ADMIN_TOKENS` | Comma-separated. With no tokens the admin API is open on a loopback bind (only to requests with a loopback `Host` and, if any, a loopback `Origin`: web pages cannot drive it) and locked otherwise. In production every token must be ≥ 16 characters and not a template placeholder (`REPLACE-WITH-...`, `change-me`). |
 | `security.trusted_proxies` | `[]` | CIDRs whose `X-Forwarded-For` is honoured (every header line, joined in order; the right-most address that is not a trusted proxy is the client). Per-address limits and strikes key IPv4 addresses as is and IPv6 addresses by /64. |
 | `persistence.data_dir` | `data` | Game-server outbox and local checkpoints |
