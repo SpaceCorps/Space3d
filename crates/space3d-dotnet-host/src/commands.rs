@@ -2,7 +2,7 @@
 
 use crate::hud::Text;
 use crate::words::Reader;
-use crate::{Bridge, action_name, keys};
+use crate::{Bridge, action_name, extension, keys};
 use space3d::audio::{Audio, PlayParams};
 use space3d::core::SystemCtx;
 use space3d::glam::Vec3;
@@ -112,7 +112,7 @@ fn one(ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
             (1, line) => tracing::warn!("{line}"),
             (_, line) => tracing::error!("{line}"),
         },
-        _ => return None,
+        _ => return extension::with(ctx, |extension, ctx| extension.command(ctx, op, words))?,
     }
     Some(())
 }

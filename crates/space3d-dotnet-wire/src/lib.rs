@@ -300,6 +300,24 @@ numbers! {
         CORNER_BOTTOM_RIGHT = 3,
         /// Where a text stands on the screen.
         CORNER_CENTRE = 4,
+
+        /// The connection of a multiplayer game: not connected.
+        NET_OFFLINE = 0,
+        /// Connecting, or the things of the room are still coming.
+        NET_CONNECTING = 1,
+        /// In the room.
+        NET_ONLINE = 2,
+        /// The link broke, and the player comes back into the room.
+        NET_RECONNECTING = 3,
+
+        /// A record of `NET_POLL`: a thing came (`id, mine, name, look, position, rotation, scale`).
+        NET_CAME = 1,
+        /// A thing is gone (`id`).
+        NET_WENT = 2,
+        /// The name of a thing, or whose it is, changed (`id, mine, name`).
+        NET_CHANGED = 3,
+        /// A message arrived (`message, length, bytes`).
+        NET_MESSAGE = 4,
     }
 }
 
@@ -376,6 +394,14 @@ ops! {
     AMBIENT = 7, "red f32, green f32, blue f32, intensity f32";
     /// Write a line to the engine's log.
     LOG = 8, "level u32, line text";
+    /// Join a room of a multiplayer game.
+    NET_CONNECT = 9, "url text, name text";
+    /// Leave it.
+    NET_LEAVE = 10, "";
+    /// Send a message to the server.
+    NET_SEND = 11, "message u32, length u32, bytes";
+    /// These things are what a networked thing looks like: they move with it from where they stand around `at`.
+    NET_BIND = 12, "id u32, at vec3, count u32, count x (slot u32, generation u32)";
 
     /// What a scene file holds. It can be longer than one answer: ask again from where the last one ended.
     DESCRIBE = 64, "path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))";
@@ -383,6 +409,10 @@ ops! {
     RAYS = 65, "count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) -> count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3)";
     /// Do the commands so far now, because the buffer is full.
     FLUSH = 66, "-> nothing";
+    /// The state of the connection, and what happened since the last question. Ask again while `more` is not 0.
+    NET_POLL = 67, "-> status u32, more u32, player lo u32, player hi u32, reason text, then records (NET_CAME, NET_WENT, NET_CHANGED, NET_MESSAGE)";
+    /// A replicated struct of a networked thing, with entities as the numbers of the network.
+    NET_STATE = 68, "id u32, state u32 -> there u32, then the bytes";
 }
 
 /// A 64-bit number (FNV-1a) over all of the above.

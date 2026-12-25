@@ -25,7 +25,7 @@ internal static unsafe partial class Native
         throw new DllNotFoundException($"{file} is not beside the player.");
     }
 
-    [LibraryImport(Library)] public static partial nint s3d_window(delegate* unmanaged[Cdecl]<nint, int> start, delegate* unmanaged[Cdecl]<nint, int> tick, nint who, byte* title, uint length);
+    [LibraryImport(Library)] public static partial nint s3d_window(delegate* unmanaged[Cdecl]<nint, int> start, delegate* unmanaged[Cdecl]<nint, int> tick, nint who, byte* title, uint length, NetSetup* network, byte* to, uint room, uint* why);
     [LibraryImport(Library)] public static partial uint s3d_run(nint app, delegate* unmanaged[Cdecl]<nint, nint, uint> frame, nint who, byte* to, uint room);
     [LibraryImport(Library)] public static partial byte* s3d_region(nint app);
     [LibraryImport(Library)] public static partial void s3d_file(nint app, byte* path, uint pathLength, byte* bytes, uint length);
@@ -39,4 +39,17 @@ internal static unsafe partial class Native
     [LibraryImport(Library)] public static partial uint s3d_mail_key(nint mail, byte* name, uint length, uint down);
     [LibraryImport(Library)] public static partial void s3d_mail_mouse(nint mail, float x, float y);
     [LibraryImport(Library)] public static partial void s3d_mail_message(nint mail, byte* words, uint length);
+}
+
+/// <summary>The network of a multiplayer game, for <c>s3d_window</c> (crates/space3d-dotnet-native).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NetSetup
+{
+    /// <summary>The protocol as <see cref="NetProtocol"/> describes it.</summary>
+    public byte* Protocol;
+    public uint ProtocolLength;
+    public delegate* unmanaged[Cdecl]<nint, byte*, uint, uint> Input;
+    public delegate* unmanaged[Cdecl]<nint, uint, byte*, uint, Pose*, byte*, uint, float, byte*, uint, uint> Movement;
+    /// <summary>What both functions are given.</summary>
+    public nint Context;
 }

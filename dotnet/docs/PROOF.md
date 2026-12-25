@@ -18,7 +18,8 @@ a tenth of a second; the same change in the engine's Rust template took 17 s.
   desktop, with .NET's JIT, the C# rule takes 1.3 to 2.6 times as long as Rust's
   ([measured there](#on-the-desktop-nets-jit-against-rust)).
 - **A smaller download**: 3.0 MB against 5.1 MB, and somewhat less memory, because there is no .NET.
-- **Online games.** The engine's servers and replication are Rust only.
+- **Large online games.** A game in C# can be [multiplayer](#multiplayer), on the engine's replication and server,
+  but so far its players share one computer, and how many a room holds was not measured.
 - **All of the engine.** C# sees only the part that `src/Space3d` offers.
 
 So, for the browser: C# for small and single-player games, up to about a thousand things with rules of their own. Rust
@@ -213,6 +214,31 @@ node tools/serve.mjs samples/roll-and-collect           # makes artifacts/games/
 
 It plays `samples/roll-and-collect/play.txt` (keys at ticks) with the same `game.dll` that the browser gets. A
 fingerprint over the exact bits of every thing and the fields of the C# objects is printed every 600 ticks.
+
+## Multiplayer
+
+Checked on 25 December 2026 on one Windows 11 PC, with everything on `127.0.0.1` and the native libraries built without
+optimisation for release. So this shows that it works, not how fast it is.
+
+| What | What happened |
+| --- | --- |
+| `node tools/try-multiplayer.mjs`: the server and two desktop players of `samples/arena`, without a window | Each saw both walk, got both greetings and saw them counted by the server. One connection was cut: that player came back to the same thing, and both got new greetings |
+| The same with `--web`: one player is the page in headless Chrome | The same: the page and the desktop player play in one room |
+| The server from `space3d-dotnet-server-win-x64.zip` with a desktop player | Ready, `healthcheck --ready` 0, drained and ended with 0. `--check-config` takes the settings of the Docker image |
+| The page behind another tab for 17 s | No frames are drawn, and the server dropped the player after 10 s. When seen again it joined again and had its thing |
+| The page frozen for 45 s | It joined anew: the server had given its place up |
+| `tests/Space3d.Tests` | 86 passed, of them the codec, rooms with virtual clients and the server's own process over a websocket |
+
+```bash
+node tools/try-multiplayer.mjs
+node tools/build-site.mjs && node tools/try-multiplayer.mjs --web
+```
+
+**What it costs a page.** With the client in it, `engine_bg.wasm` grew from 3.24 to 3.45 MB brotli (10.6 to 12.1 MB
+raw). Every page of a C# game loads it, one with a single player too; the first download above is from before.
+
+**Not measured:** what a player or a room costs the server, how much goes over the network, play with delay or lost
+packets, `wss`, Linux and macOS, and the Docker image, which only CI builds and starts.
 
 ## What happens when something goes wrong
 

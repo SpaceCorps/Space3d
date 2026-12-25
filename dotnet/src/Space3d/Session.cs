@@ -59,6 +59,46 @@ internal sealed class Session(Engine engine)
         }
     }
 
+    /// <summary>The input of a tick for the server, which the engine asks for outside the game's tick.</summary>
+    public int Sample(Span<byte> to)
+    {
+        if (world?.Networked is not { } network) return 0;
+        Engine.Current = engine;
+        World.Current = world;
+        try
+        {
+            world.Doing = "the input";
+            Guard.Begin(5);
+            return network.Sample(to);
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// The movement of this player's thing for a tick that the engine predicts. When it throws, the game stops as
+    /// after a tick, and the exception goes on to the caller, which tells the engine.
+    /// </summary>
+    public void Move(NetProtocol protocol, uint movement, ReadOnlySpan<byte> input, ref Pose pose, Span<byte> state, float dt)
+    {
+        if (world == null) return;
+        Engine.Current = engine;
+        World.Current = world;
+        try
+        {
+            world.Doing = "[Movement]";
+            protocol.Move(movement, input, ref pose, state, dt);
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+            throw;
+        }
+    }
+
     int Fail(Exception error)
     {
         engine.Forget();

@@ -27,8 +27,8 @@ public sealed unsafe class Entity
     /// <summary>Whether the thing is still there.</summary>
     public bool Alive { get; internal set; } = true;
 
-    /// <summary>The name in the scene file.</summary>
-    public string Name { get; }
+    /// <summary>The name in the scene file, or in a multiplayer game the name the server gave the thing.</summary>
+    public string Name { get; internal set; }
 
     Row* Read()
     {

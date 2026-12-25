@@ -1,4 +1,5 @@
-// node tools/pack.mjs web|native|player <system>|sums: puts what tools/bundle.sh built into artifacts/bundle. Run that one.
+// node tools/pack.mjs web|native|player <system>|server <system>|sums: puts what tools/bundle.sh built into
+// artifacts/bundle. Run that one.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -39,6 +40,26 @@ function write(name, bytes) {
   console.log(`${name}: ${bytes.length} bytes, ${Object.keys(files).length} files, sha256 ${sha256(bytes)}`);
 }
 
+/** `<kind>/<system>/`: a self-contained .NET program of artifacts/<made>, as tools/player.mjs makes them. */
+function program(kind, made, name, more = () => {}) {
+  const system = process.argv[3];
+  const folder = path.join(artifacts, made, system ?? "");
+  if (!SYSTEMS[system] || !existsSync(folder)) throw new Error(`usage: node tools/pack.mjs ${kind} <system>, after tools/${made}.mjs <system>`);
+  const to = `${kind}/${system}/`;
+  const id = JSON.parse(readFileSync(path.join(folder, "bundle.json"), "utf8")).id;
+  add(to, folder);
+  add(to, path.join(root, ".."), ["LICENSE", "NOTICE"], text);
+  // .NET itself is in the program, with its own terms.
+  const packages = ask(dotnet, "nuget", "locals", "global-packages", "--list").replace(/^global-packages: /, "");
+  const runtime = path.join(packages, `microsoft.netcore.app.runtime.${system}`);
+  const used = ask(dotnet, "msbuild", `src/${name}`, "-getProperty:BundledNETCoreAppPackageVersion");
+  for (const file of ["LICENSE.TXT", "THIRD-PARTY-NOTICES.TXT"]) files[`${to}licenses/dotnet/${file}`] = text(path.join(runtime, used, file));
+  more(system);
+  delete files[`${to}bundle.json`];
+  files[`${to}bundle.json`] = describe({ id, system });
+  write(`space3d-dotnet-${kind}-${system}.zip`, zip(files, new Set([`${to}${name}`])));
+}
+
 const parts = {
   web() {
     add("page/", path.join(root, "web"), undefined, text);
@@ -71,21 +92,15 @@ const parts = {
     write(`space3d-dotnet-${system}.zip`, zip(files));
   },
   player() {
-    const system = process.argv[3];
-    const { exe } = SYSTEMS[system] ?? {};
-    const made = path.join(artifacts, "player", system ?? "");
-    if (exe === undefined || !existsSync(made)) throw new Error("usage: node tools/pack.mjs player <system>, after tools/player.mjs <system>");
-    const id = JSON.parse(readFileSync(path.join(made, "bundle.json"), "utf8")).id;
-    add(`player/${system}/`, made);
-    add(`player/${system}/`, path.join(root, ".."), ["LICENSE", "NOTICE"], text);
-    // .NET itself is in the player, with its own terms.
-    const packages = ask(dotnet, "nuget", "locals", "global-packages", "--list").replace(/^global-packages: /, "");
-    const runtime = path.join(packages, `microsoft.netcore.app.runtime.${system}`);
-    const used = ask(dotnet, "msbuild", "src/Space3d.Player", "-getProperty:BundledNETCoreAppPackageVersion");
-    for (const name of ["LICENSE.TXT", "THIRD-PARTY-NOTICES.TXT"]) files[`player/${system}/licenses/dotnet/${name}`] = text(path.join(runtime, used, name));
-    delete files[`player/${system}/bundle.json`];
-    files[`player/${system}/bundle.json`] = describe({ id, system });
-    write(`space3d-dotnet-player-${system}.zip`, zip(files, new Set([`player/${system}/Space3d.Player`])));
+    program("player", "player", "Space3d.Player");
+  },
+  server() {
+    program("server", "gameserver", "Space3d.Server", (system) => {
+      // The Docker image of a game's server is made from the files for Linux, with a folder for its data.
+      if (system !== "linux-x64") return;
+      files["server/Dockerfile"] = text(path.join(root, "tools/bundle/server.Dockerfile"));
+      files["server/data/.keep"] = Buffer.alloc(0);
+    });
   },
   sums() {
     const packed = readdirSync(out).filter((name) => /\.(zip|zst)$/.test(name)).sort();
@@ -96,5 +111,5 @@ const parts = {
   },
 };
 const wanted = parts[process.argv[2]];
-if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|player <system>|sums, after tools/bundle.sh built the parts");
+if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|player <system>|server <system>|sums, after tools/bundle.sh built the parts");
 wanted();

@@ -1,7 +1,7 @@
 //! Direct calls: C# needs the answer in the same line.
 
 use crate::words::{Reader, Writer};
-use crate::{Bridge, commands};
+use crate::{Bridge, commands, extension};
 use serde_json::Value;
 use space3d::core::SystemCtx;
 use space3d::glam::Vec3;
@@ -19,7 +19,9 @@ pub fn answer(ctx: &mut SystemCtx, op: u32, request: &[u8]) -> Result<Vec<u8>, S
         }
         wire::RAYS => rays(ctx, &mut words, &mut reply).ok_or("bad request")?,
         wire::FLUSH => commands::run(ctx),
-        _ => return Err(format!("there is no call {op}")),
+        _ => extension::with(ctx, |extension, ctx| extension.call(ctx, op, words, &mut reply))
+            .flatten()
+            .unwrap_or_else(|| Err(format!("there is no call {op}")))?,
     }
     Ok(reply.0)
 }

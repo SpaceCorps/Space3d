@@ -1,6 +1,6 @@
 //! The player of games: a window, and C# asked once a frame what it wants (`space3d-dotnet-window`).
 
-use super::{Callback, Pointers, span, text};
+use super::{Callback, NetSetup, Pointers, net, span, text};
 use space3d::prelude::{App, Vec2};
 use space3d_dotnet_host::binding;
 use space3d_dotnet_window::{Mail, Shell};
@@ -26,6 +26,9 @@ impl Shell for Program {
 
 /// An app with a window, files and sound. The window is not open yet: give it files with `s3d_file`, say
 /// `s3d_begin`, then `s3d_run` it.
+///
+/// `network` is null, or a multiplayer game's network. When that cannot be used, no app is made: null comes back,
+/// and at most `room` bytes of why go to `to`, their number to `length`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn s3d_window(
     start: Callback,
@@ -33,10 +36,27 @@ pub unsafe extern "C" fn s3d_window(
     who: *mut c_void,
     title: *const u8,
     title_len: u32,
+    network: *const NetSetup,
+    to: *mut u8,
+    room: u32,
+    length: *mut u32,
 ) -> *mut App {
     // SAFETY: C# gives a span that lives during the call.
     let title = unsafe { text(title, title_len) };
-    let app = space3d_dotnet_window::new(&title, Pointers { start, tick, who });
+    // SAFETY: C# keeps the functions of the network and what they are given as long as the app lives.
+    let client = match unsafe { network.as_ref().map(|setup| net::client(setup)) }.transpose() {
+        Ok(client) => client,
+        Err(problem) => {
+            // SAFETY: C# gives room for this many bytes, and a place for their number.
+            unsafe { *length = give(&problem, to, room) };
+            return std::ptr::null_mut();
+        }
+    };
+    let app = space3d_dotnet_window::new(&title, Pointers { start, tick, who }, |app| {
+        if let Some(add) = client {
+            add(app);
+        }
+    });
     Box::into_raw(Box::new(app))
 }
 

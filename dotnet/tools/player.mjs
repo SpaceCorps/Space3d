@@ -11,34 +11,43 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { about, artifacts, bundleId, compiler, dotnet, filesIn, root } from "./parts.mjs";
 
-/** What each system calls the engine library and the programs. */
+/** What each system calls the engine libraries of the player and of the server, and the programs. */
 export const SYSTEMS = {
-  "win-x64": { node: "win32", library: "space3d_dotnet_native.dll", exe: ".exe" },
-  "linux-x64": { node: "linux", library: "libspace3d_dotnet_native.so", exe: "" },
-  "osx-arm64": { node: "darwin", library: "libspace3d_dotnet_native.dylib", exe: "" },
+  "win-x64": { node: "win32", library: "space3d_dotnet_native.dll", server: "space3d_dotnet_server.dll", exe: ".exe" },
+  "linux-x64": { node: "linux", library: "libspace3d_dotnet_native.so", server: "libspace3d_dotnet_server.so", exe: "" },
+  "osx-arm64": { node: "darwin", library: "libspace3d_dotnet_native.dylib", server: "libspace3d_dotnet_server.dylib", exe: "" },
 };
 
-/** artifacts/player/<system>: the player, the engine library and the bundle they are for. */
-export function player(system) {
-  const { node, library, exe } = SYSTEMS[system] ?? fail(`no such system: ${system} (${Object.keys(SYSTEMS).join(", ")})`);
-  const engine = process.env.SPACE3D_NATIVE ?? path.join(artifacts, "native", library);
-  if (!process.env.SPACE3D_NATIVE && (node !== process.platform || !existsSync(engine)))
-    fail(`the engine library for ${system} is not there: build it on that system (tools/build-engine.sh native), or name it in SPACE3D_NATIVE`);
+/**
+ * src/<project> for <system>, self-contained, in artifacts/<folder>/<system>, with its engine library and the
+ * bundle it is for. The library comes from artifacts/<from> (`tools/build-engine.sh <from>`, on that system), or
+ * from the environment variable named `variable`.
+ */
+export function program(project, system, { folder, library, from, variable }) {
+  const { node, exe } = SYSTEMS[system] ?? fail(`no such system: ${system} (${Object.keys(SYSTEMS).join(", ")})`);
+  const name = SYSTEMS[system][library];
+  const engine = process.env[variable] ?? path.join(artifacts, from, name);
+  if (!process.env[variable] && (node !== process.platform || !existsSync(engine)))
+    fail(`the engine library for ${system} is not there: build it on that system (tools/build-engine.sh ${from}), or name it in ${variable}`);
   const bundle = process.env.SPACE3D_BUNDLE_ID ?? (existsSync(path.join(artifacts, "references")) ? bundleId() : undefined);
-  if (!bundle) fail("which bundle the player is for: set SPACE3D_BUNDLE_ID, or run tools/build-dotnet.sh first");
-  const out = path.join(artifacts, "player", system);
+  if (!bundle) fail("which bundle the program is for: set SPACE3D_BUNDLE_ID, or run tools/build-dotnet.sh first");
+  const out = path.join(artifacts, folder, system);
   rmSync(out, { recursive: true, force: true });
-  execFileSync(dotnet, ["publish", path.join(root, "src/Space3d.Player"), "-c", "Release", "-r", system, "--self-contained",
+  execFileSync(dotnet, ["publish", path.join(root, "src", project), "-c", "Release", "-r", system, "--self-contained",
     "-p:PublishSingleFile=true", "-p:PublishReadyToRun=true", "-p:DebugType=none", "-o", out, "--nologo"],
     { cwd: root, stdio: "inherit", windowsHide: true });
-  cpSync(engine, path.join(out, library));
+  cpSync(engine, path.join(out, name));
   writeFileSync(path.join(out, "bundle.json"), `${JSON.stringify({ id: bundle })}\n`);
-  if (exe === "") chmodSync(path.join(out, "Space3d.Player"), 0o755);
+  if (exe === "") chmodSync(path.join(out, project), 0o755);
   return out;
 }
 
+/** artifacts/player/<system>: the desktop player. */
+export const player = (system) =>
+  program("Space3d.Player", system, { folder: "player", library: "library", from: "native", variable: "SPACE3D_NATIVE" });
+
 /** A folder with game.json of the game in `game`: as it is, as `dotnet build` left it, or compiled now. */
-async function built(game) {
+export async function built(game) {
   for (const folder of [game, path.join(game, "bin/page/game")]) if (existsSync(path.join(folder, "game.json"))) return folder;
   if (!existsSync(path.join(game, "src"))) fail(`${game} holds no game.json and no src`);
   const out = path.join(artifacts, "games", path.basename(game), "desktop");

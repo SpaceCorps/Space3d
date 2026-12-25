@@ -22,5 +22,11 @@ for program in bin/desktop/*/"Gem Hunt.exe" bin/desktop/*/"Gem Hunt"; do
   break # one program; Git Bash would find the .exe under both names
 done
 "$dotnet" build serve.cs
+# The server of multiplayer games, if the bundle has one for this system: it starts and knows its settings.
+for server in space3d/server/*/Space3d.Server space3d/server/*/Space3d.Server.exe; do
+  [ -f "$server" ] || continue
+  "./$server" --print-default-config > /dev/null
+  break
+done
 cd ../..
 if [ "${1:-}" != no-page ]; then node tools/play-template.mjs artifacts/try; fi

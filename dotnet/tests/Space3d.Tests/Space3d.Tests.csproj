@@ -7,6 +7,7 @@
     <Using Include="Xunit" />
     <PackageReference Include="xunit.v3" Version="4.0.4" />
     <ProjectReference Include="../../src/Space3d.Testing/Space3d.Testing.csproj" />
+    <ProjectReference Include="../../src/Space3d.Server/Space3d.Server.csproj" />
     <ProjectReference Include="../../tools/Space3d.Compile/Space3d.Compile.csproj" />
   </ItemGroup>
 </Project>

@@ -86,7 +86,8 @@ jobs:
             -p space3d-component-values -p space3d-scene-ids -p space3d-scene-loss -p space3d-scene-outline -p space3d-placement -p space3d-view-fit \
             -p space3d-ground-grid -p space3d-selection-outline -p space3d-box-select -p space3d-axis-widget \
             -p space3d-view-icons -p space3d-view-guides -p space3d-editor-reports -p space3d-editor \
-            -p space3d-dotnet-wire -p space3d-dotnet-rows -p space3d-dotnet-scenes -p space3d-dotnet-host -p space3d-dotnet-web
+            -p space3d-dotnet-wire -p space3d-dotnet-rows -p space3d-dotnet-scenes -p space3d-dotnet-host -p space3d-dotnet-web \
+            -p space3d-dotnet-schema
           cargo check --target wasm32-unknown-unknown -p space3d --features particles
       # Web game clients build the replication crate client-only (§15.3).
       - name: Check the replication client for web

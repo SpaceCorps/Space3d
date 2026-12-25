@@ -21,7 +21,8 @@ addEventListener("error", ({ error: err }) => {
 // The page around this one notices when it hangs, see watch.js.
 if (parent !== window) setInterval(() => parent.postMessage({ space3d: "alive" }, "*"), 500);
 
-const game = new URL(new URLSearchParams(location.search).get("game") ?? "game/", location.href);
+const asked = new URLSearchParams(location.search);
+const game = new URL(asked.get("game") ?? "game/", location.href);
 const bytes = async (path) => {
   const answer = await fetch(new URL(path, game));
   if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
@@ -44,7 +45,9 @@ async function play(space3d) {
   }));
   show("");
   document.title = about.title ?? "Space3d";
-  space3d.play(space3d.dll, about.seed ?? 1, space3d.lines);
+  // A multiplayer game joins the server of ?server=, or else the one its code or game.json names, as ?name=.
+  space3d.play(space3d.dll, about.seed ?? 1, space3d.lines,
+    { server: asked.get("server"), name: asked.get("name"), gameServer: about.server });
 }
 
 let bundle;
@@ -54,12 +57,13 @@ try {
   window.halves = space3d; // for the tools (`window.space3d` is the canvas)
   await play(space3d);
   status.remove();
-  if (new URLSearchParams(location.search).has("live")) {
+  if (asked.has("live")) {
     const news = new EventSource("changes");
     news.onmessage = ({ data }) => {
       const { ok, messages } = JSON.parse(data);
       if (ok && over) location.reload();
-      else if (ok) play(space3d).catch((err) => show(String(err.message ?? err)));
+      // What a multiplayer game shares is part of the engine's start: then the whole page begins again.
+      else if (ok) play(space3d).catch((err) => err.reload ? location.reload() : show(String(err.message ?? err)));
       else show(messages.join("\n")); // the old game plays on
     };
   }

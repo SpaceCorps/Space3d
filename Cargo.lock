@@ -5406,6 +5406,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-dotnet-client"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-host",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-wire",
+ "space3d-replication",
+]
+
+[[package]]
+name = "space3d-dotnet-client-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-client",
+ "space3d-dotnet-host",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-wire",
+ "space3d-replication",
+]
+
+[[package]]
 name = "space3d-dotnet-files"
 version = "0.2.0"
 dependencies = [
@@ -5447,8 +5470,10 @@ name = "space3d-dotnet-native"
 version = "0.2.0"
 dependencies = [
  "space3d",
+ "space3d-dotnet-client",
  "space3d-dotnet-host",
  "space3d-dotnet-rows",
+ "space3d-dotnet-schema",
  "space3d-dotnet-window",
  "space3d-dotnet-wire",
 ]
@@ -5482,6 +5507,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-dotnet-schema"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "space3d-core",
+ "space3d-replication",
+]
+
+[[package]]
+name = "space3d-dotnet-server"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-dotnet-schema",
+ "space3d-replication",
+ "space3d-server",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-dotnet-server-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-server",
+ "space3d-replication",
+ "space3d-server",
+]
+
+[[package]]
 name = "space3d-dotnet-steer-bench"
 version = "0.2.0"
 dependencies = [
@@ -5493,7 +5549,9 @@ name = "space3d-dotnet-web"
 version = "0.2.0"
 dependencies = [
  "space3d",
+ "space3d-dotnet-client",
  "space3d-dotnet-host",
+ "space3d-dotnet-schema",
  "space3d-dotnet-wire",
  "wasm-bindgen",
 ]
