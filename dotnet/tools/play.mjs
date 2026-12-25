@@ -25,7 +25,8 @@ await chrome.send("Page.navigate", { url: server.url }, chrome.page);
 
 const BALL = 1, FIRST_CUBE = 4; // slots: the scene has four things
 const look = async () => {
-  const now = await chrome.evaluate(`(() => { const s = window.halves; const error = document.getElementById("error").textContent;
+  // The first looks can come before the page is there: then there is no #error to read yet.
+  const now = await chrome.evaluate(`(() => { const s = window.halves; const error = document.getElementById("error")?.textContent;
     return s ? { ...s.numbers(), all: s.things(), loudest: window.loudest, error } : { error, all: {} }; })()`);
   if (now.error) throw new Error(now.error);
   now.ball = now.all[BALL];
