@@ -10,7 +10,7 @@ public class ServerTests
 {
     /// <summary>Each player walks a runner; what one says, everyone hears, with whose runner it was.</summary>
     const string Code = """
-        [NetInput] public struct Walk { public float X; public float Z; }
+        [NetInput] public struct Walk { public float X; public float Z; public NetEntity Aim; }
         [Replicated] public struct Runner { public float Speed; public int Steps; }
         [Replicated(OwnerOnly = true)] public struct Purse { public int Coins; }
         [NetMessage(SentBy.Client)] public struct Say { [MaxLength(40)] public string Text; }
@@ -26,7 +26,13 @@ public class ServerTests
                 On<Say>((player, say) =>
                 {
                     if (say.Text == "boom") throw new InvalidOperationException("the room broke");
-                    SendAll(new Said { Player = player.Id, Text = say.Text, Who = runners[player.Id] });
+                    if (say.Text == "worse") throw new Unspeakable();
+                    if (say.Text == "quiet") throw new Silent();
+                    if (say.Text == "spin") while (true) { }
+                    var who = runners[player.Id];
+                    // At whom they aim instead.
+                    if (say.Text == "aim") who = TryGetInput<Walk>(who, out var walk) ? walk.Aim : NetEntity.None;
+                    SendAll(new Said { Player = player.Id, Text = say.Text, Who = who });
                 });
                 // Whose runner is that?
                 On<Poke>((player, poke) =>
@@ -47,11 +53,16 @@ public class ServerTests
             public override void Left(NetPlayer player) => runners.Remove(player.Id);
         }
 
+        // Exceptions that do not say what happened: asking them for it throws, or gives nothing.
+        public sealed class Unspeakable : Exception { public override string Message => throw new NotSupportedException(); }
+        public sealed class Silent : Exception { public override string ToString() => ""; }
+
         public static class Rules
         {
             [Movement]
             public static void Walking(in Walk input, ref Pose pose, ref Runner runner, float dt)
             {
+                if (!input.Aim.IsNone) throw new InvalidOperationException("a movement was told of a thing");
                 pose.Position += new Vector3(input.X, 0, input.Z) * runner.Speed * dt;
                 if (input.X != 0 || input.Z != 0) runner.Steps++;
             }
@@ -126,6 +137,15 @@ public class ServerTests
         Assert.Equal("alice", (string)answer.GetType().GetField("Text")!.GetValue(answer)!);
         Assert.Equal(runner, ((NetEntity)answer.GetType().GetField("Who")!.GetValue(answer)!).Id);
         Assert.Empty(alice.Heard);
+
+        // The same by the input: what bob aims at while he walks is the room's own thing too.
+        bob.Hold(("X", 1f), ("Aim", new NetEntity(runner)));
+        server.Step(30);
+        bob.Send("Say", ("Text", "aim"));
+        server.Until(() => bob.Heard.Count > 1, "told at whom he aims");
+        var aimed = bob.Heard[1].Message;
+        Assert.Equal(runner, ((NetEntity)aimed.GetType().GetField("Who")!.GetValue(aimed)!).Id);
+        Assert.True(Mine(bob).Pose.Position.X > 1, "he did not walk");
     }
 
     [Fact]
@@ -180,6 +200,30 @@ public class ServerTests
         var failed = Assert.Throws<InvalidOperationException>(() => server.Step(30));
         Assert.Contains("a message handler", failed.Message);
         Assert.Contains("the room broke", failed.Message);
+    }
+
+    [Theory]
+    [InlineData("worse", "Unspeakable")]
+    [InlineData("quiet", "Silent")]
+    public void An_exception_without_a_text_fails_the_room_and_not_the_program(string say, string named)
+    {
+        using var server = NetSession.Server(Compile(Code));
+        var alice = server.Join("alice");
+        server.Until(() => alice.Connected && alice.Things.Count == 1, "in");
+        alice.Send("Say", ("Text", say));
+        var failed = Assert.Throws<InvalidOperationException>(() => server.Step(30));
+        Assert.Contains(named, failed.Message);
+    }
+
+    [Fact]
+    public void A_loop_that_does_not_end_fails_the_room_and_not_the_server()
+    {
+        using var server = NetSession.Server(Compile(Code));
+        var alice = server.Join("alice");
+        server.Until(() => alice.Connected && alice.Things.Count == 1, "in");
+        alice.Send("Say", ("Text", "spin"));
+        var failed = Assert.Throws<InvalidOperationException>(() => server.Step(30));
+        Assert.Contains("This loop does not end", failed.Message);
     }
 
     [Fact]

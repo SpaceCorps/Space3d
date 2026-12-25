@@ -21,10 +21,13 @@ public static class Guard
     [ThreadStatic]
     static long end;
 
-    /// <summary>A start or a tick begins. The clock is only read once there are many rounds.</summary>
+    /// <summary>
+    /// A start or a tick begins: its first look at the clock, after some rounds, starts its time. The rounds are not
+    /// counted anew here: on a server the calls of other rooms would do that all the time, and a slow loop would
+    /// never get to look.
+    /// </summary>
     internal static void Begin(int seconds)
     {
-        Left = Rounds;
         Guard.seconds = seconds;
         end = 0;
     }

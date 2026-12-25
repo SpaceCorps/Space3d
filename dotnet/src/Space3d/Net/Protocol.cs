@@ -47,11 +47,20 @@ internal sealed class NetProtocol
         Movements[movement].Run(input, ref pose, state, dt);
     }
 
-    /// <summary>Write what a function of the game threw, for the engine to log; its length, never 0.</summary>
+    /// <summary>
+    /// Write what a function of the game threw, for the engine to log; its length, never 0. It runs where an
+    /// exception would end the program, so it throws none: not even when the game's own exception does that when it
+    /// is asked for its text.
+    /// </summary>
     public static uint Report(Exception thrown, Span<byte> to)
     {
         if (thrown is TargetInvocationException { InnerException: { } inner }) thrown = inner;
-        var text = System.Text.Encoding.UTF8.GetBytes(thrown.ToString());
+        string? said = null;
+        try { said = thrown.ToString(); }
+        catch (Exception) { }
+        // Nothing would be 0, which says that all went well.
+        if (string.IsNullOrEmpty(said)) said = $"{thrown.GetType()}, which does not say what happened";
+        var text = System.Text.Encoding.UTF8.GetBytes(said);
         var length = Math.Min(text.Length, to.Length);
         text.AsSpan(0, length).CopyTo(to);
         return (uint)length;
