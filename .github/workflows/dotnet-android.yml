@@ -1,7 +1,7 @@
 name: C# games on Android
 # The engine library of a C# game's Android app (crates/space3d-dotnet-native), for phones (arm64) and emulators
-# (x86_64). Built with the runner's NDK and looked into: it has the functions that NativeActivity and C# look for,
-# and it is aligned for 16 KB pages, which Google Play asks for.
+# (x86_64). Built with the runner's NDK and looked into: it needs only Android's own libraries, has the functions
+# that NativeActivity and C# look for, and is aligned for 16 KB pages, which Google Play asks for.
 on:
   push:
     branches: [main]
@@ -64,11 +64,22 @@ jobs:
         run: >-
           cargo rustc --locked --release -p space3d-dotnet-native --target "$TARGET"
           --config 'profile.release.strip=true' -- -C link-arg=-Wl,--no-undefined
-      - name: Its functions and its pages
+      - name: What it needs, its functions and its pages
         run: |
           lib=${CARGO_TARGET_DIR:-target}/$TARGET/release/libspace3d_dotnet_native.so
           ls -l "$lib"
-          "$NDK_BIN/llvm-readelf" -dW "$lib" | grep NEEDED
+
+          # It may need only libraries of Android 9 itself: the app brings no other with it. A C++ dependency would
+          # ask for libc++_shared.so, which links here and is missing on the phone.
+          dynamic=$("$NDK_BIN/llvm-readelf" -dW "$lib")
+          needed=$(sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' <<< "$dynamic")
+          [ -n "$needed" ]
+          for name in $needed; do
+            [ -f "$NDK_BIN/../sysroot/usr/lib/$TARGET/28/$name" ] || { echo "::error::needs $name, not of Android 9"; exit 1; }
+          done
+          echo "Needs: ${needed//$'\n'/ }"
+          # Android expects a library to say its own name (the crate's build.rs does).
+          grep -qF 'soname: [libspace3d_dotnet_native.so]' <<< "$dynamic" || { echo "::error::no SONAME"; exit 1; }
 
           # NativeActivity looks for ANativeActivity_onCreate, C# for the s3d_ functions: all that the source has.
           functions=$(grep -rhoE 'extern "C" fn s3d_[a-z0-9_]+' crates/space3d-dotnet-native/src | awk '{print $NF}')
