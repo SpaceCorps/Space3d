@@ -54,6 +54,8 @@ jobs:
         run: sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
       - name: The bundle
         run: bash dotnet/tools/bundle.sh
+      - name: The multiplayer server, and the server of its tests
+        run: bash dotnet/tools/build-engine.sh server
       - name: C# tests on the real engine
         working-directory: dotnet
         run: dotnet run --project tests/Space3d.Tests -c Release
