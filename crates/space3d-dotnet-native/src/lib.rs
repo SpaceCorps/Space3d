@@ -1,10 +1,13 @@
-//! The prebuilt engine as a native library, without a window: the C# tests drive it.
+//! The prebuilt engine as a native library: without a window for the C# tests, and with one for the player
+//! of games (`window`).
 //!
 //! Here C# uses the engine's own copy of the shared memory, so nothing is copied.
 //!
-//! Every function takes the pointer that [`s3d_new`] gave, on the thread that made it.
+//! Every function takes the pointer that [`s3d_new`] or `s3d_window` gave, on the thread that made it.
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::missing_safety_doc, reason = "one rule for all of them, above")]
+
+mod window;
 
 use space3d::platform::TouchPhase;
 use space3d::prelude::*;
@@ -159,10 +162,8 @@ pub unsafe extern "C" fn s3d_problem(app: *mut App, to: *mut u8, room: u32) -> u
         return 0;
     }
     let text = problems.remove(0);
-    let length = text.floor_char_boundary(room as usize);
     // SAFETY: C# has room for this many bytes.
-    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), to, length) };
-    length as u32
+    unsafe { window::give(&text, to, room) }
 }
 
 /// A number over the exact bits of every thing (place, turn, size, speed, spin, slot) and every text

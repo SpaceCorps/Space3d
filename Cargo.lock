@@ -5449,6 +5449,7 @@ dependencies = [
  "space3d",
  "space3d-dotnet-host",
  "space3d-dotnet-rows",
+ "space3d-dotnet-window",
  "space3d-dotnet-wire",
 ]
 
@@ -5495,6 +5496,14 @@ dependencies = [
  "space3d-dotnet-host",
  "space3d-dotnet-wire",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "space3d-dotnet-window"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-host",
 ]
 
 [[package]]
