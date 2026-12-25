@@ -75,20 +75,25 @@ pub(crate) fn dither_seed(frame: u64) -> u32 {
 /// Second dither hash seed (`s3d_hash01(px, seed) − s3d_hash01(px, seed ^ DITHER_SECOND)`).
 const DITHER_SECOND: u32 = 0x68E3_1DA4;
 
-/// XORed into both pre-hashed dither seeds for the dither of the LDR intermediate before FXAA
-/// (`S3D_POST_DITHER_L` in composite.wgsl), so it is independent of the last pass's.
+/// Seeds of the dither of the LDR intermediate before FXAA (`S3D_POST_DITHER_L` in
+/// composite.wgsl), the same in every frame: FXAA has to find the same picture there as long as
+/// nothing moves.
 #[cfg(test)]
-const DITHER_INTERMEDIATE: u32 = 0xA511_E9B3;
+const DITHER_INTERMEDIATE: [u32; 2] = [0xA511_E9B3, 0xA511_E9B3 ^ DITHER_SECOND];
 
 /// CPU mirror of the composite's dither noise at pixel `px` of frame `frame`, in LSB (−1..1,
 /// triangular): the last pass's (`post_finish`), or the LDR intermediate's before FXAA
 /// (`post_dither_intermediate`).
 #[cfg(test)]
 pub(crate) fn dither_noise(px: [u32; 2], frame: u64, intermediate: bool) -> f32 {
-    let x = if intermediate { DITHER_INTERMEDIATE } else { 0 };
     let hash = |hashed: u32| pcg(px[0] ^ pcg(px[1] ^ hashed)) as f32 * (1.0 / 4_294_967_295.0);
     let seed = dither_seed(frame);
-    hash(pcg(seed) ^ x) - hash(pcg(seed ^ DITHER_SECOND) ^ x)
+    let [a, b] = if intermediate {
+        DITHER_INTERMEDIATE
+    } else {
+        [pcg(seed), pcg(seed ^ DITHER_SECOND)]
+    };
+    hash(a) - hash(b)
 }
 
 /// Grain seed of frame `frame` (graphics spec §4.3) for a grain of `seed`: `animated ?
@@ -524,7 +529,14 @@ mod tests {
         assert!((sq / n - 1.0 / 6.0).abs() < 0.01, "variance {}", sq / n);
         assert!((cross / n).abs() < 0.01, "correlation with the last pass {}", cross / n);
         let wgsl = super::super::COMPOSITE_WGSL;
-        assert!(wgsl.contains(&format!("S3D_POST_DITHER_L: u32 = 0x{DITHER_INTERMEDIATE:X}u")));
+        let [a, b] = DITHER_INTERMEDIATE;
+        assert!(wgsl.contains(&format!("S3D_POST_DITHER_L: vec2<u32> = vec2<u32>(0x{a:X}u, 0x{b:X}u)")));
+        assert_eq!(
+            dither_noise([5, 9], 3, true),
+            dither_noise([5, 9], 4, true),
+            "it stays the same"
+        );
+        assert_ne!(dither_noise([5, 9], 3, false), dither_noise([5, 9], 4, false));
     }
 
     /// A group's window seeds are the spec's per-frame seeds (§4.3), pre-hashed, for any frame.

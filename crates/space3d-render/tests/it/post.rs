@@ -77,6 +77,11 @@ fn fxaa_intermediate_is_dithered() {
 }
 
 #[test]
+fn fxaa_keeps_a_still_picture_still() {
+    cases::fxaa_keeps_a_still_picture_still(headless_app);
+}
+
+#[test]
 fn film_grain_is_seeded() {
     cases::film_grain_is_seeded(headless_app);
 }
