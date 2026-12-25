@@ -1,7 +1,8 @@
 # C# against Rust: what was measured
 
-Measured on 24 December 2026, before this folder came into the engine's repository, and not repeated since. The bridge
-now follows the engine's version. Every number is from one PC. The commands are here so that you can get your own.
+Measured on 24 December 2026, before this folder came into the engine's repository, and not repeated since, except the
+part [on the desktop](#on-the-desktop-nets-jit-against-rust), of 25 December. The bridge now follows the engine's
+version. Every number is from one PC. The commands are here so that you can get your own.
 
 ## In short
 
@@ -11,13 +12,17 @@ a tenth of a second; the same change in the engine's Rust template took 17 s.
 
 **Where Rust is better.**
 
-- **Speed for many things.** The same rule, moving things every tick, is 20 to 60 times faster in Rust than in C#
-  `Behaviour.Tick`, and 12 to 20 times faster than in C# rows. C# runs in an interpreter in the browser.
+- **Speed for many things, in the browser.** The same rule, moving things every tick, is 20 to 60 times faster in Rust
+  than in C# `Behaviour.Tick`, and 12 to 20 times faster than in C# rows. C# runs in an interpreter in the browser. (The
+  `Behaviour` figure compared unequal work, see the desktop part, and was not measured again in the browser.) On the
+  desktop, with .NET's JIT, the C# rule takes 1.3 to 2.6 times as long as Rust's
+  ([measured there](#on-the-desktop-nets-jit-against-rust)).
 - **A smaller download**: 3.0 MB against 5.1 MB, and somewhat less memory, because there is no .NET.
 - **Online games.** The engine's servers and replication are Rust only.
 - **All of the engine.** C# sees only the part that `src/Space3d` offers.
 
-So: C# for small and single-player games, up to about a thousand things with rules of their own. Rust above that.
+So, for the browser: C# for small and single-player games, up to about a thousand things with rules of their own. Rust
+above that.
 
 ## The numbers
 
@@ -46,6 +51,125 @@ On a computer that is both slow and busy, 1,000 things took 5 ms and 5,000 by `T
   96 KB of new objects in every tick had 76, the longest adding 2.3 ms.
 - **The same input gives the same end**: 3,600 ticks twice, in one process and in two, equal at every tick. Not
   promised: the same bits in a browser and on the desktop (not compared), or after a restart inside the same engine.
+
+## On the desktop: .NET's JIT against Rust
+
+Measured on 25 December 2026 on the same PC, with the engine as a library without a window and without drawing. The
+game is the `game.dll` that the compile service makes for the browser (Release). Desktop .NET 11 runs it with its JIT,
+tiered compilation as a shipped game has it, from a self-contained ReadyToRun publish of `tools/Space3d.Measure`, after
+2,000 ticks of warm-up. The engine is a release build (Rust 1.98.1). Other builds and headless browsers kept the PC at
+78 to 100 % of its processor, so the p99 and the worst tick show that load as much as the code.
+
+Figures with slashes are **median / p99 / worst** in ms: for the first two the median of 5 runs, for the third the worst
+tick of all of them. A run is one process and 2,000 ticks; C# and Rust run in turns. No measured tick had a garbage
+collection or compiled anything.
+
+The bench (`samples/bench`) steers 1,000 or 5,000 things, each towards a point that circles its home. Its ways did not
+do equal work before: a `Behaviour` computed the circle (a cosine and a sine) for every thing, the row loop once a tick,
+and in the Rust rule the compiler moved it out of the loop. Now both kinds are there on both sides. The circle once a
+tick: rows, `behaviours-once` (new) and Rust `steer`. For every thing: `behaviours`, `entities`, `rows-each` (new) and
+Rust `steer_each`. The row loop also does the maths of `Behaviour` now, in three dimensions (it left out the height).
+All of these, in C# and in Rust, end with the same positions, bit for bit.
+
+### The rule alone
+
+C#: into .NET, the world's step with the rule, and out again. Rust: the loop as a system in the engine.
+
+| Things | Circle | Rust | C# rows | | C# `Behaviour` for each thing | |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | once a tick | 0.0048 / 0.0071 / 0.06 | 0.0094 / 0.013 / 0.89 | 2.0x | 0.011 / 0.017 / 0.46 | 2.2x |
+| 1,000 | for every thing | 0.019 / 0.028 / 2.5 | 0.024 / 0.033 / 1.2 | 1.3x | 0.025 / 0.039 / 0.13 | 1.3x |
+| 5,000 | once a tick | 0.024 / 0.036 / 5.1 | 0.048 / 0.067 / 1.1 | 2.0x | 0.063 / 0.106 / 2.5 | 2.6x |
+| 5,000 | for every thing | 0.096 / 0.129 / 12 | 0.122 / 0.173 / 3.6 | 1.3x | 0.123 / 0.160 / 5.6 | 1.3x |
+
+Through `Entity.Position` instead of the behaviour's own `Position`, 5,000 things take 0.137 ms (1.4x).
+
+### The engine's side of the bridge
+
+Before the rules the engine writes every thing's row (`pack`), after them it reads the changed rows back (`rows`).
+Reading back looked up each changed thing on its own, which was most of this side. It now walks the world once, as
+`pack` does (`space3d-dotnet-rows`). Measured in turns with the library from before:
+
+| Median, ms | `pack` | `rows` before | `rows` now | Together before | Together now |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 things that move | 0.0048 | 0.021 | 0.0062 | 0.026 | 0.011 |
+| 5,000 things that move | 0.021 | 0.103 | 0.031 | 0.125 | 0.052 |
+| 5,000 things, nothing moves | 0.023 | - | - | 0.024 | 0.023 |
+
+At 5,000 moving things the p99 of the two together went from 0.18 to 0.08 ms.
+
+Each setter in C# also writes one static flag that says that something changed. Taking it out, so that the engine always
+reads the rows, changed nothing that could be measured (the rule of 5,000 behaviours took 0.122 ms both ways, 7 runs of
+each in turns), so it stays.
+
+### The whole tick
+
+The engine's step with the bridge and the rule. The Rust game is `crates/space3d-dotnet-scene-bench`: the same scene
+from the same files on the same engine, with the rule as a system in it.
+
+| Things | C# way | C# | Rust, same work | |
+| --- | --- | --- | --- | --- |
+| 1,000 | rows, circle once | 0.031 / 0.041 / 1.1 | 0.011 / 0.017 / 0.07 | 2.7x |
+| 1,000 | `Behaviour`, circle once | 0.031 / 0.043 / 0.83 | as above | 2.7x |
+| 1,000 | rows, circle for every thing | 0.046 / 0.071 / 1.6 | 0.027 / 0.037 / 2.5 | 1.7x |
+| 1,000 | `Behaviour`, circle for every thing | 0.045 / 0.063 / 2.2 | as above | 1.7x |
+| 5,000 | rows, circle once | 0.130 / 0.171 / 2.3 | 0.050 / 0.068 / 5.1 | 2.6x |
+| 5,000 | `Behaviour`, circle once | 0.151 / 0.236 / 2.6 | as above | 3.0x |
+| 5,000 | rows, circle for every thing | 0.210 / 0.295 / 3.7 | 0.129 / 0.170 / 12 | 1.6x |
+| 5,000 | `Behaviour`, circle for every thing | 0.208 / 0.263 / 12 | as above | 1.6x |
+
+### Where C# loses
+
+- A tick without drawing takes 1.6 to 3 times as long as Rust's: 0.08 to 0.10 ms more at 5,000 things, about half a
+  percent of the 16.7 ms that a tick has. About 0.05 ms of it is the bridge.
+- A tick in which nothing moves still takes 0.07 ms at 5,000 things: every row is written, and every behaviour is
+  visited.
+- **The processor's shadow stack (CET).** .NET builds executables with it turned on; `dotnet.exe` runs without. With it
+  `Behaviour` rules take a fifth to a quarter longer: at 5,000 things 0.121 against 0.100 ms with the circle for every
+  thing, and 0.061 against 0.048 with it once (7 runs of each in turns). The Rust rule takes at most 4 % longer with it.
+  The tables above have it on, as a shipped game would. `<CETCompat>false</CETCompat>` in the program's project gives
+  the time back and gives up a protection against attacks through return addresses. That is not decided.
+
+Against the goals set before measuring: rows at most 2 times Rust (2.0, at the line); a `Behaviour` for each thing at
+most 4 times (2.6); the engine's side of the bridge at most 0.2 ms at 5,000 things (0.05); a whole frame at most 1.25
+times Rust: **not shown**, because a frame with drawing was not measured.
+
+### The start
+
+ReadyToRun does not change the ticks. It saves some tens of milliseconds at the start: the first tick ends 211 ms after
+the process starts, against 232 ms without (median of 12 starts of each, in turns; at best 120 against 149 ms). With the
+load one start took anything from 0.12 to 1.3 s, so the size of the gain is rough. NativeAOT was not tried.
+
+### Measure it on your desktop
+
+```bash
+dotnet="${SPACE3D_DOTNET:-dotnet}"
+bash tools/build-dotnet.sh
+cargo build --release -p space3d-dotnet-native -p space3d-dotnet-steer-bench -p space3d-dotnet-scene-bench
+"$dotnet" build tools/Space3d.Measure -c Release
+for r2r in false true; do
+  "$dotnet" publish tools/Space3d.Measure -c Release -r win-x64 --self-contained \
+    -p:PublishReadyToRun=$r2r -o artifacts/measured/r2r-$r2r
+done
+
+# The tables: 5 rounds, about 6 minutes, in artifacts/measured/native.md
+node tools/measure/native.mjs --program artifacts/measured/r2r-true/Space3d.Measure.exe
+# With the shadow stack (the program's own executable) and without it (`dotnet exec`)
+node tools/measure/native.mjs --to own
+node tools/measure/native.mjs --exec --to exec
+# The start: "first" (wall) and "firstProcessor" (processor time) in every line, in ms
+export SPACE3D_NATIVE="$PWD/artifacts/measured/lib/space3d_dotnet_native.dll"
+for i in $(seq 12); do
+  for r2r in false true; do
+    artifacts/measured/r2r-$r2r/Space3d.Measure.exe behaviours 1000 artifacts/games/bench/game.dll samples/bench \
+      --warmup 1 --ticks 200
+  done
+done
+```
+
+For the bridge as it was, build `space3d-dotnet-native` from the commit before the change of `space3d-dotnet-rows`,
+keep a copy of the library and add `--before <that library>`. The commands are those of Windows; Linux and macOS have
+other runtime identifiers and file names, and nothing was measured there.
 
 ## How to measure it yourself
 
@@ -121,5 +245,6 @@ fingerprint over the exact bits of every thing and the fields of the C# objects 
 6. **A game may use what is left of .NET after trimming.** What is missing is an error with its line.
 7. **Memory grows a little when bodies that touch each other go and are replaced in the same step**, about 10 bytes
    each. It is in the physics library (rapier 0.36.1); a test in `crates/space3d-dotnet-growth-tests` holds on to it.
-8. **Not there yet:** touch buttons, mouse and gamepad; child things in scene files; saves; buttons, bars and pictures
-   on the screen; pushing by force; a desktop window and NativeAOT.
+8. **Not there yet:** touch buttons and gamepad; the mouse's wheel, grabbing it, and a ray from the camera to where it
+   is; child things in scene files; saves; buttons, bars and pictures on the screen; pushing by force; NativeAOT. The
+   desktop player runs games with the JIT; so far it was tried on Windows only, and without opening a window.

@@ -5449,6 +5449,7 @@ dependencies = [
  "space3d",
  "space3d-dotnet-host",
  "space3d-dotnet-rows",
+ "space3d-dotnet-window",
  "space3d-dotnet-wire",
 ]
 
@@ -5458,6 +5459,16 @@ version = "0.2.0"
 dependencies = [
  "space3d",
  "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-scene-bench"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-files",
+ "space3d-dotnet-scenes",
+ "space3d-dotnet-steer-bench",
 ]
 
 [[package]]
@@ -5485,6 +5496,14 @@ dependencies = [
  "space3d-dotnet-host",
  "space3d-dotnet-wire",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "space3d-dotnet-window"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-host",
 ]
 
 [[package]]
@@ -6367,6 +6386,16 @@ dependencies = [
  "space3d-render",
  "space3d-view-guides",
  "space3d-view-icons",
+]
+
+[[package]]
+name = "space3d-warp-tests"
+version = "0.2.0"
+dependencies = [
+ "pollster",
+ "space3d-core",
+ "space3d-particles",
+ "space3d-render",
 ]
 
 [[package]]

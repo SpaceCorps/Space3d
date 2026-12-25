@@ -1,9 +1,10 @@
-// node tools/pack.mjs web|native|sums: puts what tools/bundle.sh built into artifacts/bundle. Run that one.
+// node tools/pack.mjs web|native|player <system>|sums: puts what tools/bundle.sh built into artifacts/bundle. Run that one.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tarZst, zip } from "./archive.mjs";
+import { SYSTEMS } from "./player.mjs";
 import { HASH } from "../web/wire.g.js";
 import { artifacts, bundleId, dotnet, filesIn, references, root } from "./parts.mjs";
 
@@ -69,6 +70,23 @@ const parts = {
     files["native/bundle.json"] = describe({ system, built: { rustc: ask("rustc", "--version"), node: process.version } });
     write(`space3d-dotnet-${system}.zip`, zip(files));
   },
+  player() {
+    const system = process.argv[3];
+    const { exe } = SYSTEMS[system] ?? {};
+    const made = path.join(artifacts, "player", system ?? "");
+    if (exe === undefined || !existsSync(made)) throw new Error("usage: node tools/pack.mjs player <system>, after tools/player.mjs <system>");
+    const id = JSON.parse(readFileSync(path.join(made, "bundle.json"), "utf8")).id;
+    add(`player/${system}/`, made);
+    add(`player/${system}/`, path.join(root, ".."), ["LICENSE", "NOTICE"], text);
+    // .NET itself is in the player, with its own terms.
+    const packages = ask(dotnet, "nuget", "locals", "global-packages", "--list").replace(/^global-packages: /, "");
+    const runtime = path.join(packages, `microsoft.netcore.app.runtime.${system}`);
+    const used = ask(dotnet, "msbuild", "src/Space3d.Player", "-getProperty:BundledNETCoreAppPackageVersion");
+    for (const name of ["LICENSE.TXT", "THIRD-PARTY-NOTICES.TXT"]) files[`player/${system}/licenses/dotnet/${name}`] = text(path.join(runtime, used, name));
+    delete files[`player/${system}/bundle.json`];
+    files[`player/${system}/bundle.json`] = describe({ id, system });
+    write(`space3d-dotnet-player-${system}.zip`, zip(files, new Set([`player/${system}/Space3d.Player`])));
+  },
   sums() {
     const packed = readdirSync(out).filter((name) => /\.(zip|zst)$/.test(name)).sort();
     const lines = packed.map((name) => `${sha256(readFileSync(path.join(out, name)))}  ${name}\n`).join("");
@@ -78,5 +96,5 @@ const parts = {
   },
 };
 const wanted = parts[process.argv[2]];
-if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|sums, after tools/bundle.sh built the parts");
+if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|player <system>|sums, after tools/bundle.sh built the parts");
 wanted();

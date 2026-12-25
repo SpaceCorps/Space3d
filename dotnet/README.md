@@ -4,9 +4,9 @@ Games in C# on the [Space3d](../README.md) engine. The engine (loop, physics, dr
 release mode. A game is one small dll of about 10 KB, so a changed line needs a C# compile and a restart inside the
 page, and no Rust build.
 
-**This is a preview.** It works in the browser and as a native library for tests. It has no desktop window yet, its
-C# names can change with every release, and C# sees only a part of the engine. What was measured, what failed and
-what is missing: [docs/PROOF.md](docs/PROOF.md).
+**This is a preview.** It works in the browser, [on the desktop](#on-the-desktop) (Windows, Linux, macOS) and as a
+native library for tests. Its C# names can change with every release, and C# sees only a part of the engine. What was
+measured, what failed and what is missing: [docs/PROOF.md](docs/PROOF.md).
 
 **Which one to choose.** C#: small and single-player games, up to about a thousand things with rules of their own.
 Rust: online games, very many things, or the best speed there is. Going from C# to Rust later means writing the
@@ -67,6 +67,43 @@ a mistake shows as a message with file and line, and the old game goes on.
 
 `node tools/serve.mjs templates/basic` plays the other game, which also takes a finger.
 
+## On the desktop
+
+The same game, with the same dll, runs as a program of its own: a window, sound, keyboard and mouse. The **player**
+(`src/Space3d.Player`) is that program, published with .NET inside, with the engine library beside it and the game in
+`game/`. A release has one for Windows, Linux (x64) and macOS (Apple silicon), `space3d-dotnet-player-<system>.zip`.
+Unpack it into the game's `space3d` folder as in [the bundle](#the-bundle), and `dotnet build` also makes the program,
+by copying only:
+
+```bash
+dotnet build                               # bin/desktop/<system>/<the game's title>, beside bin/page
+dotnet build -p:Space3dSystem=linux-x64    # for another system, with its player unpacked too
+```
+
+**To ship it**, build with `dotnet build -c Release` and zip the folder `bin/desktop/<system>/`. Nobody needs .NET, an
+SDK or a compiler to play it. (A build without `-c Release`, `bin/page` too, holds the full paths of your sources, for
+breakpoints.) A program for Linux or macOS that was built on Windows needs `chmod +x` once there, and macOS asks before
+it opens a program from the internet that is not signed (`xattr -dr com.apple.quarantine <folder>`). On Linux it needs a
+graphics driver and `libasound2 libudev1 libdbus-1-3 libxkbcommon-x11-0`, which desktops have (`libasound2t64` on Ubuntu
+24.04).
+
+**While you write it**, start the program with `--watch`: each `dotnet build` then starts the new game in the same
+window. Mouse buttons are keys (`Input.Button("fire", Key.MouseLeft)`), and `Input.Mouse` and `Input.ScreenSize` say
+where the mouse is. An error of the game shows over the picture, with file and line; opened by a double click on
+Windows, the lines of the program go to a `.log` file beside it.
+
+```text
+<player> [game folder] [--watch] [--keys steps.txt] [--seed n]
+```
+
+For a check without a person, the engine's switches work: `SPACE3D_HEADLESS=640x360` opens no window,
+`SPACE3D_SCREENSHOT=shot.png` with `SPACE3D_SCREENSHOT_AT_FRAME=300` writes a picture and ends, and
+`--keys` presses keys at ticks, from lines like `60 ArrowRight down` or `90 mouse 640 200`.
+
+From the repository, with Rust: `bash tools/build-engine.sh native && bash tools/build-dotnet.sh`, then
+`node tools/player.mjs win-x64 samples/roll-and-collect` (or `linux-x64`, `osx-arm64`, on that system) makes
+`artifacts/desktop/roll-and-collect-win-x64/`.
+
 ## Tests
 
 ```bash
@@ -76,6 +113,7 @@ cargo test -p space3d-dotnet-bridge-tests                                  # lay
 cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
 bash tools/check-drift.sh                                                  # a field moved only in Rust is noticed
 node tools/play.mjs                                                        # plays in a headless Chrome, with pictures
+node tools/try-player.mjs                                                  # the desktop player, without a window
 ```
 
 A game is tested without a window, tick by tick, and the same input gives the same end:
@@ -83,12 +121,14 @@ A game is tested without a window, tick by tick, and the same input gives the sa
 
 ## The bundle
 
-`bash tools/bundle.sh` makes, in `artifacts/bundle`, what a release offers to those who do not want to build Rust:
+`bash tools/bundle.sh` makes, in `artifacts/bundle`, what a release offers to those who do not want to build Rust
+(on a PC, the parts for its own system):
 
 | File | What is in it |
 | --- | --- |
 | `space3d-dotnet-web.tar.zst` | `page/` (loader, engine, trimmed .NET), `references/` (what a game is compiled against), `game.props` (how), `template/`, licences, `bundle.json` |
 | `space3d-dotnet-<system>.zip` | `native/`: the engine as a library, `Space3d.Testing.dll`, `test.props`, `bundle.json` |
+| `space3d-dotnet-player-<system>.zip` | `player/<system>/`: the desktop player with .NET and the engine library, licences, `bundle.json` |
 | `space3d-dotnet-SHA256SUMS` | The sums of the others |
 
 `bundle.json` holds the version, the hash of the memory layout, the commit, the tools and the sum of each file. **Files of
@@ -106,9 +146,13 @@ dotnet run --file serve.cs                             # play at http://localhos
 dotnet run --project tests                             # plays it without a window
 ```
 
+For the program of the game, unpack `space3d-dotnet-player-<system>.zip` into `space3d` too ([on the
+desktop](#on-the-desktop)).
+
 On Linux the tests need three libraries of the system: `libasound2 libudev1 libdbus-1-3` (on Ubuntu 24.04 `libasound2t64`).
 The page needs none of them. `bin/page` is plain files for any web server. Compress them there (brotli makes the page about a third of its size).
-`bash tools/try-bundle.sh` does the steps above with the files in `artifacts/bundle` and plays the page in headless Chrome.
+`bash tools/try-bundle.sh` does the steps above with the files in `artifacts/bundle`, plays the program without a window
+and the page in headless Chrome.
 
 ## Where things are
 
@@ -119,17 +163,22 @@ The page needs none of them. `bin/page` is plain files for any web server. Compr
 | `../crates/space3d-dotnet-rows`, `-scenes`, `-host` | Slots and rows; scene files; the plugin with loop, commands and calls |
 | `../crates/space3d-dotnet-bounds`, `-files` | The box around a model file; the files of a game |
 | `../crates/space3d-dotnet-web`, `-native` | The two shells of the engine: browser module, native library |
+| `../crates/space3d-dotnet-window` | The window around the bridge, for the player |
 | `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |
-| `../crates/space3d-dotnet-steer-bench` | The sample's steering in Rust, for `tools/measure/steer.mjs` |
+| `../crates/space3d-dotnet-steer-bench` | The bench's steering in Rust, for `tools/measure/steer.mjs` and `native.mjs` |
+| `../crates/space3d-dotnet-scene-bench` | The bench scene as a game in Rust, for `tools/measure/native.mjs` |
 | `src/Space3d` | What games use. Knows no platform |
 | `src/Space3d.Browser` | .NET for the browser, trimmed by `games-may-use.xml`. The only project that knows the browser |
 | `src/Space3d.Testing` | `TestGame`: a game without a window |
+| `src/Space3d.Player` | The desktop player: window, the game's dll and files, `--watch` |
 | `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
 | `templates/basic` | What a new game starts from |
 | `web` | The page: loads both modules, compares their hash, copies the blocks |
 | `tools/Space3d.Compile` | The compile service: text in, dll or messages out, without MSBuild and without running the game |
 | `tools/bundle.sh`, `tools/bundle` | The files for others, and how a game and its tests are compiled with them |
+| `tools/player.mjs`, `tools/try-player.mjs` | Makes the desktop player of a system, and a game's program; checks them |
 | `tools/measure` | The measurements of `docs/PROOF.md` |
+| `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |
 | `artifacts` | Everything that is built, not in git. Several GB with the cargo folder of the prebuilt engine |
 
 After a change of `space3d-dotnet-wire` run `cargo run -p space3d-dotnet-gen` and build all parts again; CI fails when the

@@ -1,6 +1,7 @@
 <Project>
   <!--
-    How a game in C# is compiled and put on a page. A game's project file imports this and is done.
+    How a game in C# is compiled, put on a page and, with a desktop player in the bundle (player/<system>/),
+    made into a program of its own. A game's project file imports this and is done.
     The game sees Space3d.dll and the part of .NET that is in the page, and nothing else.
   -->
   <PropertyGroup>
@@ -13,6 +14,11 @@
     <LangVersion>latest</LangVersion>
     <Optimize>true</Optimize>
     <DebugType>embedded</DebugType>
+    <!--
+      What `-c Release` makes is for others: its symbols name the sources from the game's folder, and say nothing
+      of where that lies on this computer. A debug build names them in full, for breakpoints.
+    -->
+    <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=.</PathMap>
     <EnableDefaultItems>false</EnableDefaultItems>
     <ImplicitUsings>disable</ImplicitUsings>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
@@ -27,6 +33,11 @@
     <Space3dBundleId>@BUNDLE@</Space3dBundleId>
     <!-- The finished page. Any web server can serve this folder as it is. -->
     <Space3dPage>$(MSBuildProjectDirectory)/bin/page/</Space3dPage>
+    <!-- The system of the desktop program: this one, or `-p:Space3dSystem=linux-x64` and so on. -->
+    <!-- The portable name: an SDK of a Linux distribution has one of its own, such as ubuntu.24.04-x64. -->
+    <Space3dSystem Condition="'$(Space3dSystem)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</Space3dSystem>
+    <Space3dPlayer>$(MSBuildThisFileDirectory)player/$(Space3dSystem)/</Space3dPlayer>
+    <Space3dDesktop>$(MSBuildProjectDirectory)/bin/desktop/$(Space3dSystem)/</Space3dDesktop>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="$(MSBuildThisFileDirectory)references/*.dll" Private="false" />
@@ -53,5 +64,47 @@
     </PropertyGroup>
     <WriteLinesToFile File="$(Space3dPage)game/game.json" Overwrite="true" Lines="{&quot;title&quot;: &quot;$(Space3dTitle)&quot;, &quot;bundle&quot;: &quot;$(Space3dBundleId)&quot;, &quot;dll&quot;: &quot;game.dll&quot;, &quot;files&quot;: {$(Space3dFiles)}}" />
     <Message Importance="high" Text="The page of the game: $(Space3dPage)" />
+  </Target>
+
+  <!--
+    The player, renamed after the game, with the game's files in game/. Copying only. The player itself is copied
+    when the bundle has another one, so a game can be built while it runs (with watch).
+  -->
+  <Target Name="Space3dProgram" AfterTargets="Space3dPage" Condition="Exists('$(Space3dPlayer)')">
+    <PropertyGroup>
+      <Space3dName>$([System.Text.RegularExpressions.Regex]::Replace('$(Title)', '[&lt;&gt;:&quot;/\\|?*]', ''))</Space3dName>
+      <Space3dExe Condition="$(Space3dSystem.StartsWith('win'))">.exe</Space3dExe>
+      <Space3dPlayerAbout>$([System.IO.File]::ReadAllText('$(Space3dPlayer)bundle.json'))</Space3dPlayerAbout>
+      <Space3dPlayerId>$([System.Text.RegularExpressions.Regex]::Match($(Space3dPlayerAbout), '&quot;id&quot;:\s*&quot;(\w+)&quot;').Groups[1].Value)</Space3dPlayerId>
+    </PropertyGroup>
+    <!-- Said now, and not only when the program is started: it would not play this game. -->
+    <Error Condition="'$(Space3dPlayerId)' != '$(Space3dBundleId)'"
+           Text="The player in $(Space3dPlayer) is not of this release of the bundle: unpack the player of the same release there, or delete that folder." />
+    <GetFileHash Files="$(Space3dPlayer)bundle.json">
+      <Output TaskParameter="Hash" PropertyName="Space3dNewPlayer" />
+    </GetFileHash>
+    <GetFileHash Files="$(Space3dDesktop)bundle.json" Condition="Exists('$(Space3dDesktop)bundle.json')">
+      <Output TaskParameter="Hash" PropertyName="Space3dOldPlayer" />
+    </GetFileHash>
+    <ItemGroup>
+      <Space3dPlayerFile Include="$(Space3dPlayer)**/*" />
+      <Space3dPlayerFile>
+        <As>$([System.String]::Copy('%(Filename)%(Extension)').Replace('Space3d.Player', '$(Space3dName)'))</As>
+      </Space3dPlayerFile>
+      <Space3dShipped Include="$(Space3dPage)game/**/*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(Space3dDesktop)game" />
+    <!-- No program of this name yet: one of an earlier title must not stay in the folder that is shipped. -->
+    <RemoveDir Directories="$(Space3dDesktop)" Condition="!Exists('$(Space3dDesktop)$(Space3dName)$(Space3dExe)')" />
+    <Copy SourceFiles="@(Space3dPlayerFile)" DestinationFiles="@(Space3dPlayerFile->'$(Space3dDesktop)%(RecursiveDir)%(As)')"
+          Condition="'$(Space3dNewPlayer)' != '$(Space3dOldPlayer)' Or !Exists('$(Space3dDesktop)$(Space3dName)$(Space3dExe)')" />
+    <Copy SourceFiles="@(Space3dShipped)" DestinationFiles="@(Space3dShipped->'$(Space3dDesktop)game/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Message Importance="high" Text="The program of the game: $(Space3dDesktop)$(Space3dName)$(Space3dExe)" />
+  </Target>
+
+  <!-- A system was asked for by name: without its player there is no program, which should not pass in silence. -->
+  <Target Name="Space3dNoProgram" AfterTargets="Space3dPage"
+          Condition="'$(Space3dSystem)' != '$(NETCoreSdkPortableRuntimeIdentifier)' And !Exists('$(Space3dPlayer)')">
+    <Warning Text="No program was made for $(Space3dSystem): there is no player in $(Space3dPlayer). Unpack space3d-dotnet-player-$(Space3dSystem).zip into the bundle's folder." />
   </Target>
 </Project>

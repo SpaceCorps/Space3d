@@ -67,7 +67,9 @@ space3d-dotnet-files = { path = "crates/space3d-dotnet-files" }
 space3d-dotnet-gen = { path = "crates/space3d-dotnet-gen" }
 space3d-dotnet-rows = { path = "crates/space3d-dotnet-rows" }
 space3d-dotnet-scenes = { path = "crates/space3d-dotnet-scenes" }
+space3d-dotnet-steer-bench = { path = "crates/space3d-dotnet-steer-bench" }
 space3d-dotnet-host = { path = "crates/space3d-dotnet-host" }
+space3d-dotnet-window = { path = "crates/space3d-dotnet-window" }
 space3d-platform = { path = "crates/space3d-platform" }
 space3d-ui = { path = "crates/space3d-ui" }
 space3d-editor = { path = "crates/space3d-editor" }

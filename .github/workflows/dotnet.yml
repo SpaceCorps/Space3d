@@ -1,6 +1,7 @@
 name: C# games
 # dotnet/: games in C# on the prebuilt engine. Builds the bundle as a release does, plays games on it
-# without a window, in headless Chrome, and as somebody who has nothing but the bundle.
+# without a window, in headless Chrome, as somebody who has nothing but the bundle, and in the desktop
+# player on Linux, macOS and Windows.
 # Nothing else in this repository needs .NET.
 on:
   push:
@@ -48,6 +49,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/dotnet-tools
+      # For the desktop player: a graphics card in software, and a screen for its window.
+      - name: A software graphics card and a screen
+        run: sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
       - name: The bundle
         run: bash dotnet/tools/bundle.sh
       - name: C# tests on the real engine
@@ -58,6 +62,9 @@ jobs:
         run: node tools/build-site.mjs && node tools/play.mjs
       - name: A new game, with the bundle and the .NET SDK only
         run: bash dotnet/tools/try-bundle.sh
+      - name: The desktop player, without a window and in one
+        working-directory: dotnet
+        run: xvfb-run -a node tools/try-player.mjs --window --player-there
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -67,5 +74,48 @@ jobs:
             dotnet/artifacts/pictures
             dotnet/artifacts/chrome-*/failed.png
             dotnet/artifacts/chrome-*/console.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The desktop player where the other job does not run: Metal and the window of macOS, DirectX and the window
+  # of Windows.
+  player:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/dotnet-tools
+        with: { web: "false" }
+      - name: The engine library, the C# library and the compile service
+        shell: bash
+        run: bash dotnet/tools/build-engine.sh native && bash dotnet/tools/build-dotnet.sh
+      - name: The desktop player, without a window and in one
+        working-directory: dotnet
+        run: node tools/try-player.mjs --window
+      # A crash leaves only an exit code. What Node starts is kept from Windows Error Reporting, so it is .NET's
+      # event that names the code and the address. A system DLL sits at one address in every process until a
+      # restart, so the ranges printed after the events say which module the address is in.
+      - name: Where it crashed
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $events = @{ LogName = 'Application'; ProviderName = 'Application Error', '.NET Runtime'; StartTime = (Get-Date).AddHours(-1) }
+          Get-WinEvent -FilterHashtable $events -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message
+          $dlls = 'd3d10warp.dll', 'D3D12Core.dll', 'd3d12.dll', 'dxgi.dll', 'd3dcompiler_47.dll', 'ntdll.dll'
+          $handle = [IntPtr]::Zero
+          foreach ($dll in $dlls) { $null = [System.Runtime.InteropServices.NativeLibrary]::TryLoad($dll, [ref]$handle) }
+          foreach ($module in (Get-Process -Id $PID).Modules | Where-Object ModuleName -in $dlls) {
+            $start = $module.BaseAddress.ToInt64()
+            '{0,-18} {1:X16} to {2:X16}  {3}' -f $module.ModuleName, $start, ($start + $module.ModuleMemorySize), $module.FileVersionInfo.ProductVersion
+          }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: space3d-dotnet-player-${{ runner.os }}
+          path: dotnet/artifacts/pictures
           if-no-files-found: ignore
           retention-days: 7

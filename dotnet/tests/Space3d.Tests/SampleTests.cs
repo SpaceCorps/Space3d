@@ -111,8 +111,10 @@ public class SampleTests
     /// <summary>On .NET for the desktop, whose counter is exact. The library is the same in the browser.</summary>
     [Theory]
     [InlineData("behaviours")]
+    [InlineData("behaviours-once")]
     [InlineData("entities")]
     [InlineData("rows")]
+    [InlineData("rows-each")]
     [InlineData("bodies")]
     public void A_tick_with_a_thousand_things_makes_no_garbage(string way)
     {

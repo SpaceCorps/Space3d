@@ -12,7 +12,7 @@ mod region;
 mod words;
 
 pub use hud::Text;
-pub use keys::key;
+pub use keys::{binding, press};
 pub use region::Region;
 pub use space3d_dotnet_wire::Counts;
 
@@ -20,11 +20,11 @@ use space3d::assets::AssetServer;
 use space3d::audio::{Audio, Fade, SoundId, StaticSoundData};
 use space3d::core::hecs::Entity;
 use space3d::core::{App, EventReader, Events, Plugin, Stage, SystemCtx, Time};
-use space3d::glam::Vec2;
+use space3d::glam::{UVec2, Vec2};
 use space3d::level_assets::{FileState, LevelAssets};
 use space3d::physics::{CollisionEvent, Physics};
 use space3d::platform::{ActionMap, ActionState, Input};
-use space3d::render::{AmbientLight, RenderAssets};
+use space3d::render::{AmbientLight, RenderAssets, Renderer};
 use space3d::scene::ComponentRegistry;
 use space3d::ui::UiAppExt;
 use space3d_dotnet_files::GameFiles;
@@ -94,6 +94,8 @@ pub struct Bridge {
     bound: u32,
     /// One bit for each stick that a finger moves too.
     dragged: u32,
+    /// Where the mouse was last: it stays there when it leaves the window.
+    mouse: Vec2,
     /// Presses and releases that no tick has seen yet. A press lasts one frame in the engine, and a
     /// frame can have no tick, or several.
     edges: [u32; wire::MAX_ACTIONS as usize],
@@ -123,6 +125,7 @@ impl Default for Bridge {
             tick: 0,
             bound: 0,
             dragged: 0,
+            mouse: Vec2::ZERO,
             edges: [0; wire::MAX_ACTIONS as usize],
             events: EventReader::default(),
         }
@@ -147,6 +150,11 @@ impl Bridge {
     /// Whether a game runs.
     pub fn is_playing(&self) -> bool {
         self.state == State::Playing
+    }
+
+    /// Fixed ticks since the game began.
+    pub fn ticks(&self) -> u32 {
+        self.tick
     }
 
     /// Tell the person about something that does not stop the game.
@@ -427,6 +435,13 @@ fn pack(ctx: &mut SystemCtx) {
         for (action, edges) in bridge.region.actions()[..bound].iter_mut().zip(&mut bridge.edges) {
             action.bits = action.bits & wire::HELD | std::mem::take(edges);
         }
+        let input = resources.get::<Input>();
+        bridge.mouse = input.and_then(Input::mouse_position).unwrap_or(bridge.mouse);
+        // The picture that is drawn; without a graphics card, the window.
+        let size = resources.get::<Renderer>().map_or_else(
+            || input.map_or(Vec2::ZERO, Input::window_size),
+            |renderer| UVec2::from(renderer.size()).as_vec2(),
+        );
         let rows_used = bridge.slots.used();
         bridge.slots.pack(world, bridge.region.rows(rows_used));
         let hash = bridge.hash;
@@ -439,6 +454,10 @@ fn pack(ctx: &mut SystemCtx) {
             rows_used,
             events_used: used as u32,
             events_waiting: bridge.waiting.len() as u32,
+            mouse_x: bridge.mouse.x,
+            mouse_y: bridge.mouse.y,
+            width: size.x,
+            height: size.y,
         };
     });
 }

@@ -1,14 +1,17 @@
-//! The prebuilt engine as a native library, without a window: the C# tests drive it.
+//! The prebuilt engine as a native library: without a window for the C# tests, and with one for the player
+//! of games (`window`).
 //!
 //! Here C# uses the engine's own copy of the shared memory, so nothing is copied.
 //!
-//! Every function takes the pointer that [`s3d_new`] gave, on the thread that made it.
+//! Every function takes the pointer that [`s3d_new`] or `s3d_window` gave, on the thread that made it.
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::missing_safety_doc, reason = "one rule for all of them, above")]
 
+mod window;
+
 use space3d::platform::TouchPhase;
 use space3d::prelude::*;
-use space3d_dotnet_host::{Bridge, BridgePlugin, Counts, Rules, key};
+use space3d_dotnet_host::{Bridge, BridgePlugin, Counts, Rules, press};
 use space3d_dotnet_rows::Slot;
 use std::ffi::c_void;
 
@@ -42,7 +45,7 @@ pub extern "C" fn s3d_hash() -> u64 {
     space3d_dotnet_wire::layout_hash()
 }
 
-/// A headless app: no window, no renderer, no sound.
+/// A headless app: no window, no renderer, no sound. Its picture is 1280 by 720, as the window of a game is.
 #[unsafe(no_mangle)]
 pub extern "C" fn s3d_new(start: Callback, tick: Callback, who: *mut c_void) -> *mut App {
     let mut plugins = DefaultPlugins::headless(1, 1);
@@ -51,6 +54,9 @@ pub extern "C" fn s3d_new(start: Callback, tick: Callback, who: *mut c_void) -> 
     plugins.assets = None;
     let mut app = App::new();
     app.add_plugin(plugins);
+    app.resources
+        .expect_mut::<Input>()
+        .set_window_size(Vec2::new(1280.0, 720.0));
     app.add_plugin(BridgePlugin::new(Pointers { start, tick, who }));
     Box::into_raw(Box::new(app))
 }
@@ -76,14 +82,23 @@ pub unsafe extern "C" fn s3d_region(app: *mut App) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn s3d_file(app: *mut App, path: *const u8, path_len: u32, bytes: *const u8, len: u32) {
     // SAFETY: C# gives two spans that live during the call.
-    let (path, bytes) = unsafe { (text(path, path_len), std::slice::from_raw_parts(bytes, len as usize)) };
+    let (path, bytes) = unsafe { (text(path, path_len), span(bytes, len)) };
     // SAFETY: see the top.
     bridge(unsafe { &mut *app }).file(&path, bytes.to_vec());
 }
 
+/// The bytes that C# gives. It gives no address for an empty span, which a slice must not be made of.
+unsafe fn span<'a>(start: *const u8, len: u32) -> &'a [u8] {
+    if len == 0 {
+        return &[];
+    }
+    // SAFETY: the caller has a span of this length.
+    unsafe { std::slice::from_raw_parts(start, len as usize) }
+}
+
 unsafe fn text(start: *const u8, len: u32) -> String {
     // SAFETY: the caller has a span of this length.
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(start, len as usize) }).into_owned()
+    String::from_utf8_lossy(unsafe { span(start, len) }).into_owned()
 }
 
 /// Begin the game, again if one runs, with the next step.
@@ -102,21 +117,22 @@ pub unsafe extern "C" fn s3d_step(app: *mut App, ticks: u32) -> u32 {
     bridge(app).is_playing().into()
 }
 
-/// Press (1) or release (0) a key before the next step. 0 when there is no such key.
+/// Press (1) or release (0) a key or a mouse button before the next step. 0 when there is none of this name.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn s3d_key(app: *mut App, name: *const u8, len: u32, down: u32) -> u32 {
     // SAFETY: C# gives a span that lives during the call.
-    let Some(key) = key(&unsafe { text(name, len) }) else {
-        return 0;
-    };
+    let name = unsafe { text(name, len) };
     // SAFETY: see the top.
     let input = unsafe { &mut *app }.resources.expect_mut::<Input>();
-    if down != 0 {
-        input.inject_key_down(key)
-    } else {
-        input.inject_key_up(key)
-    }
-    1
+    press(input, &name, down != 0).into()
+}
+
+/// Move the mouse before the next step, in pixels from the top left.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3d_mouse(app: *mut App, x: f32, y: f32) {
+    // SAFETY: see the top.
+    let input = unsafe { &mut *app }.resources.expect_mut::<Input>();
+    input.inject_mouse_move(Vec2::new(x, y));
 }
 
 /// A finger comes down (0), moves (1) or goes up (2) before the next step.
@@ -155,10 +171,8 @@ pub unsafe extern "C" fn s3d_problem(app: *mut App, to: *mut u8, room: u32) -> u
         return 0;
     }
     let text = problems.remove(0);
-    let length = text.floor_char_boundary(room as usize);
     // SAFETY: C# has room for this many bytes.
-    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), to, length) };
-    length as u32
+    unsafe { window::give(&text, to, room) }
 }
 
 /// A number over the exact bits of every thing (place, turn, size, speed, spin, slot) and every text
