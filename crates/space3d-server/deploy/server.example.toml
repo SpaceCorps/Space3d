@@ -1,6 +1,7 @@
 # Space3d server configuration (example). Every key can be overridden with an env var:
 #   SPACE3D__GAME__BIND=0.0.0.0:9000   (double underscore = nesting)
-# Secrets are never written here: point at env vars / files.
+# Secrets are never written here: point at env vars / files. A server that other machines can reach
+# never uses the public dev values (docs/server.md, `[security]`): set SPACE3D_KEYS and the fleet token.
 
 role = "all-in-one"          # all-in-one | player-service | game-server
 env = "dev"                  # dev | production
