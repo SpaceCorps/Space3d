@@ -50,10 +50,18 @@ internal sealed class GameFolder
     {
         var manifest = Path.Combine(folder, "game.json");
         if (!File.Exists(manifest)) return "";
-        using var about = JsonDocument.Parse(File.ReadAllBytes(manifest));
-        var names = about.RootElement.GetProperty("files").EnumerateObject().Select(file => file.Name).Prepend("game.json");
-        return string.Join('\n', names.Select(name => new FileInfo(Inside(folder, name)))
-            .Select(file => file.Exists ? $"{file.Name} {file.Length} {file.LastWriteTimeUtc.Ticks}" : $"{file.Name} gone"));
+        try
+        {
+            using var about = JsonDocument.Parse(File.ReadAllBytes(manifest));
+            var names = about.RootElement.GetProperty("files").EnumerateObject().Select(file => file.Name).Prepend("game.json");
+            return string.Join('\n', names.Select(name => new FileInfo(Inside(folder, name)))
+                .Select(file => file.Exists ? $"{file.Name} {file.Length} {file.LastWriteTimeUtc.Ticks}" : $"{file.Name} gone"));
+        }
+        // Half written, or broken: a text of its own. If it stays, Load says what is wrong with it, once.
+        catch (Exception error)
+        {
+            return $"unreadable: {error.Message}";
+        }
     }
 
     static string? Text(JsonElement root, string name) => root.TryGetProperty(name, out var value) ? value.GetString() : null;
