@@ -29,6 +29,8 @@ internal sealed unsafe class Engine
     public string? Server, PlayerName;
     /// <summary>The "server" of game.json, which the game's code wins over.</summary>
     public string? GameServer;
+    /// <summary>Where the desktop keeps the accounts of multiplayer games; empty on the web, whose page keeps them.</summary>
+    public string DataFolder = "";
 
     public Engine(byte* region, delegate*<uint, int, int> call)
     {
@@ -174,6 +176,19 @@ internal sealed unsafe class Engine
 
     public void NetLeave() => End(Command(Op.NetLeave, 0));
 
+    public void NetSignIn(string url, string name, string profile, string folder, string mode)
+    {
+        var words = Command(Op.NetSignIn, Room(url) + Room(name) + Room(profile) + Room(folder) + Room(mode));
+        words.Text(url);
+        words.Text(name);
+        words.Text(profile);
+        words.Text(folder);
+        words.Text(mode);
+        End(words);
+    }
+
+    public void NetSignOut() => End(Command(Op.NetSignOut, 0));
+
     public void NetSend(int message, ReadOnlySpan<byte> bytes)
     {
         var words = Command(Op.NetSend, 4 + 8 + bytes.Length);
@@ -215,6 +230,14 @@ internal sealed unsafe class Engine
     public int NetPoll(byte[] to)
     {
         var length = Ask(Op.NetPoll, 0);
+        new ReadOnlySpan<byte>(region + Wire.CallAt, length).CopyTo(to);
+        return length;
+    }
+
+    /// <summary>Where the sign-in of an account stands, copied to <paramref name="to"/>; its length.</summary>
+    public int NetAccount(byte[] to)
+    {
+        var length = Ask(Op.NetAccount, 0);
         new ReadOnlySpan<byte>(region + Wire.CallAt, length).CopyTo(to);
         return length;
     }

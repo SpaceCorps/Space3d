@@ -74,6 +74,7 @@ internal sealed unsafe class Player
             Networked = protocol != null,
             Server = options.Server,
             PlayerName = options.Name,
+            DataFolder = DataFolder(),
         };
         session = new Session(engine);
         numbers = (Counts*)Native.s3d_numbers(app);
@@ -95,6 +96,17 @@ internal sealed unsafe class Player
         var stopped = session.Error.Length > 0 ? ", stopped by an error" : "";
         Console.Error.WriteLine($"space3d player: {last.Ticks:0} ticks, {last.Things:0} things, {last.Sounds:0} sounds{stopped}");
         return session.Error.Length > 0 ? 1 : game == null ? 2 : 0;
+    }
+
+    /// <summary>
+    /// Where this device keeps the accounts of multiplayer games: SPACE3D_DATA_DIR, or else Space3d in the user's
+    /// local data. Empty when there is no such place: then an account lasts one run.
+    /// </summary>
+    static string DataFolder()
+    {
+        if (Environment.GetEnvironmentVariable("SPACE3D_DATA_DIR") is { Length: > 0 } given) return Path.GetFullPath(given);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return local.Length > 0 ? Path.Combine(local, "Space3d") : "";
     }
 
     /// <summary>Nobody watches: a run for a check, which ends by itself.</summary>
