@@ -121,7 +121,9 @@ With no arguments the server runs its **built-in dev config**
 - dev auth on;
 - relaxed per-IP limits, so local bots can connect;
 - data under `target/multiplayer_arena/`;
-- the public dev signing key. It logs a warning, and `env = "production"` refuses it.
+- the public dev signing key. It logs a warning, and only a server nothing outside this machine can
+  reach may use it: `env = "production"` refuses it, and so does a server that listens beyond loopback
+  or sends clients to another address (see `[security]` in section 4).
 
 Look inside the running server:
 
@@ -466,7 +468,7 @@ Tools:
 | key | default | meaning |
 |---|---|---|
 | `role` | `"all-in-one"` | `all-in-one` \| `player-service` \| `game-server` |
-| `env` | `"dev"` | `production` enforces real secrets. It rejects missing keys, keys under 32 bytes, the dev key, the dev fleet token and short admin tokens. |
+| `env` | `"dev"` | `production` enforces real secrets. It rejects missing keys, keys under 32 bytes, the dev key, the dev fleet token and short admin tokens. In `dev` the public dev key and fleet token work only on a server nothing outside this machine can reach (see `[security]`). |
 | `server_id` | `"local-1"` | Stable id, such as the pod name. Join tickets are bound to it, so keep it stable across restarts. |
 | `region` | `"local"` | Used in allocation. `region_pings` from clients choose among regions. |
 
@@ -531,7 +533,7 @@ Tools:
 |---|---|---|
 | `admin.bind` | `127.0.0.1:9090` | Admin API, `/metrics`, `/healthz`, `/readyz`. Keep it private. |
 | `security.signing_kid` | `"k1"` | Key that signs tokens. Every listed key verifies. |
-| `security.keys_env` / `keys_file` | `SPACE3D_KEYS` / none | `k2:<b64>,k1:<b64>` or a TOML file `{ k1 = "<b64>" }`. Rotate by adding k2 everywhere, switching `signing_kid`, and dropping k1 after 30 days. |
+| `security.keys_env` / `keys_file` | `SPACE3D_KEYS` / none | `k2:<b64>,k1:<b64>` or a TOML file `{ k1 = "<b64>" }`. Rotate by adding k2 everywhere, switching `signing_kid`, and dropping k1 after 30 days. With none set, `dev` uses the public dev key only on a server nothing outside this machine can reach (all listeners on loopback and `game.public_url` pointing at this machine). Any other server never uses it: all-in-one makes random keys for the run (players sign in again after a restart), and every other setup (split roles, or all-in-one with a fleet token set for game servers elsewhere) refuses to start. |
 | `security.fleet_token_env` / `_file` | `SPACE3D_FLEET_TOKEN` | Shared by the PS and the GSs. The fleet WebSocket requires it in the upgrade (`Authorization: Bearer …`) and closes connections that do not register within 10 s; `/internal/v1/*` checks it (and the per-IP rate) before reading a request body. All-in-one with none set makes a random one; set it to add game servers outside that process. In production a set token must be ≥ 16 characters and not the dev default or a template placeholder, in every role. |
 | `security.admin_token_env` / `_file` | `SPACE3D_ADMIN_TOKENS` | Comma-separated. With no tokens the admin API is open on a loopback bind (only to requests with a loopback `Host` and, if any, a loopback `Origin`: web pages cannot drive it) and locked otherwise. In production every token must be ≥ 16 characters and not a template placeholder (`REPLACE-WITH-...`, `change-me`). |
 | `security.trusted_proxies` | `[]` | CIDRs whose `X-Forwarded-For` is honoured (every header line, joined in order; the right-most address that is not a trusted proxy is the client). Per-address limits and strikes key IPv4 addresses as is and IPv6 addresses by /64. |
