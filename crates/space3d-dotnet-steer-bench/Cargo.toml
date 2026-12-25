@@ -1,6 +1,6 @@
 [package]
 name = "space3d-dotnet-steer-bench"
-description = "The steering of dotnet/samples/bench in Rust, to compare with C#: dotnet/tools/measure/steer.mjs runs it"
+description = "The steering of dotnet/samples/bench in Rust, to compare with C#: the programs of dotnet/tools/measure run it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["cdylib"]
+# `rlib` for space3d-dotnet-scene-bench, which runs the same rule in the engine.
+crate-type = ["cdylib", "rlib"]
 test = false
 doctest = false
 
