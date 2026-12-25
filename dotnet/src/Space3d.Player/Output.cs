@@ -28,12 +28,17 @@ internal static partial class Output
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
         if (log == null) return;
-        SetStdHandle(Out, log.SafeFileHandle);
+        if (!Usable(GetStdHandle(Out))) SetStdHandle(Out, log.SafeFileHandle);
         SetStdHandle(Err, log.SafeFileHandle);
     }
 
-    static bool Usable(nint handle) => handle != 0 && handle != -1;
+    /// <summary>
+    /// A file, a pipe or a device that can be written to. A terminal that starts a windowed program leaves it a
+    /// handle that leads nowhere: not null, but of no type, until the program attaches to the terminal.
+    /// </summary>
+    static bool Usable(nint handle) => handle != 0 && handle != -1 && GetFileType(handle) != 0;
 
+    [LibraryImport("kernel32")] private static partial uint GetFileType(nint handle);
     [LibraryImport("kernel32")] private static partial nint GetStdHandle(int which);
     [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetStdHandle(int which, SafeFileHandle handle);
     [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool AttachConsole(int process);
