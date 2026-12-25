@@ -116,6 +116,14 @@ block! {
         events_used: u32,
         /// Events that did not fit: they come with the next ticks.
         events_waiting: u32,
+        /// Where the mouse was last, in pixels from the left.
+        mouse_x: f32,
+        /// The same from the top.
+        mouse_y: f32,
+        /// How wide the picture of the game is, in pixels.
+        width: f32,
+        /// How high it is.
+        height: f32,
     }
 }
 

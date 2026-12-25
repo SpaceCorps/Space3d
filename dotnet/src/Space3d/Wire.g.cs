@@ -6,19 +6,19 @@ namespace Space3d;
 
 internal static class Wire
 {
-    public const ulong Hash = 0x45546c82d61a8c31;
+    public const ulong Hash = 0xda2c0c66b3a36827;
     public const int MaxActions = 32;
     public const int MaxEvents = 1024;
     public const int MaxRows = 16384;
     public const int CommandBytes = 262144;
     public const int CallBytes = 65536;
-    public const int ActionsAt = 32;
-    public const int EventsAt = 544;
-    public const int RowsAt = 25120;
-    public const int OutAt = 1335840;
-    public const int CommandsAt = 1335856;
-    public const int CallAt = 1598000;
-    public const int RegionBytes = 1663536;
+    public const int ActionsAt = 48;
+    public const int EventsAt = 560;
+    public const int RowsAt = 25136;
+    public const int OutAt = 1335856;
+    public const int CommandsAt = 1335872;
+    public const int CallAt = 1598016;
+    public const int RegionBytes = 1663552;
     public const int Held = 1;
     public const int Pressed = 2;
     public const int Released = 4;
@@ -74,7 +74,7 @@ internal static class Op
     public const uint Flush = 66;
 }
 
-[StructLayout(LayoutKind.Explicit, Size = 32)]
+[StructLayout(LayoutKind.Explicit, Size = 48)]
 internal struct Header
 {
     [FieldOffset(0)] public uint HashLow;
@@ -85,6 +85,10 @@ internal struct Header
     [FieldOffset(20)] public uint RowsUsed;
     [FieldOffset(24)] public uint EventsUsed;
     [FieldOffset(28)] public uint EventsWaiting;
+    [FieldOffset(32)] public float MouseX;
+    [FieldOffset(36)] public float MouseY;
+    [FieldOffset(40)] public float Width;
+    [FieldOffset(44)] public float Height;
 }
 
 [StructLayout(LayoutKind.Explicit, Size = 16)]

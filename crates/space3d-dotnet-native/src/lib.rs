@@ -8,7 +8,7 @@
 
 use space3d::platform::TouchPhase;
 use space3d::prelude::*;
-use space3d_dotnet_host::{Bridge, BridgePlugin, Counts, Rules, key};
+use space3d_dotnet_host::{Bridge, BridgePlugin, Counts, Rules, press};
 use space3d_dotnet_rows::Slot;
 use std::ffi::c_void;
 
@@ -42,7 +42,7 @@ pub extern "C" fn s3d_hash() -> u64 {
     space3d_dotnet_wire::layout_hash()
 }
 
-/// A headless app: no window, no renderer, no sound.
+/// A headless app: no window, no renderer, no sound. Its picture is 1280 by 720, as the window of a game is.
 #[unsafe(no_mangle)]
 pub extern "C" fn s3d_new(start: Callback, tick: Callback, who: *mut c_void) -> *mut App {
     let mut plugins = DefaultPlugins::headless(1, 1);
@@ -51,6 +51,9 @@ pub extern "C" fn s3d_new(start: Callback, tick: Callback, who: *mut c_void) -> 
     plugins.assets = None;
     let mut app = App::new();
     app.add_plugin(plugins);
+    app.resources
+        .expect_mut::<Input>()
+        .set_window_size(Vec2::new(1280.0, 720.0));
     app.add_plugin(BridgePlugin::new(Pointers { start, tick, who }));
     Box::into_raw(Box::new(app))
 }
@@ -102,21 +105,22 @@ pub unsafe extern "C" fn s3d_step(app: *mut App, ticks: u32) -> u32 {
     bridge(app).is_playing().into()
 }
 
-/// Press (1) or release (0) a key before the next step. 0 when there is no such key.
+/// Press (1) or release (0) a key or a mouse button before the next step. 0 when there is none of this name.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn s3d_key(app: *mut App, name: *const u8, len: u32, down: u32) -> u32 {
     // SAFETY: C# gives a span that lives during the call.
-    let Some(key) = key(&unsafe { text(name, len) }) else {
-        return 0;
-    };
+    let name = unsafe { text(name, len) };
     // SAFETY: see the top.
     let input = unsafe { &mut *app }.resources.expect_mut::<Input>();
-    if down != 0 {
-        input.inject_key_down(key)
-    } else {
-        input.inject_key_up(key)
-    }
-    1
+    press(input, &name, down != 0).into()
+}
+
+/// Move the mouse before the next step, in pixels from the top left.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3d_mouse(app: *mut App, x: f32, y: f32) {
+    // SAFETY: see the top.
+    let input = unsafe { &mut *app }.resources.expect_mut::<Input>();
+    input.inject_mouse_move(Vec2::new(x, y));
 }
 
 /// A finger comes down (0), moves (1) or goes up (2) before the next step.

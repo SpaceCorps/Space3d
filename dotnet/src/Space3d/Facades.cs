@@ -21,7 +21,7 @@ public static unsafe class Input
     /// <summary>Let a finger be this stick too: it is dragged from where it came down.</summary>
     public static void Drag(string name) => Engine.Current.Bind(World.Current.Action(name, true), Wire.PartDrag, null);
 
-    /// <summary>Make a button of one or more keys.</summary>
+    /// <summary>Make a button of one or more keys or mouse buttons.</summary>
     public static void Button(string name, params ReadOnlySpan<Key> keys)
     {
         var action = World.Current.Action(name, true);
@@ -45,6 +45,12 @@ public static unsafe class Input
 
     /// <summary>The button went up: true for one tick.</summary>
     public static bool Released(string name) => (Read(name)->Bits & Wire.Released) != 0;
+
+    /// <summary>Where the mouse was last, in pixels from the left and from the top of the picture.</summary>
+    public static Vector2 Mouse => new(Engine.Current.Header->MouseX, Engine.Current.Header->MouseY);
+
+    /// <summary>How wide and high the picture is, in pixels.</summary>
+    public static Vector2 ScreenSize => new(Engine.Current.Header->Width, Engine.Current.Header->Height);
 
     static Action* Read(string name) => Engine.Current.Actions + World.Current.Action(name, false);
 }

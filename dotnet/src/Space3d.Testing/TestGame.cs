@@ -91,6 +91,9 @@ public sealed unsafe class TestGame : IDisposable
     public void Down(Key key) => Press(key, 1);
     public void Up(Key key) => Press(key, 0);
 
+    /// <summary>Move the mouse. In pixels from the top left of a picture of 1280 by 720.</summary>
+    public void Mouse(System.Numerics.Vector2 at) => Native.s3d_mouse(App, at.X, at.Y);
+
     /// <summary>Put a finger on the screen, or move the one that is there. In pixels; up is -Y.</summary>
     public void Finger(System.Numerics.Vector2 at)
     {

@@ -2,7 +2,7 @@
 
 Made by space3d-dotnet-gen from crates/space3d-dotnet-wire. Do not edit.
 
-Layout hash: `45546c82d61a8c31`
+Layout hash: `da2c0c66b3a36827`
 
 ## Numbers
 
@@ -13,13 +13,13 @@ Layout hash: `45546c82d61a8c31`
 | MAX_ROWS | 16384 |
 | COMMAND_BYTES | 262144 |
 | CALL_BYTES | 65536 |
-| ACTIONS_AT | 32 |
-| EVENTS_AT | 544 |
-| ROWS_AT | 25120 |
-| OUT_AT | 1335840 |
-| COMMANDS_AT | 1335856 |
-| CALL_AT | 1598000 |
-| REGION_BYTES | 1663536 |
+| ACTIONS_AT | 48 |
+| EVENTS_AT | 560 |
+| ROWS_AT | 25136 |
+| OUT_AT | 1335856 |
+| COMMANDS_AT | 1335872 |
+| CALL_AT | 1598016 |
+| REGION_BYTES | 1663552 |
 | HELD | 1 |
 | PRESSED | 2 |
 | RELEASED | 4 |
@@ -66,7 +66,7 @@ Below 64: commands. From 64 on: direct calls.
 | RAYS | 65 | count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) -> count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3) |
 | FLUSH | 66 | -> nothing |
 
-## Header (32 bytes)
+## Header (48 bytes)
 
 | Offset | Field | Type |
 | --- | --- | --- |
@@ -78,6 +78,10 @@ Below 64: commands. From 64 on: direct calls.
 | 20 | rows_used | U32 |
 | 24 | events_used | U32 |
 | 28 | events_waiting | U32 |
+| 32 | mouse_x | F32 |
+| 36 | mouse_y | F32 |
+| 40 | width | F32 |
+| 44 | height | F32 |
 
 ## Action (16 bytes)
 
