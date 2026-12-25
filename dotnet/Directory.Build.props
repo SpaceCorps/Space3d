@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <!-- One version for the engine and for this library: that of the Rust workspace. -->
+    <VersionPrefix>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../Cargo.toml')), '\[workspace\.package\]\s+version = "([0-9.]+)').Groups[1].Value)</VersionPrefix>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts/dotnet</ArtifactsPath>
+    <Deterministic>true</Deterministic>
+    <!-- The same files wherever the folder lies. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/space3d/dotnet/</PathMap>
+  </PropertyGroup>
+</Project>

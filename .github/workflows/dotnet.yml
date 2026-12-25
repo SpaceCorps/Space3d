@@ -1,0 +1,71 @@
+name: C# games
+# dotnet/: games in C# on the prebuilt engine. Builds the bundle as a release does, plays games on it
+# without a window, in headless Chrome, and as somebody who has nothing but the bundle.
+# Nothing else in this repository needs .NET.
+on:
+  push:
+    branches: [main]
+    paths: ["dotnet/**", "crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet.yml", ".github/actions/dotnet-tools/**"]
+  pull_request:
+    paths: ["dotnet/**", "crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet.yml", ".github/actions/dotnet-tools/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # Needs only rustc, so a field that moved on one side only is known after seconds.
+      - name: The files made from the Rust layout are up to date
+        run: bash dotnet/tools/check-drift.sh
+      - uses: Swatinem/rust-cache@v2
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - name: System deps
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libdbus-1-dev pkg-config
+      - name: Tests of the bridge
+        run: cargo test -p space3d-dotnet-bridge-tests -p space3d-dotnet-growth-tests
+
+  games:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # No graphics card here: Chrome draws WebGPU on the processor.
+      CHROME_FLAGS: "--no-sandbox --use-webgpu-adapter=swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/dotnet-tools
+      - name: The bundle
+        run: bash dotnet/tools/bundle.sh
+      - name: C# tests on the real engine
+        working-directory: dotnet
+        run: dotnet run --project tests/Space3d.Tests -c Release
+      - name: The sample in headless Chrome
+        working-directory: dotnet
+        run: node tools/build-site.mjs && node tools/play.mjs
+      - name: A new game, with the bundle and the .NET SDK only
+        run: bash dotnet/tools/try-bundle.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: space3d-dotnet
+          path: |
+            dotnet/artifacts/bundle
+            dotnet/artifacts/pictures
+            dotnet/artifacts/chrome-*/failed.png
+            dotnet/artifacts/chrome-*/console.log
+          if-no-files-found: ignore
+          retention-days: 7

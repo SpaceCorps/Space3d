@@ -5,4 +5,5 @@ target
 .claude
 site/public/play
 site/dist
+dotnet/artifacts
 site/docs

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What games use. No interop and no platform code: a shell gives it memory and two functions. -->
+  <PropertyGroup>
+    <IsTrimmable>true</IsTrimmable>
+    <!-- The texts that an editor shows while a person writes a game. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Classes of a game are found by name. The game itself is never trimmed. -->
+    <NoWarn>$(NoWarn);CS1591;IL2026;IL2067;IL2070;IL2072;IL2075;IL2077</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Space3d.Browser" />
+    <InternalsVisibleTo Include="Space3d.Testing" />
+    <InternalsVisibleTo Include="Space3d.Tests" />
+  </ItemGroup>
+</Project>

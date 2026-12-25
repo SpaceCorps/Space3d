@@ -1,0 +1,57 @@
+<Project>
+  <!--
+    How a game in C# is compiled and put on a page. A game's project file imports this and is done.
+    The game sees Space3d.dll and the part of .NET that is in the page, and nothing else.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>game</AssemblyName>
+    <Title Condition="'$(Title)' == ''">$(MSBuildProjectName)</Title>
+    <Nullable>enable</Nullable>
+    <!-- A behaviour gets its things in Start, and not when it is made. -->
+    <NoWarn>$(NoWarn);CS8618</NoWarn>
+    <LangVersion>latest</LangVersion>
+    <Optimize>true</Optimize>
+    <DebugType>embedded</DebugType>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <NoStdLib>true</NoStdLib>
+    <NoCompilerStandardLib>true</NoCompilerStandardLib>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- Which bundle's library the game is compiled against; tools/pack.mjs puts it in. -->
+    <Space3dBundleId>@BUNDLE@</Space3dBundleId>
+    <!-- The finished page. Any web server can serve this folder as it is. -->
+    <Space3dPage>$(MSBuildProjectDirectory)/bin/page/</Space3dPage>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(MSBuildThisFileDirectory)references/*.dll" Private="false" />
+    <Using Include="System;System.Collections.Generic;System.Linq;System.Numerics;Space3d" />
+    <Compile Include="src/**/*.cs" />
+  </ItemGroup>
+
+  <Target Name="Space3dPage" AfterTargets="Build">
+    <ItemGroup>
+      <Space3dPart Include="$(MSBuildThisFileDirectory)page/**" />
+      <Space3dGame Include="@(IntermediateAssembly->'%(FullPath)')" As="game.dll" />
+      <Space3dAsset Include="assets/**" />
+      <Space3dGame Include="@(Space3dAsset->'%(FullPath)')" As="$([System.String]::Copy('%(Space3dAsset.Identity)').Replace('\', '/'))" />
+    </ItemGroup>
+    <RemoveDir Directories="$(Space3dPage)game" />
+    <Copy SourceFiles="@(Space3dPart)" DestinationFiles="@(Space3dPart->'$(Space3dPage)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(Space3dGame)" DestinationFiles="@(Space3dGame->'$(Space3dPage)game/%(As)')" />
+    <GetFileHash Files="@(Space3dGame)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="Space3dHashed" />
+    </GetFileHash>
+    <PropertyGroup>
+      <Space3dFiles>@(Space3dHashed->'"%(As)": "%(FileHash)"', ', ')</Space3dFiles>
+      <Space3dTitle>$(Title.Replace('\', '\\').Replace('"', '\"'))</Space3dTitle>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(Space3dPage)game/game.json" Overwrite="true" Lines="{&quot;title&quot;: &quot;$(Space3dTitle)&quot;, &quot;bundle&quot;: &quot;$(Space3dBundleId)&quot;, &quot;dll&quot;: &quot;game.dll&quot;, &quot;files&quot;: {$(Space3dFiles)}}" />
+    <Message Importance="high" Text="The page of the game: $(Space3dPage)" />
+  </Target>
+</Project>

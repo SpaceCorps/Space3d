@@ -5384,6 +5384,114 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-dotnet-bounds"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d",
+]
+
+[[package]]
+name = "space3d-dotnet-bridge-tests"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d",
+ "space3d-dotnet-bounds",
+ "space3d-dotnet-files",
+ "space3d-dotnet-gen",
+ "space3d-dotnet-rows",
+ "space3d-dotnet-scenes",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-files"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+]
+
+[[package]]
+name = "space3d-dotnet-gen"
+version = "0.2.0"
+dependencies = [
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-growth-tests"
+version = "0.2.0"
+dependencies = [
+ "rapier3d",
+ "space3d",
+ "space3d-dotnet-host",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-host"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d",
+ "space3d-dotnet-files",
+ "space3d-dotnet-rows",
+ "space3d-dotnet-scenes",
+ "space3d-dotnet-wire",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-dotnet-native"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-host",
+ "space3d-dotnet-rows",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-rows"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-scenes"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d",
+ "space3d-dotnet-bounds",
+ "space3d-dotnet-files",
+]
+
+[[package]]
+name = "space3d-dotnet-steer-bench"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+]
+
+[[package]]
+name = "space3d-dotnet-web"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-host",
+ "space3d-dotnet-wire",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "space3d-dotnet-wire"
+version = "0.2.0"
+
+[[package]]
 name = "space3d-editor"
 version = "0.2.0"
 dependencies = [

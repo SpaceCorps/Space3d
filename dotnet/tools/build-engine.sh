@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# The prebuilt engine: `web` (artifacts/engine) or `native` (artifacts/native), once for all C# games.
+# In release mode and in a cargo folder of its own (artifacts/cargo). The settings for the browser are
+# those of the engine's `space3d build --target web --release`; they stand here and not in a new
+# profile, which would cost everybody who builds the workspace gigabytes.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+here="$(pwd -W 2>/dev/null || pwd)"
+out=dotnet/artifacts
+home="${CARGO_HOME:-$HOME/.cargo}"
+if command -v cygpath > /dev/null; then home="$(cygpath -w "$home")"; fi
+export CARGO_TARGET_DIR="$here/$out/cargo"
+# No path of this computer in the result, so the same sources give the same bytes elsewhere.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$home/registry/src="$'\x1f'"--remap-path-prefix=$here=space3d"
+case "${1:-}" in
+web)
+  wanted="$(tr -d '\r' < Cargo.lock | sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}')"
+  has="$(wasm-bindgen --version || true)"
+  if [ "$has" != "wasm-bindgen $wanted" ]; then
+    echo "wasm-bindgen $wanted is needed: cargo install wasm-bindgen-cli --locked --version $wanted" >&2
+    exit 1
+  fi
+  # sccache cannot pass web-sys' long feature list on Windows.
+  RUSTC_WRAPPER='' cargo build --locked --release -p space3d-dotnet-web --target wasm32-unknown-unknown \
+    --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"' --config 'profile.release.strip=true'
+  rm -rf "$out/engine"
+  wasm-bindgen --target web --no-typescript --out-name engine --out-dir "$out/engine" \
+    "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/space3d_dotnet_web.wasm"
+  if ! command -v wasm-opt > /dev/null; then
+    echo "note: wasm-opt (binaryen) is not there, so the engine stays about 6 % larger" >&2
+    exit 0
+  fi
+  wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+    --enable-reference-types --enable-multivalue --strip-debug --strip-producers \
+    "$out/engine/engine_bg.wasm" -o "$out/engine/engine_bg.wasm"
+  ls -l "$out/engine"
+  ;;
+native)
+  cargo build --locked --release -p space3d-dotnet-native --config 'profile.release.strip=true'
+  rm -rf "$out/native"
+  mkdir -p "$out/native"
+  for file in space3d_dotnet_native.dll libspace3d_dotnet_native.so libspace3d_dotnet_native.dylib; do
+    if [ -f "$CARGO_TARGET_DIR/release/$file" ]; then cp "$CARGO_TARGET_DIR/release/$file" "$out/native/"; fi
+  done
+  ls -l "$out/native"
+  ;;
+*)
+  echo "usage: $0 web|native" >&2
+  exit 1
+  ;;
+esac

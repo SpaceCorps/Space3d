@@ -1,0 +1,100 @@
+name: C# bundle for a release
+# Adds what C# games need instead of a Rust build (dotnet/tools/bundle.sh) to a published release of the
+# engine. A workflow of its own: when it fails, the release stays as it is, and it can be run again.
+on:
+  # release.yml publishes with GITHUB_TOKEN, and GitHub starts no `release` workflow for that: so this
+  # one follows the Release workflow. `release` is for one that a person publishes by hand.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of a published release (e.g. v0.3.0)
+        required: true
+  # Rehearsal: edits to these files build everything on a PR and upload nothing.
+  pull_request:
+    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet-release-${{ inputs.tag || github.event.release.tag_name || github.event.workflow_run.head_branch || github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  which:
+    # Release also runs for pull requests, as a rehearsal: only a pushed tag makes a release.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      ref: ${{ steps.tag.outputs.ref }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name || github.event.workflow_run.head_branch }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Release can fail before it publishes: then there is nothing to add to, and this fails too.
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName
+          { echo "tag=$TAG"; echo "ref=refs/tags/$TAG"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: which
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, part: web }
+          # In Debian 12, so that the library also loads on systems with an older glibc than the runner's.
+          - { os: ubuntu-latest, part: native, container: "rust:1-bookworm" }
+          - { os: windows-latest, part: native }
+          - { os: macos-latest, part: native }
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 60
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: ./.github/actions/dotnet-tools
+        with: { web: "${{ matrix.part == 'web' }}", cache: "false" }
+      - run: bash dotnet/tools/bundle.sh ${{ matrix.part }}
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-${{ matrix.part }}-${{ runner.os }}
+          path: |
+            dotnet/artifacts/bundle/*.zst
+            dotnet/artifacts/bundle/*.zip
+
+  # Everything or nothing: a half bundle would be found by somebody.
+  upload:
+    needs: [which, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v8
+        with: { path: dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
+      - run: node dotnet/tools/pack.mjs sums
+      - name: Add the files to the release
+        if: needs.which.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.which.outputs.tag }}
+        run: gh release upload "$TAG" dotnet/artifacts/bundle/space3d-dotnet-* --clobber
