@@ -2,7 +2,8 @@
 # `--config <file>` / `SPACE3D_CONFIG` and the `SPACE3D__SECTION__KEY=value` environment, so a deployment overrides
 # what it needs. As shipped: one process (player service and game server) on loopback, players have guest accounts or
 # join with only a name (dev auth, which the engine allows only on a loopback address), and the public dev signing key
-# (env = "dev"). On a listener that other machines reach, `Space3d.Server` refuses to start unless env = "production".
+# (env = "dev"). Where others reach it (a listener beyond this machine, a trusted proxy, or a public_url elsewhere while
+# dev auth is on), `Space3d.Server` refuses to start unless env = "production".
 
 role = "all-in-one"
 server_id = "space3d-csharp"

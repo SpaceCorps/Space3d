@@ -13,16 +13,18 @@ pub(crate) fn run(game: Option<Callbacks>, args: &[u8]) -> u8 {
         let args = args.strip_suffix(&[0]).unwrap_or(args);
         list.extend(args.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()));
     }
+    // What only asks starts no server, so there is nothing to check a deployment for.
+    let asks = only_asks(&list);
     match game {
         // SAFETY: promised to `s3ds_run`.
         Some(callbacks) => match unsafe { CsGame::new(callbacks) } {
-            Ok(game) => serve(ServerMain::from_args(game, list, Some(DEFAULTS))),
+            Ok(game) => serve(ServerMain::from_args(game, list, Some(DEFAULTS)), asks),
             Err(error) => {
                 eprintln!("Space3d.Server: {error}");
                 2
             }
         },
-        None if only_asks(&list) => serve(ServerMain::from_args(NoGame, list, Some(DEFAULTS))),
+        None if asks => serve(ServerMain::from_args(NoGame, list, Some(DEFAULTS)), asks),
         None => {
             eprintln!("Space3d.Server: there is no game");
             2
@@ -38,7 +40,7 @@ fn only_asks(args: &[String]) -> bool {
             .any(|a| matches!(a.as_str(), "--print-default-config" | "--help" | "-h"))
 }
 
-fn serve<G: GameDefinition>(main: Result<ServerMain<G>, ServerError>) -> u8 {
+fn serve<G: GameDefinition>(main: Result<ServerMain<G>, ServerError>, asks: bool) -> u8 {
     let main = match main {
         Ok(main) => main,
         Err(error) => {
@@ -46,6 +48,9 @@ fn serve<G: GameDefinition>(main: Result<ServerMain<G>, ServerError>) -> u8 {
             return 2;
         }
     };
+    if asks {
+        return main.run_status();
+    }
     match check_deployment(main.config()) {
         Ok(warnings) => {
             if !warnings.is_empty() {

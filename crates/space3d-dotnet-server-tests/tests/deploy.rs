@@ -60,7 +60,33 @@ fn production_says_what_players_elsewhere_would_miss() {
 }
 
 #[test]
-fn a_developing_server_behind_a_proxy_is_warned_about() {
-    let warnings = check(&[("SPACE3D__GAME__PUBLIC_URL", "wss://game.example.com/play")]).expect("loopback");
-    assert!(warnings.len() == 1 && warnings[0].contains("any name"), "{warnings:?}");
+fn a_developing_server_behind_a_proxy_does_not_take_names_alone() {
+    let proxied = ("SPACE3D__GAME__PUBLIC_URL", "wss://game.example.com/play");
+    let why = check(&[proxied]).expect_err("dev auth behind a proxy");
+    assert!(
+        why.contains("any name") && why.contains("SPACE3D__ENV=production") && why.contains("ALLOW_DEV_AUTH=false"),
+        "{why}"
+    );
+    assert_eq!(check(&[proxied, NO_DEV_AUTH]), Ok(Vec::new()), "accounts only");
+    // A named proxy is one too: without SPACE3D__GAME__PUBLIC_URL the public dev key would sign for anyone.
+    let why = check(&[("SPACE3D__SECURITY__TRUSTED_PROXIES", r#"["127.0.0.1/32"]"#)]).expect_err("a proxy");
+    assert!(
+        why.contains("trusted_proxies") && why.contains("SPACE3D__ENV=production"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_public_address_is_one_that_players_can_join() {
+    for url in ["https://game.example.com/play", "game.example.com/play", ""] {
+        let why = check(&[PRODUCTION, NO_DEV_AUTH, ("SPACE3D__GAME__PUBLIC_URL", url)]).expect_err(url);
+        assert!(why.contains("wss://HOST/play"), "{why}");
+    }
+    let proxy = ("SPACE3D__SECURITY__TRUSTED_PROXIES", r#"["172.16.0.0/12"]"#);
+    let pathless = ("SPACE3D__GAME__PUBLIC_URL", "wss://game.example.com");
+    let warnings = check(&[PRODUCTION, NO_DEV_AUTH, proxy, pathless]).expect("a proxy may rewrite paths");
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("game.path = /play"),
+        "{warnings:?}"
+    );
 }
