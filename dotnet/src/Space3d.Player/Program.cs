@@ -20,6 +20,7 @@ internal static class Program
         try
         {
             if (Read(args) is not { } options) return 2;
+            EngineLibrary.Use();
             return new Player(options, Bundle()).Run();
         }
         catch (Exception error)

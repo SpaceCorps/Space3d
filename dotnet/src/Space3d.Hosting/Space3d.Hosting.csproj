@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    One game in the engine's window, for the programs that show it: the desktop player, and the apps for phones.
+    Which game, and where its files are, is the program's business: only the desktop player loads a dll.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../Space3d/Space3d.csproj" />
+  </ItemGroup>
+</Project>

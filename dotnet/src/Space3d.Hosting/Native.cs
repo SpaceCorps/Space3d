@@ -1,29 +1,19 @@
-using System.Reflection;
 using System.Runtime.InteropServices;
 
-namespace Space3d.Player;
+namespace Space3d.Hosting;
 
-/// <summary>The engine with its window (crates/space3d-dotnet-native).</summary>
+/// <summary>
+/// The engine with its window (crates/space3d-dotnet-native). Where the library is, is the program's business: a
+/// desktop one says it with <see cref="NativeLibrary.SetDllImportResolver"/>, Android finds it in the app, and on
+/// iOS it is part of the app's program.
+/// </summary>
 internal static unsafe partial class Native
 {
-    const string Library = "space3d_dotnet_native";
-
-    static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Find);
-
-    /// <summary>SPACE3D_NATIVE, or beside this program, or artifacts/native above it (from a checkout).</summary>
-    static nint Find(string name, Assembly assembly, DllImportSearchPath? _)
-    {
-        if (name != Library) return 0;
-        if (Environment.GetEnvironmentVariable("SPACE3D_NATIVE") is { Length: > 0 } given) return NativeLibrary.Load(given);
-        var file = OperatingSystem.IsWindows() ? $"{Library}.dll" : OperatingSystem.IsMacOS() ? $"lib{Library}.dylib" : $"lib{Library}.so";
-        if (File.Exists(Path.Combine(AppContext.BaseDirectory, file))) return NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, file));
-        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder != null; folder = folder.Parent)
-        {
-            var path = Path.Combine(folder.FullName, "artifacts", "native", file);
-            if (File.Exists(path)) return NativeLibrary.Load(path);
-        }
-        throw new DllNotFoundException($"{file} is not beside the player.");
-    }
+#if IOS
+    public const string Library = "__Internal";
+#else
+    public const string Library = "space3d_dotnet_native";
+#endif
 
     [LibraryImport(Library)] public static partial nint s3d_window(delegate* unmanaged[Cdecl]<nint, int> start, delegate* unmanaged[Cdecl]<nint, int> tick, nint who, byte* title, uint length, NetSetup* network, byte* to, uint room, uint* why);
     [LibraryImport(Library)] public static partial uint s3d_run(nint app, delegate* unmanaged[Cdecl]<nint, nint, uint> frame, nint who, byte* to, uint room);
