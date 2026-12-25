@@ -1,7 +1,7 @@
 name: C# games
 # dotnet/: games in C# on the prebuilt engine. Builds the bundle as a release does, plays games on it
 # without a window, in headless Chrome, as somebody who has nothing but the bundle, and in the desktop
-# player on Linux and macOS.
+# player on Linux, macOS and Windows.
 # Nothing else in this repository needs .NET.
 on:
   push:
@@ -77,15 +77,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The desktop player where the other job does not run: Metal and the window of macOS.
-  player-macos:
-    runs-on: macos-latest
+  # The desktop player where the other job does not run: Metal and the window of macOS, DirectX and the window
+  # of Windows.
+  player:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/dotnet-tools
         with: { web: "false" }
       - name: The engine library, the C# library and the compile service
+        shell: bash
         run: bash dotnet/tools/build-engine.sh native && bash dotnet/tools/build-dotnet.sh
       - name: The desktop player, without a window and in one
         working-directory: dotnet
@@ -93,7 +99,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: space3d-dotnet-player-macos
+          name: space3d-dotnet-player-${{ runner.os }}
           path: dotnet/artifacts/pictures
           if-no-files-found: ignore
           retention-days: 7

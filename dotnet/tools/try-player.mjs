@@ -1,7 +1,8 @@
 // node tools/try-player.mjs [--window] [--player-there]
 // The desktop player of this system, made new (or taken from artifacts/player with --player-there), plays
 // samples/roll-and-collect and templates/basic without a window: once with keys and once without, and the two
-// pictures have to differ. With --window it plays one more time in a window (on Linux under xvfb-run).
+// pictures have to differ. With --window it plays one more time in a window (on Linux under xvfb-run), so give
+// it only where a window may come up.
 // The pictures go to artifacts/pictures. It needs the engine library and tools/build-dotnet.sh.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,8 +21,9 @@ const games = {
 };
 
 /** Run the program and give what it said. It has to end well, without a stopped game. */
-function play(program, args, env) {
-  const run = spawnSync(program, args, { encoding: "utf8", env: { ...process.env, ...env }, timeout: 600_000, windowsHide: true });
+function play(program, args, env, shown = false) {
+  // Windows hides the first window of a program that is started hidden, and a hidden window gets no frames to draw.
+  const run = spawnSync(program, args, { encoding: "utf8", env: { ...process.env, ...env }, timeout: 600_000, windowsHide: !shown });
   const said = `${run.stdout ?? ""}${run.stderr ?? ""}`;
   const summary = said.split("\n").find((line) => /^space3d player: \d+ ticks/.test(line));
   if (run.status !== 0 || !summary || /stopped/.test(summary)) throw new Error(`${program} ${args.join(" ")}: ${run.status ?? run.error}\n${said}`);
@@ -54,7 +56,7 @@ for (const [game, steps] of Object.entries(games)) {
     const picture = path.join(pictures, `player-${name}-window.png`);
     rmSync(picture, { force: true });
     const env = { SPACE3D_AUDIO: "mock", SPACE3D_SCREENSHOT: picture, SPACE3D_SCREENSHOT_AT_FRAME: "60", SPACE3D_EXIT_AFTER_FRAMES: "1200" };
-    console.log(`${path.basename(picture)}: ${play(program, ["--keys", keys], env).summary}`);
+    console.log(`${path.basename(picture)}: ${play(program, ["--keys", keys], env, true).summary}`);
     readFileSync(picture);
   }
 }
