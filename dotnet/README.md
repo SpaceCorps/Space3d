@@ -165,7 +165,9 @@ public override void Tick()
   struct. A dynamic body of a scene file becomes kinematic: the server decides where things are.
 - **Connection.** `Net.Status`, `Net.OnStatus` and `Net.Why` say how it is. After a short drop the player joins again
   by itself and keeps its things (the server waits 20 seconds). With an account, a player who is gone longer, or whose
-  server started again, asks for a room again for a minute (rooms are not saved, so it may be a new one).
+  server started again, asks for a room again for a minute (rooms are not saved, so it may be a new one). A game may
+  also write `if (!Net.Online) Net.Connect();` in `Tick`: tries start at least two seconds apart, and `Net.Why` says
+  meanwhile why the last one failed. Written so, it comes back after a kick as well.
 - **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
   `"server"` in `game.json`, else `http://127.0.0.1:7777`. With `https://host` (or `https://host:port`) the player gets
   a guest account and joins a room by quick play; `http://` is only for this computer (`localhost`, `127.0.0.1`,
@@ -178,9 +180,9 @@ public override void Tick()
 - **Name.** `--name` (`?name=`), else the one given to `Net.Connect`, else the account's own (`Guest-` and six
   characters for a new one). A name has at most 32 characters and is not unique: the account says who a player is
   (`Me.Id`), not the name.
-- **Two players on one computer.** `--name` also picks the account: two names are two players. Without one, each copy of
-  the desktop program that runs at the same time takes an account of its own; two tabs of the page are one account, and
-  push each other out.
+- **Two players on one computer.** `--name` also picks the account: two names are two players, and two copies with one
+  name push each other out. Without one, each copy of the desktop program that runs at the same time takes an account of
+  its own; two tabs of the page are one account, and push each other out.
 - **On the web page.** An `https` page can only reach an `https` or `wss` server, and a server on another origin has to
   list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`). A browser stops a page
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
@@ -205,8 +207,10 @@ It is the engine's [dedicated server](../docs/design/game-server.md): settings f
 `SPACE3D__SECTION__KEY`, `/healthz`, `/readyz`, `/metrics` and `POST /admin/v1/drain` on the admin address,
 `healthcheck [--ready]` for containers. As shipped it is for developing: it listens on `127.0.0.1:7777` (the player
 service and the rooms, `http://127.0.0.1:7777`; admin on `127.0.0.1:9090`), keeps guest accounts in `data/players.db`
-and also takes players with only a name (`ws://127.0.0.1:7777/play`). On an address that other machines reach it
-starts only with `SPACE3D__ENV=production`. The page of the game is `bin/page`, for any web server.
+and also takes players with only a name (`ws://127.0.0.1:7777/play`). Where others reach it, it starts only with
+`SPACE3D__ENV=production`: on an address that other machines reach, behind a proxy named in
+`SPACE3D__SECURITY__TRUSTED_PROXIES`, or with `SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. The
+page of the game is `bin/page`, for any web server.
 
 **A Docker image** of the server with the game is made from the Linux zip, without Rust or the .NET SDK in it:
 

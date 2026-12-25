@@ -40,7 +40,10 @@ public static class Net
     /// computer. The name is <c>--name</c>, or else <paramref name="name"/>, or else the account's own (on the
     /// developer's way a made one), at most 32 characters (32 bytes on the developer's way). Asking for the same
     /// again while on the way or in the room does nothing, so <c>if (!Net.Online) Net.Connect();</c> in <c>Tick</c>
-    /// is fine.
+    /// is fine: tries start at least two seconds apart, and <see cref="Why"/> says meanwhile why the last one failed.
+    /// Written so, a game comes back after a <see cref="NetRoom.Kick"/> too, and after the same account joined from
+    /// elsewhere (two copies with one <c>--name</c> then push each other out in turn): connect once in <c>Start</c>
+    /// where that is not wanted.
     /// </summary>
     public static void Connect(string? url = null, string? name = null) => Play.Connect(url, name);
 
@@ -55,7 +58,7 @@ public static class Net
     /// <summary>This player, once in a room.</summary>
     public static NetPlayer? Me => Play.Me;
 
-    /// <summary>Why the connection broke or ended.</summary>
+    /// <summary>Why the connection broke or ended. While the same is tried again, why the last try did.</summary>
     public static string Why => Play.Why;
 
     /// <summary>Call this each time <see cref="Status"/> changes.</summary>
@@ -143,10 +146,11 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
 
     public void Connect(string? url, string? called)
     {
-        var address = engine.Server ?? url ?? engine.GameServer ?? Local;
+        var address = (engine.Server ?? url ?? engine.GameServer ?? Local).Trim();
         var wanted = engine.PlayerName ?? called;
+        var again = asked == (address, wanted);
         // The same again while on the way, or there, changes nothing.
-        if (Status != NetStatus.Offline && asked == (address, wanted)) return;
+        if (Status != NetStatus.Offline && again) return;
         if (address.StartsWith("ws://", StringComparison.Ordinal) || address.StartsWith("wss://", StringComparison.Ordinal))
         {
             name = Cut(wanted ?? $"player-{Random.Shared.Next(1000, 10000)}");
@@ -158,13 +162,20 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
             CheckAccounts(address);
             name = "";
             // An account keeps its name unless one is given; without --name a desktop copy takes a profile of its own.
-            engine.NetSignIn(address, wanted ?? "", engine.PlayerName ?? "", engine.DataFolder, Mode);
+            engine.NetSignIn(address, Short(wanted), Short(engine.PlayerName), engine.DataFolder, Mode);
         }
         asked = (address, wanted);
         connects++;
-        (me, Why) = (0, "");
+        // Trying the same again: why the last try failed stays said until this one ends.
+        (me, Why) = (0, again ? Why : "");
         Set(NetStatus.Connecting);
     }
+
+    /// <summary>
+    /// A name as it goes to the engine, which keeps 32 characters of it: <c>--name</c> or <c>?name=</c> may be far longer
+    /// than a command has room for.
+    /// </summary>
+    static string Short(string? name) => name is null ? "" : name.Length <= 256 ? name : name[..256];
 
     /// <summary>
     /// A server with accounts is <c>https://host[:port]</c>, or <c>http://</c> for this computer: what goes to another
