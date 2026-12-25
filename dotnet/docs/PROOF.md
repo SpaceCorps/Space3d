@@ -245,5 +245,6 @@ fingerprint over the exact bits of every thing and the fields of the C# objects 
 6. **A game may use what is left of .NET after trimming.** What is missing is an error with its line.
 7. **Memory grows a little when bodies that touch each other go and are replaced in the same step**, about 10 bytes
    each. It is in the physics library (rapier 0.36.1); a test in `crates/space3d-dotnet-growth-tests` holds on to it.
-8. **Not there yet:** touch buttons, mouse and gamepad; child things in scene files; saves; buttons, bars and pictures
-   on the screen; pushing by force; a desktop window and NativeAOT.
+8. **Not there yet:** touch buttons and gamepad; the mouse's wheel, grabbing it, and a ray from the camera to where it
+   is; child things in scene files; saves; buttons, bars and pictures on the screen; pushing by force; NativeAOT. The
+   desktop player runs games with the JIT; so far it was tried on Windows only, and without opening a window.

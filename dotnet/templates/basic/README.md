@@ -11,6 +11,10 @@ dotnet run --file serve.cs    # play at http://localhost:4790/
 dotnet run --project tests    # plays the game without a window
 ```
 
+With the desktop player of the release (`space3d-dotnet-player-<system>.zip`) unpacked into `space3d` too,
+`dotnet build` also makes the game as a program: `bin/desktop/<system>/Gem Hunt` (`.exe` on Windows). Zip that folder
+to ship it; with `--watch` it starts each new build at once.
+
 On Linux the tests need `libasound2`, `libudev1` and `libdbus-1-3` from the system; the page needs nothing.
 
 - `src/Game.cs` has the rules, one class for each kind of thing. Run `dotnet build` and load the page again to see a change.
