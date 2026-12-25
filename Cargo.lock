@@ -5480,6 +5480,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-dotnet-online"
+version = "0.2.0"
+dependencies = [
+ "space3d-db",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-tasks",
+ "tracing",
+ "url",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-dotnet-online-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-db",
+ "space3d-dotnet-online",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-server",
+ "tempfile",
+]
+
+[[package]]
 name = "space3d-dotnet-rows"
 version = "0.2.0"
 dependencies = [

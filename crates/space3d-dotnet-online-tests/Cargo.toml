@@ -1,0 +1,21 @@
+[package]
+name = "space3d-dotnet-online-tests"
+description = "Tests of space3d-dotnet-online"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+space3d-core.workspace = true
+space3d-db.workspace = true
+space3d-dotnet-online.workspace = true
+space3d-net.workspace = true
+space3d-replication = { workspace = true, features = ["client", "api"] }
+space3d-server.workspace = true
+tempfile.workspace = true

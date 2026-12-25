@@ -1,0 +1,17 @@
+[package]
+name = "space3d-dotnet-online"
+description = "Accounts for multiplayer games written in C#: where the server is, who the player is, and the way into a room"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-db.workspace = true
+space3d-net.workspace = true
+space3d-replication = { path = "../space3d-replication", default-features = false, features = ["client", "api"] }
+space3d-tasks.workspace = true
+tracing.workspace = true
+url.workspace = true
+web-time.workspace = true
