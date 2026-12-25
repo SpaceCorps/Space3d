@@ -572,3 +572,35 @@ fn a_number_that_the_movement_cannot_keep_does_not_stay() {
     assert!(u32::from_le_bytes(state[..4].try_into().unwrap()) > 0, "it moved");
     assert_eq!(state[4..], 0.0f32.to_le_bytes());
 }
+
+#[test]
+fn the_limit_of_messages_is_one_for_all_kinds_together() {
+    let game = game();
+    let spec = game.dev_room_spec();
+    let mut config = HarnessConfig::default();
+    config.server.game_id = game.game_id().to_owned();
+    // More than the engine's limit of one kind (30 a second, 60 at once).
+    config.server.limits.messages_per_sec = 500;
+    let mut h = NetHarness::new(config, |app| {
+        game.protocol(app);
+        game.build_room(app, &spec);
+    });
+    let alice = join(&mut h, game.schema(), "alice");
+    let bob = join(&mut h, game.schema(), "bob");
+    joined_up(&mut h, &[alice, bob]);
+    let mut reader = EventReader::default();
+    let mut heard = 0;
+    for tick in 0..60 {
+        // 100 within four ticks: a packet holds only so many.
+        if tick < 4 {
+            for _ in 0..25 {
+                say(&mut h, alice, text("hi"));
+            }
+        }
+        h.step();
+        let events = h.client(bob).resources.expect::<Events<FromServer<MessageSlot<0>>>>();
+        heard += reader.read(events).count();
+    }
+    assert_eq!(heard, 100);
+    assert!(h.client_net(alice).is_connected());
+}

@@ -56,6 +56,7 @@ fn config(message: &Message) -> MessageConfig {
     } else {
         MessageConfig::unreliable(direction)
     };
-    // The engine's bytes are a length of up to 5 bytes, then ours.
-    config.max_bytes(message.max_bytes as u32 + 5)
+    // The engine's bytes are a length of up to 5 bytes, then ours. How many a player may send is one setting of the
+    // server for all kinds together (`limits.messages_per_sec`), so no kind has a limit of its own.
+    config.max_bytes(message.max_bytes as u32 + 5).rate_limit(0, 0)
 }
