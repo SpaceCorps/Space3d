@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Does what a person does who has the bundle (artifacts/bundle) and the .NET SDK, and nothing else: a new
-# game from the template, its build, its tests. Then headless Chrome plays the page. In artifacts/try.
+# game from the template, its build, its tests, and its desktop program if the bundle has a player for this
+# system. Then headless Chrome plays the page. In artifacts/try.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dotnet="${SPACE3D_DOTNET:-dotnet}"
@@ -15,6 +16,11 @@ cp -r artifacts/try/space3d/template/. artifacts/try/
 cd artifacts/try
 "$dotnet" build
 "$dotnet" run --project tests
+for program in bin/desktop/*/"Gem Hunt.exe" bin/desktop/*/"Gem Hunt"; do
+  [ -f "$program" ] || continue
+  SPACE3D_HEADLESS=1 SPACE3D_HEADLESS_UNPACED=1 SPACE3D_AUDIO=mock SPACE3D_EXIT_AFTER_FRAMES=300 "./$program"
+  break # one program; Git Bash would find the .exe under both names
+done
 "$dotnet" build serve.cs
 cd ../..
 if [ "${1:-}" != no-page ]; then node tools/play-template.mjs artifacts/try; fi
