@@ -3,6 +3,8 @@
 //! `dotnet/web/loader.js` starts it, copies the shared memory between this module and .NET, and calls C#.
 #![cfg(target_arch = "wasm32")]
 
+mod net;
+
 use space3d::level_assets::LevelAssetsPlugin;
 use space3d::prelude::*;
 use space3d_dotnet_host::{Bridge, BridgePlugin, Rules};
@@ -64,7 +66,7 @@ impl Rules for Page {
 
 /// Start the engine in `<canvas id="space3d">`. Gives the addresses of the shared memory and of the
 /// `Counts`. Nothing is played until [`begin`]. `on_problem` gets each text about something that went wrong while
-/// the game plays on.
+/// the game plays on. A multiplayer game calls [`net::network`] first.
 #[wasm_bindgen]
 pub fn start(on_begin: Function, on_tick: Function, on_problem: Function) -> Vec<u32> {
     PAGE.set(Some((on_begin, on_tick)));
@@ -82,6 +84,7 @@ pub fn start(on_begin: Function, on_tick: Function, on_problem: Function) -> Vec
                 wish(ctx.resources.expect_mut::<Bridge>());
             }
         });
+        net::add(app);
         app.add_plugin(BridgePlugin::new(Page));
         app.add_system_ordered(Stage::Last, 100, "csharp::problems", |ctx| {
             for text in std::mem::take(&mut ctx.resources.expect_mut::<Bridge>().problems) {

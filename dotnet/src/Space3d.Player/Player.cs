@@ -108,9 +108,7 @@ internal sealed unsafe class Player
         {
             loaded = seen = GameFolder.Stamp(options.Folder);
             var next = GameFolder.Load(options.Folder, bundle);
-            var shared = next.Code.GetTypes().Any(type => type.IsSubclassOf(typeof(NetRoom)) && !type.IsAbstract)
-                ? NetProtocol.Of(next.Code)
-                : null;
+            var shared = NetProtocol.IfAny(next.Code);
             // The engine's network is made with the window.
             if (app != 0 && !(shared?.Description ?? []).AsSpan().SequenceEqual(protocol?.Description ?? []))
                 throw new InvalidOperationException("What the game shares on the network changed: start the player again.");

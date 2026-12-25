@@ -33,6 +33,10 @@ internal sealed class NetProtocol
     /// <summary>The protocol of the game in <paramref name="game"/>.</summary>
     public static NetProtocol Of(Assembly game) => read.GetValue(game, Read);
 
+    /// <summary>The same for a multiplayer game, which has a <see cref="NetRoom"/>; null for the others.</summary>
+    public static NetProtocol? IfAny(Assembly game) =>
+        game.GetTypes().Any(type => type.IsSubclassOf(typeof(NetRoom)) && !type.IsAbstract) ? Of(game) : null;
+
     /// <summary>
     /// Run a movement function on packed bytes, as the server does for every player's thing, and a player's client
     /// for its own.

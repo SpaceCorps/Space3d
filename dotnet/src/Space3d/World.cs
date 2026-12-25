@@ -149,7 +149,9 @@ internal sealed unsafe class World
     /// <summary>What <see cref="Net"/> keeps, made at its first use.</summary>
     public NetPlay Network => network ??= engine.Networked
         ? new NetPlay(this, engine, NetProtocol.Of(game))
-        : throw new InvalidOperationException("Multiplayer works in the desktop player, not here (yet).");
+        : throw new InvalidOperationException(NetProtocol.IfAny(game) == null
+            ? "Net is for multiplayer games, which have a class that derives from NetRoom; this one has none."
+            : "There is no network here: multiplayer games are played by the desktop player and on the web page.");
 
     /// <summary>The same, if the game used it.</summary>
     public NetPlay? Networked => network;

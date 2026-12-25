@@ -5549,7 +5549,9 @@ name = "space3d-dotnet-web"
 version = "0.2.0"
 dependencies = [
  "space3d",
+ "space3d-dotnet-client",
  "space3d-dotnet-host",
+ "space3d-dotnet-schema",
  "space3d-dotnet-wire",
  "wasm-bindgen",
 ]
