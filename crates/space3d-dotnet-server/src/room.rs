@@ -6,12 +6,14 @@ use space3d_dotnet_schema::{
 };
 use space3d_replication::protocol::handshake::DisconnectCode;
 use space3d_replication::server::NetServer;
-use space3d_replication::{ControlledBy, PlayerId, Replicated, Simulated, Target};
+use space3d_replication::{ControlledBy, NetId, PlayerId, Replicated, Simulated, Target};
 use std::collections::VecDeque;
 
-/// The most bytes of the scene file that a thing is drawn as, and of its name.
+/// The most bytes of the scene file that a thing is drawn as.
 const MOST_LOOK: usize = 128;
-const MOST_NAME: usize = 64;
+/// The most bytes of a thing's name, which is a player's unless the game gives one. A longer one is cut: a player
+/// chose it, and it must not stop the room.
+const MOST_NAME: usize = 128;
 /// Ticks a message waits at most for a new thing it names to get its number.
 const MOST_WAIT: u32 = 10;
 
@@ -35,9 +37,10 @@ impl RoomCtx<'_> {
         let (Ok(look), Ok(name)) = (std::str::from_utf8(look), std::str::from_utf8(name)) else {
             return 0;
         };
-        if look.len() > MOST_LOOK || name.len() > MOST_NAME || !pose.is_finite() {
+        if look.len() > MOST_LOOK || !pose.is_finite() {
             return 0;
         }
+        let name = &name[..name.floor_char_boundary(MOST_NAME)];
         let mut transform = Transform::IDENTITY;
         pose.apply(&mut transform);
         let thing = self
@@ -121,6 +124,9 @@ impl RoomCtx<'_> {
         match input_of(self.world, e) {
             Some(input) if to.len() == self.protocol.input_size => {
                 input.value(&self.protocol.input, to);
+                // The player named things by their numbers in the network.
+                let server = &*self.server;
+                self.protocol.input.map_entities(to, |id| here(server, id));
                 true
             }
             _ => false,
@@ -158,6 +164,12 @@ impl RoomCtx<'_> {
             .kick(player, DisconnectCode::Kicked, &String::from_utf8_lossy(reason), false);
         true
     }
+}
+
+/// The thing that a client calls `id`, as this room has it: 0 if it has none.
+pub(crate) fn here(server: &NetServer, id: u64) -> u64 {
+    let entity = u32::try_from(id).ok().and_then(|id| server.entity(NetId(id)));
+    entity.map_or(0, |e| e.to_bits().get())
 }
 
 struct Outgoing {

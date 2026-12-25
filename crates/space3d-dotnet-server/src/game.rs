@@ -1,12 +1,12 @@
 //! The `GameDefinition` of a game in C#: its protocol, and rooms whose rules are C# objects.
 
 use crate::abi::{Callbacks, RoomInfo};
-use crate::room::{CsThing, Outbox, RoomCtx};
+use crate::room::{CsThing, Outbox, RoomCtx, here};
 use space3d_core::{App, Entity, EventReader, Events, Resources, Stage, SystemCtx, TickRate};
 use space3d_dotnet_schema::{MessageSlot, MovementHost, MovementProblem, Protocol, install, message_slot};
 use space3d_replication::protocol::handshake::DisconnectCode;
 use space3d_replication::server::{NetServer, PlayerJoined, PlayerLeft};
-use space3d_replication::{FromClient, NetId, PlayerId, Replicated};
+use space3d_replication::{FromClient, PlayerId, Replicated};
 use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -257,10 +257,7 @@ fn tell(room: &Room, cx: &mut RoomCtx<'_>, tick: u32, started: &mut bool, calls:
                     continue;
                 }
                 let server = &*cx.server;
-                message.layout.map_entities(&mut bytes, |id| {
-                    let entity = u32::try_from(id).ok().and_then(|id| server.entity(NetId(id)));
-                    entity.map_or(0, |e| e.to_bits().get())
-                });
+                message.layout.map_entities(&mut bytes, |id| here(server, id));
                 let cx = pointer(cx);
                 let result = call(|e, n| unsafe {
                     (c.message)(

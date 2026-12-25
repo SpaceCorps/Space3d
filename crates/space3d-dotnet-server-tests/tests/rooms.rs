@@ -22,8 +22,8 @@ const SAID: u32 = 0;
 const SAY: usize = 1;
 
 /// The description of the game of these tests, as C# writes it. `changed`: with one more field in the replicated
-/// struct, as after an edit of the game.
-fn description(changed: bool) -> Vec<u8> {
+/// struct, as after an edit of the game. `aim`: with a third field in the input, the thing that a player aims at.
+fn description(changed: bool, aim: bool) -> Vec<u8> {
     const U32: u8 = 7;
     const U64: u8 = 9;
     const F32: u8 = 10;
@@ -48,10 +48,13 @@ fn description(changed: bool) -> Vec<u8> {
 
     let mut w = Writer(b"S3NP\x01".to_vec());
     w.str("Demo");
-    // The input: two floats.
-    w.0.push(2);
+    // The input: two floats, and a thing.
+    w.0.push(if aim { 3 } else { 2 });
     w.field("x", F32);
     w.field("z", F32);
+    if aim {
+        w.field("aim", ENTITY);
+    }
     // One replicated struct.
     w.0.push(1);
     w.str("Demo.Runner");
@@ -133,11 +136,13 @@ unsafe extern "C" fn joined(
         rotation: [0.0, 0.0, 0.0, 1.0],
         scale: [1.0; 3],
     };
-    let steps = 0u32.to_le_bytes();
+    // No steps yet; a changed game's struct has a second field.
+    let zero = [0u8; 8];
     // SAFETY: the room of this call, its context and the name are given by the server.
     unsafe {
         let thing = abi::s3ds_spawn(ctx, look.as_ptr(), look.len() as u32, &pose, player, name, name_len);
-        if thing == 0 || abi::s3ds_set_state(ctx, thing, 0, steps.as_ptr(), 4) != 1 {
+        let set = |len| abi::s3ds_set_state(ctx, thing, 0, zero.as_ptr(), len) == 1;
+        if thing == 0 || !(set(4) || set(8)) {
             return throw(error, error_room, "no runner");
         }
         (*room.cast::<Room>()).runners.push((player, thing));
@@ -170,11 +175,40 @@ unsafe extern "C" fn message(
         if &bytes[2..] == b"crash" {
             return throw(error, error_room, "System.InvalidOperationException: boom");
         }
-        let thing = (*room.cast::<Room>())
+        if &bytes[2..] == b"name" {
+            let (look, name) = ("models/sign.glb", "\u{20ac}".repeat(60));
+            let pose = Pose {
+                position: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+            };
+            let (look_len, name_len) = (look.len() as u32, name.len() as u32);
+            if abi::s3ds_spawn(ctx, look.as_ptr(), look_len, &pose, 0, name.as_ptr(), name_len) == 0 {
+                return throw(error, error_room, "a long name stopped it");
+            }
+            return 0;
+        }
+        let mut thing = (*room.cast::<Room>())
             .runners
             .iter()
             .find(|(p, _)| *p == player)
             .map_or(0, |(_, thing)| *thing);
+        // Instead of the sender's own thing, the one that their input names.
+        if &bytes[2..] == b"aim" {
+            let mut input = [0; 16];
+            if abi::s3ds_input(ctx, thing, input.as_mut_ptr(), 16) != 1 {
+                return throw(error, error_room, "no input");
+            }
+            thing = u64::from_le_bytes([8, 9, 10, 11, 12, 13, 14, 15].map(|i| input[i]));
+            let mut pose = Pose {
+                position: [0.0; 3],
+                rotation: [0.0; 4],
+                scale: [0.0; 3],
+            };
+            if abi::s3ds_pose(ctx, thing, &mut pose) != 1 {
+                return throw(error, error_room, "not a thing of the room");
+            }
+        }
         let said = [&player.to_le_bytes()[..], bytes, &thing.to_le_bytes()].concat();
         if abi::s3ds_send(ctx, SAID, 0, 0, said.as_ptr(), said.len() as u32) != 1 {
             return throw(error, error_room, "not sent");
@@ -197,12 +231,15 @@ unsafe extern "C" fn movement(
     state: *mut u8,
     state_len: u32,
     dt: f32,
-    _error: *mut u8,
-    _error_room: u32,
+    error: *mut u8,
+    error_room: u32,
 ) -> u32 {
     // SAFETY: the engine gives each with its length.
     unsafe {
         let input = std::slice::from_raw_parts(input, input_len as usize);
+        if input[8..].iter().any(|b| *b != 0) {
+            return throw(error, error_room, "a thing in a movement");
+        }
         let state = std::slice::from_raw_parts_mut(state, state_len as usize);
         let x = f32::from_le_bytes([input[0], input[1], input[2], input[3]]);
         let z = f32::from_le_bytes([input[4], input[5], input[6], input[7]]);
@@ -212,12 +249,19 @@ unsafe extern "C" fn movement(
             let steps = u32::from_le_bytes([state[0], state[1], state[2], state[3]]) + 1;
             state[..4].copy_from_slice(&steps.to_le_bytes());
         }
+        // A rule that goes wrong for a huge input.
+        if x > 100.0 && state.len() == 8 {
+            state[4..].copy_from_slice(&f32::NAN.to_le_bytes());
+        }
     }
     0
 }
 
 fn game() -> CsGame {
-    let protocol = description(false);
+    game_of(description(false, false))
+}
+
+fn game_of(protocol: Vec<u8>) -> CsGame {
     let callbacks = Callbacks {
         size: size_of::<Callbacks>() as u32,
         protocol_len: protocol.len() as u32,
@@ -414,7 +458,7 @@ fn a_player_who_leaves_and_comes_again_within_one_tick_keeps_a_runner() {
 fn a_game_built_from_other_code_is_refused_and_told_why() {
     let game = game();
     let mut h = server(&game);
-    let other = Protocol::parse(&description(true)).unwrap();
+    let other = Protocol::parse(&description(true, false)).unwrap();
     let eve = join(&mut h, &other, "eve");
     assert!(h.run_until(600, |h| matches!(h.client_net(eve).state(), ConnectionState::Failed(_))));
     let ConnectionState::Failed(FailReason::Rejected(reject)) = h.client_net(eve).state() else {
@@ -466,4 +510,65 @@ fn an_error_in_the_room_fails_the_room_with_its_text() {
         said.contains("a message handler: System.InvalidOperationException: boom"),
         "{said}"
     );
+}
+
+#[test]
+fn a_thing_that_a_player_names_in_their_input_is_the_rooms_own() {
+    let game = game_of(description(false, true));
+    let mut h = server(&game);
+    let alice = join(&mut h, game.schema(), "alice");
+    let bob = join(&mut h, game.schema(), "bob");
+    joined_up(&mut h, &[alice, bob]);
+
+    // Alice aims at bob's runner by the number her client knows it by, and walks: the movement does not get it.
+    let bobs = runner_of(&h, bob);
+    let seen = h.client_entity(alice, bobs).expect("alice sees him");
+    let number = h.client_net(alice).net_id(seen).expect("its number");
+    let input = [
+        &1.0f32.to_le_bytes()[..],
+        &0.0f32.to_le_bytes(),
+        &u64::from(number.0).to_le_bytes(),
+    ]
+    .concat();
+    h.client_mut(alice).resources.insert(Keys(CsInput::new(&input)));
+    h.step_ticks(30);
+    assert!(pose(h.server(), runner_of(&h, alice)).position[0] > 1.0);
+
+    say(&mut h, alice, text("aim"));
+    assert!(h.run_until(120, |h| heard(h.client(bob)).is_some()));
+    let (_, _, who) = heard(h.client(bob)).unwrap();
+    assert_eq!(h.client_net(bob).entity(NetId(who as u32)), mine(h.client(bob)));
+}
+
+#[test]
+fn a_long_name_is_cut_and_does_not_stop_the_room() {
+    let game = game();
+    let mut h = server(&game);
+    let alice = join(&mut h, game.schema(), "alice");
+    joined_up(&mut h, &[alice]);
+    say(&mut h, alice, text("name"));
+    h.step_ticks(30);
+    let longest = h
+        .server()
+        .world
+        .query::<&space3d_core::Name>()
+        .iter()
+        .map(|name| name.0.clone())
+        .max_by_key(String::len);
+    // 42 of the 60: as many whole characters as go into 128 bytes.
+    assert_eq!(longest, Some("\u{20ac}".repeat(42)));
+}
+
+#[test]
+fn a_number_that_the_movement_cannot_keep_does_not_stay() {
+    let game = game_of(description(true, false));
+    let mut h = server(&game);
+    let alice = join(&mut h, game.schema(), "alice");
+    joined_up(&mut h, &[alice]);
+    h.client_mut(alice).resources.insert(keys(1000.0, 0.0));
+    h.step_ticks(10);
+    let thing = runner_of(&h, alice);
+    let state = h.server().world.get::<&StateSlot<0>>(thing).unwrap().bytes().to_vec();
+    assert!(u32::from_le_bytes(state[..4].try_into().unwrap()) > 0, "it moved");
+    assert_eq!(state[4..], 0.0f32.to_le_bytes());
 }

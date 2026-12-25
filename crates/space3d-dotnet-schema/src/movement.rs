@@ -132,8 +132,11 @@ pub(crate) fn install(protocol: &Arc<Protocol>, app: &mut App) {
         let size = protocol.input_size;
         match movement.state {
             Some(index) => {
+                let moved = protocol.states[index].layout.clone();
                 state_slot!(index, I => {
-                    app.add_sim_system(movement.system, move |ctx| run_with_state::<I>(ctx, number, &input, size));
+                    app.add_sim_system(movement.system, move |ctx| {
+                        run_with_state::<I>(ctx, number, &input, size, &moved);
+                    });
                 });
             }
             None => {
@@ -154,7 +157,14 @@ fn report(ctx: &mut SystemCtx, problem: Option<String>) {
     }
 }
 
-fn run_with_state<const I: usize>(ctx: &mut SystemCtx, number: u32, input: &Layout, size: usize) {
+/// The input of a thing as the movement gets it. A thing that the input names is none in it: the server and the
+/// player's own client number things differently, and a movement does the same on both.
+fn pressed(player: &PlayerInput<CsInput>, layout: &Layout, to: &mut [u8]) {
+    player.0.value(layout, to);
+    layout.map_entities(to, |_| 0);
+}
+
+fn run_with_state<const I: usize>(ctx: &mut SystemCtx, number: u32, input: &Layout, size: usize, moved: &Layout) {
     let Some((host, dt)) = host(ctx) else { return };
     let mut problem = None;
     let mut bytes = [0; MAX_INPUT_BYTES];
@@ -163,13 +173,15 @@ fn run_with_state<const I: usize>(ctx: &mut SystemCtx, number: u32, input: &Layo
         .query_mut::<(&mut Transform, &PlayerInput<CsInput>, &mut StateSlot<I>)>()
         .with::<&Simulated>()
     {
-        player.0.value(input, &mut bytes[..size]);
+        pressed(player, input, &mut bytes[..size]);
         let mut pose = Pose::from(*transform);
         let mut data = state.bytes().to_vec();
         if let Err(error) = host.run(number, &bytes[..size], &mut pose, &mut data, dt) {
             problem = Some(error);
             break;
         }
+        // As a struct that the room sets: a huge input must not leave a number there that is not finite.
+        moved.sanitize(&mut data);
         if data != state.bytes() {
             state.replace(data);
         }
@@ -189,7 +201,7 @@ fn run(ctx: &mut SystemCtx, number: u32, input: &Layout, size: usize) {
         .query_mut::<(&mut Transform, &PlayerInput<CsInput>)>()
         .with::<&Simulated>()
     {
-        player.0.value(input, &mut bytes[..size]);
+        pressed(player, input, &mut bytes[..size]);
         let mut pose = Pose::from(*transform);
         if let Err(error) = host.run(number, &bytes[..size], &mut pose, &mut [], dt) {
             problem = Some(error);
