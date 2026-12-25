@@ -543,7 +543,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.5",
  "shlex",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1923,9 +1923,9 @@ dependencies = [
 
 [[package]]
 name = "glam"
-version = "0.34.3"
+version = "0.34.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
 dependencies = [
  "bytemuck",
  "mint",
@@ -2683,7 +2683,7 @@ checksum = "92df3bfdb0c2f061c5899695d1c1c8616b427005970f4b7fb129f587435b4644"
 dependencies = [
  "atomic-arena",
  "cpal",
- "glam 0.34.3",
+ "glam 0.34.4",
  "mint",
  "pastey 0.2.3",
  "rtrb",
@@ -5257,7 +5257,7 @@ dependencies = [
  "bevy_mikktspace",
  "criterion",
  "futures",
- "glam 0.34.3",
+ "glam 0.34.4",
  "gltf",
  "image",
  "js-sys",
@@ -5285,7 +5285,7 @@ name = "space3d-audio"
 version = "0.2.0"
 dependencies = [
  "cpal",
- "glam 0.34.3",
+ "glam 0.34.4",
  "kira",
  "send_wrapper",
  "space3d-core",
@@ -5356,7 +5356,7 @@ version = "0.2.0"
 dependencies = [
  "ahash",
  "criterion",
- "glam 0.34.3",
+ "glam 0.34.4",
  "hecs",
  "proptest",
  "serde",
@@ -5668,7 +5668,7 @@ name = "space3d-ibl"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-instance-layout",
  "space3d-render-data",
  "wgpu",
@@ -5679,7 +5679,7 @@ name = "space3d-instance-layout"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-render-math",
  "wgpu-types",
 ]
@@ -5742,7 +5742,7 @@ dependencies = [
 name = "space3d-mesh-lod"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-core",
 ]
 
@@ -5814,7 +5814,7 @@ name = "space3d-physics"
 version = "0.2.0"
 dependencies = [
  "criterion",
- "glam 0.34.3",
+ "glam 0.34.4",
  "rapier3d",
  "space3d-core",
  "tracing",
@@ -5842,7 +5842,7 @@ version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "gilrs",
- "glam 0.34.3",
+ "glam 0.34.4",
  "image",
  "jni",
  "js-sys",
@@ -5880,7 +5880,7 @@ version = "0.2.0"
 dependencies = [
  "bytemuck",
  "criterion",
- "glam 0.34.3",
+ "glam 0.34.4",
  "image",
  "pollster",
  "space3d-core",
@@ -5897,7 +5897,7 @@ dependencies = [
  "bytemuck",
  "dlss_wgpu",
  "futures",
- "glam 0.34.3",
+ "glam 0.34.4",
  "image",
  "pollster",
  "rayon",
@@ -5928,7 +5928,7 @@ version = "0.2.0"
 dependencies = [
  "ahash",
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-core",
  "space3d-instance-layout",
  "space3d-render-math",
@@ -5940,7 +5940,7 @@ name = "space3d-render-extract"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "rayon",
  "space3d-core",
  "space3d-gpu",
@@ -5959,7 +5959,7 @@ name = "space3d-render-geometry"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "rayon",
  "space3d-core",
  "space3d-gpu",
@@ -5974,7 +5974,7 @@ name = "space3d-render-lighting"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-core",
  "space3d-gpu",
  "space3d-ibl",
@@ -5991,7 +5991,7 @@ dependencies = [
 name = "space3d-render-math"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
 ]
 
 [[package]]
@@ -6014,7 +6014,7 @@ version = "0.2.0"
 dependencies = [
  "bytemuck",
  "futures",
- "glam 0.34.3",
+ "glam 0.34.4",
  "naga",
  "pollster",
  "space3d-core",
@@ -6037,7 +6037,7 @@ name = "space3d-render-resources"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-core",
  "space3d-gpu",
  "space3d-ibl",
@@ -6055,7 +6055,7 @@ dependencies = [
 name = "space3d-render-settings"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
 ]
 
 [[package]]
@@ -6092,7 +6092,7 @@ dependencies = [
 name = "space3d-scene"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "ron",
  "serde",
  "serde_json",
@@ -6330,14 +6330,14 @@ dependencies = [
 name = "space3d-view-fit"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
 ]
 
 [[package]]
 name = "space3d-view-fit-tests"
 version = "0.2.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-view-fit",
 ]
 
@@ -6375,7 +6375,7 @@ version = "0.2.0"
 dependencies = [
  "ash",
  "futures",
- "glam 0.34.3",
+ "glam 0.34.4",
  "image",
  "js-sys",
  "openxr",
