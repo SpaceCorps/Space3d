@@ -3,7 +3,7 @@
 
 use crate::account::TOO_MANY;
 use crate::{Account, Address, Device, Trouble, sign_in};
-use space3d_net::Http;
+use space3d_net::{Http, HttpConfig};
 use space3d_replication::api::Assignment;
 use space3d_replication::client::{ConnectionState, FailReason};
 use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
@@ -18,7 +18,10 @@ const LOST_LINK: Duration = Duration::from_secs(60);
 /// The wait when the server names none: on the first join, and on the way back.
 const AGAIN: Duration = Duration::from_secs(1);
 const LOST_AGAIN: Duration = Duration::from_secs(2);
-/// Two sign-ins start at least this far apart, however often the game asks.
+/// The shortest wait, whatever a server names.
+const LEAST_WAIT: Duration = Duration::from_millis(500);
+/// Two sign-ins start at least this far apart, however often the game asks; and two rooms are asked for this far
+/// apart, however soon a server drops the player again.
 const BETWEEN_STARTS: Duration = Duration::from_secs(2);
 
 /// What C# asked for with `NET_SIGN_IN`.
@@ -74,7 +77,8 @@ pub(crate) struct Way {
     step: Step,
     account: Option<Account>,
     device: Option<Device>,
-    http: Option<Http>,
+    /// The client of the calls, and whether it goes to this machine.
+    http: Option<(bool, Http)>,
     /// When trying ends: the first join, or the way back.
     until: Instant,
     /// The player was in a room, and is on the way back.
@@ -83,6 +87,8 @@ pub(crate) struct Way {
     /// The last reason to wait that was not being asked too often.
     told: Option<String>,
     started: Option<Instant>,
+    /// When a room was last joined.
+    joined: Option<Instant>,
 }
 
 impl Default for Way {
@@ -99,6 +105,7 @@ impl Default for Way {
             why: String::new(),
             told: None,
             started: None,
+            joined: None,
         }
     }
 }
@@ -116,7 +123,15 @@ impl Way {
 
     /// Sign in at `server`, as soon as the last start is long enough ago.
     pub fn start(&mut self, target: Target, server: Address) {
+        // Trying the same again: what went wrong stays said until this try ends.
+        let same = self.target.as_ref().is_some_and(|(before, _)| *before == target);
+        let why = if same {
+            std::mem::take(&mut self.why)
+        } else {
+            String::new()
+        };
         self.stop();
+        self.why = why;
         let now = Instant::now();
         let at = self.started.map_or(now, |started| now.max(started + BETWEEN_STARTS));
         self.target = Some((target, server));
@@ -133,11 +148,13 @@ impl Way {
         self.told = None;
     }
 
-    /// Ask for something that cannot be done.
-    pub fn refuse(&mut self, why: String) {
+    /// Ask for something that cannot be done. Gives whether this is news: a game may ask the same in every tick.
+    pub fn refuse(&mut self, why: String) -> bool {
+        let news = !(matches!(self.step, Step::GaveUp) && self.why == why);
         self.stop();
         self.why = why;
         self.step = Step::GaveUp;
+        news
     }
 
     pub fn view(&self) -> View<'_> {
@@ -174,6 +191,7 @@ impl Way {
                     Some(Ok(())) => {
                         let room = assignment.server_url.clone();
                         join = Some(assignment);
+                        self.joined = Some(now);
                         Step::Joining(room)
                     }
                     Some(Err(why)) => self.give_up(why),
@@ -222,9 +240,15 @@ impl Way {
             Err(trouble) => return self.after(trouble, now),
         };
         let secret = device.secret(&build.game, server, &profile);
-        let http = self.http.get_or_insert_with(Http::new);
+        let local = server.local();
+        // No redirect is followed: the secret goes to the address that the player gave, and nowhere else.
+        let http = match &self.http {
+            Some((direct, http)) if *direct == local => http.clone(),
+            _ => Http::for_secrets(HttpConfig::default(), local),
+        };
+        self.http = Some((local, http.clone()));
         Step::SigningIn(sign_in(
-            http,
+            &http,
             server,
             secret,
             &target.name,
@@ -253,13 +277,23 @@ impl Way {
             Trouble::Later { after: Some(after), .. } => after,
             _ => Duration::ZERO,
         };
-        Step::Waiting(now + wait)
+        // At once, unless the server says to wait, or has just given a room that it then took away.
+        let at = self
+            .joined
+            .map_or(now, |joined| now.max(joined + BETWEEN_STARTS))
+            .max(now + wait);
+        if at > self.until {
+            return self.give_up(self.why.clone());
+        }
+        Step::Waiting(at)
     }
 
     /// Try again while that may help and there is time, else give up.
     fn after(&mut self, trouble: Trouble, now: Instant) -> Step {
         let wait = match &trouble {
-            Trouble::Later { after, .. } => Some(after.unwrap_or(if self.lost { LOST_AGAIN } else { AGAIN })),
+            Trouble::Later { after, .. } => Some(after.map_or(if self.lost { LOST_AGAIN } else { AGAIN }, |after| {
+                after.max(LEAST_WAIT)
+            })),
             Trouble::Network(_) if self.lost => Some(LOST_AGAIN),
             Trouble::Network(_) | Trouble::Final(_) => None,
         };

@@ -1,7 +1,7 @@
 //! What this device keeps: the secret of each player's account, one per game, server and profile, and which profile
 //! each running copy of a game holds.
 
-use crate::{Address, Trouble};
+use crate::{Address, Trouble, clean_name};
 use space3d_db::Db;
 use space3d_replication::services::DeviceCredentials;
 use space3d_tasks::{Task, spawn};
@@ -56,12 +56,13 @@ impl Device {
         self.folder.as_deref() == (!folder.is_empty()).then(|| std::path::Path::new(folder))
     }
 
-    /// The profile to use for `game` at `server`: `given`, or else the first of `#1`, `#2`, ... that no running copy
-    /// of the program holds. The web takes `#1`: its copies cannot tell each other apart.
+    /// The profile to use for `game` at `server`: that of the name `given`, or else the first of `#1`, `#2`, ... that
+    /// no running copy of the program holds. The web takes `#1`: its copies cannot tell each other apart. A given
+    /// name's profile is never one of those, so no name, `#1` neither, takes over another's account.
     pub fn profile(&mut self, game: &str, server: &Address, given: &str) -> Result<String, Trouble> {
-        let given = given.trim();
+        let given = clean_name(given);
         if !given.is_empty() {
-            return Ok(given.to_owned());
+            return Ok(format!("name:{given}"));
         }
         if cfg!(target_arch = "wasm32") {
             return Ok("#1".into());

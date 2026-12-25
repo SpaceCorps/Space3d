@@ -61,8 +61,9 @@ fn start(ctx: &mut SystemCtx, target: Target) {
     match server {
         Ok(server) => way.start(target, server),
         Err(why) => {
-            way.refuse(why.clone());
-            if let Some(bridge) = ctx.resources.get_mut::<Bridge>() {
+            if way.refuse(why.clone())
+                && let Some(bridge) = ctx.resources.get_mut::<Bridge>()
+            {
                 bridge.problem(why);
             }
         }
@@ -73,9 +74,11 @@ fn sign_out(ctx: &mut SystemCtx) {
     let Some(way) = ctx.resources.get_mut::<Way>() else {
         return;
     };
+    let asked = way.is_asked();
+    // A refusal is forgotten too: else it would stand in the way of what `ws://` says.
+    way.stop();
     // Without a sign-in there is nothing of its own to leave: a `ws://` room stays.
-    if way.is_asked() {
-        way.stop();
+    if asked {
         space3d_dotnet_client::leave(ctx);
     }
 }

@@ -424,7 +424,8 @@ impl PlayerServiceClient {
     /// Bearer token for a call, refreshing first when it is about to expire.
     async fn bearer(&self) -> Result<String, OnlineError> {
         let current = self.session.lock().clone().ok_or(OnlineError::NotLoggedIn)?;
-        if current.access_expires_ms - now_ms() > REFRESH_MARGIN_MS {
+        // Saturating: what a server claims is not to overflow.
+        if current.access_expires_ms.saturating_sub(now_ms()) > REFRESH_MARGIN_MS {
             return Ok(current.access_token);
         }
         Ok(self.refresh_with(current.refresh_token).await?.access_token)

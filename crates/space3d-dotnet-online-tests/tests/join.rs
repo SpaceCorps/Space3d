@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Server, free_port};
+use common::{Answer, Fake, Server, free_port};
 use space3d::platform::ActionMap;
 use space3d::prelude::*;
 use space3d_db::Db;
@@ -16,6 +16,7 @@ use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
 use std::ffi::c_void;
 use std::net::TcpListener;
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -431,19 +432,140 @@ fn the_same_profile_twice_is_connected_elsewhere() {
     assert_eq!(two.game().status, wire::NET_ONLINE);
 }
 
+const NEEDS_ACCOUNTS: &str = "this server needs accounts: connect with https://host";
+
 #[test]
 fn a_server_with_accounts_refuses_a_name_alone() {
     // The developer's way, at a server without dev auth: the answer says what to write instead.
     let server = server(free_port(), Db::open_in_memory());
     let url = format!("{}/play", server.url.replace("http://", "ws://"));
     let mut player = Player::new(protocol(false));
+    let started = Instant::now();
     player.command(wire::NET_CONNECT, &[&url, "eve"]);
-    run_until(&mut [&mut player], "refused", SOON, |g| {
-        g[0].status == wire::NET_OFFLINE && !g[0].why.is_empty()
+    let refused = |g: &[&Game]| g[0].status == wire::NET_OFFLINE && !g[0].why.is_empty();
+    run_until(&mut [&mut player], "refused", SOON, refused);
+    assert_eq!(player.game().why, NEEDS_ACCOUNTS);
+    assert!(!player.game().owns);
+    // Asked again at once, as by `if (!Net.Online) Net.Connect(...)`: it waits its turn and still says why.
+    player.command(wire::NET_CONNECT, &[&url, "eve"]);
+    run_until(&mut [&mut player], "waiting", SOON, |g| {
+        g[0].status == wire::NET_CONNECTING
     });
+    assert_eq!(player.game().why, NEEDS_ACCOUNTS);
+    run_until(&mut [&mut player], "refused again", SOON, refused);
+    assert!(
+        started.elapsed() >= Duration::from_millis(1800),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_refused_address_does_not_stand_in_the_way_of_ws() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.sign_in("https://[", "", folder.path(), "play");
+    run_until(&mut [&mut player], "refused", SOON, |g| gave_up(g[0]));
+    // The developer's way after it, as `Net` does it: the client says where things stand again.
+    let url = format!("{}/play", server.url.replace("http://", "ws://"));
+    player.command(wire::NET_SIGN_OUT, &[]);
+    player.command(wire::NET_CONNECT, &[&url, "eve"]);
+    run_until(&mut [&mut player], "answered by the room", SOON, |g| {
+        !g[0].owns && g[0].why == NEEDS_ACCOUNTS
+    });
+}
+
+#[test]
+fn trying_again_keeps_saying_why_the_last_try_failed() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    let connecting = |g: &[&Game]| g[0].status == wire::NET_CONNECTING;
+    let given_up = |g: &[&Game]| gave_up(g[0]);
+    player.sign_in(&server.url, "", folder.path(), "duel");
+    run_until(&mut [&mut player], "given up", SOON, given_up);
+    player.sign_in(&server.url, "", folder.path(), "duel");
+    run_until(&mut [&mut player], "trying again", SOON, connecting);
+    assert_eq!(player.game().why, "the server has no mode 'duel'");
+    run_until(&mut [&mut player], "given up again", SOON, given_up);
+    // Something else is a new matter.
+    player.sign_in(&server.url, "", folder.path(), "play");
+    run_until(&mut [&mut player], "trying another", SOON, connecting);
+    assert_eq!(player.game().why, "");
+}
+
+#[test]
+fn a_redirect_is_not_followed() {
+    // Where the redirect points: it would get the secret of the account.
+    let elsewhere = Fake::start(|_| Answer::json(200, ""));
+    let to = elsewhere.url.clone();
+    let server = Fake::start(move |path| Answer {
+        status: 307,
+        location: Some(format!("{to}{path}")),
+        body: String::new(),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.sign_in(&server.url, "", folder.path(), "play");
+    run_until(&mut [&mut player], "given up", SOON, |g| gave_up(g[0]));
     assert_eq!(
         player.game().why,
-        "this server needs accounts: connect with https://host"
+        format!(
+            "{} redirects elsewhere (HTTP 307): write the address of the server itself",
+            server.url
+        )
     );
-    assert!(!player.game().owns);
+    assert_eq!(server.asked(), ["/v1/auth/guest"]);
+    assert_eq!(elsewhere.asked(), Vec::<String>::new());
+}
+
+#[test]
+fn a_server_that_says_to_ask_at_once_is_not_hammered() {
+    let server = Fake::start(|_| {
+        Answer::json(
+            429,
+            r#"{"code":"rate_limited","message":"slow down","retry_after_ms":0}"#,
+        )
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.sign_in(&server.url, "", folder.path(), "play");
+    run_for(&mut [&mut player], Duration::from_secs(3));
+    let asked = server.asked().len();
+    assert!((2..=7).contains(&asked), "{asked} requests in 3 seconds");
+}
+
+#[test]
+fn this_machine_is_reached_without_a_proxy() {
+    const SERVER: &str = "SPACE3D_TEST_SERVER";
+    if let Ok(url) = std::env::var(SERVER) {
+        let folder = tempfile::tempdir().unwrap();
+        let mut player = Player::new(protocol(false));
+        player.sign_in(&url, "", folder.path(), "play");
+        run_until(&mut [&mut player], "in a room", SOON, |g| {
+            assert!(!gave_up(g[0]), "{}", g[0].why);
+            g[0].status == wire::NET_ONLINE
+        });
+        return;
+    }
+    let server = server(free_port(), Db::open_in_memory());
+    // A program of its own, whose environment names a proxy that is not there.
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "this_machine_is_reached_without_a_proxy", "--nocapture"])
+        .env(SERVER, &server.url)
+        .env("HTTP_PROXY", format!("http://127.0.0.1:{}", free_port()))
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy");
+    // Without a window of its own on Windows.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    let run = command.output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

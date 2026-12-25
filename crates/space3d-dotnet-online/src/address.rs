@@ -6,6 +6,8 @@ pub struct Address {
     /// Scheme, host and port, without a port that is the scheme's own.
     origin: String,
     secure: bool,
+    /// The host is one of the loopback names.
+    local: bool,
 }
 
 impl Address {
@@ -34,7 +36,8 @@ impl Address {
             return Err(shape("it has a ? or # part"));
         }
         // What goes to a server over http can be read on the way: only the loopback names.
-        if !secure && !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
+        let local = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+        if !secure && !local {
             return Err(shape(
                 "http:// is only for this machine (localhost, 127.0.0.1 or [::1])",
             ));
@@ -42,12 +45,18 @@ impl Address {
         Ok(Self {
             origin: parsed.origin().ascii_serialization(),
             secure,
+            local,
         })
     }
 
     /// Scheme, host and port: `https://example.com`, `http://127.0.0.1:7777`.
     pub fn origin(&self) -> &str {
         &self.origin
+    }
+
+    /// Whether the server is on this machine: it is reached directly, not through a proxy.
+    pub fn local(&self) -> bool {
+        self.local
     }
 
     /// Whether a player may go to the room at `url`, which this server gave. A server reached over https gives

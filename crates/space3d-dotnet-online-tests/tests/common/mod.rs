@@ -7,7 +7,10 @@ use space3d_server::health::HealthState;
 use space3d_server::ps::PlayerServiceHandle;
 use space3d_server::security::Secrets;
 use space3d_server::{BuildOptions, ServerMain};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -95,4 +98,85 @@ fn config(port: u16, dir: &std::path::Path) -> ServerConfig {
     config.player_service.http_rps_per_ip = 10_000;
     config.player_service.login_attempts_per_min = 10_000;
     config
+}
+
+/// What a [`Fake`] server answers.
+pub struct Answer {
+    pub status: u16,
+    pub location: Option<String>,
+    pub body: String,
+}
+
+impl Answer {
+    pub fn json(status: u16, body: impl Into<String>) -> Self {
+        Self {
+            status,
+            location: None,
+            body: body.into(),
+        }
+    }
+}
+
+/// A server on this machine that answers each request as the test says, and keeps the paths it was asked for.
+pub struct Fake {
+    /// `http://127.0.0.1:port`.
+    pub url: String,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Fake {
+    pub fn start(answer: impl Fn(&str) -> Answer + Send + 'static) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let kept = asked.clone();
+        // It listens until the tests end.
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                let _ = serve(stream, &answer, &kept);
+            }
+        });
+        Self { url, asked }
+    }
+
+    /// The paths asked for, in the order they came.
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+/// One request and its answer; the connection closes after.
+fn serve(stream: TcpStream, answer: &impl Fn(&str) -> Answer, asked: &Mutex<Vec<String>>) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
+    }
+    reader.read_exact(&mut vec![0; length])?;
+    asked.lock().unwrap().push(path.clone());
+    let answer = answer(&path);
+    let location = answer
+        .location
+        .map_or(String::new(), |to| format!("location: {to}\r\n"));
+    let mut stream = stream;
+    write!(
+        stream,
+        "HTTP/1.1 {} Answer\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n{location}\r\n{}",
+        answer.status,
+        answer.body.len(),
+        answer.body
+    )
 }

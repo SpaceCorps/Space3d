@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Server, free_port};
+use common::{Answer, Fake, Server, free_port};
 use space3d_core::App;
 use space3d_db::Db;
 use space3d_dotnet_online::{Account, Address, Device, Trouble, clean_name, sign_in};
@@ -75,6 +75,65 @@ fn copies_that_run_at_once_have_accounts_of_their_own() {
     let carol = sign(&mut two, "carol");
     assert!(carol != first && carol != second);
     assert_eq!(sign(&mut Device::open(path(&folder)), "carol"), carol);
+}
+
+#[test]
+fn no_name_takes_over_the_account_of_a_copy_without_one() {
+    let server = server();
+    let folder = tempfile::tempdir().unwrap();
+    let sign = |device: &mut Device, profile: &str| sign_in_at(&server.url, device, profile, "").unwrap().player();
+    let first = sign(&mut Device::open(path(&folder)), "");
+    assert_ne!(sign(&mut Device::open(path(&folder)), "#1"), first);
+    assert_eq!(sign(&mut Device::open(path(&folder)), ""), first);
+}
+
+/// What a server answers a sign-in with: an account of this name, whose tokens end at `expires` (unix ms).
+fn tokens(name: &str, expires: i64) -> String {
+    format!(
+        r#"{{"access_token":"a","access_expires_ms":{expires},"refresh_token":"r","refresh_expires_ms":{expires},"profile":{{"player_id":"0000000000000001","display_name":"{name}","kind":"guest","rating":1000.0,"created_ms":0}}}}"#
+    )
+}
+
+#[test]
+fn a_name_that_a_server_answers_is_kept_to_what_a_name_can_be() {
+    let long = tokens(&format!("a\\u0007\\n{}", "b".repeat(100_000)), 0);
+    let server = Fake::start(move |_| Answer::json(200, long.clone()));
+    let folder = tempfile::tempdir().unwrap();
+    let account = sign_in_at(&server.url, &mut Device::open(path(&folder)), "", "").unwrap();
+    assert_eq!(account.name(), format!("a{}", "b".repeat(31)));
+}
+
+#[test]
+fn an_expiry_that_makes_no_sense_is_no_crash() {
+    let server = Fake::start(|path| match path {
+        "/v1/play/quick" => Answer::json(429, r#"{"code":"no_capacity","message":"full"}"#),
+        _ => Answer::json(200, tokens("bob", i64::MIN)),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let account = sign_in_at(&server.url, &mut Device::open(path(&folder)), "", "bob").unwrap();
+    let answer = account.quick_play("play").block().expect("an answer");
+    assert!(matches!(answer, Err(Trouble::Later { after: None, .. })), "{answer:?}");
+    assert!(
+        server.asked().iter().any(|path| path == "/v1/play/quick"),
+        "{:?}",
+        server.asked()
+    );
+}
+
+#[test]
+fn a_server_that_is_no_player_service_is_said() {
+    let server = Fake::start(|_| Answer::json(404, "nothing here"));
+    let folder = tempfile::tempdir().unwrap();
+    let trouble = sign_in_at(&server.url, &mut Device::open(path(&folder)), "", "")
+        .err()
+        .expect("no account");
+    assert_eq!(
+        trouble,
+        Trouble::Network(format!(
+            "{} answered HTTP 404: is it the address of a Space3d server with accounts?",
+            server.url
+        ))
+    );
 }
 
 #[test]

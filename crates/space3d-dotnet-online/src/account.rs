@@ -72,7 +72,7 @@ pub fn sign_in(
                 display_name: Some(name),
             };
             let profile = answered(account.api.update_profile(&update)).await;
-            account.name = profile.map_err(|err| account.trouble(&err, ""))?.display_name;
+            account.name = clean_name(&profile.map_err(|err| account.trouble(&err, ""))?.display_name);
         }
         Ok(account)
     })
@@ -115,12 +115,13 @@ impl Account {
             .map_or(0, |since| since.as_millis() as i64);
         self.api
             .session()
-            .is_some_and(|session| session.access_expires_ms - now > SOON_MS)
+            .is_some_and(|session| session.access_expires_ms.saturating_sub(now) > SOON_MS)
     }
 
     async fn log_in(&mut self, name: Option<&str>) -> Result<(), Trouble> {
         let tokens = answered(self.api.login_guest(&self.secret, name)).await;
-        self.name = tokens.map_err(|err| self.trouble(&err, ""))?.profile.display_name;
+        // Whatever a server answers: a name as a server takes it, so it has room where it goes.
+        self.name = clean_name(&tokens.map_err(|err| self.trouble(&err, ""))?.profile.display_name);
         Ok(())
     }
 
@@ -147,6 +148,22 @@ impl Account {
                 after: None,
                 why: TOO_MANY.into(),
             },
+            // Not followed: the secret goes where the player said, and nowhere else.
+            OnlineError::Net(NetError::Status {
+                status: status @ 300..=399,
+                ..
+            }) => Trouble::Final(format!(
+                "{} redirects elsewhere (HTTP {status}): write the address of the server itself",
+                self.server
+            )),
+            // Something answers that is no player service.
+            OnlineError::Net(NetError::Status {
+                status: status @ 400..=499,
+                ..
+            }) => Trouble::Network(format!(
+                "{} answered HTTP {status}: is it the address of a Space3d server with accounts?",
+                self.server
+            )),
             OnlineError::Net(_) => {
                 let mut why = format!("cannot reach {}", self.server);
                 if cfg!(target_arch = "wasm32") {
