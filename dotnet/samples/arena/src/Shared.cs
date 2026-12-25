@@ -26,7 +26,8 @@ public struct Greet
 public struct Greeted
 {
     public NetEntity Who;
-    [MaxLength(32)] public string Name;
+    // A name has at most 32 characters, and some of them count twice.
+    [MaxLength(64)] public string Name;
     [MaxLength(80)] public string Words;
 }
 

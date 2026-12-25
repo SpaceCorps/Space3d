@@ -18,7 +18,8 @@ public sealed class ReplicatedAttribute : Attribute
 
 /// <summary>
 /// What a player holds down, sent with every tick: one struct per game, of flat fields, at most 64 bytes. When a
-/// packet is lost the server repeats the last one.
+/// packet is lost the server repeats the last one, so a press that counts once (<c>Input.Pressed</c>) goes in a
+/// message instead.
 /// </summary>
 [AttributeUsage(AttributeTargets.Struct)]
 public sealed class NetInputAttribute : Attribute;
@@ -46,8 +47,8 @@ public sealed class NetMessageAttribute(SentBy by) : Attribute
 }
 
 /// <summary>
-/// How long a string (in characters) or an array of a message may be. Messages have at most 4096 bytes, so keep it
-/// short.
+/// How long a string or an array of a message may be: a string as its <c>Length</c> counts it, of which a player's
+/// name can take 64 (it has at most 32 characters). Messages have at most 4096 bytes, so keep it short.
 /// </summary>
 [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Parameter)]
 public sealed class MaxLengthAttribute(int length) : Attribute

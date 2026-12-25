@@ -59,7 +59,8 @@ public abstract class NetRoom
 
     /// <summary>
     /// Make a thing drawn as <paramref name="scene"/> (a file of the game). <paramref name="owner"/> controls it, and
-    /// its movement follows their input. Its <paramref name="name"/> is the owner's unless you give one.
+    /// its movement follows their input. Its <paramref name="name"/> is the owner's unless you give one; of a long
+    /// one the first 128 bytes stay.
     /// </summary>
     public NetEntity Spawn(string scene, Vector3 at, NetPlayer? owner = null, string? name = null) =>
         Spawn(scene, new Pose(at), owner, name);
@@ -69,7 +70,7 @@ public abstract class NetRoom
         var made = Host.Spawn(scene, in pose, owner?.Id ?? 0, name ?? owner?.Name ?? "");
         return made != 0
             ? new NetEntity(made)
-            : throw new ArgumentException($"{scene} was not spawned: its name is at most 128 bytes, the thing's at most 64, and the pose has finite numbers.");
+            : throw new ArgumentException($"{scene} was not spawned: its path is at most 128 bytes, and the pose has finite numbers.");
     }
 
     /// <summary>Remove a thing. Nothing happens if it went already.</summary>
