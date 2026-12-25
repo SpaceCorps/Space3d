@@ -243,7 +243,8 @@ players, or with `--web` the page in headless Chrome and a desktop player.
 - **Rooms run at the same time**, on several threads: keep a room's things in its fields, not in statics. An exception
   in a room or a movement, also one that what a player sends brings about, is logged and the engine starts the room
   again, empty; its players are disconnected. The third time within five minutes, the room is closed instead. Rooms
-  are not saved.
+  are not saved. A loop or a recursion that never ends is another matter: the first stops the rooms of its thread, the
+  second ends the server.
 - **So far on one computer only.** C# games join with a name, which the engine allows on a loopback address only.
   A server that others can reach needs the tickets of the engine's player service (it has guest accounts), which C#
   games cannot ask for yet.
