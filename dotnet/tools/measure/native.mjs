@@ -1,6 +1,8 @@
 // node tools/measure/native.mjs [--rounds 5] [--ticks 2000] [--counts 1000,5000] [--modes a,b] [--cpus ffff]
-//   [--before <older native library>] [--program <Space3d.Measure of a publish>] [--to name]
+//   [--before <older native library>] [--program <Space3d.Measure of a publish>] [--exec] [--to name]
 // --before: each C# mode also runs on another build of the native library, in turns with this one.
+// The harness starts through its own executable, as a shipped game does: on Windows .NET gives that the processor's
+// shadow stack (CET). --exec starts it with `dotnet exec`, without one, and the rules then run faster.
 // C# against Rust on desktop .NET (the JIT), without a window: tools/Space3d.Measure, one process for each run, in turns.
 // Results in artifacts/measured/<name>.md (and .jsonl). Before it:
 // bash tools/build-dotnet.sh
@@ -45,8 +47,11 @@ const built = await roslyn.compile(path.join(root, "samples", "bench"), game);
 roslyn.stop();
 if (!built.ok) throw new Error(built.messages.join("\n"));
 
+const harness = path.join(artifacts, "dotnet/bin/Space3d.Measure/release/Space3d.Measure");
 const [program, first] = given("program") ? [path.resolve(given("program")), []]
-  : [dotnet, ["exec", path.join(artifacts, "dotnet/bin/Space3d.Measure/release/Space3d.Measure.dll")]];
+  : process.argv.includes("--exec") ? [dotnet, ["exec", `${harness}.dll`]] : [process.platform === "win32" ? `${harness}.exe` : harness, []];
+// The executable looks for .NET where installers put it, unless it is told.
+if (path.isAbsolute(dotnet)) process.env.DOTNET_ROOT ??= path.dirname(dotnet);
 const raw = path.join(results, `${to}.jsonl`);
 writeFileSync(raw, "");
 const runs = [];
@@ -110,18 +115,13 @@ for (const count of counts) {
   }
 }
 out.push("", "The whole tick", "", "| Things | C# way | C# | Rust twin, same work | x | medians of the runs: C#, Rust |", "|---|---|---|---|---|---|");
+// Not "still": nothing in Rust does as little.
 for (const count of counts) {
-  for (const [way, twin] of [["rows", "rust-scene"], ["behaviours-once", "rust-scene"], ["rows-each", "rust-scene-each"], ["behaviours", "rust-scene-each"], ["entities", "rust-scene-each"], ["still", "rust-scene"]]
+  for (const [way, twin] of [["rows", "rust-scene"], ["behaviours-once", "rust-scene"], ["rows-each", "rust-scene-each"], ["behaviours", "rust-scene-each"], ["entities", "rust-scene-each"]]
     .flatMap(([way, twin]) => [[`${way}@before`, twin], [way, twin]])) {
     const [c, r] = [of(way, count, "tick"), of(twin, count, "tick")];
     if (c && r) out.push(`| ${count} | ${way} | ${cell(c)} | ${cell(r)} | ${times(c, r)} | ${ms(c.least)} to ${ms(c.most)}, ${ms(r.least)} to ${ms(r.most)} |`);
   }
-}
-out.push("", "From the start of the process to the end of the first tick, median in ms (the harness, .NET, the game, its scene)", "");
-for (const count of counts) {
-  const first = MODES.flatMap((mode) => [`${mode}@before`, mode]).filter((mode) => !mode.startsWith("rust-") && of(mode, count, "tick"))
-    .map((mode) => `${mode} ${middle(runs.filter((run) => run.mode === mode && run.count === count).map((run) => run.first))}`);
-  out.push(`${count}: ${first.join(", ")}`);
 }
 writeFileSync(path.join(results, `${to}.md`), `${out.join("\n")}\n`);
 console.log(out.join("\n"));

@@ -34,9 +34,10 @@ using Subject subject = mode switch
 
 // The same number of ticks in every mode, so that the worlds can be compared at the end. The pauses give the JIT of a
 // loaded computer time to finish: what it still compiles while the ticks are measured is counted and shown.
-var scratch = new Times(Math.Max(warmup, ticks));
+var scratch = new Times(Math.Max(Math.Max(warmup, ticks), 200));
 subject.Step();
-var first = Math.Round((DateTime.Now - process.StartTime).TotalMilliseconds);
+// Wall time depends on how busy the computer is; the processor time the program needed depends on it much less.
+var (first, firstProcessor) = (Math.Round((DateTime.Now - process.StartTime).TotalMilliseconds), Math.Round(process.TotalProcessorTime.TotalMilliseconds));
 Run(warmup - 1, scratch);
 var busy = new Load();
 for (var round = 0; round < 5; round++)
@@ -81,7 +82,7 @@ Console.WriteLine(JsonSerializer.Serialize(new
     tick = Spread(times.Tick), pack = Spread(times.Pack), rules = Spread(times.Rules), commands = Spread(times.Commands), rows = Spread(times.Rows), bridge = Spread(times.Bridge),
     places = places.Length / 3,
     fingerprint = places.Length > 0 ? $"{fingerprint:x16}" : "",
-    jitted, collections, load, first,
+    jitted, collections, load, first, firstProcessor,
 }));
 
 /// <summary>What the ticks took, in ms.</summary>
