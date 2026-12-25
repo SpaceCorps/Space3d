@@ -125,8 +125,14 @@ fn show(egui: &egui::Context, ctx: &mut SystemCtx) {
         .interactable(false)
         .show(egui, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width((ui.ctx().content_rect().width() - 64.0).max(100.0));
-                let words = egui::RichText::new(text).monospace().color(egui::Color32::LIGHT_RED);
+                let screen = ui.ctx().content_rect().size();
+                ui.set_max_width((screen.x - 64.0).max(100.0));
+                let font = egui::TextStyle::Monospace.resolve(ui.style());
+                // Only the rows that fit: what went wrong comes first, and a long trace would push it off the
+                // screen. The terminal or the log has all of it.
+                let rows = (screen.y - 64.0) / ui.fonts_mut(|fonts| fonts.row_height(&font));
+                let mut words = egui::text::LayoutJob::simple(text.clone(), font, egui::Color32::LIGHT_RED, 0.0);
+                words.wrap.max_rows = (rows as usize).max(3);
                 ui.add(egui::Label::new(words).wrap());
             });
         });
