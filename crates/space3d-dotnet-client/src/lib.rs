@@ -11,6 +11,7 @@
 //! Without this the bridge knows nothing of a network, and a game plays as before.
 
 mod follow;
+mod pace;
 mod requests;
 mod session;
 
@@ -51,6 +52,7 @@ pub fn leave(ctx: &mut SystemCtx) {
     }
     if let Some(session) = ctx.resources.get_mut::<Session>() {
         session.why.clear();
+        session.pace.cancel();
     }
 }
 

@@ -1,5 +1,6 @@
 //! What the client keeps for C#: the things C# was told of, and the messages that C# has not taken yet.
 
+use crate::pace::{Pace, now};
 use space3d::core::hecs::Entity;
 use space3d::core::{EventReader, Events, Resources, SystemCtx, Transform};
 use space3d::tracing;
@@ -35,6 +36,8 @@ pub(crate) struct Session {
     pub why: String,
     /// The link to a room broke, and the client is on its way back.
     pub returning: bool,
+    /// When what the game asks with `NET_CONNECT` starts.
+    pub pace: Pace,
     readers: Vec<EventReader>,
     connection: EventReader,
 }
@@ -49,6 +52,7 @@ impl Session {
             inbox: VecDeque::new(),
             why: String::new(),
             returning: false,
+            pace: Pace::default(),
         }
     }
 
@@ -58,6 +62,7 @@ impl Session {
         self.known.clear();
         self.inbox.clear();
         self.why.clear();
+        self.pace = Pace::default();
     }
 
     /// Take the new events of the engine's client.
@@ -122,12 +127,23 @@ pub(crate) fn gave_up(reason: &FailReason) -> String {
 /// Once a frame, after the engine took what came from the server.
 pub(crate) fn collect(ctx: &mut SystemCtx) {
     let playing = ctx.resources.get::<Bridge>().is_some_and(Bridge::is_playing);
+    let now = now(ctx);
+    // A connect that waited for its turn: none once the game stopped.
+    let due = ctx.resources.get_mut::<Session>().and_then(|session| {
+        if !playing {
+            session.pace.cancel();
+        }
+        session.pace.due(now)
+    });
     let Some(client) = ctx.resources.get_mut::<NetClient>() else {
         return;
     };
     // A game that stopped leaves its room.
     if !playing && *client.state() != ConnectionState::Idle {
         client.disconnect();
+    }
+    if let Some(target) = due {
+        client.connect(target);
     }
     let syncing = matches!(client.state(), ConnectionState::Syncing | ConnectionState::Connected);
     let online = *client.state() == ConnectionState::Connected;
