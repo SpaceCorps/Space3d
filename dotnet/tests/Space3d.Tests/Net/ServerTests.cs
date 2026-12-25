@@ -1,0 +1,234 @@
+using System.Diagnostics;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+
+namespace Space3d.Tests;
+
+/// <summary>The server of multiplayer games, with a small game compiled as the compile service does it.</summary>
+public class ServerTests
+{
+    /// <summary>Each player walks a runner; what one says, everyone hears, with whose runner it was.</summary>
+    const string Code = """
+        [NetInput] public struct Walk { public float X; public float Z; }
+        [Replicated] public struct Runner { public float Speed; public int Steps; }
+        [NetMessage(SentBy.Client)] public struct Say { [MaxLength(40)] public string Text; }
+        [NetMessage(SentBy.Server)] public struct Said { public ulong Player; [MaxLength(40)] public string Text; public NetEntity Who; }
+
+        public sealed class ArenaRoom : NetRoom
+        {
+            readonly Dictionary<ulong, NetEntity> runners = new();
+
+            public ArenaRoom() => On<Say>((player, say) =>
+            {
+                if (say.Text == "boom") throw new InvalidOperationException("the room broke");
+                SendAll(new Said { Player = player.Id, Text = say.Text, Who = runners[player.Id] });
+            });
+
+            public override void Joined(NetPlayer player)
+            {
+                var thing = Spawn("models/runner.glb", Vector3.Zero, player);
+                runners[player.Id] = thing;
+                Set(thing, new Runner { Speed = 5 });
+            }
+
+            public override void Left(NetPlayer player) => runners.Remove(player.Id);
+        }
+
+        public static class Rules
+        {
+            [Movement]
+            public static void Walking(in Walk input, ref Pose pose, ref Runner runner, float dt)
+            {
+                pose.Position += new Vector3(input.X, 0, input.Z) * runner.Speed * dt;
+                if (input.X != 0 || input.Z != 0) runner.Steps++;
+            }
+        }
+
+        public sealed class Screen : Game;
+        """;
+
+    static Assembly Compile(string code)
+    {
+        var compiled = Play.Compile(code);
+        return Assembly.Load(compiled.Dll ?? throw new InvalidOperationException(string.Join('\n', compiled.Messages)));
+    }
+
+    static Seen Mine(Client client) => client.Things.Single(thing => thing.Mine);
+
+    static Seen Named(Client client, string name) => client.Things.Single(thing => thing.Name == name);
+
+    [Fact]
+    public void A_room_moves_its_players_by_the_games_rule_and_carries_messages()
+    {
+        using var server = NetSession.Server(Compile(Code));
+        var alice = server.Join("alice");
+        var bob = server.Join("bob");
+        server.Until(() => alice.Connected && bob.Connected && alice.Things.Count == 2 && bob.Things.Count == 2,
+            "both in, each seeing both runners");
+        Assert.Equal("models/runner.glb", Mine(alice).Look);
+        Assert.Equal("alice", Mine(alice).Name);
+
+        alice.Hold(("X", 1f));
+        server.Step(6);
+        // Her own screen is ahead of what the server has told bob: her client predicts.
+        Assert.True(Mine(alice).Pose.Position.X > Named(bob, "alice").Pose.Position.X);
+        server.Step(54);
+        alice.Hold(("X", 0f));
+        server.Step(90);
+
+        var (own, seen) = (Mine(alice), Named(bob, "alice"));
+        Assert.InRange(own.Pose.Position.X, 4f, 6f);
+        Assert.Equal(own.Pose.Position, seen.Pose.Position);
+        var steps = (int)bob.Field(seen, "Runner", "Steps");
+        Assert.InRange(steps, 50, 70);
+        Assert.Equal(steps, (int)alice.Field(own, "Runner", "Steps"));
+        Assert.Equal(0f, Mine(bob).Pose.Position.X);
+
+        alice.Send("Say", ("Text", "hello"));
+        server.Until(() => bob.Heard.Count > 0, "a message for bob");
+        var (name, message) = bob.Heard[0];
+        Assert.Equal("Said", name);
+        var text = (string)message.GetType().GetField("Text")!.GetValue(message)!;
+        var who = (NetEntity)message.GetType().GetField("Who")!.GetValue(message)!;
+        Assert.Equal("hello", text);
+        Assert.Equal(seen.Id, who.Id);
+    }
+
+    [Fact]
+    public void A_client_of_another_build_is_refused_and_told_why()
+    {
+        using var server = NetSession.Server(Compile(Code));
+        var other = Compile(Code.Replace("public int Steps;", "public int Steps; public bool Tired;"));
+        var eve = server.Join("eve", other);
+        server.Until(() => eve.Status.StartsWith("failed"), "refused");
+        Assert.Contains("SchemaMismatch", eve.Status);
+        Assert.Contains("client and server are built from different code", eve.Status);
+    }
+
+    [Fact]
+    public void An_exception_in_the_room_reaches_the_engine_with_its_text()
+    {
+        using var server = NetSession.Server(Compile(Code));
+        var alice = server.Join("alice");
+        server.Until(() => alice.Connected && alice.Things.Count == 1, "in");
+        alice.Send("Say", ("Text", "boom"));
+        // The engine's server catches this and rebuilds the room; the harness hands it on.
+        var failed = Assert.Throws<InvalidOperationException>(() => server.Step(30));
+        Assert.Contains("a message handler", failed.Message);
+        Assert.Contains("the room broke", failed.Message);
+    }
+
+    [Fact]
+    public async Task The_server_program_runs_a_game_for_clients_over_a_websocket()
+    {
+        Driver.Needed();
+        var library = Environment.GetEnvironmentVariable("SPACE3D_SERVER_TEST_LIBRARY") is { Length: > 0 } given
+            ? given
+            : Path.Combine(Play.Root, "artifacts", "server", Driver.Native("space3d_dotnet_server"));
+        Assert.SkipUnless(File.Exists(library), "The server library was not built (tools/build-engine.sh server).");
+        var program = Path.Combine(AppContext.BaseDirectory, "Space3d.Server.dll");
+
+        var compiled = Play.Compile(Code);
+        var folder = Directory.CreateTempSubdirectory("space3d-server-test-").FullName;
+        Process? server = null;
+        var said = new StringBuilder();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(folder, "game.dll"), compiled.Dll!);
+            File.WriteAllText(Path.Combine(folder, "game.json"),
+                """{ "title": "Arena", "dll": "game.dll", "files": { "game.dll": {} } }""");
+            var (port, admin) = (FreePort(), FreePort());
+            var start = new ProcessStartInfo(Dotnet())
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = folder,
+            };
+            start.ArgumentList.Add(program);
+            start.ArgumentList.Add(folder);
+            start.Environment["SPACE3D_SERVER_NATIVE"] = library;
+            start.Environment["SPACE3D__GAME__BIND"] = $"127.0.0.1:{port}";
+            start.Environment["SPACE3D__GAME__PUBLIC_URL"] = $"ws://127.0.0.1:{port}/play";
+            start.Environment["SPACE3D__PLAYER_SERVICE__BIND"] = $"127.0.0.1:{port}";
+            start.Environment["SPACE3D__ADMIN__BIND"] = $"127.0.0.1:{admin}";
+            server = Process.Start(start)!;
+            server.OutputDataReceived += (_, line) => { lock (said) said.AppendLine(line.Data); };
+            server.ErrorDataReceived += (_, line) => { lock (said) said.AppendLine(line.Data); };
+            server.BeginOutputReadLine();
+            server.BeginErrorReadLine();
+
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            var waited = Stopwatch.StartNew();
+            while (true)
+            {
+                Assert.False(server.HasExited, $"The server ended:\n{said}");
+                Assert.True(waited.Elapsed < TimeSpan.FromSeconds(60), $"The server is not ready:\n{said}");
+                try
+                {
+                    if ((await http.GetAsync($"http://127.0.0.1:{admin}/readyz")).IsSuccessStatusCode) break;
+                }
+                catch (HttpRequestException) { }
+                catch (TaskCanceledException) { }
+                await Task.Delay(100);
+            }
+
+            var game = Assembly.Load(compiled.Dll!);
+            var url = $"ws://127.0.0.1:{port}/play";
+            using var first = NetSession.Connect(game, url, "carol");
+            using var second = NetSession.Connect(game, url, "dan");
+            var (carol, dan) = (first.Me, second.Me);
+            void Both(Func<bool> done, string what) =>
+                Assert.True(StepBoth(first, second, done), $"Not {what}: {carol.Status}, {dan.Status}\n{said}");
+
+            Both(() => carol.Connected && dan.Connected && carol.Things.Count == 2 && dan.Things.Count == 2, "both in");
+            carol.Hold(("Z", 1f));
+            Both(() => Named(dan, "carol").Pose.Position.Z > 1, "carol walked");
+            Assert.True(Mine(carol).Pose.Position.Z > 1);
+            carol.Hold(("Z", 0f));
+            carol.Send("Say", ("Text", "over the wire"));
+            Both(() => dan.Heard.Count > 0, "a message");
+            Assert.Equal("Said", dan.Heard[0].Name);
+
+            var drained = await http.PostAsync($"http://127.0.0.1:{admin}/admin/v1/drain", null);
+            Assert.True(drained.IsSuccessStatusCode, $"{drained.StatusCode}");
+            Assert.True(server.WaitForExit(TimeSpan.FromSeconds(30)), $"The server did not end:\n{said}");
+            Assert.True(server.ExitCode == 0, $"Exit code {server.ExitCode}:\n{said}");
+        }
+        finally
+        {
+            if (server is { HasExited: false }) server.Kill(entireProcessTree: true);
+            server?.WaitForExit();
+            server?.Dispose();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    static bool StepBoth(NetSession first, NetSession second, Func<bool> done)
+    {
+        for (var tick = 0; tick < 600; tick++)
+        {
+            if (done()) return true;
+            first.Step();
+            second.Step();
+        }
+        return done();
+    }
+
+    static int FreePort()
+    {
+        var listener = new TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    /// <summary>The dotnet that runs these tests.</summary>
+    static string Dotnet() =>
+        Environment.GetEnvironmentVariable("SPACE3D_DOTNET") is { Length: > 0 } given
+            ? given
+            : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host ? host : "dotnet";
+}
