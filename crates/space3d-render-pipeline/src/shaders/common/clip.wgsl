@@ -16,3 +16,15 @@ fn s3d_clip_from_eye(offset: vec3<f32>) -> vec4<f32> {
 fn s3d_clip(world: vec3<f32>) -> vec4<f32> {
     return s3d_clip_from_eye(world - view.camera_pos.xyz);
 }
+
+// Device depth (clip z / clip w) runs from 1 at the near plane to this at the far one, and this is
+// what it is where nothing was drawn. So `vec4<f32>(ndc, S3D_FAR_DEPTH, 1.0)` lies behind everything.
+const S3D_FAR_DEPTH: f32 = 0.0;
+
+// The world direction (not normalized) in which a view sees the point `ndc` (x, y in -1..1, y up),
+// from `view.inv_proj_rot`: as exact at any distance from the origin.
+fn s3d_ray(ndc: vec2<f32>) -> vec3<f32> {
+    let near = view.inv_proj_rot * vec4<f32>(ndc, 1.0, 1.0);
+    let far = view.inv_proj_rot * vec4<f32>(ndc, S3D_FAR_DEPTH, 1.0);
+    return far.xyz / far.w - near.xyz / near.w;
+}

@@ -558,8 +558,14 @@ different precision problems. The engine fixes them in two steps.
   `view.view_proj * vec4<f32>(world, 1.0)` still works, but its vertices no longer lie exactly on
   those of the built-in shader; write `s3d_clip(world)`. Two limits stay:
   positions are `f32`, in steps of 0.03 at |world| ~ 430 000, so thin plates a few
-  centimetres above a hull still belong near the origin; and the depth buffer resolves
+  centimetres above a hull still belong near the origin; and on WebGL2 the depth buffer resolves
   `6e-8 · distance² / near`, so fit the near plane to the scene.
+* **Depth is reversed** (1 at the near plane, 0 at the far one), which resolves about a ten-millionth of
+  the distance everywhere but on WebGL2. `PassTarget::depth_stencil` keeps its meaning (`Less` is
+  nearer). **Change your own shaders** where they write or compare device depth themselves: a sky
+  belongs at `S3D_FAR_DEPTH`, not at 1, and `s3d_scene_depth(px) >= 1.0` becomes
+  `s3d_scene_depth(px) <= S3D_FAR_DEPTH`; `s3d_ray(ndc)` replaces the difference of two unprojected
+  points. On the CPU `unproject_ray` takes the matrix either way round.
 
 ## Checklist
 

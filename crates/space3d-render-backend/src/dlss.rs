@@ -109,7 +109,7 @@ impl Dlss {
         let sr = DlssSuperResolution::new(
             size,
             quality,
-            Flags::HighDynamicRange | Flags::LowResolutionMotionVectors | Flags::AutoExposure,
+            Flags::HighDynamicRange | Flags::LowResolutionMotionVectors | Flags::AutoExposure | Flags::InvertedDepth,
             sdk.clone(),
             device,
             queue,

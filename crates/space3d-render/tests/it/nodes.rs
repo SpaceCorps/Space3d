@@ -357,7 +357,7 @@ fn scene_depth_matches_analytic_plane_rods_1x() {
     assert_eq!((s.scene_read_passes, s.depth_resolves), (1, 0));
 }
 
-/// 4× MSAA, one view: the multisampled depth is resolved (minimum of the samples) into a
+/// 4× MSAA, one view: the multisampled depth is resolved (the nearest of the samples) into a
 /// single-sample depth, then the SceneRead pass reads it on the resolved color.
 #[test]
 fn scene_depth_matches_analytic_plane_rods_msaa_single_view() {

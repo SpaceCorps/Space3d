@@ -553,10 +553,9 @@ written before still compile and read the same values. Rebuild a pixel's world *
 offset from the camera with it, not with `inv_view_proj`:
 
 ```wgsl
-let near = view.inv_proj_rot * vec4<f32>(ndc, 0.0, 1.0);
-let far = view.inv_proj_rot * vec4<f32>(ndc, 1.0, 1.0);
-let dir = far.xyz / far.w - near.xyz / near.w;                // world direction (not normalised)
-let world = view.camera_pos.xyz + near.xyz / near.w;          // the pixel's point on the near plane
+let dir = s3d_ray(ndc);                                       // world direction (not normalised)
+let near = view.inv_proj_rot * vec4<f32>(ndc, 1.0, 1.0);      // 1 is the near plane, see "Depth"
+let world = view.camera_pos.xyz + near.xyz / near.w;          // the pixel's point on it
 ```
 
 (`view.inv_proj`, which reconstructs *view-space* positions from depth, has no translation in it
@@ -593,10 +592,24 @@ Sprites, strips and distortion meshes go the same way, and hooks, nodes and over
 `s3d_clip(world)` or `s3d_clip_from_eye(offset)` (in `VIEW_WGSL` and in every forward shader).
 Depth views (`depth.wgsl`, shadow maps) still use their light matrix.
 
+The depth buffer of a camera is **reversed**: 1 at the near plane, 0 at the far one, and 0 where
+nothing was drawn (`Projection::matrix`, `S3D_FAR_DEPTH` in WGSL). A perspective puts most of its
+depth range close to its far end, and a float has most of its steps close to 0: this way round the
+two cancel out. The other way round two surfaces needed `6e-8 · distance² / near` between them to be
+told apart (6 mm at 100 units with near 0.1, 15 cm at 500); now it is about `1e-7 · distance`, less
+than a tenth of a millimetre anywhere in a town. `depth_precision.rs` holds two planes 5 mm apart,
+300 units away. (On WebGL2 the depth range of the clip space is −1..1, which takes the gain away: there
+it is as it was before.) What this means for your own nodes:
+
+* `PassTarget::depth_stencil(compare, …)` speaks of distances (`Less` is nearer) and turns the
+  comparison round itself, so nodes written before keep working;
+* what shall lie behind everything goes to `vec4<f32>(ndc, S3D_FAR_DEPTH, 1.0)`, and the direction of a
+  pixel is `s3d_ray(ndc)`;
+* `s3d_scene_depth(px)` is `S3D_FAR_DEPTH` in the sky, and more is nearer; `s3d_view_depth_at`,
+  `s3d_soft_fade` and `s3d_scene_occluded` are as they were.
+
 What stays: world positions are `f32`, so at 430 000 units a model or the camera moves in steps of
-0.03, all of them alike for one camera pose; and the depth buffer runs from 0 at the near plane
-to 1 at the far one, so two surfaces need `6e-8 · distance² / near` between them to be told apart
-(0.6 mm at 32 units with near 0.1, 6 mm at 100). Reversed Z would lift the second limit.
+0.03, all of them alike for one camera pose.
 
 **How it is guarded.** `crates/space3d-render/tests/sky_precision.rs` renders a high-frequency
 procedural star/nebula cubemap (512² faces: nebula noise, grain and single-texel stars, so there
@@ -716,13 +729,13 @@ on the device and the view (`PassTarget::depth_access`):
 |---|---|---|---|---|---|
 | 1 | yes (Metal, Vulkan, DX12, WebGPU) | any | SceneRead pass, depth attached read-only and sampled | `ReadOnlyAttached` | yes |
 | 1 | no (WebGL2 / GLES) | any | SceneRead pass, no depth attachment: test manually (`s3d_scene_occluded`) | `SampledOnly` | yes |
-| 4 | yes | 1 | the depth is resolved (minimum of the samples), then the SceneRead pass on the resolved color | `ReadOnlyAttached` | yes |
+| 4 | yes | 1 | the depth is resolved (the nearest of the samples), then the SceneRead pass on the resolved color | `ReadOnlyAttached` | yes |
 | 4 | yes | > 1 | inside the multisampled scene pass (a later view would load multisampled content without the single-sample pass's draws) | `None` (far dummy) | no; hardware depth test |
 | 4 | no | any | inside the multisampled scene pass (GLES 3.0 cannot sample multisampled depth) | `None` | no |
 
 Write shaders that handle all three accesses: `s3d_depth_valid()` is false with `None`,
 `s3d_soft_fade` then returns 1 and `s3d_scene_occluded` false; use
-`target.depth_stencil(compare, false)` (it is `None` without a depth attachment). The minimum of
+`target.depth_stencil(compare, false)` (it is `None` without a depth attachment). The nearest of
 the samples is conservative: readers behind partially covered silhouette pixels are hidden
 (slight edge aliasing instead of halos: a silhouette in front of a large, bright additive glow
 stair-steps where the same edge over the sky is anti-aliased — the Look's enemy wing over its

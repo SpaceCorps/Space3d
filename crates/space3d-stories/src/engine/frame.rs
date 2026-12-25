@@ -514,7 +514,7 @@ fn soft_depth() -> Story {
         "Additive particles centered on a flat ground, drawn by a render node whose Transparent \
          slot reads scene depth: the back row intersects the ground hard, the front row fades \
          within `softness` of it. The scene renders into a render target with `msaa` samples: \
-         with 4 the depth is resolved (minimum of the samples) for the single-sample SceneRead \
+         with 4 the depth is resolved (the nearest of the samples) for the single-sample SceneRead \
          pass; with `no_read_only_depth` (the WebGL2 path) depth is sampled without an \
          attachment and tested manually — and with both, the particles draw inside the \
          multisampled pass without fade (GLES cannot sample multisampled depth).",

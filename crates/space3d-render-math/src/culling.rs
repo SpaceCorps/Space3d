@@ -107,7 +107,8 @@ pub fn stretch_bound(c0: Vec3, c1: Vec3, c2: Vec3) -> f32 {
 /// matrix with wgpu's 0..1 clip depth.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frustum {
-    /// Left, right, bottom, top, near, far.
+    /// Left, right, bottom, top, and the two ends of the depth range: far and near for a camera
+    /// (whose depth is reversed), near and far for the matrix of a light.
     pub planes: [Vec4; 6],
     /// Spheres too small to matter to this view: `xyz` is a point (a camera's eye) and `w` a
     /// ratio, and a sphere whose radius is under `w` × its center's distance from the point

@@ -482,10 +482,21 @@ impl PassTarget {
         }
     }
 
-    /// Depth state for this pass: `None` when the pass has no depth attachment. `depth_write` is
-    /// forced off when the attachment is read-only. Nodes outside the Opaque phase must pass
-    /// `false` (the scene pass depth is writable, but only opaque work may write it).
+    /// Depth state for this pass: `None` when the pass has no depth attachment. `compare` is about
+    /// distances from the camera: `Less` draws what is nearer than what is there already, and
+    /// `LessEqual` what is as near as well. (The depth itself is reversed, 1 at the near plane and 0
+    /// at the far one, so the state holds the opposite comparison.) `depth_write` is forced off when
+    /// the attachment is read-only. Nodes outside the Opaque phase must pass `false` (the scene pass
+    /// depth is writable, but only opaque work may write it).
     pub fn depth_stencil(&self, compare: wgpu::CompareFunction, depth_write: bool) -> Option<wgpu::DepthStencilState> {
+        use wgpu::CompareFunction as C;
+        let compare = match compare {
+            C::Less => C::Greater,
+            C::LessEqual => C::GreaterEqual,
+            C::Greater => C::Less,
+            C::GreaterEqual => C::LessEqual,
+            C::Never | C::Equal | C::NotEqual | C::Always => compare,
+        };
         self.depth.map(|format| wgpu::DepthStencilState {
             format,
             depth_write_enabled: Some(depth_write && !self.depth_read_only),

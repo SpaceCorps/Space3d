@@ -59,7 +59,7 @@ they start with a package name.
 | `space3d-render-math/src/unproject.rs` | camera unprojection without the camera's position, in `f64`: `inverse_proj_rot` (`GpuView::inv_proj_rot`, what `sky.wgsl` unprojects with: the sky depends on the camera's rotation only, `docs/graphics/frame.md` "The sky does not depend on the camera's position"), `unproject_ray` (editor picking); the shadow fit's frustum corners use it too. The `f32` inverse of `proj * view` carries the camera position and is off by pixels far from the origin: never rebuild a direction or ray from it |
 | `space3d-gpu/src/dirty.rs` | `DirtyRanges`: sorted, coalescing range set |
 | `space3d-render-settings/src/stats.rs` | `RenderStats`, `DrawPath` |
-| `shaders/` | `forward.wgsl` (template), `depth.wgsl` (depth-only template), `cull.wgsl`, `compact.wgsl`, `blit.wgsl`, `clear.wgsl` (viewport clears); `common/` (`view`, `output`, `scene`, `fullscreen`, `hash`: the WGSL modules nodes and overlays compose), `frame/depth_resolve.wgsl` (minimum of a multisampled depth's samples); materials area: `sky.wgsl`, `ibl_bake{,_compute,_fragment}.wgsl`, `brdf_lut.bin` (64² split-sum table); `space3d-render-post/src/shaders/`: `composite.wgsl` (scene texture → display target: exposure, bloom, distortion apply, grading, tonemap), `{bloom,exposure,exposure_common,exposure_dl,fxaa,screenfx,distortion_mesh}.wgsl` |
+| `shaders/` | `forward.wgsl` (template), `depth.wgsl` (depth-only template), `cull.wgsl`, `compact.wgsl`, `blit.wgsl`, `clear.wgsl` (viewport clears); `common/` (`view`, `output`, `scene`, `fullscreen`, `hash`: the WGSL modules nodes and overlays compose), `frame/depth_resolve.wgsl` (the nearest of a multisampled depth's samples); materials area: `sky.wgsl`, `ibl_bake{,_compute,_fragment}.wgsl`, `brdf_lut.bin` (64² split-sum table); `space3d-render-post/src/shaders/`: `composite.wgsl` (scene texture → display target: exposure, bloom, distortion apply, grading, tonemap), `{bloom,exposure,exposure_common,exposure_dl,fxaa,screenfx,distortion_mesh}.wgsl` |
 
 ## Frame data flow
 
@@ -421,7 +421,7 @@ viewport and scissor, which are restored before built-in draws resume. The pass 
 when a reader of this view's depth has work: its SceneRead pass, the Distortion writers of its
 post group, or HdrScene overlays reading depth (after the last primary scene view). After the
 pass, by the depth matrix of `docs/graphics/frame.md`: a depth resolve
-(`shaders/frame/depth_resolve.wgsl`, the minimum of the samples into the group's
+(`shaders/frame/depth_resolve.wgsl`, the nearest of the samples into the group's
 `ResolvedDepth`, created at frame start by `ensure_resolved_depth`) for multisampled groups on
 read-only-depth devices, then the SceneRead pass — single sample, `Load` on the resolved color,
 the depth attached read-only (`depth_ops: None`) or not at all (GL) and bound in group 1 — or,

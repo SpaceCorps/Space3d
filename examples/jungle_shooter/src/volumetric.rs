@@ -67,9 +67,7 @@ fn my_march(in: FullscreenOut) -> vec4<f32> {
     let px = vec2<i32>(in.pos.xy);
     let uv = s3d_scene_uv(in.pos.xy);
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let far = view.inv_proj_rot * vec4<f32>(ndc, 1.0, 1.0);
-    let near = view.inv_proj_rot * vec4<f32>(ndc, 0.0, 1.0);
-    let dir = normalize(far.xyz / far.w - near.xyz / near.w);
+    let dir = normalize(s3d_ray(ndc));
     let forward = -vec3<f32>(view.view[0][2], view.view[1][2], view.view[2][2]);
     let along = max(dot(dir, forward), 0.05);
     let reach = min(s3d_view_depth_at(px) / along, MY_REACH);

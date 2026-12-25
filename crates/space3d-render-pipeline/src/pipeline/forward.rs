@@ -637,10 +637,11 @@ impl Job {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(blend.is_none() && !gbuffer),
+                // The depth of a camera is reversed: nearer is more.
                 depth_compare: Some(if gbuffer {
-                    wgpu::CompareFunction::LessEqual
+                    wgpu::CompareFunction::GreaterEqual
                 } else {
-                    wgpu::CompareFunction::Less
+                    wgpu::CompareFunction::Greater
                 }),
                 stencil: Default::default(),
                 bias: Default::default(),

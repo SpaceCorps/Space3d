@@ -245,7 +245,7 @@ pub fn probe_source(target: &PassTarget) -> String {
         // View depth of the analytic plane at pixel position `xy` (pixels of the pass).
         fn plane_depth(xy: vec2<f32>) -> f32 {{
             let uv = s3d_scene_uv(xy);
-            let far = view.inv_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0, 1.0);
+            let far = view.inv_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, S3D_FAR_DEPTH, 1.0);
             let dir = far.xyz / far.w;
             let n = (view.view * vec4<f32>(0.0, sin(TILT), cos(TILT), 0.0)).xyz;
             let p = (view.view * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;

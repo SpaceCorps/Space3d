@@ -3,7 +3,7 @@
 //!
 //! `cargo run -p space3d-render --example frame_nodes -- out.png [msaa] [webgl2]`
 //!
-//! * `msaa`: 4× MSAA — the multisampled depth is resolved (minimum of the samples) for the
+//! * `msaa`: 4× MSAA — the multisampled depth is resolved (the nearest of the samples) for the
 //!   node's single-sample SceneRead pass;
 //! * `webgl2`: `DownlevelOverride::webgl2()` — no read-only depth attachments, so the node
 //!   samples depth without one (`DepthAccess::SampledOnly`).

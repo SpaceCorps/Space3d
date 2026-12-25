@@ -9,7 +9,7 @@ use crate::node::{
     SceneDepthRef, SceneReads, SharedNode, ViewInfo, lock_node,
 };
 use crate::output::OutputEncoding;
-use crate::pipeline::DEPTH_FORMAT;
+use crate::pipeline::{DEPTH_FORMAT, FAR_DEPTH};
 use crate::post::api::DISTORTION_FORMAT;
 use std::sync::Arc;
 
@@ -324,7 +324,7 @@ pub(crate) enum ReadMode {
     Attached,
     /// A single-sample SceneRead pass without a depth attachment (GL): depth sampled only.
     Sampled,
-    /// Resolve the multisampled depth (minimum of the samples) into a single-sample depth,
+    /// Resolve the multisampled depth (the nearest of the samples) into a single-sample depth,
     /// then [`Self::Attached`] on the resolved color.
     Resolved,
     /// Inside the multisampled scene pass, far dummy bound: no soft fade.
@@ -653,7 +653,7 @@ fn scene_bind_group(
 
 impl SceneInputs {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, layouts: &FrameLayouts) -> Self {
-        let far_depth = constant_texture(device, queue, "space3d far depth", 1.0);
+        let far_depth = constant_texture(device, queue, "space3d far depth", FAR_DEPTH);
         let exposure = constant_texture(device, queue, "space3d exposure (0 EV)", 0.0);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("space3d scene depth"),

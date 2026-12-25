@@ -27,6 +27,11 @@ pub use view::{CLIP_WGSL, GpuDirLight, GpuPointLight, GpuView, MAX_DIR_LIGHTS, M
 
 /// Depth buffer format used by every pass.
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// What the depth of a camera's view is cleared to: the far plane (`S3D_FAR_DEPTH` in the shaders).
+/// It is reversed, 1 at the near plane. Depth views (shadow maps) run the other way, from 0 near the
+/// light to 1.
+pub const FAR_DEPTH: f32 = 0.0;
 /// Format of the offscreen/capture target and render-target textures.
 pub const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 

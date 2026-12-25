@@ -435,7 +435,7 @@ sprites where they meet geometry. Per depth access of the pass:
 | pass | how particles test and fade |
 |---|---|
 | 1×, read-only depth (Metal, Vulkan, DX12, WebGPU) | hardware depth test + `s3d_soft_fade` |
-| MSAA, one view | the frame resolves depth (minimum of samples), then as 1× |
+| MSAA, one view | the frame resolves depth (the nearest of the samples), then as 1× |
 | no read-only depth (WebGL2 / GLES) | no depth attachment: a manual test (`s3d_scene_occluded`) + the fade |
 | MSAA on GL, or several views on one MSAA target | inside the MSAA pass: hardware test only, no fade |
 

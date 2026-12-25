@@ -122,9 +122,10 @@ impl PhaseBands {
         let [x0, y0, x1, y1] = band.rect;
         let [r, g, b, a] = band.color;
         let z = match band.kind {
-            BandKind::Sky => 1.0f32,
-            BandKind::Backdrop => 0.9999,
-            _ => 0.0,
+            // Reversed: 0 is the far plane.
+            BandKind::Sky => 0.0f32,
+            BandKind::Backdrop => 0.0001,
+            _ => 1.0,
         };
         let color = match band.kind {
             BandKind::Flat | BandKind::Backdrop => format!("vec4<f32>({r:?}, {g:?}, {b:?}, {a:?})"),

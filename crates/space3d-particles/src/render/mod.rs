@@ -1694,7 +1694,8 @@ impl ParticlesNode {
                 depth_stencil_attachment: depth.as_ref().map(|view| wgpu::RenderPassDepthStencilAttachment {
                     view,
                     depth_ops: (!target.depth_read_only).then_some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
+                        // The far plane.
+                        load: wgpu::LoadOp::Clear(0.0),
                         store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
