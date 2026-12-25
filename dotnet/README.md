@@ -80,10 +80,12 @@ dotnet build                               # bin/desktop/<system>/<the game's ti
 dotnet build -p:Space3dSystem=linux-x64    # for another system, with its player unpacked too
 ```
 
-**To ship it**, zip the folder `bin/desktop/<system>/`. Nobody needs .NET, an SDK or a compiler to play it. A program
-for Linux or macOS that was built on Windows needs `chmod +x` once there, and macOS asks before it opens a program from
-the internet that is not signed (`xattr -dr com.apple.quarantine <folder>`). On Linux it needs a graphics driver and
-`libasound2 libudev1 libdbus-1-3 libxkbcommon-x11-0`, which desktops have (`libasound2t64` on Ubuntu 24.04).
+**To ship it**, build with `dotnet build -c Release` and zip the folder `bin/desktop/<system>/`. Nobody needs .NET, an
+SDK or a compiler to play it. (A build without `-c Release`, `bin/page` too, holds the full paths of your sources, for
+breakpoints.) A program for Linux or macOS that was built on Windows needs `chmod +x` once there, and macOS asks before
+it opens a program from the internet that is not signed (`xattr -dr com.apple.quarantine <folder>`). On Linux it needs a
+graphics driver and `libasound2 libudev1 libdbus-1-3 libxkbcommon-x11-0`, which desktops have (`libasound2t64` on Ubuntu
+24.04).
 
 **While you write it**, start the program with `--watch`: each `dotnet build` then starts the new game in the same
 window. Mouse buttons are keys (`Input.Button("fire", Key.MouseLeft)`), and `Input.Mouse` and `Input.ScreenSize` say
