@@ -16,27 +16,65 @@ pub trait Extension: Send + 'static {
     -> Option<Result<(), String>>;
 }
 
-/// `Resources` wants `Sync`; the extension is only reached through `&mut`.
-struct TheExtension(Mutex<Option<Box<dyn Extension>>>);
+/// The extensions, in the order they were added (an engine resource). `Resources` wants `Sync`; they are only
+/// reached through `&mut`.
+#[derive(Default)]
+struct Extensions(Mutex<Vec<Box<dyn Extension>>>);
 
-/// Add an extension to an app with a bridge. There can be one.
-pub fn extend(app: &mut App, extension: impl Extension) {
-    app.insert_resource(TheExtension(Mutex::new(Some(Box::new(extension)))));
+impl Extensions {
+    fn list(&mut self) -> &mut Vec<Box<dyn Extension>> {
+        self.0.get_mut().expect("no thread panicked")
+    }
 }
 
-/// Let the extension do something, if there is one.
-pub(crate) fn with<R>(ctx: &mut SystemCtx, run: impl FnOnce(&mut dyn Extension, &mut SystemCtx) -> R) -> Option<R> {
-    // Out of the resources while it runs, so it has the whole context.
-    let mut extension = ctx
+/// Add an extension to an app with a bridge. Each one hears that a game begins. A command or a call is offered to them
+/// in the order they were added, until one takes it.
+pub fn extend(app: &mut App, extension: impl Extension) {
+    app.resources.init::<Extensions>().list().push(Box::new(extension));
+}
+
+/// Every extension hears that a new game begins.
+pub(crate) fn begin(ctx: &mut SystemCtx) {
+    with(ctx, |all, ctx| {
+        all.iter_mut().for_each(|extension| extension.begin(ctx));
+    });
+}
+
+/// The command for the first extension that takes it. `None` when none does.
+pub(crate) fn command(ctx: &mut SystemCtx, op: u32, arguments: Reader) -> Option<()> {
+    with(ctx, |all, ctx| {
+        all.iter_mut()
+            .find_map(|extension| extension.command(ctx, op, Reader(arguments.0)))
+    })
+}
+
+/// The answer of the first extension that knows the call. `None` when none does.
+pub(crate) fn call(ctx: &mut SystemCtx, op: u32, request: Reader, reply: &mut Writer) -> Option<Result<(), String>> {
+    with(ctx, |all, ctx| {
+        let written = reply.0.len();
+        all.iter_mut().find_map(|extension| {
+            let answer = extension.call(ctx, op, Reader(request.0), reply);
+            if answer.is_none() {
+                reply.0.truncate(written);
+            }
+            answer
+        })
+    })
+}
+
+/// Let the extensions do something.
+fn with<R>(ctx: &mut SystemCtx, run: impl FnOnce(&mut [Box<dyn Extension>], &mut SystemCtx) -> R) -> R {
+    // Out of the resources while they run, so they have the whole context.
+    let mut all = ctx
         .resources
-        .get_mut::<TheExtension>()?
-        .0
-        .get_mut()
-        .expect("no thread panicked")
-        .take()?;
-    let result = run(extension.as_mut(), ctx);
-    if let Some(slot) = ctx.resources.get_mut::<TheExtension>() {
-        *slot.0.get_mut().expect("no thread panicked") = Some(extension);
+        .get_mut::<Extensions>()
+        .map(|extensions| std::mem::take(extensions.list()))
+        .unwrap_or_default();
+    let result = run(&mut all, ctx);
+    if let Some(extensions) = ctx.resources.get_mut::<Extensions>() {
+        // One that was added while they ran comes after them.
+        all.append(extensions.list());
+        *extensions.list() = all;
     }
-    Some(result)
+    result
 }

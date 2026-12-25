@@ -19,9 +19,7 @@ pub fn answer(ctx: &mut SystemCtx, op: u32, request: &[u8]) -> Result<Vec<u8>, S
         }
         wire::RAYS => rays(ctx, &mut words, &mut reply).ok_or("bad request")?,
         wire::FLUSH => commands::run(ctx),
-        _ => extension::with(ctx, |extension, ctx| extension.call(ctx, op, words, &mut reply))
-            .flatten()
-            .unwrap_or_else(|| Err(format!("there is no call {op}")))?,
+        _ => extension::call(ctx, op, words, &mut reply).unwrap_or_else(|| Err(format!("there is no call {op}")))?,
     }
     Ok(reply.0)
 }

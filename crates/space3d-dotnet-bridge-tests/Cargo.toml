@@ -17,6 +17,7 @@ space3d = { path = "../space3d", default-features = false, features = ["physics"
 space3d-dotnet-bounds.workspace = true
 space3d-dotnet-files.workspace = true
 space3d-dotnet-gen.workspace = true
+space3d-dotnet-host.workspace = true
 space3d-dotnet-rows.workspace = true
 space3d-dotnet-scenes.workspace = true
 space3d-dotnet-wire.workspace = true

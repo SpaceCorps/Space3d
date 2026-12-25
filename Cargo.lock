@@ -5400,6 +5400,7 @@ dependencies = [
  "space3d-dotnet-bounds",
  "space3d-dotnet-files",
  "space3d-dotnet-gen",
+ "space3d-dotnet-host",
  "space3d-dotnet-rows",
  "space3d-dotnet-scenes",
  "space3d-dotnet-wire",
