@@ -82,14 +82,23 @@ pub unsafe extern "C" fn s3d_region(app: *mut App) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn s3d_file(app: *mut App, path: *const u8, path_len: u32, bytes: *const u8, len: u32) {
     // SAFETY: C# gives two spans that live during the call.
-    let (path, bytes) = unsafe { (text(path, path_len), std::slice::from_raw_parts(bytes, len as usize)) };
+    let (path, bytes) = unsafe { (text(path, path_len), span(bytes, len)) };
     // SAFETY: see the top.
     bridge(unsafe { &mut *app }).file(&path, bytes.to_vec());
 }
 
+/// The bytes that C# gives. It gives no address for an empty span, which a slice must not be made of.
+unsafe fn span<'a>(start: *const u8, len: u32) -> &'a [u8] {
+    if len == 0 {
+        return &[];
+    }
+    // SAFETY: the caller has a span of this length.
+    unsafe { std::slice::from_raw_parts(start, len as usize) }
+}
+
 unsafe fn text(start: *const u8, len: u32) -> String {
     // SAFETY: the caller has a span of this length.
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(start, len as usize) }).into_owned()
+    String::from_utf8_lossy(unsafe { span(start, len) }).into_owned()
 }
 
 /// Begin the game, again if one runs, with the next step.

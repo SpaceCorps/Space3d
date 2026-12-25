@@ -1,6 +1,6 @@
 //! The player of games: a window, and C# asked once a frame what it wants (`space3d-dotnet-window`).
 
-use super::{Callback, Pointers, text};
+use super::{Callback, Pointers, span, text};
 use space3d::prelude::{App, Vec2};
 use space3d_dotnet_host::binding;
 use space3d_dotnet_window::{Mail, Shell};
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn s3d_mail_problem(mail: *mut Mail, to: *mut u8, room: u3
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn s3d_mail_file(mail: *mut Mail, path: *const u8, path_len: u32, bytes: *const u8, len: u32) {
     // SAFETY: C# gives two spans that live during the call.
-    let (path, bytes) = unsafe { (text(path, path_len), std::slice::from_raw_parts(bytes, len as usize)) };
+    let (path, bytes) = unsafe { (text(path, path_len), span(bytes, len)) };
     // SAFETY: as above.
     unsafe { &mut *mail }.files.push((path, bytes.to_vec()));
 }
