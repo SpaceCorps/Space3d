@@ -96,6 +96,36 @@ public class ServerTests
     }
 
     [Fact]
+    public async Task Rooms_of_a_game_run_at_the_same_time_on_several_threads()
+    {
+        // The engine's server runs its rooms so. A login by name only reaches one of them: four servers here.
+        const int Rooms = 4;
+        Driver.Needed();
+        var game = Compile(Code);
+        using var together = new Barrier(Rooms);
+        await Task.WhenAll(Enumerable.Range(0, Rooms).Select(room => Task.Factory.StartNew(() =>
+        {
+            using var server = NetSession.Server(game);
+            var player = server.Join($"player{room}");
+            server.Until(() => player.Connected && player.Things.Count == 1, "in");
+            Assert.True(together.SignalAndWait(TimeSpan.FromSeconds(60)), "the other rooms did not come");
+            player.Hold(("X", 1f));
+            var said = Enumerable.Range(0, 10).Select(round => $"room {room}, round {round}").ToArray();
+            foreach (var text in said)
+            {
+                player.Send("Say", ("Text", text));
+                server.Step(30);
+            }
+            server.Until(() => player.Heard.Count == said.Length, "all heard");
+            Assert.Equal(said, player.Heard.Select(heard =>
+                (string)heard.Message.GetType().GetField("Text")!.GetValue(heard.Message)!));
+            var mine = Assert.Single(player.Things);
+            Assert.Equal($"player{room}", mine.Name);
+            Assert.True(mine.Pose.Position.X > 20, $"{mine.Pose.Position}");
+        }, TaskCreationOptions.LongRunning)));
+    }
+
+    [Fact]
     public void A_client_of_another_build_is_refused_and_told_why()
     {
         using var server = NetSession.Server(Compile(Code));
