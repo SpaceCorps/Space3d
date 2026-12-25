@@ -229,8 +229,9 @@ players, or with `--web` the page in headless Chrome and a desktop player.
   input 64; a message 4096, with `[MaxLength]` on its strings and arrays. A game has at most 24 replicated structs,
   32 messages and 8 movement functions. In a `[Movement]`, a `NetEntity` of the input is `NetEntity.None`.
 - **What a player sends is theirs to choose.** A changed program can send any finite number, any value of an enum, and
-  a `NetEntity` of a thing that is gone or never was: clamp what you use, and look first (`Exists`, `TryGet`). Texts
-  and arrays keep to their `[MaxLength]`. A player's name has at most 32 characters, which can be 64 `char`s.
+  as a `NetEntity` any thing of the room, another player's too, or none: clamp what you use, check that the player may
+  do that to that thing, and look first (`Exists`, `TryGet`). Texts and arrays keep to their `[MaxLength]`. A player's
+  name has at most 32 characters, which can be 64 `char`s.
 - **One build.** Server and client built from different declarations are refused at the handshake. What the numbers of
   an enum mean is not part of that check.
 - **Order.** Messages of one type arrive in the order they were sent. Two types that arrive in the same tick are
