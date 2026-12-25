@@ -10,6 +10,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Space3d.Browser" />
     <InternalsVisibleTo Include="Space3d.Player" />
+    <InternalsVisibleTo Include="Space3d.Server" />
     <InternalsVisibleTo Include="Space3d.Testing" />
     <InternalsVisibleTo Include="Space3d.Tests" />
   </ItemGroup>

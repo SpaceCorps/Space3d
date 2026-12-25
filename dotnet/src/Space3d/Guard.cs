@@ -17,6 +17,8 @@ public static class Guard
     public static int Left = Rounds;
 
     static int seconds = 5;
+    /// <summary>Each thread its own: a server runs rooms on several at once.</summary>
+    [ThreadStatic]
     static long end;
 
     /// <summary>A start or a tick begins. The clock is only read once there are many rounds.</summary>

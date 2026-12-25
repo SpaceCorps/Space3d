@@ -172,6 +172,16 @@ public static class Rng
 /// <summary>Lines for the console.</summary>
 public static class Log
 {
-    public static void Info(string line) => Engine.Current.Log(0, line);
-    public static void Warn(string line) => Engine.Current.Log(1, line);
+    public static void Info(string line)
+    {
+        // Null on a server of a multiplayer game: there is no engine of a shell there.
+        if (Engine.Current is { } engine) engine.Log(0, line);
+        else Console.WriteLine(line);
+    }
+
+    public static void Warn(string line)
+    {
+        if (Engine.Current is { } engine) engine.Log(1, line);
+        else Console.Error.WriteLine(line);
+    }
 }
