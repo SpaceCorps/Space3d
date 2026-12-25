@@ -227,7 +227,7 @@ optimisation for release. So this shows that it works, not how fast it is.
 | The server from `space3d-dotnet-server-win-x64.zip` with a desktop player | Ready, `healthcheck --ready` 0, drained and ended with 0. `--check-config` takes the settings of the Docker image |
 | The page behind another tab for 17 s | No frames are drawn, and the server dropped the player after 10 s. When seen again it joined again and had its thing |
 | The page frozen for 45 s | It joined anew: the server had given its place up |
-| `tests/Space3d.Tests` | 83 passed, of them the codec, rooms with virtual clients and the server's own process over a websocket |
+| `tests/Space3d.Tests` | 86 passed, of them the codec, rooms with virtual clients and the server's own process over a websocket |
 
 ```bash
 node tools/try-multiplayer.mjs

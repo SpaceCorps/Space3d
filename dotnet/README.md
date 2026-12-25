@@ -114,7 +114,7 @@ Players play it on the web page and with the desktop player, in the same rooms.
 [NetInput] public struct Walk { public float X, Z; }                        // what a player holds down
 [Replicated] public struct Runner { public float Speed; }                   // on things, everyone sees it
 [NetMessage(SentBy.Client)] public struct Say { [MaxLength(80)] public string Text; }
-[NetMessage(SentBy.Server)] public struct Said { [MaxLength(120)] public string Text; }
+[NetMessage(SentBy.Server)] public struct Said { [MaxLength(150)] public string Text; } // a name and a text
 
 public sealed class Arena : NetRoom                                         // one object for each room
 {
@@ -127,8 +127,12 @@ public sealed class Arena : NetRoom                                         // o
 public static class Rules
 {
     [Movement] // run by the server, and at once by the player's own client
-    public static void Walking(in Walk input, ref Pose pose, ref Runner runner, float dt) =>
-        pose.Position += new Vector3(input.X, 0, input.Z) * runner.Speed * dt;
+    public static void Walking(in Walk input, ref Pose pose, ref Runner runner, float dt)
+    {
+        var way = new Vector3(input.X, 0, input.Z);             // whatever that player's program says
+        if (way.LengthSquared() > 1) way = Vector3.Normalize(way);
+        pose.Position += way * runner.Speed * dt;
+    }
 }
 ```
 
@@ -223,15 +227,21 @@ players, or with `--web` the page in headless Chrome and a desktop player.
 - **No physics on the server.** Movement functions keep things where they may be themselves.
 - **Flat state.** A `[Replicated]` struct has at most 256 bytes of numbers, bools, enums, vectors and `NetEntity`; the
   input 64; a message 4096, with `[MaxLength]` on its strings and arrays. A game has at most 24 replicated structs,
-  32 messages and 8 movement functions.
-- **One build.** Server and client built from different declarations are refused at the handshake.
+  32 messages and 8 movement functions. In a `[Movement]`, a `NetEntity` of the input is `NetEntity.None`.
+- **What a player sends is theirs to choose.** A changed program can send any finite number, any value of an enum, and
+  a `NetEntity` of a thing that is gone or never was: clamp what you use, and look first (`Exists`, `TryGet`). Texts
+  and arrays keep to their `[MaxLength]`. A player's name has at most 32 characters, which can be 64 `char`s.
+- **One build.** Server and client built from different declarations are refused at the handshake. What the numbers of
+  an enum mean is not part of that check.
 - **Order.** Messages of one type arrive in the order they were sent. Two types that arrive in the same tick are
   handled one type after the other, not in the order sent.
-- **Not too many messages.** The server takes 30 a second from a player, and a few more for a moment
-  (`SPACE3D__LIMITS__MESSAGES_PER_SEC`). The rest are dropped, and a player who keeps on is put out. What is held down
-  belongs in the input, not in messages.
+- **Not too many messages.** The server takes 30 a second from a player, and up to twice that at once
+  (`SPACE3D__LIMITS__MESSAGES_PER_SEC`). The rest are dropped, and a player who keeps on is put out. Messages sent at
+  once travel together: more than 16 KiB or some 60 of them are lost, or the connection is. What is held down belongs
+  in the input; a press that counts once (`Input.Pressed`) in a message, for the server repeats an input that is late.
 - **Rooms run at the same time**, on several threads: keep a room's things in its fields, not in statics. An exception
-  in a room is logged and the engine starts the room again, empty; its players are disconnected. Rooms are not saved.
+  in a room, also one that a player's message brings about, is logged and the engine starts the room again, empty; its
+  players are disconnected. The third such end within five minutes closes the room. Rooms are not saved.
 - **So far on one computer only.** C# games join with a name, which the engine allows on a loopback address only.
   A server that others can reach needs the tickets of the engine's player service (it has guest accounts), which C#
   games cannot ask for yet.
