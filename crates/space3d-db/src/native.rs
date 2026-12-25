@@ -10,6 +10,7 @@ use rusqlite::{Connection, params_from_iter};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 type Job = Box<dyn FnOnce(&mut std::result::Result<Connection, String>) + Send>;
 
@@ -132,6 +133,22 @@ fn open(config: &DbConfig) -> Result<Connection> {
     };
     conn.set_prepared_statement_cache_capacity(config.statement_cache_capacity);
     conn.busy_timeout(config.busy_timeout)?;
+    // Two connections can set up a new file at the same moment: SQLite then refuses one of them at once, without its
+    // busy handler (waiting could deadlock). So the setup is tried again until the busy timeout has passed.
+    let until = Instant::now() + config.busy_timeout;
+    loop {
+        match set_up(&conn, config) {
+            // SQLITE_BUSY (5) in its extended forms too.
+            Err(DbError::Sqlite { code: Some(code), .. }) if code & 0xff == 5 && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result.map(|()| conn),
+        }
+    }
+}
+
+/// The journal mode, the pragmas and the built-in tables of a connection.
+fn set_up(conn: &Connection, config: &DbConfig) -> Result<()> {
     if config.wal && !config.is_in_memory() {
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -144,7 +161,7 @@ fn open(config: &DbConfig) -> Result<Connection> {
          PRAGMA temp_store = MEMORY;",
     )?;
     conn.execute_batch(BUILTIN_SCHEMA)?;
-    Ok(conn)
+    Ok(())
 }
 
 impl ToSql for Value {
