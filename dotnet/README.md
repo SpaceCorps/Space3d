@@ -104,13 +104,73 @@ From the repository, with Rust: `bash tools/build-engine.sh native && bash tools
 `node tools/player.mjs win-x64 samples/roll-and-collect` (or `linux-x64`, `osx-arm64`, on that system) makes
 `artifacts/desktop/roll-and-collect-win-x64/`.
 
+## Multiplayer: the server
+
+A multiplayer game declares once what server and players share, and writes the rules of a room as a class. The
+server is a prebuilt program that loads the game's dll. There is no C# client for it yet.
+
+```csharp
+[NetInput] public struct Walk { public float X, Z; }                        // what a player holds down
+[Replicated] public struct Runner { public float Speed; }                   // on things, everyone sees it
+[NetMessage(SentBy.Client)] public struct Say { [MaxLength(80)] public string Text; }
+
+public sealed class Arena : NetRoom                                         // one object for each room
+{
+    public Arena() => On<Say>((player, say) => Log.Info($"{player.Name}: {say.Text}"));
+
+    public override void Joined(NetPlayer player) =>
+        Set(Spawn("assets/runner.ron", Vector3.Zero, player), new Runner { Speed = 5 });
+}
+
+public static class Rules
+{
+    [Movement] // run by the server, and at once by the player's own client
+    public static void Walking(in Walk input, ref Pose pose, ref Runner runner, float dt) =>
+        pose.Position += new Vector3(input.X, 0, input.Z) * runner.Speed * dt;
+}
+```
+
+A room has `Joined`, `Left`, `Start` and `Tick`; `Spawn`, `Despawn`, `SetPose`; `Set`, `Get` and `Remove` for
+`[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Players`, `Range` and `Below` (random).
+`Input`, `Time`, `Ui`, `Physics` and the other parts of a single-player game do not exist on a server.
+
+```bash
+bash tools/build-engine.sh server                        # artifacts/server, once
+dotnet build src/Space3d.Server -c Release
+dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll <folder with game.json and game.dll>
+```
+
+It is the engine's [dedicated server](../docs/design/game-server.md): settings from `--config <file>` and
+`SPACE3D__SECTION__KEY`, `/healthz`, `/readyz`, `/metrics` and `POST /admin/v1/drain` on the admin address,
+`healthcheck [--ready]` for containers. As shipped it listens on `127.0.0.1:7777` (`ws://127.0.0.1:7777/play`, admin
+on `127.0.0.1:9090`) and lets players in with just a name.
+
+The limits:
+
+- **The server decides.** A player's own thing is predicted only by the `[Movement]` function, from its input, its pose
+  and one `[Replicated]` struct; everything else arrives from the server a moment later.
+- **No physics on the server.** Movement functions keep things where they may be themselves.
+- **Flat state.** A `[Replicated]` struct has at most 256 bytes of numbers, bools, enums, vectors and `NetEntity`; the
+  input 64; a message 4096, with `[MaxLength]` on its strings and arrays. A game has at most 24 replicated structs,
+  32 messages and 8 movement functions.
+- **One build.** Server and client built from different declarations are refused at the handshake.
+- **Order.** Messages of one type arrive in the order they were sent. Two types that arrive in the same tick are
+  handled one type after the other, not in the order sent.
+- **Rooms run at the same time**, on several threads: keep a room's things in its fields, not in statics. An exception
+  in a room is logged and the engine starts the room again, empty; its players are disconnected. Rooms are not saved.
+- **Names instead of accounts** work only on a loopback address: the engine refuses them elsewhere. A server that
+  others can reach needs the player service's tickets, which C# games cannot ask for yet, and there is no container
+  image yet.
+
 ## Tests
 
 ```bash
 bash tools/build-engine.sh native                                          # the engine as a native library, once
+bash tools/build-engine.sh server                                          # the multiplayer server, once
 "${SPACE3D_DOTNET:-dotnet}" run --project tests/Space3d.Tests -c Release   # C# games on the real engine
 cargo test -p space3d-dotnet-bridge-tests                                  # layout, rows, scene files
 cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
+cargo test -p space3d-dotnet-server-tests                                  # the multiplayer server
 bash tools/check-drift.sh                                                  # a field moved only in Rust is noticed
 node tools/play.mjs                                                        # plays in a headless Chrome, with pictures
 node tools/try-player.mjs                                                  # the desktop player, without a window
@@ -165,12 +225,14 @@ and the page in headless Chrome.
 | `../crates/space3d-dotnet-web`, `-native` | The two shells of the engine: browser module, native library |
 | `../crates/space3d-dotnet-window` | The window around the bridge, for the player |
 | `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |
+| `../crates/space3d-dotnet-schema`, `-server`, `-server-tests` | Multiplayer: the protocol, the server, their tests |
 | `../crates/space3d-dotnet-steer-bench` | The bench's steering in Rust, for `tools/measure/steer.mjs` and `native.mjs` |
 | `../crates/space3d-dotnet-scene-bench` | The bench scene as a game in Rust, for `tools/measure/native.mjs` |
 | `src/Space3d` | What games use. Knows no platform |
 | `src/Space3d.Browser` | .NET for the browser, trimmed by `games-may-use.xml`. The only project that knows the browser |
 | `src/Space3d.Testing` | `TestGame`: a game without a window |
 | `src/Space3d.Player` | The desktop player: window, the game's dll and files, `--watch` |
+| `src/Space3d.Server` | The server of a multiplayer game: loads its dll into the engine's server |
 | `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
 | `templates/basic` | What a new game starts from |
 | `web` | The page: loads both modules, compares their hash, copies the blocks |
