@@ -16,7 +16,7 @@ on:
         required: true
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
-    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs"]
+    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/player.mjs", "dotnet/src/Space3d.Player/**"]
 
 permissions:
   contents: read
@@ -78,9 +78,51 @@ jobs:
             dotnet/artifacts/bundle/*.zst
             dotnet/artifacts/bundle/*.zip
 
+  # The desktop player of each system, with the engine library of `build`, for the bundle of the web part.
+  player:
+    needs: [which, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, system: linux-x64, library: libspace3d_dotnet_native.so }
+          - { os: windows-latest, system: win-x64, library: space3d_dotnet_native.dll }
+          - { os: macos-latest, system: osx-arm64, library: libspace3d_dotnet_native.dylib }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-dotnet@v6
+        with: { global-json-file: dotnet/global.json }
+      - uses: actions/download-artifact@v8
+        with: { name: bundle-web-Linux, path: got }
+      - uses: actions/download-artifact@v8
+        with: { name: "bundle-native-${{ runner.os }}", path: got }
+      - name: The player and its zip
+        shell: bash
+        run: |
+          unzip -q "got/space3d-dotnet-${{ matrix.system }}.zip" "native/${{ matrix.library }}" -d got
+          export SPACE3D_NATIVE="got/native/${{ matrix.library }}"
+          # The id that the games of this bundle carry is the web part's: each system would compute another one.
+          # Node unpacks zstd, which not every tar here does.
+          node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
+          SPACE3D_BUNDLE_ID=$(tar -xOf got/web.tar page/bundle.json | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+          export SPACE3D_BUNDLE_ID
+          node dotnet/tools/player.mjs ${{ matrix.system }}
+          node dotnet/tools/pack.mjs player ${{ matrix.system }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-player-${{ runner.os }}
+          path: dotnet/artifacts/bundle/*.zip
+
   # Everything or nothing: a half bundle would be found by somebody.
   upload:
-    needs: [which, build]
+    needs: [which, build, player]
     runs-on: ubuntu-latest
     permissions:
       contents: write
