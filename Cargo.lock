@@ -6313,6 +6313,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-server-secrets-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-server",
+]
+
+[[package]]
 name = "space3d-stories"
 version = "0.2.0"
 dependencies = [
