@@ -36,6 +36,11 @@ web)
   ls -l "$out/engine"
   ;;
 native)
+  # On Windows the C runtime is part of the library. Otherwise a game's program only starts on a PC that has the
+  # Visual C++ Redistributable, which not every PC has.
+  case "$(rustc -vV)" in
+  *-pc-windows-msvc*) export CARGO_ENCODED_RUSTFLAGS="$CARGO_ENCODED_RUSTFLAGS"$'\x1f'"-Ctarget-feature=+crt-static" ;;
+  esac
   cargo build --locked --release -p space3d-dotnet-native --config 'profile.release.strip=true'
   rm -rf "$out/native"
   mkdir -p "$out/native"
