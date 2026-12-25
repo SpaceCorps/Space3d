@@ -110,6 +110,22 @@ jobs:
       - name: The desktop player, without a window and in one
         working-directory: dotnet
         run: node tools/try-player.mjs --window
+      # A crash leaves only an exit code. What Node starts is kept from Windows Error Reporting, so it is .NET's
+      # event that names the code and the address. A system DLL sits at one address in every process until a
+      # restart, so the ranges printed after the events say which module the address is in.
+      - name: Where it crashed
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $events = @{ LogName = 'Application'; ProviderName = 'Application Error', '.NET Runtime'; StartTime = (Get-Date).AddHours(-1) }
+          Get-WinEvent -FilterHashtable $events -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message
+          $dlls = 'd3d10warp.dll', 'D3D12Core.dll', 'd3d12.dll', 'dxgi.dll', 'd3dcompiler_47.dll', 'ntdll.dll'
+          $handle = [IntPtr]::Zero
+          foreach ($dll in $dlls) { $null = [System.Runtime.InteropServices.NativeLibrary]::TryLoad($dll, [ref]$handle) }
+          foreach ($module in (Get-Process -Id $PID).Modules | Where-Object ModuleName -in $dlls) {
+            $start = $module.BaseAddress.ToInt64()
+            '{0,-18} {1:X16} to {2:X16}  {3}' -f $module.ModuleName, $start, ($start + $module.ModuleMemorySize), $module.FileVersionInfo.ProductVersion
+          }
       - uses: actions/upload-artifact@v7
         if: always()
         with:

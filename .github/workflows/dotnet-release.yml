@@ -119,7 +119,13 @@ jobs:
       - name: The player and the server, and their zips
         shell: bash
         run: |
-          unzip -q "got/space3d-dotnet-${{ matrix.system }}.zip" "native/${{ matrix.library }}" -d got
+          # The Windows runners have no `unzip`; their own tar.exe reads zip files.
+          zip="got/space3d-dotnet-${{ matrix.system }}.zip"
+          if [ "$RUNNER_OS" = Windows ]; then
+            /c/Windows/System32/tar.exe -xf "$zip" -C got "native/${{ matrix.library }}"
+          else
+            unzip -q "$zip" "native/${{ matrix.library }}" -d got
+          fi
           export SPACE3D_NATIVE="got/native/${{ matrix.library }}"
           # The id that the games of this bundle carry is the web part's: each system would compute another one.
           # Node unpacks zstd, which not every tar here does.

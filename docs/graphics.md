@@ -258,6 +258,10 @@ the tier. Test any path on any GPU with `FrameSettings::downlevel` (`DownlevelOv
 forces all three limits); `Engine/Showcase/WebGL2 *` are the showcase under it. On this Mac, ANGLE
 runs the GL backend (`--features angle`, `WGPU_BACKEND=gl`; see the spec §5.0).
 
+Windows' software adapter (WARP: a PC without a graphics card, CI runners) offers compute shaders, but its
+driver crashes the program in the engine's. The renderer takes the paths without compute there: CPU culling and
+CPU particles.
+
 ## Budgets
 
 The reference scene **Battle** (spec §4.4): 300 ships of three hulls with ORM, normal and emissive
