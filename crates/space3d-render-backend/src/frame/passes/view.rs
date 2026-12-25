@@ -206,7 +206,7 @@ impl Renderer {
             None
         };
         if scene_read && let Some(depth) = &depth_1x {
-            let attached = mode != ReadMode::Sampled;
+            let attached = mode != ReadMode::Sampled && self.frame_graphics.sample_attached_depth;
             let mut pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("space3d scene read"),

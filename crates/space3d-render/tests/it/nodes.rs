@@ -294,13 +294,13 @@ fn draw_context_reports_slot() {
             // The SceneRead pass (single sample, scene depth bound).
             assert_eq!(d.target.samples, 1);
             assert!(d.depth);
-            let expected = if caps.read_only_depth {
+            let expected = if caps.sample_attached_depth {
                 DepthAccess::ReadOnlyAttached
             } else {
                 DepthAccess::SampledOnly
             };
             assert_eq!(d.target.depth_access, expected);
-            assert_eq!(d.target.depth_read_only, caps.read_only_depth);
+            assert_eq!(d.target.depth_read_only, caps.sample_attached_depth);
         } else {
             assert_eq!(d.target.depth, Some(wgpu::TextureFormat::Depth32Float));
             assert_eq!(
@@ -337,7 +337,7 @@ fn probe(app: &mut App) -> (ImageData, Vec<(PassTarget, bool)>) {
 fn scene_depth_matches_analytic_plane_rods_1x() {
     let Some(mut app) = headless_app(W, H) else { return };
     let (img, seen) = probe(&mut app);
-    let rods = app.resources.expect::<Renderer>().graphics_caps().read_only_depth;
+    let rods = app.resources.expect::<Renderer>().graphics_caps().sample_attached_depth;
     let access = if rods {
         DepthAccess::ReadOnlyAttached
     } else {
@@ -375,7 +375,15 @@ fn scene_depth_matches_analytic_plane_rods_msaa_single_view() {
     }
     assert_eq!(
         (seen[0].0.depth_access, seen[0].0.samples, seen[0].1),
-        (DepthAccess::ReadOnlyAttached, 1, true)
+        (
+            if caps.sample_attached_depth {
+                DepthAccess::ReadOnlyAttached
+            } else {
+                DepthAccess::SampledOnly
+            },
+            1,
+            true
+        )
     );
     assert!(
         fraction(&img, [0, 255, 0]) > 0.99,

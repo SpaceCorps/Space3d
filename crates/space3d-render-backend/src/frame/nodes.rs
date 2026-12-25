@@ -546,7 +546,7 @@ impl super::FrameState {
         let mode = read_mode(samples, rods, resolve, single);
         let scene = scene_target(format, samples, output);
         let read = match mode {
-            ReadMode::Attached | ReadMode::Resolved => read_target(format, output, true),
+            ReadMode::Attached | ReadMode::Resolved => read_target(format, output, graphics.sample_attached_depth),
             ReadMode::Sampled => read_target(format, output, false),
             ReadMode::InPass => scene,
         };
