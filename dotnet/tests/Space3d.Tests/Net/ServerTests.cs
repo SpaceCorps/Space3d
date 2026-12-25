@@ -12,24 +12,36 @@ public class ServerTests
     const string Code = """
         [NetInput] public struct Walk { public float X; public float Z; }
         [Replicated] public struct Runner { public float Speed; public int Steps; }
+        [Replicated(OwnerOnly = true)] public struct Purse { public int Coins; }
         [NetMessage(SentBy.Client)] public struct Say { [MaxLength(40)] public string Text; }
         [NetMessage(SentBy.Server)] public struct Said { public ulong Player; [MaxLength(40)] public string Text; public NetEntity Who; }
+        [NetMessage(SentBy.Client)] public struct Poke { public NetEntity Who; }
 
         public sealed class ArenaRoom : NetRoom
         {
             readonly Dictionary<ulong, NetEntity> runners = new();
 
-            public ArenaRoom() => On<Say>((player, say) =>
+            public ArenaRoom()
             {
-                if (say.Text == "boom") throw new InvalidOperationException("the room broke");
-                SendAll(new Said { Player = player.Id, Text = say.Text, Who = runners[player.Id] });
-            });
+                On<Say>((player, say) =>
+                {
+                    if (say.Text == "boom") throw new InvalidOperationException("the room broke");
+                    SendAll(new Said { Player = player.Id, Text = say.Text, Who = runners[player.Id] });
+                });
+                // Whose runner is that?
+                On<Poke>((player, poke) =>
+                {
+                    var owner = Players.Single(other => runners[other.Id] == poke.Who);
+                    Send(player, new Said { Player = owner.Id, Text = owner.Name, Who = poke.Who });
+                });
+            }
 
             public override void Joined(NetPlayer player)
             {
                 var thing = Spawn("models/runner.glb", Vector3.Zero, player);
                 runners[player.Id] = thing;
                 Set(thing, new Runner { Speed = 5 });
+                Set(thing, new Purse { Coins = 7 });
             }
 
             public override void Left(NetPlayer player) => runners.Remove(player.Id);
@@ -93,6 +105,27 @@ public class ServerTests
         var who = (NetEntity)message.GetType().GetField("Who")!.GetValue(message)!;
         Assert.Equal("hello", text);
         Assert.Equal(seen.Id, who.Id);
+    }
+
+    [Fact]
+    public void A_struct_for_the_owner_stays_with_them_and_a_player_can_point_at_a_thing()
+    {
+        using var server = NetSession.Server(Compile(Code));
+        var alice = server.Join("alice");
+        var bob = server.Join("bob");
+        server.Until(() => alice.Connected && bob.Connected && alice.Things.Count == 2 && bob.Things.Count == 2, "both in");
+        server.Step(30);
+        Assert.Equal(7, (int)alice.Field(Mine(alice), "Purse", "Coins"));
+        var purse = server.Protocol.States.Single(state => state.Type.Name == "Purse").Index;
+        Assert.False(Named(bob, "alice").States.ContainsKey(purse), "bob sees what is in alice's purse");
+        // Bob names alice's runner by the number he knows it by; the room knows which of its things that is.
+        var runner = Named(bob, "alice").Id;
+        bob.Send("Poke", ("Who", new NetEntity(runner)));
+        server.Until(() => bob.Heard.Count > 0, "an answer");
+        var answer = bob.Heard[0].Message;
+        Assert.Equal("alice", (string)answer.GetType().GetField("Text")!.GetValue(answer)!);
+        Assert.Equal(runner, ((NetEntity)answer.GetType().GetField("Who")!.GetValue(answer)!).Id);
+        Assert.Empty(alice.Heard);
     }
 
     [Fact]
