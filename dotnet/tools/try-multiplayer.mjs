@@ -2,7 +2,8 @@
 // A multiplayer game from both ends, without a window: Space3d.Server runs samples/arena on 127.0.0.1, and two
 // desktop players walk and greet by scripted keys. Each has to see the other come and walk, get both greetings, and
 // see them counted by the server. The connection of one is cut once on the way: it has to come back to the same
-// thing, and greet again.
+// thing, and both have to get new greetings. What is waited for is what the players say, not a time: they need not
+// start together, and a busy computer only makes it longer.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh. The logs go to artifacts/multiplayer, the pictures to artifacts/pictures.
 import { spawn, spawnSync } from "node:child_process";
@@ -23,11 +24,16 @@ const library = process.env.SPACE3D_SERVER_NATIVE
   ?? path.join(artifacts, "server", SYSTEMS[system].library.replace("native", "server"));
 if (!existsSync(library)) throw new Error(`the server library is not there: ${library} (tools/build-engine.sh server)`);
 
-// Keys at ticks (60 a second): each walks and greets, and greets again after the cut.
-const players = {
-  alice: "300 ArrowRight down\n360 ArrowRight up\n480 Space down\n482 Space up\n1320 Space down\n1322 Space up\n",
-  bob: "330 ArrowUp down\n390 ArrowUp up\n540 Space down\n542 Space up\n1380 Space down\n1382 Space up\n",
-};
+// Keys at ticks of each player's own game (60 a second), for as long as it runs: it walks to and fro, and greets
+// every two and a half seconds.
+function keys(there, back, offset) {
+  const steps = [];
+  for (let at = 60 + offset; at < 7200; at += 120) steps.push([at, there, "down"], [at + 40, there, "up"], [at + 60, back, "down"], [at + 100, back, "up"]);
+  for (let at = 90 + offset; at < 7200; at += 150) steps.push([at, "Space", "down"], [at + 2, "Space", "up"]);
+  return steps.map((step) => `${step.join(" ")}\n`).join("");
+}
+const players = { alice: keys("ArrowRight", "ArrowLeft", 0), bob: keys("ArrowUp", "ArrowDown", 30) };
+const names = Object.keys(players);
 
 /** A port of this computer that nobody listens on. */
 const freePort = () => new Promise((done, failed) => {
@@ -90,6 +96,12 @@ async function until(what, done, seconds, needed) {
 
 const count = (text, part) => text.split(part).length - 1;
 
+/** How often a player was greeted by `name`, and the most that the server has counted for it. */
+const greetings = (text, name) => ({
+  got: count(text, `arena: ${name} says "hello from ${name}"`),
+  counted: Math.max(0, ...[...text.matchAll(new RegExp(`arena: ${name} greeted (\\d+) times`, "g"))].map((found) => Number(found[1]))),
+});
+
 function expect(program, part, times) {
   const found = count(program.said(), part);
   if (times === undefined ? found === 0 : found !== times)
@@ -135,17 +147,34 @@ try {
     rmSync(picture, { force: true });
     const one = start(name, program, [...where[name], "--name", name, "--keys", file], {
       SPACE3D_HEADLESS: "640x360", SPACE3D_AUDIO: "mock",
-      SPACE3D_SCREENSHOT: picture, SPACE3D_SCREENSHOT_AT_FRAME: "1680", SPACE3D_EXIT_AFTER_FRAMES: "3600",
+      // The picture ends the player: after about forty seconds, much more than what follows needs.
+      SPACE3D_SCREENSHOT: picture, SPACE3D_SCREENSHOT_AT_FRAME: "2400", SPACE3D_EXIT_AFTER_FRAMES: "3600",
     });
     started.push(one);
     return { ...one, picture };
   });
   const [alice, bob] = both;
 
-  await until("both got both greetings", () => both.every((one) =>
-    one.said().includes('alice says "hello from alice"') && one.said().includes('bob says "hello from bob"')), 90, [server, ...both]);
+  await until("each saw both walk, got both greetings and saw them counted", () => both.every((one) => names.every((name) =>
+    one.said().includes(`arena: ${name} walks`) && greetings(one.said(), name).got > 0 && greetings(one.said(), name).counted > 0)), 90, [server, ...both]);
+  const mark = alice.said().length;
   if (between.cut() === 0) throw new Error("there was no connection of alice to cut");
   console.log("alice's connection is cut");
+  await until("alice came back", () => {
+    const since = alice.said().slice(mark);
+    const lost = since.indexOf("arena: Reconnecting");
+    return lost >= 0 && since.indexOf("arena: Online", lost) >= 0;
+  }, 60, [server, ...both]);
+  const before = both.map((one) => names.map((name) => greetings(one.said(), name)));
+  await until("both got new greetings", () => both.every((one, at) => names.every((name, n) => {
+    const now = greetings(one.said(), name);
+    return now.got > before[at][n].got && now.counted > before[at][n].counted;
+  })), 60, [server, ...both]);
+  for (const one of both) {
+    // The one whose connection was cut kept its thing. (Looked at now: at the end, one ends before the other.)
+    for (const name of names) expect(one, `arena: ${name} left`, 0);
+  }
+  expect(bob, "arena: Reconnecting", 0);
 
   const codes = await Promise.race([Promise.all(both.map((one) => one.ended)), new Promise((_, failed) => setTimeout(() => failed(new Error("the players did not end")), 120_000).unref())]);
   for (const [at, one] of both.entries()) {
@@ -154,20 +183,9 @@ try {
     console.log(`${one.name}: ${summary.trim()}`);
     expect(one, "arena: Online");
     expect(one, `arena: ${one.name} is here, that is me`);
-    for (const other of both) {
-      expect(one, `arena: ${other.name} is here`);
-      expect(one, `arena: ${other.name} walks`);
-      expect(one, `arena: ${other.name} says "hello from ${other.name}"`, 2);
-      expect(one, `arena: ${other.name} greeted 2 times`);
-      // The one whose connection was cut kept its thing.
-      expect(one, `arena: ${other.name} left`, 0);
-    }
+    for (const name of names) expect(one, `arena: ${name} is here`);
     if (!existsSync(one.picture)) throw new Error(`${one.name} drew no picture`);
   }
-  expect(alice, "arena: Reconnecting");
-  if (!alice.said().slice(alice.said().indexOf("arena: Reconnecting")).includes("arena: Online"))
-    throw new Error("alice did not come back");
-  expect(bob, "arena: Reconnecting", 0);
 
   // The server ends when it is drained, and it saw nothing go wrong.
   const drained = await fetch(`http://127.0.0.1:${admin}/admin/v1/drain`, { method: "POST" });
@@ -175,7 +193,7 @@ try {
   const code = await Promise.race([server.ended, new Promise((done) => setTimeout(() => done("still running"), 30_000).unref())]);
   if (code !== 0) throw new Error(`the server ended with ${code}`);
   if (/\bERROR\b|panicked/.test(server.said())) throw new Error("the server logged an error");
-  console.log("each player saw the other walk, got both greetings and saw them counted; alice came back after the cut");
+  console.log("each player saw the other walk, got both greetings and saw them counted; alice came back after the cut, and both got new ones");
 } catch (error) {
   for (const one of started) console.error(`----- ${one.name} -----\n${one.said().slice(-6000)}`);
   throw error;
