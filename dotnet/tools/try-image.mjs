@@ -1,10 +1,11 @@
 // node tools/try-image.mjs [tag]
 // The server's Docker image, as the developer of a game makes one: the server of the bundle
 // (artifacts/bundle/space3d-dotnet-server-linux-x64.zip) with samples/arena. Builds it, starts it as in production
-// until Docker says that it is healthy, and stops it with SIGTERM, which it has to answer with 0. Linux with Docker
-// (CI). `try-multiplayer.mjs --image <tag>` then plays on it. The build context is artifacts/image.
+// until Docker says that it is healthy, has a guest sign in to it, and stops it with SIGTERM, which it has to answer
+// with 0. Linux with Docker (CI). `try-multiplayer.mjs --image <tag>` then plays on it. The build context is
+// artifacts/image.
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { artifacts, root } from "./parts.mjs";
@@ -48,6 +49,16 @@ try {
   const port = docker("port", name, "7777/tcp").split("\n")[0];
   const ready = await fetch(`http://${port}/readyz`);
   if (!ready.ok) throw new Error(`/readyz answered ${ready.status}`);
+  // The player service is on the same port: a guest signs in through it.
+  const guest = await fetch(`http://${port}/v1/auth/guest`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ device_id: randomUUID(), device_secret: randomBytes(32).toString("hex") }),
+  });
+  if (!guest.ok || !(await guest.json()).access_token) throw new Error(`a guest could not sign in: ${guest.status}`);
+  // What game servers ask of it there takes the server's own random token, not the one of development.
+  const fleet = await fetch(`http://${port}/internal/v1/checkpoints`, { headers: { authorization: "Bearer space3d-dev-fleet-token" } });
+  if (fleet.status !== 401) throw new Error(`the fleet API answered the development token with ${fleet.status}`);
   const stopping = Date.now();
   docker("stop", "-t", "30", name); // SIGTERM, and SIGKILL only after 30 s
   const code = docker("inspect", "-f", "{{.State.ExitCode}}", name);
