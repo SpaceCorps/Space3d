@@ -242,7 +242,7 @@ players, or with `--web` the page in headless Chrome and a desktop player.
   in the input; a press that counts once (`Input.Pressed`) in a message, for the server repeats an input that is late.
 - **Rooms run at the same time**, on several threads: keep a room's things in its fields, not in statics. An exception
   in a room, also one that a player's message brings about, is logged and the engine starts the room again, empty; its
-  players are disconnected. The third such end within five minutes closes the room. Rooms are not saved.
+  players are disconnected. The third time within five minutes, the room is closed instead. Rooms are not saved.
 - **So far on one computer only.** C# games join with a name, which the engine allows on a loopback address only.
   A server that others can reach needs the tickets of the engine's player service (it has guest accounts), which C#
   games cannot ask for yet.
