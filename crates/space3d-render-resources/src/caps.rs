@@ -69,6 +69,15 @@ fn sampling_attached_depth_hangs(info: &wgpu::AdapterInfo) -> bool {
     cfg!(windows) && info.backend == wgpu::Backend::Vulkan && info.vendor == QUALCOMM
 }
 
+/// Windows' software adapter (WARP, "Microsoft Basic Render Driver": a PC without a graphics card, GitHub's
+/// runners) ends the program with an access violation in `d3d10warp.dll` when a compute shader reaches a
+/// barrier through a branch on a value read at run time: after an early `return`, or inside an `if`. The
+/// engine's culling, draw compaction and particle shaders do that, so WARP gets no compute
+/// ([`RenderCapabilities::compute`]): CPU culling, direct draws and CPU particles, as on WebGL2.
+fn compute_barriers_crash(info: &wgpu::AdapterInfo) -> bool {
+    info.backend == wgpu::Backend::Dx12 && info.device_type == wgpu::DeviceType::Cpu
+}
+
 /// The features every area asks for on top of the renderer's own; optional, intersected with
 /// the adapter's.
 /// Whether the environment allows hardware ray tracing: `SPACE3D_RT=0` (or `off`/`false`) forces
@@ -222,7 +231,8 @@ impl GraphicsCaps {
 pub struct RenderCapabilities {
     /// Adapter description.
     pub adapter: wgpu::AdapterInfo,
-    /// Compute shaders + enough storage buffers for GPU culling.
+    /// Compute shaders + enough storage buffers for GPU culling. False on Windows' software adapter (WARP):
+    /// its driver crashes in the engine's compute shaders.
     pub compute: bool,
     /// Indirect draws supported.
     pub indirect: bool,
@@ -254,10 +264,12 @@ impl RenderCapabilities {
         let dl = adapter.get_downlevel_capabilities();
         let limits = device.limits();
         let features = device.features();
+        let info = adapter.get_info();
         let compute = dl.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
             && limits.max_storage_buffers_per_shader_stage >= 4
             && limits.max_compute_workgroup_size_x >= 64
-            && limits.max_compute_invocations_per_workgroup >= 64;
+            && limits.max_compute_invocations_per_workgroup >= 64
+            && !compute_barriers_crash(&info);
         let indirect = dl.flags.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
         let base_vertex = dl.flags.contains(wgpu::DownlevelFlags::BASE_VERTEX);
         let ifi = features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
@@ -272,7 +284,7 @@ impl RenderCapabilities {
                 .flags
                 .sample_count_supported(4);
         Self {
-            adapter: adapter.get_info(),
+            adapter: info,
             compute,
             indirect,
             indirect_first_instance: ifi,
