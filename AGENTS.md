@@ -96,7 +96,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-dotnet-schema` | multiplayer games in C#: the protocol that C# describes, registered by server and client |
 | `space3d-dotnet-server` | multiplayer games in C#: the engine's dedicated server around C# rooms, loaded by `dotnet/src/Space3d.Server` |
 | `space3d-dotnet-server-tests` | tests of these two, and the server in memory that the C# tests drive |
-| `space3d-dotnet-client` | multiplayer games in C#: the engine's replication client behind the C# `Net`, for the desktop player |
+| `space3d-dotnet-client` | multiplayer games in C#: the engine's replication client behind the C# `Net`, for the desktop player and the page |
 | `space3d-dotnet-client-tests` | tests of it, against the server in memory |
 | `space3d-dotnet-steer-bench` | games in C#: the sample's steering written in Rust, to compare the speed |
 | `space3d-dotnet-scene-bench` | games in C#: the bench scene as a game in Rust, without a window, to compare whole ticks |

@@ -107,8 +107,8 @@ From the repository, with Rust: `bash tools/build-engine.sh native && bash tools
 ## Multiplayer
 
 A multiplayer game is written once, in one set of C# files: what server and players share, the rules of a room as a
-class, and what each player sees. The server is a prebuilt program (`Space3d.Server`) that loads the game's dll;
-players play it with the desktop player. The web page has no multiplayer yet.
+class, and what each player sees. The server is a prebuilt program (`Space3d.Server`) that loads the game's dll.
+Players play it on the web page and with the desktop player, in the same rooms.
 
 ```csharp
 [NetInput] public struct Walk { public float X, Z; }                        // what a player holds down
@@ -161,22 +161,46 @@ public override void Tick()
   struct. A dynamic body of a scene file becomes kinematic: the server decides where things are.
 - **Connection.** `Net.Status`, `Net.OnStatus` and `Net.Why` say how it is. After a short drop the player joins again
   by itself and keeps its things (the server waits 20 seconds).
-- **Address and name.** The address is `--server`, else the one given to `Net.Connect`, else `"server"` in
-  `game.json`, else `ws://127.0.0.1:7777/play`; `ws` and `wss`. The name is `--name`, else the one given, else a
-  random one.
+- **Address and name.** The address is `--server` (on the page: `?server=` in its address), else the one given to
+  `Net.Connect`, else `"server"` in `game.json`, else `ws://127.0.0.1:7777/play`; `ws` and `wss`. The name is
+  `--name` (`?name=`), else the one given, else a random one.
+- **On the web page.** An `https` page can only reach a `wss` server. A browser stops a page that is not seen (a tab
+  behind another, a minimised window), and after 10 seconds without a sign of a player the server drops it: when the
+  page is seen again, the player joins again, with its things if the server still keeps them (20 seconds), else anew.
 
 ### The server
 
+A release has it for Windows, Linux (x64) and macOS (Apple silicon): `space3d-dotnet-server-<system>.zip`, unpacked
+into the game's `space3d` folder as in [the bundle](#the-bundle). It plays the game of the folder that `dotnet build`
+makes, or of `game/` beside it:
+
 ```bash
-bash tools/build-engine.sh server                        # artifacts/server, once
-dotnet build src/Space3d.Server -c Release
-dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll <folder with game.json and game.dll>
+dotnet build -c Release
+space3d/server/linux-x64/Space3d.Server bin/page/game       # or space3d/server/win-x64/Space3d.Server.exe
 ```
+
+From the repository, with Rust: `bash tools/build-engine.sh server` (once), `dotnet build src/Space3d.Server -c Release`,
+then `dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll <folder with game.json and game.dll>`.
 
 It is the engine's [dedicated server](../docs/design/game-server.md): settings from `--config <file>` and
 `SPACE3D__SECTION__KEY`, `/healthz`, `/readyz`, `/metrics` and `POST /admin/v1/drain` on the admin address,
 `healthcheck [--ready]` for containers. As shipped it listens on `127.0.0.1:7777` (`ws://127.0.0.1:7777/play`, admin
-on `127.0.0.1:9090`) and lets players in with just a name.
+on `127.0.0.1:9090`) and lets players in with just a name. The page of the game is `bin/page`, for any web server.
+
+**A Docker image** of the server with the game is made from the Linux zip, without Rust or the .NET SDK in it:
+
+```bash
+docker build -f space3d/server/Dockerfile -t my-game-server .     # in the game's folder, after dotnet build -c Release
+```
+
+It listens on port 7777 (`/healthz`, `/readyz`), has a health check, drains and ends on SIGTERM, and is set for
+production: it wants `SPACE3D_KEYS` (`k1:` and 32 random bytes in base64) and `SPACE3D_ADMIN_TOKENS`. **Nobody can
+join it from another machine yet** (see the limits). To play on it from the same Linux machine:
+
+```bash
+docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_AUTH=true \
+  -e SPACE3D__GAME__BIND=127.0.0.1:7777 -e SPACE3D__PLAYER_SERVICE__BIND=127.0.0.1:7777 my-game-server
+```
 
 To play the sample, [samples/arena](samples/arena) (walk, greet with Space), after `tools/build-engine.sh native` and
 `server` and `tools/build-dotnet.sh`:
@@ -187,7 +211,10 @@ dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll artifacts/
 artifacts/desktop/arena-win-x64/arena.exe               # twice, for two players
 ```
 
-`node tools/try-multiplayer.mjs` does this without windows, with two players whose keys are scripted.
+On the web page instead (after `tools/build-engine.sh web` and `node tools/build-site.mjs`), with the server running:
+`node tools/serve.mjs samples/arena`, then <http://localhost:4780/?name=alice> and `?name=bob` in two windows side by
+side. `node tools/try-multiplayer.mjs` does this without windows, with two players whose keys are scripted: two desktop
+players, or with `--web` the page in headless Chrome and a desktop player.
 
 ### The limits
 
@@ -200,14 +227,17 @@ artifacts/desktop/arena-win-x64/arena.exe               # twice, for two players
 - **One build.** Server and client built from different declarations are refused at the handshake.
 - **Order.** Messages of one type arrive in the order they were sent. Two types that arrive in the same tick are
   handled one type after the other, not in the order sent.
+- **Not too many messages.** The server takes 30 a second from a player, and a few more for a moment
+  (`SPACE3D__LIMITS__MESSAGES_PER_SEC`). The rest are dropped, and a player who keeps on is put out. What is held down
+  belongs in the input, not in messages.
 - **Rooms run at the same time**, on several threads: keep a room's things in its fields, not in statics. An exception
   in a room is logged and the engine starts the room again, empty; its players are disconnected. Rooms are not saved.
-- **Names instead of accounts** work only on a loopback address: the engine refuses them elsewhere. A server that
-  others can reach needs the player service's tickets, which C# games cannot ask for yet, and there is no container
-  image yet.
-- **Not yet:** multiplayer in the web page, a login, matchmaking, lag compensation and interest management. With
-  `--watch`, a change of what is shared asks for a new start of the player, and the server has to be started again
-  with the new dll in any case.
+- **So far on one computer only.** C# games join with a name, which the engine allows on a loopback address only.
+  A server that others can reach needs the tickets of the engine's player service (it has guest accounts), which C#
+  games cannot ask for yet.
+- **Not yet:** a login, matchmaking, lag compensation, interest management and phones. With `--watch`, a change of
+  what is shared asks for a new start of the player, a page with `?live` loads again, and the server has to be started
+  again with the new dll in any case.
 
 ## Tests
 
@@ -223,6 +253,8 @@ bash tools/check-drift.sh                                                  # a f
 node tools/play.mjs                                                        # plays in a headless Chrome, with pictures
 node tools/try-player.mjs                                                  # the desktop player, without a window
 node tools/try-multiplayer.mjs                                             # server and two players, without a window
+node tools/try-multiplayer.mjs --web                                       # the page and a desktop player together
+node tools/try-image.mjs                                                   # the server's Docker image (Linux)
 ```
 
 A game is tested without a window, tick by tick, and the same input gives the same end:
@@ -238,6 +270,7 @@ A game is tested without a window, tick by tick, and the same input gives the sa
 | `space3d-dotnet-web.tar.zst` | `page/` (loader, engine, trimmed .NET), `references/` (what a game is compiled against), `game.props` (how), `template/`, licences, `bundle.json` |
 | `space3d-dotnet-<system>.zip` | `native/`: the engine as a library, `Space3d.Testing.dll`, `test.props`, `bundle.json` |
 | `space3d-dotnet-player-<system>.zip` | `player/<system>/`: the desktop player with .NET and the engine library, licences, `bundle.json` |
+| `space3d-dotnet-server-<system>.zip` | `server/<system>/`: the server of multiplayer games, as the player; for Linux also `server/Dockerfile` |
 | `space3d-dotnet-SHA256SUMS` | The sums of the others |
 
 `bundle.json` holds the version, the hash of the memory layout, the commit, the tools and the sum of each file. **Files of
@@ -256,7 +289,8 @@ dotnet run --project tests                             # plays it without a wind
 ```
 
 For the program of the game, unpack `space3d-dotnet-player-<system>.zip` into `space3d` too ([on the
-desktop](#on-the-desktop)).
+desktop](#on-the-desktop)), and for the server of a multiplayer game `space3d-dotnet-server-<system>.zip`
+([the server](#the-server)).
 
 On Linux the tests need three libraries of the system: `libasound2 libudev1 libdbus-1-3` (on Ubuntu 24.04 `libasound2t64`).
 The page needs none of them. `bin/page` is plain files for any web server. Compress them there (brotli makes the page about a third of its size).
@@ -275,7 +309,7 @@ and the page in headless Chrome.
 | `../crates/space3d-dotnet-window` | The window around the bridge, for the player |
 | `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |
 | `../crates/space3d-dotnet-schema`, `-server`, `-server-tests` | Multiplayer: the protocol, the server, their tests |
-| `../crates/space3d-dotnet-client`, `-client-tests` | Multiplayer: the client in the desktop player, and its tests |
+| `../crates/space3d-dotnet-client`, `-client-tests` | Multiplayer: the client in the desktop player and the page, and its tests |
 | `../crates/space3d-dotnet-steer-bench` | The bench's steering in Rust, for `tools/measure/steer.mjs` and `native.mjs` |
 | `../crates/space3d-dotnet-scene-bench` | The bench scene as a game in Rust, for `tools/measure/native.mjs` |
 | `src/Space3d` | What games use. Knows no platform |
@@ -290,7 +324,8 @@ and the page in headless Chrome.
 | `tools/Space3d.Compile` | The compile service: text in, dll or messages out, without MSBuild and without running the game |
 | `tools/bundle.sh`, `tools/bundle` | The files for others, and how a game and its tests are compiled with them |
 | `tools/player.mjs`, `tools/try-player.mjs` | Makes the desktop player of a system, and a game's program; checks them |
-| `tools/try-multiplayer.mjs` | Checks a multiplayer game end to end: the server and two players |
+| `tools/gameserver.mjs` | Makes the server of multiplayer games for a system |
+| `tools/try-multiplayer.mjs`, `tools/try-image.mjs` | Check a multiplayer game end to end (desktop and page), and the server's Docker image |
 | `tools/measure` | The measurements of `docs/PROOF.md` |
 | `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |
 | `artifacts` | Everything that is built, not in git. Several GB with the cargo folder of the prebuilt engine |
