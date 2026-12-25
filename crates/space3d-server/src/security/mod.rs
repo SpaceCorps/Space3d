@@ -23,7 +23,7 @@ use crate::config::{ConfigError, Env, Role, ServerConfig};
 use std::sync::Arc;
 use token::KeyRing;
 
-/// Dev-only fleet token (refused in production).
+/// Fleet token of the split roles in `env = "dev"` (refused in production).
 pub const DEV_FLEET_TOKEN: &str = "space3d-dev-fleet-token";
 
 /// Text a value copied from a template still carries (`deploy/k8s/secret.example.yaml` says
@@ -35,6 +35,12 @@ const PLACEHOLDER_MARKERS: &[&str] = &["replace-with", "replace_with", "change-m
 fn is_placeholder(token: &str) -> bool {
     let lower = token.to_ascii_lowercase();
     PLACEHOLDER_MARKERS.iter().any(|m| lower.contains(m))
+}
+
+/// 32 random bytes as text: a token nobody else knows.
+fn random_token() -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(random_bytes::<32>())
 }
 
 /// Secrets resolved from env vars / files named by `[security]` (never from the config file).
@@ -71,6 +77,7 @@ impl Secrets {
     /// Resolve secrets for `config` using `env` for variable lookups. In `env = "dev"` missing
     /// secrets fall back to public dev values (with a warning); `env = "production"` refuses
     /// missing, short, dev-default or template-placeholder (`REPLACE-WITH-...`) secrets.
+    /// All-in-one with no fleet token set gets a random one, in every env.
     pub fn load(config: &ServerConfig, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let s = &config.security;
         let prod = config.env == Env::Production;
@@ -105,7 +112,11 @@ impl Secrets {
         };
         let fleet_token = match fleet_token {
             Some(t) => t,
-            None if prod && config.role != Role::AllInOne => {
+            // All-in-one: the player service and the game server are this one process and talk in
+            // memory, so nothing outside needs a token. `/internal/v1/*` is on the public port all
+            // the same, and a random token keeps it shut.
+            None if config.role == Role::AllInOne => random_token(),
+            None if prod => {
                 return Err(ConfigError::MissingSecret(format!(
                     "fleet token (set {} or security.fleet_token_file)",
                     s.fleet_token_env
@@ -113,13 +124,13 @@ impl Secrets {
             }
             None => DEV_FLEET_TOKEN.to_owned(),
         };
-        if prod && config.role != Role::AllInOne && (fleet_token.len() < 16 || fleet_token == DEV_FLEET_TOKEN) {
+        if prod && (fleet_token.len() < 16 || fleet_token == DEV_FLEET_TOKEN) {
             return Err(invalid(
                 "security.fleet_token_env",
                 "fleet token must be ≥ 16 characters and not the dev default".into(),
             ));
         }
-        if prod && config.role != Role::AllInOne && is_placeholder(&fleet_token) {
+        if prod && is_placeholder(&fleet_token) {
             return Err(invalid(
                 "security.fleet_token_env",
                 "fleet token is still the placeholder from the secret template: generate a random one".into(),
@@ -185,7 +196,7 @@ mod tests {
         let cfg = ServerConfig::default();
         let s = Secrets::load(&cfg, &env_of(&[])).unwrap();
         assert!(s.keys.uses_dev_key());
-        assert_eq!(s.fleet_token, DEV_FLEET_TOKEN);
+        assert_ne!(s.fleet_token, DEV_FLEET_TOKEN, "all-in-one gets a random one");
         assert!(s.admin_tokens.is_empty());
         let mut prod = cfg.clone();
         prod.env = Env::Production;
