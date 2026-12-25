@@ -93,5 +93,6 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-dotnet-web`, `space3d-dotnet-native` | games in C#: the engine as a browser module and as a native library |
 | `space3d-dotnet-bridge-tests`, `space3d-dotnet-growth-tests` | tests of these; what stays in memory when things come and go |
 | `space3d-dotnet-steer-bench` | games in C#: the sample's steering written in Rust, to compare the speed |
+| `space3d-dotnet-scene-bench` | games in C#: the bench scene as a game in Rust, without a window, to compare whole ticks |
 | `space3d-cli` | `space3d` binary: new/run/build/test/stories/snapshot/publish |
 | `space3d` | facade + prelude |

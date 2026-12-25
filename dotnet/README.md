@@ -120,7 +120,8 @@ The page needs none of them. `bin/page` is plain files for any web server. Compr
 | `../crates/space3d-dotnet-bounds`, `-files` | The box around a model file; the files of a game |
 | `../crates/space3d-dotnet-web`, `-native` | The two shells of the engine: browser module, native library |
 | `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |
-| `../crates/space3d-dotnet-steer-bench` | The sample's steering in Rust, for `tools/measure/steer.mjs` |
+| `../crates/space3d-dotnet-steer-bench` | The bench's steering in Rust, for `tools/measure/steer.mjs` and `native.mjs` |
+| `../crates/space3d-dotnet-scene-bench` | The bench scene as a game in Rust, for `tools/measure/native.mjs` |
 | `src/Space3d` | What games use. Knows no platform |
 | `src/Space3d.Browser` | .NET for the browser, trimmed by `games-may-use.xml`. The only project that knows the browser |
 | `src/Space3d.Testing` | `TestGame`: a game without a window |
@@ -130,6 +131,7 @@ The page needs none of them. `bin/page` is plain files for any web server. Compr
 | `tools/Space3d.Compile` | The compile service: text in, dll or messages out, without MSBuild and without running the game |
 | `tools/bundle.sh`, `tools/bundle` | The files for others, and how a game and its tests are compiled with them |
 | `tools/measure` | The measurements of `docs/PROOF.md` |
+| `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |
 | `artifacts` | Everything that is built, not in git. Several GB with the cargo folder of the prebuilt engine |
 
 After a change of `space3d-dotnet-wire` run `cargo run -p space3d-dotnet-gen` and build all parts again; CI fails when the

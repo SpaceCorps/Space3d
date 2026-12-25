@@ -5461,6 +5461,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-dotnet-scene-bench"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-files",
+ "space3d-dotnet-scenes",
+ "space3d-dotnet-steer-bench",
+]
+
+[[package]]
 name = "space3d-dotnet-scenes"
 version = "0.2.0"
 dependencies = [
