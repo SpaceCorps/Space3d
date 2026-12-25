@@ -29,7 +29,8 @@
     <!-- The finished page. Any web server can serve this folder as it is. -->
     <Space3dPage>$(MSBuildProjectDirectory)/bin/page/</Space3dPage>
     <!-- The system of the desktop program: this one, or `-p:Space3dSystem=linux-x64` and so on. -->
-    <Space3dSystem Condition="'$(Space3dSystem)' == ''">$(NETCoreSdkRuntimeIdentifier)</Space3dSystem>
+    <!-- The portable name: an SDK of a Linux distribution has one of its own, such as ubuntu.24.04-x64. -->
+    <Space3dSystem Condition="'$(Space3dSystem)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</Space3dSystem>
     <Space3dPlayer>$(MSBuildThisFileDirectory)player/$(Space3dSystem)/</Space3dPlayer>
     <Space3dDesktop>$(MSBuildProjectDirectory)/bin/desktop/$(Space3dSystem)/</Space3dDesktop>
   </PropertyGroup>
