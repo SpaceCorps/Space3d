@@ -6,7 +6,7 @@ namespace Space3d;
 
 internal static class Wire
 {
-    public const ulong Hash = 0xda2c0c66b3a36827;
+    public const ulong Hash = 0x417cdbf0b49eafe2;
     public const int MaxActions = 32;
     public const int MaxEvents = 1024;
     public const int MaxRows = 16384;
@@ -46,6 +46,14 @@ internal static class Wire
     public const int CornerBottomLeft = 2;
     public const int CornerBottomRight = 3;
     public const int CornerCentre = 4;
+    public const int NetOffline = 0;
+    public const int NetConnecting = 1;
+    public const int NetOnline = 2;
+    public const int NetReconnecting = 3;
+    public const int NetCame = 1;
+    public const int NetWent = 2;
+    public const int NetChanged = 3;
+    public const int NetMessage = 4;
 }
 
 internal static class Op
@@ -66,12 +74,24 @@ internal static class Op
     public const uint Ambient = 7;
     /// <summary>level u32, line text</summary>
     public const uint Log = 8;
+    /// <summary>url text, name text</summary>
+    public const uint NetConnect = 9;
+    /// <summary></summary>
+    public const uint NetLeave = 10;
+    /// <summary>message u32, length u32, bytes</summary>
+    public const uint NetSend = 11;
+    /// <summary>id u32, at vec3, count u32, count x (slot u32, generation u32)</summary>
+    public const uint NetBind = 12;
     /// <summary>path text, from u32 gives length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))</summary>
     public const uint Describe = 64;
     /// <summary>count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) gives count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3)</summary>
     public const uint Rays = 65;
     /// <summary>gives nothing</summary>
     public const uint Flush = 66;
+    /// <summary>gives status u32, more u32, player lo u32, player hi u32, reason text, then records (NET_CAME, NET_WENT, NET_CHANGED, NET_MESSAGE)</summary>
+    public const uint NetPoll = 67;
+    /// <summary>id u32, state u32 gives there u32, then the bytes</summary>
+    public const uint NetState = 68;
 }
 
 [StructLayout(LayoutKind.Explicit, Size = 48)]

@@ -5406,6 +5406,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-dotnet-client"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-host",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-wire",
+ "space3d-replication",
+]
+
+[[package]]
+name = "space3d-dotnet-client-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-client",
+ "space3d-dotnet-host",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-wire",
+ "space3d-replication",
+]
+
+[[package]]
 name = "space3d-dotnet-files"
 version = "0.2.0"
 dependencies = [

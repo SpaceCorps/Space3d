@@ -2,19 +2,23 @@
 //!
 //! The engine keeps the loop. On each fixed tick, after the physics step, [`BridgePlugin`] writes one
 //! block of numbers (input, events, one row for each thing), lets the [`Rules`] run, and then does the
-//! commands and reads the rows that C# changed. While the rules run they may ask [`call`].
+//! commands and reads the rows that C# changed. While the rules run they may ask [`call`]. An
+//! [`Extension`] adds commands and calls of its own.
 
 mod calls;
 mod commands;
+mod extension;
 mod hud;
 mod keys;
 mod region;
 mod words;
 
+pub use extension::{Extension, extend};
 pub use hud::Text;
 pub use keys::{binding, press};
 pub use region::Region;
 pub use space3d_dotnet_wire::Counts;
+pub use words::{Reader, Writer};
 
 use space3d::assets::AssetServer;
 use space3d::audio::{Audio, Fade, SoundId, StaticSoundData};
@@ -99,6 +103,8 @@ pub struct Bridge {
     /// Presses and releases that no tick has seen yet. A press lasts one frame in the engine, and a
     /// frame can have no tick, or several.
     edges: [u32; wire::MAX_ACTIONS as usize],
+    /// The same for the input that a multiplayer game sends: its samples and its ticks take them apart.
+    sampled: [u32; wire::MAX_ACTIONS as usize],
     events: EventReader,
 }
 
@@ -127,6 +133,7 @@ impl Default for Bridge {
             dragged: 0,
             mouse: Vec2::ZERO,
             edges: [0; wire::MAX_ACTIONS as usize],
+            sampled: [0; wire::MAX_ACTIONS as usize],
             events: EventReader::default(),
         }
     }
@@ -157,8 +164,26 @@ impl Bridge {
         self.tick
     }
 
+    /// Show what was pressed and released since the last sample, and where the mouse is, before C# samples the
+    /// input that a multiplayer game sends.
+    pub fn sample_input(&mut self, input: Option<&Input>) {
+        self.mouse = input.and_then(Input::mouse_position).unwrap_or(self.mouse);
+        let mouse = self.mouse;
+        let header = self.region.header();
+        (header.mouse_x, header.mouse_y) = (mouse.x, mouse.y);
+        let bound = self.bound as usize;
+        for (action, edges) in self.region.actions()[..bound].iter_mut().zip(&mut self.sampled) {
+            action.bits = action.bits & wire::HELD | std::mem::take(edges);
+        }
+    }
+
+    /// Forget what was pressed for the samples: nobody takes them.
+    pub fn skip_samples(&mut self) {
+        self.sampled = Default::default();
+    }
+
     /// Tell the person about something that does not stop the game.
-    fn problem(&mut self, text: String) {
+    pub fn problem(&mut self, text: String) {
         space3d::tracing::error!("{text}");
         // One is enough: a sound can be missing in every tick.
         if self.problems.len() < 20 && !self.problems.contains(&text) {
@@ -245,17 +270,23 @@ fn enter(ctx: &mut SystemCtx, run: impl FnOnce(&mut dyn Rules) -> i32) -> i32 {
     let Some(inner) = rules.as_deref_mut() else {
         return 1;
     };
-    // `ctx` is not touched below until `run` is back, so `call` has it alone.
-    let pointer = NonNull::from(&mut *ctx).cast::<SystemCtx<'static>>();
-    let before = CONTEXT.replace(Some(pointer));
-    let code = run(inner);
-    CONTEXT.set(before);
+    let code = during(ctx, || run(inner));
     *ctx.resources
         .expect_mut::<TheRules>()
         .0
         .get_mut()
         .expect("no thread panicked") = rules;
     code
+}
+
+/// Run C# from the system of `ctx`: while `run` does, C# may make direct calls ([`call`]).
+pub fn during<R>(ctx: &mut SystemCtx, run: impl FnOnce() -> R) -> R {
+    // `ctx` is not touched below until `run` is back, so `call` has it alone.
+    let pointer = NonNull::from(&mut *ctx).cast::<SystemCtx<'static>>();
+    let before = CONTEXT.replace(Some(pointer));
+    let result = run();
+    CONTEXT.set(before);
+    result
 }
 
 /// A direct call from C#: the request is in the call part of the [`Region`], and so is the answer.
@@ -265,8 +296,8 @@ pub fn call(op: u32, length: u32) -> i32 {
     let Some(mut pointer) = CONTEXT.take() else {
         return i32::MIN;
     };
-    // SAFETY: `enter` put it there, is still below us on this thread's stack, and does not use the
-    // context until the rules are back.
+    // SAFETY: `during` put it there, is still below us on this thread's stack, and does not use the
+    // context until C# is back.
     let ctx = unsafe { pointer.as_mut() };
     let request = {
         let buffer = ctx.resources.expect_mut::<Bridge>().region.call();
@@ -313,6 +344,8 @@ fn begin(ctx: &mut SystemCtx) {
     if ctx.resources.expect::<Bridge>().state != State::Begin {
         return;
     }
+    // Before the world is cleared: an extension may have things of its own in it.
+    extension::with(ctx, |extension, ctx| extension.begin(ctx));
     let all: Vec<Entity> = ctx.world.iter().map(|entity| entity.entity()).collect();
     for entity in all {
         let _ = ctx.world.despawn(entity);
@@ -349,6 +382,7 @@ fn begin(ctx: &mut SystemCtx) {
             show_again(shown, &fresh, &bridge.files);
         }
         bridge.edges = Default::default();
+        bridge.sampled = Default::default();
         (bridge.tick, bridge.bound, bridge.dragged) = (0, 0, 0);
         bridge.state = State::Playing;
         let rows = bridge.region.rows(wire::MAX_ROWS);
@@ -380,9 +414,11 @@ fn collect_input(ctx: &mut SystemCtx) {
         for action in 0..bridge.bound {
             let button = state.get(&action_name(action, wire::PART_BUTTON));
             let part = |part| state.value(&action_name(action, part));
-            let edges = &mut bridge.edges[action as usize];
-            *edges |= if button.just_pressed { wire::PRESSED } else { 0 };
-            *edges |= if button.just_released { wire::RELEASED } else { 0 };
+            let mut edges = 0;
+            edges |= if button.just_pressed { wire::PRESSED } else { 0 };
+            edges |= if button.just_released { wire::RELEASED } else { 0 };
+            bridge.edges[action as usize] |= edges;
+            bridge.sampled[action as usize] |= edges;
             let row = &mut bridge.region.actions()[action as usize];
             row.x = button.value + part(wire::PART_RIGHT) - part(wire::PART_LEFT);
             row.y = part(wire::PART_UP) - part(wire::PART_DOWN);

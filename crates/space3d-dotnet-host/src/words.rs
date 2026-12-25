@@ -27,9 +27,14 @@ impl<'a> Reader<'a> {
     }
 
     pub fn text(&mut self) -> Option<&'a str> {
+        std::str::from_utf8(self.counted()?).ok()
+    }
+
+    /// A length, then that many bytes, filled up to four.
+    pub fn counted(&mut self) -> Option<&'a [u8]> {
         let length = self.u32()? as usize;
-        let bytes = self.bytes(length.next_multiple_of(4))?;
-        std::str::from_utf8(&bytes[..length]).ok()
+        let bytes = self.bytes(length.checked_next_multiple_of(4)?)?;
+        Some(&bytes[..length])
     }
 }
 
@@ -47,8 +52,13 @@ impl Writer {
     }
 
     pub fn text(&mut self, text: &str) {
-        self.u32(text.len() as u32);
-        self.0.extend(text.as_bytes());
+        self.counted(text.as_bytes());
+    }
+
+    /// A length, then that many bytes, filled up to four.
+    pub fn counted(&mut self, bytes: &[u8]) {
+        self.u32(bytes.len() as u32);
+        self.0.extend(bytes);
         self.0.resize(self.0.len().next_multiple_of(4), 0);
     }
 }

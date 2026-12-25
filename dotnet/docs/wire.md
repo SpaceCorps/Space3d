@@ -2,7 +2,7 @@
 
 Made by space3d-dotnet-gen from crates/space3d-dotnet-wire. Do not edit.
 
-Layout hash: `da2c0c66b3a36827`
+Layout hash: `417cdbf0b49eafe2`
 
 ## Numbers
 
@@ -47,6 +47,14 @@ Layout hash: `da2c0c66b3a36827`
 | CORNER_BOTTOM_LEFT | 2 |
 | CORNER_BOTTOM_RIGHT | 3 |
 | CORNER_CENTRE | 4 |
+| NET_OFFLINE | 0 |
+| NET_CONNECTING | 1 |
+| NET_ONLINE | 2 |
+| NET_RECONNECTING | 3 |
+| NET_CAME | 1 |
+| NET_WENT | 2 |
+| NET_CHANGED | 3 |
+| NET_MESSAGE | 4 |
 
 ## Operations
 
@@ -62,9 +70,15 @@ Below 64: commands. From 64 on: direct calls.
 | BIND | 6 | action u32, part u32, key text |
 | AMBIENT | 7 | red f32, green f32, blue f32, intensity f32 |
 | LOG | 8 | level u32, line text |
+| NET_CONNECT | 9 | url text, name text |
+| NET_LEAVE | 10 |  |
+| NET_SEND | 11 | message u32, length u32, bytes |
+| NET_BIND | 12 | id u32, at vec3, count u32, count x (slot u32, generation u32) |
 | DESCRIBE | 64 | path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value))) |
 | RAYS | 65 | count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) -> count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3) |
 | FLUSH | 66 | -> nothing |
+| NET_POLL | 67 | -> status u32, more u32, player lo u32, player hi u32, reason text, then records (NET_CAME, NET_WENT, NET_CHANGED, NET_MESSAGE) |
+| NET_STATE | 68 | id u32, state u32 -> there u32, then the bytes |
 
 ## Header (48 bytes)
 
