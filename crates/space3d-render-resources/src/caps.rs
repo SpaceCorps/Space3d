@@ -33,6 +33,10 @@ frame_record! {
         pub read_only_depth: bool,
         /// Multisampled depth can be resolved with a fragment pass (`read_only_depth` backends).
         pub msaa_depth_resolve: bool,
+        /// A pass may sample the scene depth while it is also attached read-only. False on Qualcomm
+        /// Adreno with Vulkan on Windows, whose driver hangs the GPU doing so (the device is lost at
+        /// the SceneRead pass); that pass then samples an unattached depth, as on GL.
+        pub sample_attached_depth: bool,
         /// [`RenderCapabilities::compute`] and `indirect` (culling-class compute).
         pub compute: bool,
         /// `compute` with ≥ 256 invocations per workgroup and ≥ 1 KiB of workgroup storage (the
@@ -54,6 +58,15 @@ frame_record! {
         /// Instances one top-level acceleration structure can hold (0 without ray tracing).
         pub rt_max_instances: u32,
     }
+}
+
+/// Qualcomm's PCI vendor id.
+const QUALCOMM: u32 = 0x5143;
+
+/// Adreno X2-85 (Windows on Arm, Vulkan driver of 2026-03-30) loses the device in a pass that
+/// samples the depth attachment it tests against (see [`GraphicsCaps::sample_attached_depth`]).
+fn sampling_attached_depth_hangs(info: &wgpu::AdapterInfo) -> bool {
+    cfg!(windows) && info.backend == wgpu::Backend::Vulkan && info.vendor == QUALCOMM
 }
 
 /// The features every area asks for on top of the renderer's own; optional, intersected with
@@ -142,6 +155,7 @@ impl GraphicsCaps {
             exposure_format,
             read_only_depth,
             msaa_depth_resolve: read_only_depth && depth_msaa,
+            sample_attached_depth: read_only_depth && !sampling_attached_depth_hangs(&adapter.get_info()),
             compute,
             compute_histogram: compute
                 && limits.max_compute_invocations_per_workgroup >= 256
@@ -192,6 +206,7 @@ impl GraphicsCaps {
         if downlevel.no_read_only_depth {
             c.read_only_depth = false;
             c.msaa_depth_resolve = false;
+            c.sample_attached_depth = false;
         }
         if downlevel.no_float_targets || downlevel.no_read_only_depth {
             // The traced effects run in the HDR post chain on the scene depth.
@@ -303,6 +318,7 @@ mod tests {
             exposure_format: Some(wgpu::TextureFormat::R32Float),
             read_only_depth: true,
             msaa_depth_resolve: true,
+            sample_attached_depth: true,
             compute: true,
             compute_histogram: true,
             timestamps: true,
