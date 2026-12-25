@@ -397,7 +397,8 @@ and the page in headless Chrome.
 | `src/Space3d` | What games use. Knows no platform |
 | `src/Space3d.Browser` | .NET for the browser, trimmed by `games-may-use.xml`. The only project that knows the browser |
 | `src/Space3d.Testing` | `TestGame`: a game without a window |
-| `src/Space3d.Player` | The desktop player: window, the game's dll and files, `--watch` |
+| `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and, later, the apps for phones |
+| `src/Space3d.Player` | The desktop player: the game's dll and files from a folder, `--watch`, scripted keys |
 | `src/Space3d.Server` | The server of a multiplayer game: loads its dll into the engine's server |
 | `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
 | `samples/arena` | The multiplayer sample: shared, server and player C# files, two scene files |
