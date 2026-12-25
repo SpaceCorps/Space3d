@@ -146,7 +146,7 @@ start moves those checkpoints into the configured store so rejoining players are
 
 ```sh
 export SPACE3D_KEYS="$(cargo run -q -p space3d-server -- keygen)"   # shared signing key
-export SPACE3D_FLEET_TOKEN=local-fleet-token-0123456789
+export SPACE3D_FLEET_TOKEN="$(openssl rand -hex 24)"                # shared by PS and GSs
 
 # Player service (stock binary, no game code)
 SPACE3D__ROLE=player-service SPACE3D__PLAYER_SERVICE__BIND=127.0.0.1:8080 \

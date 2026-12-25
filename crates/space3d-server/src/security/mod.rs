@@ -122,7 +122,10 @@ impl Secrets {
                     s.fleet_token_env
                 )));
             }
-            None => DEV_FLEET_TOKEN.to_owned(),
+            None => {
+                tracing::warn!("no fleet token configured: using the PUBLIC dev fleet token (dev only)");
+                DEV_FLEET_TOKEN.to_owned()
+            }
         };
         if prod && (fleet_token.len() < 16 || fleet_token == DEV_FLEET_TOKEN) {
             return Err(invalid(
