@@ -430,3 +430,20 @@ fn the_same_profile_twice_is_connected_elsewhere() {
     );
     assert_eq!(two.game().status, wire::NET_ONLINE);
 }
+
+#[test]
+fn a_server_with_accounts_refuses_a_name_alone() {
+    // The developer's way, at a server without dev auth: the answer says what to write instead.
+    let server = server(free_port(), Db::open_in_memory());
+    let url = format!("{}/play", server.url.replace("http://", "ws://"));
+    let mut player = Player::new(protocol(false));
+    player.command(wire::NET_CONNECT, &[&url, "eve"]);
+    run_until(&mut [&mut player], "refused", SOON, |g| {
+        g[0].status == wire::NET_OFFLINE && !g[0].why.is_empty()
+    });
+    assert_eq!(
+        player.game().why,
+        "this server needs accounts: connect with https://host"
+    );
+    assert!(!player.game().owns);
+}

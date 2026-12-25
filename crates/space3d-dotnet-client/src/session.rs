@@ -7,7 +7,7 @@ use space3d_dotnet_host::Bridge;
 use space3d_dotnet_schema::{MessageSlot, MovementProblem, Protocol, message_slot};
 use space3d_replication::FromServer;
 use space3d_replication::client::{ConnectionEvent, ConnectionState, FailReason, NetClient};
-use space3d_replication::protocol::handshake::DisconnectCode;
+use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -109,6 +109,10 @@ impl Session {
 /// Why a connection that gave up gave up, for a person.
 pub(crate) fn gave_up(reason: &FailReason) -> String {
     match reason {
+        // Only a name, at a server that takes players from its player service.
+        FailReason::Rejected(reject) if reject.code == RejectCode::DevAuthDisabled => {
+            "this server needs accounts: connect with https://host".to_owned()
+        }
         FailReason::Rejected(reject) => reject.message.clone(),
         FailReason::Disconnected(code, message) => format!("{code:?}: {message}"),
         FailReason::Unreachable(why) => why.clone(),
