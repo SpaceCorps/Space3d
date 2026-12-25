@@ -9,6 +9,7 @@
   "city-effects-api": "2026-12-06",
   "color-grading-lut": "2026-12-14",
   "crowd-animation": "2026-12-24",
+  "custom-wgsl-shaders": "2026-12-25",
   "directional-shadows": "2026-12-15",
   "dither-banding": "2026-12-18",
   "editor-panels": "2026-12-10",
@@ -53,6 +54,7 @@
   "template-3d": "2026-12-09",
   "tonemappers": "2026-12-15",
   "ui-tools": "2026-12-06",
+  "volumetric-light-shafts": "2026-12-25",
   "web-demo": "2026-12-06",
   "web-size": "2026-12-10",
   "xr-hello": "2026-12-08"

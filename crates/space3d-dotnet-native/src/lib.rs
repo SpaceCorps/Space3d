@@ -1,5 +1,5 @@
 //! The prebuilt engine as a native library: without a window for the C# tests, and with one for the player
-//! of games (`window`).
+//! of games (`window`) and for an Android app (`android`).
 //!
 //! Here C# uses the engine's own copy of the shared memory, so nothing is copied.
 //!
@@ -7,6 +7,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::missing_safety_doc, reason = "one rule for all of them, above")]
 
+#[cfg(target_os = "android")]
+mod android;
 mod net;
 mod window;
 

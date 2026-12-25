@@ -1077,6 +1077,45 @@
     "examples/city_demo/src/assembly.rs"
    ],
    "capture": "city_demo with CITY_CAM overhead, rooftop and street views"
+  },
+  {
+   "id": "volumetric-light-shafts",
+   "example": "jungle_shooter",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Volumetric light shafts in Rust: a WGSL ray march",
+   "tags": [
+    "rendering",
+    "lighting",
+    "wgsl",
+    "examples"
+   ],
+   "blurb": "jungle_shooter/src/volumetric.rs: a RenderNode that marches each pixel's ray against the sun's shadow map, with a procedural canopy beyond it.",
+   "sources": [
+    "examples/jungle_shooter/src/volumetric.rs",
+    "docs/graphics/frame.md"
+   ],
+   "capture": "jungle_shooter JUNGLE_SHOTS=plaza,jungle,up, plus a JUNGLE_SHAFTS=0 run for the comparison"
+  },
+  {
+   "id": "custom-wgsl-shaders",
+   "example": "city_demo",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Custom WGSL shaders in Rust: material hooks",
+   "tags": [
+    "rendering",
+    "shaders",
+    "wgsl",
+    "examples"
+   ],
+   "blurb": "CustomShader vertex_hook and fragment_hook spliced into the forward shader; city_demo windows, road, kerb and leaves.",
+   "sources": [
+    "crates/space3d-render-data/src/shader.rs",
+    "examples/city_demo/src/assembly.rs",
+    "examples/city_demo/src/windows.wgsl"
+   ],
+   "capture": "city_demo SPACE3D_SHOTS with CITY_CAM street views"
   }
  ]
 }
