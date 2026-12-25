@@ -8,9 +8,9 @@ page, and no Rust build.
 native library for tests. Its C# names can change with every release, and C# sees only a part of the engine. What was
 measured, what failed and what is missing: [docs/PROOF.md](docs/PROOF.md).
 
-**Which one to choose.** C#: small and single-player games, up to about a thousand things with rules of their own.
-Rust: online games, very many things, or the best speed there is. Going from C# to Rust later means writing the
-rules again; scene files, pictures and sounds stay.
+**Which one to choose.** C#: small games, up to about a thousand things with rules of their own, alone or
+[together](#multiplayer) within the limits below. Rust: large online games, very many things, or the best speed there
+is. Going from C# to Rust later means writing the rules again; scene files, pictures and sounds stay.
 
 ```csharp
 public sealed class Ball : Behaviour<RollAndCollect>
@@ -93,7 +93,7 @@ where the mouse is. An error of the game shows over the picture, with file and l
 Windows, the lines of the program go to a `.log` file beside it.
 
 ```text
-<player> [game folder] [--watch] [--keys steps.txt] [--seed n]
+<player> [game folder] [--watch] [--keys steps.txt] [--seed n] [--server url] [--name name]
 ```
 
 For a check without a person, the engine's switches work: `SPACE3D_HEADLESS=640x360` opens no window,
@@ -104,19 +104,21 @@ From the repository, with Rust: `bash tools/build-engine.sh native && bash tools
 `node tools/player.mjs win-x64 samples/roll-and-collect` (or `linux-x64`, `osx-arm64`, on that system) makes
 `artifacts/desktop/roll-and-collect-win-x64/`.
 
-## Multiplayer: the server
+## Multiplayer
 
-A multiplayer game declares once what server and players share, and writes the rules of a room as a class. The
-server is a prebuilt program that loads the game's dll. There is no C# client for it yet.
+A multiplayer game is written once, in one set of C# files: what server and players share, the rules of a room as a
+class, and what each player sees. The server is a prebuilt program (`Space3d.Server`) that loads the game's dll;
+players play it with the desktop player. The web page has no multiplayer yet.
 
 ```csharp
 [NetInput] public struct Walk { public float X, Z; }                        // what a player holds down
 [Replicated] public struct Runner { public float Speed; }                   // on things, everyone sees it
 [NetMessage(SentBy.Client)] public struct Say { [MaxLength(80)] public string Text; }
+[NetMessage(SentBy.Server)] public struct Said { [MaxLength(120)] public string Text; }
 
 public sealed class Arena : NetRoom                                         // one object for each room
 {
-    public Arena() => On<Say>((player, say) => Log.Info($"{player.Name}: {say.Text}"));
+    public Arena() => On<Say>((player, say) => SendAll(new Said { Text = $"{player.Name}: {say.Text}" }));
 
     public override void Joined(NetPlayer player) =>
         Set(Spawn("assets/runner.ron", Vector3.Zero, player), new Runner { Speed = 5 });
@@ -134,6 +136,37 @@ A room has `Joined`, `Left`, `Start` and `Tick`; `Spawn`, `Despawn`, `SetPose`; 
 `[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Players`, `Range` and `Below` (random).
 `Input`, `Time`, `Ui`, `Physics` and the other parts of a single-player game do not exist on a server.
 
+### What a player sees
+
+A game joins with `Net.Connect()` and gets the things of its room as entities:
+
+```csharp
+public override void Start()
+{
+    Net.Input(() => new Walk { X = Input.Stick("walk").X, Z = -Input.Stick("walk").Y });   // every tick
+    Net.OnCame(thing => thing.Paint(Net.IsMine(thing) ? new Colour(1, 0.4f, 0) : new Colour(0.1f, 0.4f, 1)));
+    Net.On<Said>(said => Log.Info(said.Text));                                              // from the server
+    Net.Connect();
+}
+
+public override void Tick()
+{
+    if (Input.Pressed("greet")) Net.Send(new Say { Text = "hello" });
+}
+```
+
+- **Things.** What a room spawns comes as an entity made from its scene file, stands where the server has it, and goes
+  when the server removes it (`Net.OnCame`, `Net.OnWent`, `Net.Things`, `Net.Mine`). The player's own thing moves at
+  once by the `[Movement]` function, the others are interpolated. `Net.Get<Runner>(thing)` reads a `[Replicated]`
+  struct. A dynamic body of a scene file becomes kinematic: the server decides where things are.
+- **Connection.** `Net.Status`, `Net.OnStatus` and `Net.Why` say how it is. After a short drop the player joins again
+  by itself and keeps its things (the server waits 20 seconds).
+- **Address and name.** The address is `--server`, else the one given to `Net.Connect`, else `"server"` in
+  `game.json`, else `ws://127.0.0.1:7777/play`; `ws` and `wss`. The name is `--name`, else the one given, else a
+  random one.
+
+### The server
+
 ```bash
 bash tools/build-engine.sh server                        # artifacts/server, once
 dotnet build src/Space3d.Server -c Release
@@ -145,7 +178,18 @@ It is the engine's [dedicated server](../docs/design/game-server.md): settings f
 `healthcheck [--ready]` for containers. As shipped it listens on `127.0.0.1:7777` (`ws://127.0.0.1:7777/play`, admin
 on `127.0.0.1:9090`) and lets players in with just a name.
 
-The limits:
+To play the sample, [samples/arena](samples/arena) (walk, greet with Space), after `tools/build-engine.sh native` and
+`server` and `tools/build-dotnet.sh`:
+
+```bash
+node tools/player.mjs win-x64 samples/arena             # or linux-x64, osx-arm64
+dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll artifacts/desktop/arena-win-x64/game
+artifacts/desktop/arena-win-x64/arena.exe               # twice, for two players
+```
+
+`node tools/try-multiplayer.mjs` does this without windows, with two players whose keys are scripted.
+
+### The limits
 
 - **The server decides.** A player's own thing is predicted only by the `[Movement]` function, from its input, its pose
   and one `[Replicated]` struct; everything else arrives from the server a moment later.
@@ -161,6 +205,9 @@ The limits:
 - **Names instead of accounts** work only on a loopback address: the engine refuses them elsewhere. A server that
   others can reach needs the player service's tickets, which C# games cannot ask for yet, and there is no container
   image yet.
+- **Not yet:** multiplayer in the web page, a login, matchmaking, lag compensation and interest management. With
+  `--watch`, a change of what is shared asks for a new start of the player, and the server has to be started again
+  with the new dll in any case.
 
 ## Tests
 
@@ -171,9 +218,11 @@ bash tools/build-engine.sh server                                          # the
 cargo test -p space3d-dotnet-bridge-tests                                  # layout, rows, scene files
 cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
 cargo test -p space3d-dotnet-server-tests                                  # the multiplayer server
+cargo test -p space3d-dotnet-client-tests                                  # the client in the player
 bash tools/check-drift.sh                                                  # a field moved only in Rust is noticed
 node tools/play.mjs                                                        # plays in a headless Chrome, with pictures
 node tools/try-player.mjs                                                  # the desktop player, without a window
+node tools/try-multiplayer.mjs                                             # server and two players, without a window
 ```
 
 A game is tested without a window, tick by tick, and the same input gives the same end:
@@ -226,6 +275,7 @@ and the page in headless Chrome.
 | `../crates/space3d-dotnet-window` | The window around the bridge, for the player |
 | `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |
 | `../crates/space3d-dotnet-schema`, `-server`, `-server-tests` | Multiplayer: the protocol, the server, their tests |
+| `../crates/space3d-dotnet-client`, `-client-tests` | Multiplayer: the client in the desktop player, and its tests |
 | `../crates/space3d-dotnet-steer-bench` | The bench's steering in Rust, for `tools/measure/steer.mjs` and `native.mjs` |
 | `../crates/space3d-dotnet-scene-bench` | The bench scene as a game in Rust, for `tools/measure/native.mjs` |
 | `src/Space3d` | What games use. Knows no platform |
@@ -234,11 +284,13 @@ and the page in headless Chrome.
 | `src/Space3d.Player` | The desktop player: window, the game's dll and files, `--watch` |
 | `src/Space3d.Server` | The server of a multiplayer game: loads its dll into the engine's server |
 | `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
+| `samples/arena` | The multiplayer sample: shared, server and player C# files, two scene files |
 | `templates/basic` | What a new game starts from |
 | `web` | The page: loads both modules, compares their hash, copies the blocks |
 | `tools/Space3d.Compile` | The compile service: text in, dll or messages out, without MSBuild and without running the game |
 | `tools/bundle.sh`, `tools/bundle` | The files for others, and how a game and its tests are compiled with them |
 | `tools/player.mjs`, `tools/try-player.mjs` | Makes the desktop player of a system, and a game's program; checks them |
+| `tools/try-multiplayer.mjs` | Checks a multiplayer game end to end: the server and two players |
 | `tools/measure` | The measurements of `docs/PROOF.md` |
 | `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |
 | `artifacts` | Everything that is built, not in git. Several GB with the cargo folder of the prebuilt engine |
