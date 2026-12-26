@@ -28,7 +28,9 @@ mod coachwork;
 mod effects;
 mod flight;
 mod foliage;
+mod lod;
 mod mesh;
+mod pace;
 mod people;
 mod procgen;
 mod props;
@@ -40,14 +42,13 @@ mod vehicles;
 use city::{CityData, LightSpot};
 use mesh::MeshBuilder;
 use procgen::{Facade, TextureSet};
-use space3d::assets::render::spawn_model;
 use space3d::particles::prelude::*;
 use space3d::prelude::*;
 use space3d::render::InstanceTransform;
 use space3d::render::{
-    Bloom, ColorGrading, CubemapHandle, DirectionalShadow, EnvironmentLight, FilmGrain, Fog, FrameSettings,
-    FxaaQuality, GpuTimings, GraphicsQuality, IblSettings, LightingSettings, RayTracing, RenderStats, Renderer,
-    RtReflections, ShadingModel, ShadowFit, Ssao, Ssr, Vignette,
+    Bloom, ColorGrading, CubemapHandle, DirectionalShadow, DynamicResolution, EnvironmentLight, FilmGrain, Fog,
+    FrameSettings, FxaaQuality, GpuTimings, GraphicsQuality, IblSettings, LightingSettings, RayTracing, RenderStats,
+    Renderer, RtReflections, ShadingModel, ShadowFit, Ssao, Ssr, Vignette,
 };
 use space3d::tasks::Task;
 use vehicles::Rolling;
@@ -76,9 +77,9 @@ struct Rest {
     walls: [Option<(TextureSet, f32)>; 4],
     glow: ImageData,
     leaf: ImageData,
-    trunk: MeshData,
+    trunks: [MeshData; 2],
     bark: Option<TextureSet>,
-    crown: MeshData,
+    crowns: [MeshData; 2],
     ripples: Vec<ImageData>,
 }
 
@@ -119,6 +120,8 @@ struct Car {
 /// Meshes and material handles shared across all traffic with the same paint.
 struct VehicleLod {
     far: MeshHandle,
+    /// [`Self::far`] with a fifth of its triangles, from [`lod::CARS_DISTANT`] on.
+    distant: MeshHandle,
     near: Rolling<MeshHandle>,
     mid: Option<(MeshHandle, usize)>,
     driver: Option<usize>,
@@ -194,6 +197,8 @@ struct Demo {
     /// The rain-ripple normal maps of the puddles and the one showing.
     ripples: Vec<TextureHandle>,
     ripple_frame: usize,
+    pace: pace::Pace,
+    headless: bool,
 }
 
 /// Marks a puddle mesh (its normal map plays the ripple frames).
@@ -276,15 +281,23 @@ fn add_game(app: &mut App, headless: bool) {
         timings: knob("CITY_REPORT", 0.0) > 0.5,
         ripples: Vec::new(),
         ripple_frame: 0,
+        pace: if headless || shots_from_env().is_some() || quality_from_env().is_some() {
+            pace::Pace::default()
+        } else {
+            pace::Pace::new()
+        },
+        headless,
     });
     app.add_system(Stage::Startup, setup);
     app.add_system(Stage::PreUpdate, choose_quality);
     app.add_system(Stage::Update, load_content);
+    app.add_system(Stage::Update, keep_pace);
     app.add_system(Stage::Update, controls);
     app.add_system(Stage::Update, drive_camera);
     app.add_system(Stage::Update, traffic);
     app.add_system(Stage::Update, pedestrians);
     app.add_system(Stage::Update, ripples);
+    app.add_system(Stage::PostUpdate, lod::squares);
     app.add_system(Stage::PostUpdate, street_lights);
     app.add_system(Stage::Last, screenshots);
     app.add_system(Stage::Last, report);
@@ -310,6 +323,28 @@ fn set_quality(ctx: &mut SystemCtx, q: GraphicsQuality) {
         None => ParticleSettings::for_quality(q),
     };
     *ctx.resources.expect_mut::<ParticleSettings>() = particles;
+    // Low: shadows near the camera only (the far ones cost another pass over most of the city) and
+    // fewer pixels than the tier's own 0.75, for integrated GPUs.
+    let low = q == GraphicsQuality::Low;
+    if low {
+        ctx.resources.expect_mut::<FrameSettings>().render_scale = 0.6;
+    }
+    // In a large window Low goes down to 0.43 while it is under 30 frames a second. Not for
+    // pictures: they must not depend on the frame rate.
+    let d = ctx.resources.expect::<Demo>();
+    let live = !d.headless && d.shots.is_none();
+    let mut resolution = DynamicResolution::default();
+    if low && live {
+        resolution = DynamicResolution::on(30.0);
+        resolution.min_scale = 0.72;
+    }
+    *ctx.resources.expect_mut::<DynamicResolution>() = resolution;
+    let reach = knob("CITY_SHADOW_DISTANCE", if low { 120.0 } else { 360.0 });
+    for shadow in ctx.world.query_mut::<&mut DirectionalShadow>() {
+        if let ShadowFit::Camera { max_distance, .. } = &mut shadow.fit {
+            *max_distance = reach;
+        }
+    }
     ctx.resources.expect_mut::<Demo>().quality = Some(q);
 }
 
@@ -337,7 +372,7 @@ fn setup(ctx: &mut SystemCtx) {
         },
         DirectionalShadow::new().with_fit(ShadowFit::Camera {
             camera: None,
-            max_distance: knob("CITY_SHADOW_DISTANCE", 360.0),
+            max_distance: 360.0,
             receivers: None,
         }),
     ));
@@ -495,6 +530,26 @@ fn choose_quality(ctx: &mut SystemCtx) {
     }
 }
 
+/// Once the city is there: a tier down while it runs too slowly.
+fn keep_pace(ctx: &mut SystemCtx) {
+    let dt = ctx.time().delta_secs();
+    let d = ctx.resources.expect_mut::<Demo>();
+    if d.sky.is_none() || !d.pace.frame(dt) {
+        return;
+    }
+    let lower = match d.quality {
+        Some(GraphicsQuality::Ultra) => GraphicsQuality::High,
+        Some(GraphicsQuality::High) => GraphicsQuality::Medium,
+        Some(GraphicsQuality::Medium) => GraphicsQuality::Low,
+        _ => {
+            d.pace.on = false;
+            return;
+        }
+    };
+    println!("city_demo: too slow, quality: {lower}");
+    set_quality(ctx, lower);
+}
+
 /// The assets are in (or embedded): generate the city off the frame.
 fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
     let facades = |kinds: [Facade; 2]| Textures {
@@ -532,9 +587,9 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
             ],
             glow: procgen::glow_texture(),
             leaf: foliage::jacaranda(),
-            trunk: foliage::trunk(),
+            trunks: [foliage::trunk(), foliage::trunk_far()],
             bark: real::bark(low),
-            crown: foliage::crown(),
+            crowns: [foliage::crown(), foliage::crown_far()],
             ripples: foliage::ripple_frames(24, if low { 192 } else { 384 }),
         })),
         city: Some(space3d::tasks::spawn_compute(city::generate)),
@@ -677,6 +732,7 @@ fn controls(ctx: &mut SystemCtx) {
     if tier && let Some(q) = ctx.resources.expect::<Demo>().quality {
         let next = GraphicsQuality::ALL[(GraphicsQuality::ALL.iter().position(|&t| t == q).unwrap_or(0) + 1) % 4];
         println!("quality: {next}");
+        ctx.resources.expect_mut::<Demo>().pace.on = false;
         set_quality(ctx, next);
     }
     let cam = ctx.resources.expect::<Demo>().camera;
