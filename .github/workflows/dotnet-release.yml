@@ -16,7 +16,7 @@ on:
         required: true
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
-    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/build-engine.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/player.mjs", "dotnet/tools/gameserver.mjs", "dotnet/tools/bundle/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Player/**", "dotnet/src/Space3d.Server/**", "crates/space3d-dotnet-server/**"]
+    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/build-engine.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/player.mjs", "dotnet/tools/check-apk.sh", "dotnet/tools/gameserver.mjs", "dotnet/tools/bundle/**", "dotnet/templates/basic/android/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Player/**", "dotnet/src/Space3d.Server/**", "crates/space3d-dotnet-server/**"]
 
 permissions:
   contents: read
@@ -141,9 +141,62 @@ jobs:
           name: bundle-player-${{ runner.os }}
           path: dotnet/artifacts/bundle/*.zip
 
+  # What Android apps of games are built from: the engine's libraries for phones and emulators, built with the NDK of
+  # the runner (r28 or newer, for 16 KB pages) and checked by build-engine.sh, the dlls and android.props, with the id
+  # of the web part's bundle. An app is made from it before it is added.
+  android:
+    needs: [which, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml pins the toolchain: add the targets to that one, not to `stable`.
+      - run: rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-dotnet@v6
+        with: { global-json-file: dotnet/global.json }
+      - uses: actions/download-artifact@v8
+        with: { name: bundle-web-Linux, path: got }
+      - name: The Android libraries and their zip
+        run: |
+          node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
+          SPACE3D_BUNDLE_ID=$(tar -xOf got/web.tar page/bundle.json | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+          export SPACE3D_BUNDLE_ID
+          bash dotnet/tools/bundle.sh android
+      # What an author does with it, so that a release has no zip that makes no app: the game of its template, with the
+      # web part of the same release beside it, published and checked (tools/check-apk.sh).
+      - name: The .NET workload for Android, and the platform it builds for
+        working-directory: dotnet
+        run: |
+          dotnet workload install android --version 11.0.101.2
+          # The runner's SDK has its licences accepted: nothing to answer.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" < /dev/null > /dev/null
+      - name: An app of the template from the zip, checked
+        run: |
+          game="$RUNNER_TEMP/my-game"
+          mkdir -p "$game/space3d"
+          tar -xf got/web.tar -C "$game/space3d"
+          unzip -qo dotnet/artifacts/bundle/space3d-dotnet-android.zip -d "$game/space3d"
+          cp -r "$game/space3d/template/." "$game/"
+          # So that .NET takes the SDK of the workload above; the zips bring none of this.
+          cp dotnet/global.json "$RUNNER_TEMP/"
+          (cd "$game" && dotnet publish android -c Release \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME_21_X64")
+          JAVA_HOME="$JAVA_HOME_21_X64" bash dotnet/tools/check-apk.sh \
+            "$game/android/bin/Release/net11.0-android/publish/com.example.gemhunt-Signed.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-android
+          path: dotnet/artifacts/bundle/*.zip
+
   # Everything or nothing: a half bundle would be found by somebody.
   upload:
-    needs: [which, build, player]
+    needs: [which, build, player, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

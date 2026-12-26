@@ -5,8 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dotnet="${SPACE3D_DOTNET:-dotnet}"
-# Git for Windows has a tar without zstd; the one of Windows reads .zst and .zip.
-unpack() { if [ -x /c/Windows/System32/tar.exe ]; then /c/Windows/System32/tar.exe -xf "$1" -C "$2"; elif [[ "$1" == *.zip ]]; then unzip -q "$1" -d "$2"; else tar -xf "$1" -C "$2"; fi; }
+# Git for Windows has a tar without zstd; the one of Windows reads .zst and .zip. The Android part brings the template
+# again, so unzip may not ask before it writes over it.
+unpack() { if [ -x /c/Windows/System32/tar.exe ]; then /c/Windows/System32/tar.exe -xf "$1" -C "$2"; elif [[ "$1" == *.zip ]]; then unzip -qo "$1" -d "$2"; else tar -xf "$1" -C "$2"; fi; }
 (cd artifacts/bundle && sha256sum -c space3d-dotnet-SHA256SUMS)
 rm -rf artifacts/try
 mkdir -p artifacts/try/space3d
