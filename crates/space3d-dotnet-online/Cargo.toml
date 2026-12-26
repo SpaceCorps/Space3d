@@ -1,6 +1,6 @@
 [package]
 name = "space3d-dotnet-online"
-description = "Accounts for multiplayer games written in C#: where the server is, who the player is, and the way into a room"
+description = "Accounts for multiplayer games written in C#: where the server is, who the player is, their saved data, and the way into a room"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

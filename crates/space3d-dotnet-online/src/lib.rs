@@ -3,14 +3,18 @@
 //! `Net.Connect("https://host")` of a game is a guest account at the server's player service, kept on this device by
 //! a random secret ([`Device`]), and a place in a room by quick play, joined with the ticket that the service gives.
 //! The engine's client of that room is `space3d-dotnet-client`. Nothing here is for the developer's `ws://` address.
+//! `Net.Load`, `Net.Save` and `Net.Name` are the account's saved data and name, with a room or without one.
 //!
-//! [`add`] answers `NET_SIGN_IN`, `NET_SIGN_OUT` and `NET_ACCOUNT`, and takes one step a frame: nothing waits.
+//! [`add`] answers `NET_SIGN_IN`, `NET_SIGN_OUT`, `NET_ACCOUNT`, `NET_LOAD`, `NET_SAVE`, `NET_NAME` and `NET_DATA`,
+//! and takes one step a frame: nothing waits.
 
 mod account;
 mod address;
 mod device;
 mod name;
 mod requests;
+mod saves;
+mod signer;
 mod way;
 
 pub use account::{Account, Trouble, sign_in};

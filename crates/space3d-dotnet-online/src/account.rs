@@ -1,8 +1,9 @@
-//! The guest account at a server: signing in with the device's secret, the name, and quick play.
+//! The guest account at a server: signing in with the device's secret, the name, quick play and saved data.
 
+use crate::saves::MOST_VALUE;
 use crate::{Address, clean_name};
 use space3d_net::{Http, NetError};
-use space3d_replication::api::{Assignment, QuickPlayRequest, UpdateProfileRequest};
+use space3d_replication::api::{Assignment, PutPlayerDataRequest, QuickPlayRequest, UpdateProfileRequest};
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_tasks::{Task, spawn};
 use std::time::Duration;
@@ -98,6 +99,58 @@ impl Account {
             let answer = account.ask(|api| api.quick_play(&request)).await?;
             answer.map_err(|err| account.trouble(&err, &mode))
         })
+    }
+
+    /// What is saved under `key`, `None` when nothing is; a value that is no string as its JSON. An error says why
+    /// it was not read, which is not the same as nothing saved.
+    pub(crate) async fn load(&mut self, key: &str) -> Result<Option<String>, String> {
+        let answer = self.ask(|api| api.get_data(key)).await;
+        let value = match answer.map_err(|trouble| trouble.why().to_owned())? {
+            Ok(entry) => entry.value,
+            // The service's answer for a key with nothing saved; another 404 is not that.
+            Err(OnlineError::Api { status: 404, error }) if error.code == "not_found" => return Ok(None),
+            Err(err) => return Err(self.trouble(&err, "").why().to_owned()),
+        };
+        let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+        if value.len() > MOST_VALUE {
+            return Err(format!("what is saved under '{key}' is longer than 16 KiB"));
+        }
+        Ok(Some(value))
+    }
+
+    /// Keep `value` under `key`, in place of what was there.
+    pub(crate) async fn save(&mut self, key: &str, value: String) -> Result<(), String> {
+        let request = PutPlayerDataRequest {
+            value: value.into(),
+            expected_version: None,
+        };
+        let answer = self.ask(|api| api.put_data(key, &request)).await;
+        match answer.map_err(|trouble| trouble.why().to_owned())? {
+            Ok(_) => Ok(()),
+            Err(OnlineError::Api { status: 403, error }) if error.code == "read_only" => {
+                Err("only the server writes this key".into())
+            }
+            Err(err) => Err(self.trouble(&err, "").why().to_owned()),
+        }
+    }
+
+    /// The account takes `name`, when it has another.
+    pub(crate) async fn rename(&mut self, name: &str) -> Result<(), String> {
+        let name = clean_name(name);
+        if name.is_empty() || name == self.name {
+            return Ok(());
+        }
+        let update = UpdateProfileRequest {
+            display_name: Some(name),
+        };
+        let answer = self.ask(|api| api.update_profile(&update)).await;
+        match answer.map_err(|trouble| trouble.why().to_owned())? {
+            Ok(profile) => {
+                self.name = clean_name(&profile.display_name);
+                Ok(())
+            }
+            Err(err) => Err(self.trouble(&err, "").why().to_owned()),
+        }
     }
 
     /// A call of the service as this player. The client renews a session that runs out; one that is gone, or that

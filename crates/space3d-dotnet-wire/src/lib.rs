@@ -318,6 +318,13 @@ numbers! {
         NET_CHANGED = 3,
         /// A message arrived (`message, length, bytes`).
         NET_MESSAGE = 4,
+
+        /// An answer of `NET_DATA`: it did not work, and the text says why.
+        DATA_FAILED = 0,
+        /// The text is what was loaded.
+        DATA_VALUE = 1,
+        /// The value is saved, or nothing was saved under the key.
+        DATA_DONE = 2,
     }
 }
 
@@ -408,6 +415,13 @@ ops! {
     NET_SIGN_IN = 13, "url text, name text, profile text, folder text, mode text";
     /// Stop that, and leave the room that it joined.
     NET_SIGN_OUT = 14, "";
+    /// Read a key of the player's saved data, signing in as NET_SIGN_IN would when need be; no room is needed. The
+    /// answer, with the same id, comes by NET_DATA.
+    NET_LOAD = 15, "url text, name text, profile text, folder text, id u32, key text";
+    /// Keep a text under a key of the player's saved data, likewise.
+    NET_SAVE = 16, "url text, name text, profile text, folder text, id u32, key text, value text";
+    /// The account takes this name; without a sign-in, the next one does.
+    NET_NAME = 17, "url text, name text, profile text, folder text";
 
     /// What a scene file holds. It can be longer than one answer: ask again from where the last one ended.
     DESCRIBE = 64, "path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))";
@@ -422,6 +436,8 @@ ops! {
     /// The sign-in of a server with accounts. While `owns` is 1, its status (NET_OFFLINE and the others) and reason
     /// count, not those of NET_POLL. The name is the player's as the server has it, empty until signed in.
     NET_ACCOUNT = 69, "-> owns u32, status u32, reason text, name text";
+    /// The next answer of a NET_LOAD or a NET_SAVE, if there is one; the outcome is DATA_FAILED or another of those.
+    NET_DATA = 70, "-> there u32, id u32, outcome u32, text";
 }
 
 /// A 64-bit number (FNV-1a) over all of the above.
