@@ -68,7 +68,7 @@ pub fn center_on_origin(mesh: &mut MeshData) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::mesh::face_cross;
+    use crate::face_cross;
 
     #[test]
     fn translate_rotate_scale() {

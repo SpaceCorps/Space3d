@@ -197,7 +197,7 @@ pub fn rotate180(img: &ImageData) -> ImageData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::texture::white_noise;
+    use crate::white_noise;
 
     fn gradient(w: u32, h: u32) -> ImageData {
         let mut img = ImageData::new(w, h);

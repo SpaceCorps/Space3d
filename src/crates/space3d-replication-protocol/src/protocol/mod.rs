@@ -24,9 +24,8 @@ pub mod handshake;
 pub mod input;
 pub mod snapshot;
 
-use crate::Tick;
-use crate::transport::Lane;
 use crate::wire::{DecodeError, Reader, Writer, postcard_exact};
+use crate::{Lane, Tick};
 use handshake::{Disconnect, Hello, Reject, Welcome};
 use serde::Serialize;
 use smallvec::SmallVec;

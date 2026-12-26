@@ -37,6 +37,8 @@ space3d-render-post = { path = "src/crates/space3d-render-post" }
 space3d-render-extract = { path = "src/crates/space3d-render-extract" }
 space3d-render-backend = { path = "src/crates/space3d-render-backend" }
 space3d-render = { path = "src/crates/space3d-render" }
+space3d-mesh-edit = { path = "src/crates/space3d-mesh-edit" }
+space3d-texture-edit = { path = "src/crates/space3d-texture-edit" }
 space3d-assets = { path = "src/crates/space3d-assets" }
 space3d-net = { path = "src/crates/space3d-net" }
 space3d-db = { path = "src/crates/space3d-db" }
@@ -80,6 +82,8 @@ space3d-editor = { path = "src/crates/space3d-editor" }
 space3d-stories = { path = "src/crates/space3d-stories" }
 space3d-test-image = { path = "src/crates/space3d-test-image" }
 space3d-test = { path = "src/crates/space3d-test" }
+space3d-replication-protocol = { path = "src/crates/space3d-replication-protocol" }
+space3d-replication-transport = { path = "src/crates/space3d-replication-transport" }
 space3d-replication = { path = "src/crates/space3d-replication" }
 space3d-server = { path = "src/crates/space3d-server" }
 space3d-server-ops = { path = "src/crates/space3d-server-ops" }

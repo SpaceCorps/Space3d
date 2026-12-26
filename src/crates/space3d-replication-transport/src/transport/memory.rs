@@ -1,14 +1,28 @@
 //! In-process network with a virtual clock and per-link [`ConditionedQueue`]s: server and
 //! clients in one process, fully deterministic for a given seed (AGENTS rule 4).
 //!
-//! ```ignore
+//! ```
+//! use space3d_replication_transport::time::{ManualClock, NetClockHandle};
+//! use space3d_replication_transport::transport::{ClientTransport, LinkEvent, LinkState};
+//! use space3d_replication_transport::transport::conditioner::{LinkConditions, LinkProfile, Semantics};
+//! use space3d_replication_transport::transport::memory::MemoryNetwork;
+//! use std::{sync::Arc, time::Duration};
+//!
 //! let clock = ManualClock::new();
 //! let net = MemoryNetwork::new(7, NetClockHandle(Arc::new(clock.clone())), Semantics::Stream);
-//! let server = net.server_endpoint();            // LinkEvent source for the room / gateway
-//! let connector = net.connector(LinkProfile::symmetric(LinkConditions::mobile_4g()));
-//! let mut client = connector.connect("mem://room")?; // appears as LinkEvent::Opened on `server`
-//! clock.advance(Duration::from_millis(16));
-//! net.pump();                                      // deliver everything due
+//! let server = net.server_endpoint();
+//! let latency = Duration::from_millis(10);
+//! let link = LinkConditions { latency, ..LinkConditions::perfect() };
+//! let client = net.connector(LinkProfile::symmetric(link)).connect_memory();
+//! assert_eq!(client.state(), LinkState::Connecting);
+//!
+//! clock.advance(latency);
+//! net.pump();
+//! assert!(matches!(server.drain().as_slice(), [LinkEvent::Opened { .. }]));
+//!
+//! clock.advance(latency);
+//! net.pump();
+//! assert_eq!(client.state(), LinkState::Open);
 //! ```
 //!
 //! Link timeline: `connect` at `t` → the server sees `Opened` at `t + up.latency`, the client
@@ -20,9 +34,9 @@ use super::{
     ClientTransport, CloseCode, Connector, Lane, LinkEvent, LinkState, LinkTx, PeerInfo, TransportCaps, TransportError,
     TransportStats,
 };
-use crate::LinkId;
 use crate::time::NetClockHandle;
 use parking_lot::Mutex;
+use space3d_replication_protocol::LinkId;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;

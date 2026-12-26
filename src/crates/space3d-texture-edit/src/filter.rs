@@ -198,7 +198,7 @@ pub fn normal_map_from_height(img: &ImageData, strength: f32) -> ImageData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::texture::{checker, white_noise};
+    use crate::{checker, white_noise};
 
     #[test]
     fn convolution_keeps_tap_order_at_edges_and_tails() {

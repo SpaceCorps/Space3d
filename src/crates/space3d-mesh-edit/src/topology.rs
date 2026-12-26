@@ -489,7 +489,7 @@ pub fn decimate_to_grid(mesh: &mut MeshData, resolution: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::mesh::bounding_box;
+    use crate::bounding_box;
 
     #[test]
     fn weld_cube_ignoring_attributes() {
