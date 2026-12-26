@@ -387,6 +387,7 @@ mod tests {
             exposure_format: float.then_some(wgpu::TextureFormat::R32Float),
             read_only_depth: true,
             msaa_depth_resolve: true,
+            sample_attached_depth: float,
             compute,
             compute_histogram: compute,
             timestamps: false,

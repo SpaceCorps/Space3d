@@ -61,6 +61,18 @@ space3d-view-guides = { path = "crates/space3d-view-guides" }
 space3d-host-bridge = { path = "crates/space3d-host-bridge" }
 space3d-editor-protocol = { path = "crates/space3d-editor-protocol" }
 space3d-editor-reports = { path = "crates/space3d-editor-reports" }
+space3d-dotnet-wire = { path = "crates/space3d-dotnet-wire" }
+space3d-dotnet-bounds = { path = "crates/space3d-dotnet-bounds" }
+space3d-dotnet-files = { path = "crates/space3d-dotnet-files" }
+space3d-dotnet-gen = { path = "crates/space3d-dotnet-gen" }
+space3d-dotnet-rows = { path = "crates/space3d-dotnet-rows" }
+space3d-dotnet-scenes = { path = "crates/space3d-dotnet-scenes" }
+space3d-dotnet-steer-bench = { path = "crates/space3d-dotnet-steer-bench" }
+space3d-dotnet-host = { path = "crates/space3d-dotnet-host" }
+space3d-dotnet-window = { path = "crates/space3d-dotnet-window" }
+space3d-dotnet-schema = { path = "crates/space3d-dotnet-schema" }
+space3d-dotnet-server = { path = "crates/space3d-dotnet-server" }
+space3d-dotnet-client = { path = "crates/space3d-dotnet-client" }
 space3d-platform = { path = "crates/space3d-platform" }
 space3d-ui = { path = "crates/space3d-ui" }
 space3d-editor = { path = "crates/space3d-editor" }
@@ -134,6 +146,9 @@ base64 = "0.23.1"
 
 # db
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+
+# physics
+rapier3d = "0.36.1"
 
 # audio
 kira = "0.12.6"

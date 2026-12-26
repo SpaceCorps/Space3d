@@ -32,6 +32,10 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
    joiner U+2060). After an egui bump run
    `python3 scripts/update-epaint.py`; after editing `third_party/epaint`, `--refresh` the patch
    (`third_party/README.md`).
+10. **Games in C# (`dotnet/`, a preview) and their crates change together.** Whoever changes
+   `space3d-dotnet-wire` runs `cargo run -p space3d-dotnet-gen` and commits the made files; whoever
+   changes what a bridge crate does looks at `dotnet/src` in the same commit. Only
+   `.github/workflows/dotnet*.yml` needs .NET, nothing else here does. See `dotnet/README.md`.
 
 ## Crate map
 | crate | role |
@@ -79,5 +83,22 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-render-lighting` | directional shadow fit, skybox and environment bindings |
 | `space3d-test-image` | image comparisons and PNG I/O without app or renderer dependencies |
 | `space3d-test` | test harness: headless app, input simulation, golden screenshot diffing |
+| `space3d-dotnet-wire` | games in C#: the memory that Rust and .NET share, written by hand only here |
+| `space3d-dotnet-gen` | games in C#: makes the C#, JavaScript and Markdown files from that layout |
+| `space3d-dotnet-rows` | games in C#: slots, and entities copied to rows and back |
+| `space3d-dotnet-scenes` | games in C#: scene files with C# components, bodies and meshes that go with their entity |
+| `space3d-dotnet-host` | games in C#: the plugin that runs the rules in the fixed tick and does their commands |
+| `space3d-dotnet-bounds` | games in C#: the box around a model file, read without decoding the model |
+| `space3d-dotnet-files` | games in C#: the files of a game, for the bridge and the engine's loaders |
+| `space3d-dotnet-web`, `space3d-dotnet-native` | games in C#: the engine as a browser module and as a native library |
+| `space3d-dotnet-window` | games in C#: a window around the bridge, for the desktop player |
+| `space3d-dotnet-bridge-tests`, `space3d-dotnet-growth-tests` | tests of these; what stays in memory when things come and go |
+| `space3d-dotnet-schema` | multiplayer games in C#: the protocol that C# describes, registered by server and client |
+| `space3d-dotnet-server` | multiplayer games in C#: the engine's dedicated server around C# rooms, loaded by `dotnet/src/Space3d.Server` |
+| `space3d-dotnet-server-tests` | tests of these two, and the server in memory that the C# tests drive |
+| `space3d-dotnet-client` | multiplayer games in C#: the engine's replication client behind the C# `Net`, for the desktop player and the page |
+| `space3d-dotnet-client-tests` | tests of it, against the server in memory |
+| `space3d-dotnet-steer-bench` | games in C#: the sample's steering written in Rust, to compare the speed |
+| `space3d-dotnet-scene-bench` | games in C#: the bench scene as a game in Rust, without a window, to compare whole ticks |
 | `space3d-cli` | `space3d` binary: new/run/build/test/stories/snapshot/publish |
 | `space3d` | facade + prelude |

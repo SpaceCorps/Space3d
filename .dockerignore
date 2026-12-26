@@ -23,6 +23,7 @@ pkg
 **/*.sqlite3
 
 # not needed to compile the server
+dotnet
 docs
 scripts
 **/__screenshots__

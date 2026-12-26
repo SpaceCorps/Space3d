@@ -71,11 +71,26 @@ static ANDROID_APP: std::sync::OnceLock<AndroidApp> = std::sync::OnceLock::new()
 /// in the statics of everything it was given to.
 #[cfg(target_os = "android")]
 pub fn android_main_entry(android_app: AndroidApp, build: impl FnOnce(&mut space3d_core::App)) {
-    let _ = ANDROID_APP.set(android_app);
-    let mut app = space3d_core::App::new();
-    build(&mut app);
-    app.run();
-    tracing::info!("Android: the activity is gone, the process ends");
+    android_main_run(android_app, || {
+        let mut app = space3d_core::App::new();
+        build(&mut app);
+        app.run();
+    });
+}
+
+/// [`android_main_entry`] for a library whose host makes and runs the [`space3d_core::App`]
+/// itself (`space3d-dotnet-native`): stash the [`AndroidApp`] for the event loop, call `run`, and
+/// end the process when it returns, for the reasons given there. When `run` returns with the
+/// activity still there (the host could not start its game), the activity is finished first.
+#[cfg(target_os = "android")]
+pub fn android_main_run(android_app: AndroidApp, run: impl FnOnce()) -> ! {
+    let _ = ANDROID_APP.set(android_app.clone());
+    run();
+    // Android starts a process again that ends under a live activity, so finish one first.
+    if !crate::android::activity_destroyed(&android_app) {
+        crate::android::finish_activity(&android_app);
+    }
+    tracing::info!("Android: the process ends");
     // `_exit`, not `exit`: the C library's exit handlers destroy statics that Android's own
     // threads (the UI's render threads) still use, and the process would end with an abort
     // (seen: "pthread_mutex_lock called on a destroyed mutex", SIGABRT in hwuiTask).
@@ -86,7 +101,8 @@ pub fn android_main_entry(android_app: AndroidApp, build: impl FnOnce(&mut space
     unsafe { _exit(0) }
 }
 
-/// The activity's handle, once [`android_main_entry`] has it (so: from the game's `build` on).
+/// The activity's handle, once [`android_main_entry`] or [`android_main_run`] has it (so: from
+/// the game's `build` on).
 /// For what the engine does not wrap: `asset_manager()`, `internal_data_path()`, the soft keyboard.
 #[cfg(target_os = "android")]
 pub fn android_app() -> Option<AndroidApp> {
@@ -95,7 +111,8 @@ pub fn android_app() -> Option<AndroidApp> {
 
 /// The folder a phone app may write its settings, saves and logs in: Android's internal files
 /// directory, iOS's `Library/Application Support` in the app's container. `None` on other
-/// systems (a desktop game picks its own place) and on Android before [`android_main_entry`].
+/// systems (a desktop game picks its own place) and on Android before `android_main_entry` or
+/// `android_main_run`.
 /// The folder may not exist yet.
 pub fn data_dir() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "android")]

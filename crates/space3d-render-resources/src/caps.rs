@@ -33,6 +33,10 @@ frame_record! {
         pub read_only_depth: bool,
         /// Multisampled depth can be resolved with a fragment pass (`read_only_depth` backends).
         pub msaa_depth_resolve: bool,
+        /// A pass may sample the scene depth while it is also attached read-only. False on Qualcomm
+        /// Adreno with Vulkan on Windows, whose driver hangs the GPU doing so (the device is lost at
+        /// the SceneRead pass); that pass then samples an unattached depth, as on GL.
+        pub sample_attached_depth: bool,
         /// [`RenderCapabilities::compute`] and `indirect` (culling-class compute).
         pub compute: bool,
         /// `compute` with ≥ 256 invocations per workgroup and ≥ 1 KiB of workgroup storage (the
@@ -54,6 +58,24 @@ frame_record! {
         /// Instances one top-level acceleration structure can hold (0 without ray tracing).
         pub rt_max_instances: u32,
     }
+}
+
+/// Qualcomm's PCI vendor id.
+const QUALCOMM: u32 = 0x5143;
+
+/// Adreno X2-85 (Windows on Arm, Vulkan driver of 2026-03-30) loses the device in a pass that
+/// samples the depth attachment it tests against (see [`GraphicsCaps::sample_attached_depth`]).
+fn sampling_attached_depth_hangs(info: &wgpu::AdapterInfo) -> bool {
+    cfg!(windows) && info.backend == wgpu::Backend::Vulkan && info.vendor == QUALCOMM
+}
+
+/// Windows' software adapter (WARP, "Microsoft Basic Render Driver": a PC without a graphics card, GitHub's
+/// runners) ends the program with an access violation in `d3d10warp.dll` when a compute shader reaches a
+/// barrier through a branch on a value read at run time: after an early `return`, or inside an `if`. The
+/// engine's culling, draw compaction and particle shaders do that, so WARP gets no compute
+/// ([`RenderCapabilities::compute`]): CPU culling, direct draws and CPU particles, as on WebGL2.
+fn compute_barriers_crash(info: &wgpu::AdapterInfo) -> bool {
+    info.backend == wgpu::Backend::Dx12 && info.device_type == wgpu::DeviceType::Cpu
 }
 
 /// The features every area asks for on top of the renderer's own; optional, intersected with
@@ -142,6 +164,7 @@ impl GraphicsCaps {
             exposure_format,
             read_only_depth,
             msaa_depth_resolve: read_only_depth && depth_msaa,
+            sample_attached_depth: read_only_depth && !sampling_attached_depth_hangs(&adapter.get_info()),
             compute,
             compute_histogram: compute
                 && limits.max_compute_invocations_per_workgroup >= 256
@@ -192,6 +215,7 @@ impl GraphicsCaps {
         if downlevel.no_read_only_depth {
             c.read_only_depth = false;
             c.msaa_depth_resolve = false;
+            c.sample_attached_depth = false;
         }
         if downlevel.no_float_targets || downlevel.no_read_only_depth {
             // The traced effects run in the HDR post chain on the scene depth.
@@ -207,7 +231,8 @@ impl GraphicsCaps {
 pub struct RenderCapabilities {
     /// Adapter description.
     pub adapter: wgpu::AdapterInfo,
-    /// Compute shaders + enough storage buffers for GPU culling.
+    /// Compute shaders + enough storage buffers for GPU culling. False on Windows' software adapter (WARP):
+    /// its driver crashes in the engine's compute shaders.
     pub compute: bool,
     /// Indirect draws supported.
     pub indirect: bool,
@@ -239,10 +264,12 @@ impl RenderCapabilities {
         let dl = adapter.get_downlevel_capabilities();
         let limits = device.limits();
         let features = device.features();
+        let info = adapter.get_info();
         let compute = dl.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
             && limits.max_storage_buffers_per_shader_stage >= 4
             && limits.max_compute_workgroup_size_x >= 64
-            && limits.max_compute_invocations_per_workgroup >= 64;
+            && limits.max_compute_invocations_per_workgroup >= 64
+            && !compute_barriers_crash(&info);
         let indirect = dl.flags.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
         let base_vertex = dl.flags.contains(wgpu::DownlevelFlags::BASE_VERTEX);
         let ifi = features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
@@ -257,7 +284,7 @@ impl RenderCapabilities {
                 .flags
                 .sample_count_supported(4);
         Self {
-            adapter: adapter.get_info(),
+            adapter: info,
             compute,
             indirect,
             indirect_first_instance: ifi,
@@ -303,6 +330,7 @@ mod tests {
             exposure_format: Some(wgpu::TextureFormat::R32Float),
             read_only_depth: true,
             msaa_depth_resolve: true,
+            sample_attached_depth: true,
             compute: true,
             compute_histogram: true,
             timestamps: true,

@@ -1,7 +1,15 @@
-# Space3d
+# Space3d: cross-platform 3D game engine in Rust
 
-**A cross-platform 3D game engine in Rust — one codebase for desktop, the web, Android and iOS,
-with testing built in from the first line.**
+[![A space battle rendered with Space3d](site/public/img/og.png)](https://space3d.dev)
+
+[![CI](https://github.com/SpaceCorps/Space3d/actions/workflows/ci.yml/badge.svg)](https://github.com/SpaceCorps/Space3d/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/SpaceCorps/Space3d?label=version)](https://github.com/SpaceCorps/Space3d/releases/latest)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+**One Rust codebase for desktop, the web, Android and iOS, with testing built in from the first
+line.** Space3d is the engine behind the space MMO [SpaceCorps 2027](https://play.spacecorps.tech/).
+
+[Website](https://space3d.dev) · [Documentation](https://space3d.dev/docs/) · [Install](#install) · [Quickstart](#quickstart) · [Platform support](#platform-support) · [Examples](#examples)
 
 Space3d is a small, modular engine built on [wgpu](https://wgpu.rs) and
 [winit](https://github.com/rust-windowing/winit): an ECS (hecs) with a deterministic fixed
@@ -351,6 +359,15 @@ SPACE3D_HEADLESS=1 SPACE3D_EXIT_AFTER_FRAMES=60 cargo run -p hello_cube   # no w
 SPACE3D_HEADLESS=1 cargo run -p graphics_showcase --release   # writes graphics_showcase.png
 ```
 
+## Games in C# (preview)
+
+Games can also be written in C#. They run on the same engine, built once in release mode, so a changed line is on the
+page after a C# compile and without a Rust build. Take C# for small games, alone or (within limits) together; take Rust
+for large online games, very many things or the best speed. It is a preview: the browser and the desktop, a part of the
+engine, and names may still change.
+Start at [dotnet/README.md](dotnet/README.md); the measurements are in [dotnet/docs/PROOF.md](dotnet/docs/PROOF.md).
+Nobody who writes a game in Rust needs .NET.
+
 ## Dependency policy: latest stable only
 
 Every dependency is pinned to its newest **stable** release (no alpha/beta/rc) in
@@ -371,6 +388,15 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+## Related projects
+
+- [SpaceCorps 2027](https://github.com/SpaceCorps/play): the space MMO built on Space3d
+- [Space3d-Molecular](https://github.com/SpaceCorps/Space3d-Molecular): molecular dynamics with a live Space3d viewer
+- [open-apple-models](https://github.com/SpaceCorps/open-apple-models): tool calling and game AI for Apple's on-device Foundation Models
+- [rux](https://github.com/SpaceCorps/rux): one tool for Rust toolchains, builds and disk use
+
+Built by [SpaceCorps](https://spacecorps.tech). More projects: [github.com/SpaceCorps](https://github.com/SpaceCorps).
 
 ## License
 
