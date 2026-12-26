@@ -1,3 +1,6 @@
 bin/
 obj/
 /space3d/
+# Keys that sign an app: never in a repository.
+*.keystore
+*.jks
