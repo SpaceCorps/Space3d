@@ -1,9 +1,9 @@
 // node tools/try-ios.mjs <app bundle>
 // Gem Hunt's iOS app (src/Space3d.iOS) on a new iPhone simulator of the newest iOS runtime, on a Mac with Xcode:
 // installed and started, until C# says in its log that it ticks, then says it again, and a picture of the screen shows
-// the ball and the gate. The app's output, the system's log of the app, the picture and any crash report go to
-// artifacts/pictures. When the simulator does not come up or take the app, one more is tried, which GitHub's runners
-// need now and then (actions/runner-images#15374).
+// the game: the orange of the ball and the crates, and the red of the gate. The app's output, the system's log of the
+// app, the picture and any crash report go to artifacts/pictures. When the simulator does not come up or take the app,
+// one more is tried, which GitHub's runners need now and then (actions/runner-images#15374).
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -151,8 +151,9 @@ function share({ width, height, step, size, data }, colour) {
   return count / (width * height);
 }
 
-// The ball and the gate as in try-android.mjs, with room for a simulator's picture in the wider Display P3.
-const ball = (r, g, b) => r > 200 && g > 80 && g < 210 && b < 135 && r - b > 100;
+// Wider than the colours of try-android.mjs, for a simulator's picture may be in Display P3. So the crates count with
+// the ball, which alone would fill little more than the share that is asked for.
+const orange = (r, g, b) => r > 200 && g > 80 && g < 210 && b < 135 && r - b > 100;
 const gate = (r, g, b) => r > 80 && g < r * 0.4 && b < r * 0.55;
 
 /** A picture of the screen, kept as ios.png, and whether the game is on it. */
@@ -160,9 +161,10 @@ function picture() {
   const file = path.join(pictures, "ios.png");
   simctl(120, ["io", device, "screenshot", "--type=png", file]);
   const shot = pixels(readFileSync(file));
-  const [balls, gates] = [share(shot, ball), share(shot, gate)];
-  console.log(`ios.png: ${shot.width}x${shot.height}, ball ${(balls * 100).toFixed(2)} %, gate ${(gates * 100).toFixed(2)} %`);
-  return balls > 0.001 && gates > 0.001;
+  const [oranges, gates] = [share(shot, orange), share(shot, gate)];
+  const percent = (part) => `${(part * 100).toFixed(2)} %`;
+  console.log(`ios.png: ${shot.width}x${shot.height}, ball and crates ${percent(oranges)}, gate ${percent(gates)}`);
+  return oranges > 0.001 && gates > 0.001;
 }
 
 for (let attempt = 1; ; attempt++) {
