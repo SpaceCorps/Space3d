@@ -82,18 +82,31 @@ pub fn android_main_entry(android_app: AndroidApp, build: impl FnOnce(&mut space
 /// itself (`space3d-dotnet-native`): stash the [`AndroidApp`] for the event loop, call `run`, and
 /// end the process when it returns, for the reasons given there. When `run` returns with the
 /// activity still there (the host could not start its game), the activity is finished first.
+///
+/// A second call in one process means a second activity while the first is still there: the
+/// player left with Back and tapped the icon at once, or a start cleared the task. winit makes
+/// one event loop in a process, so `run` is not called: the process ends under the new activity,
+/// and Android starts that one again in a new process.
 #[cfg(target_os = "android")]
 pub fn android_main_run(android_app: AndroidApp, run: impl FnOnce()) -> ! {
-    let _ = ANDROID_APP.set(android_app.clone());
+    if ANDROID_APP.set(android_app.clone()).is_err() {
+        tracing::info!("Android: a second activity in this process, which ends so that it starts in a new one");
+        end_process();
+    }
     run();
     // Android starts a process again that ends under a live activity, so finish one first.
     if !crate::android::activity_destroyed(&android_app) {
         crate::android::finish_activity(&android_app);
     }
     tracing::info!("Android: the process ends");
-    // `_exit`, not `exit`: the C library's exit handlers destroy statics that Android's own
-    // threads (the UI's render threads) still use, and the process would end with an abort
-    // (seen: "pthread_mutex_lock called on a destroyed mutex", SIGABRT in hwuiTask).
+    end_process()
+}
+
+/// `_exit`, not `exit`: the C library's exit handlers destroy statics that Android's own
+/// threads (the UI's render threads) still use, and the process would end with an abort
+/// (seen: "pthread_mutex_lock called on a destroyed mutex", SIGABRT in hwuiTask).
+#[cfg(target_os = "android")]
+fn end_process() -> ! {
     unsafe extern "C" {
         fn _exit(status: i32) -> !;
     }

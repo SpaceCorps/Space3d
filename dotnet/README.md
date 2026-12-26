@@ -104,6 +104,28 @@ From the repository, with Rust: `bash tools/build-engine.sh native && bash tools
 `node tools/player.mjs win-x64 samples/roll-and-collect` (or `linux-x64`, `osx-arm64`, on that system) makes
 `artifacts/desktop/roll-and-collect-win-x64/`.
 
+## On Android (a first proof)
+
+Not a way to ship a game yet. `src/Space3d.Android` is Gem Hunt as an app: its activity is Android's `NativeActivity`,
+and the engine's library runs the game while C# has the rules, on a phone as on a desktop. It needs the .NET workload
+`android`, a JDK 21 and an Android SDK with platform 37 and an NDK r28 or newer. From the repository:
+
+```bash
+dotnet workload install android --version 11.0.101.2
+export ANDROID_NDK_HOME=<the NDK>
+bash tools/build-engine.sh android           # the engine for phones (arm64) and emulators (x86_64), once
+dotnet build src/Space3d.Android -c Release -p:AndroidSdkDirectory=<the SDK> -p:JavaSdkDirectory=<the JDK>
+```
+
+The APK is in `artifacts/dotnet/bin/Space3d.Android/release/`. `ANDROID_HOME=<the SDK> node tools/try-android.mjs <apk>`
+plays it on a running x86_64 emulator and checks the pictures; start that with `-gpu lavapipe`, for with SwiftShader
+(emulator 37.2) only one of the first frames reaches the screen. No phone has run it yet.
+
+Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it
+does nothing yet (C# sees `Escape`). What the game throws is shown over the picture and in `adb logcat -s space3d`. A
+Release build can leave the game's own file and line out of that trace, for the JIT inlines code that runs often into
+the engine; a Debug build names them, and so does `-p:TieredPGO=false`, at a cost in speed.
+
 ## Multiplayer
 
 A multiplayer game is written once, in one set of C# files: what server and players share, the rules of a room as a
@@ -397,7 +419,9 @@ and the page in headless Chrome.
 | `src/Space3d` | What games use. Knows no platform |
 | `src/Space3d.Browser` | .NET for the browser, trimmed by `games-may-use.xml`. The only project that knows the browser |
 | `src/Space3d.Testing` | `TestGame`: a game without a window |
-| `src/Space3d.Player` | The desktop player: window, the game's dll and files, `--watch` |
+| `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and, later, the apps for phones |
+| `src/Space3d.Player` | The desktop player: the game's dll and files from a folder, `--watch`, scripted keys |
+| `src/Space3d.Android` | Gem Hunt as an Android app: the proof that C# and `NativeActivity` share one engine library |
 | `src/Space3d.Server` | The server of a multiplayer game: loads its dll into the engine's server |
 | `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
 | `samples/arena` | The multiplayer sample: shared, server and player C# files, two scene files |
@@ -408,6 +432,7 @@ and the page in headless Chrome.
 | `tools/player.mjs`, `tools/try-player.mjs` | Makes the desktop player of a system, and a game's program; checks them |
 | `tools/gameserver.mjs` | Makes the server of multiplayer games for a system |
 | `tools/try-multiplayer.mjs`, `tools/try-image.mjs` | Check a multiplayer game end to end (desktop and page), and the server's Docker image |
+| `tools/try-android.mjs` | Plays the Android app on an emulator and checks its pictures |
 | `tools/measure` | The measurements of `docs/PROOF.md` |
 | `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |
 | `artifacts` | Everything that is built, not in git. Several GB with the cargo folder of the prebuilt engine |

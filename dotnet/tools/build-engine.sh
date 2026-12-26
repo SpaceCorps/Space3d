@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The prebuilt engine: `web` (artifacts/engine) or `native` (artifacts/native), once for all C# games; `server`
-# (artifacts/server) for multiplayer ones.
+# (artifacts/server) for multiplayer ones; `android` (artifacts/android/<abi>) for their Android apps.
 # In release mode and in a cargo folder of its own (artifacts/cargo). The settings for the browser are
 # those of the engine's `space3d build --target web --release`; they stand here and not in a new
 # profile, which would cost everybody who builds the workspace gigabytes.
@@ -69,8 +69,45 @@ server)
   done
   ls -l "$out/server" "$out/server-test"
   ;;
+android)
+  # For phones (arm64-v8a) and for emulators on a PC (x86_64), or only those that are named. Built with the clang of
+  # API 28 (Android 9, the oldest the engine's apps run on) from an NDK r28 or newer, which aligns for 16 KB pages by
+  # itself, as Google Play asks. --no-undefined: a function that Android 9 lacks stops the build here. Without it the
+  # library links, and then does not load on such a phone.
+  ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+  cmd=
+  # On Windows the NDK's compiler of one API level is a .cmd file.
+  if command -v cygpath > /dev/null; then ndk="$(cygpath -m "$ndk")" cmd=.cmd; fi
+  if [ ! -d "$ndk/toolchains/llvm/prebuilt" ]; then
+    echo "ANDROID_NDK_HOME must name an Android NDK, r28 or newer" >&2
+    exit 1
+  fi
+  bin="$(echo "$ndk"/toolchains/llvm/prebuilt/*/bin)"
+  export ANDROID_NDK_HOME="$ndk" ANDROID_NDK_ROOT="$ndk"
+  shift
+  if [ $# -eq 0 ]; then set -- arm64-v8a x86_64; fi
+  for abi in "$@"; do
+    case "$abi" in
+    arm64-v8a) target=aarch64-linux-android ;;
+    x86_64) target=x86_64-linux-android ;;
+    *)
+      echo "no Android ABI $abi: arm64-v8a or x86_64" >&2
+      exit 1
+      ;;
+    esac
+    clang="$bin/${target}28-clang$cmd"
+    name="${target//-/_}"
+    env "CC_$name=$clang" "AR_$name=$bin/llvm-ar" "CARGO_TARGET_$(echo "$name" | tr a-z A-Z)_LINKER=$clang" \
+      cargo rustc --locked --release -p space3d-dotnet-native --target "$target" \
+      --config 'profile.release.strip=true' -- -C link-arg=-Wl,--no-undefined
+    rm -rf "$out/android/$abi"
+    mkdir -p "$out/android/$abi"
+    cp "$CARGO_TARGET_DIR/$target/release/libspace3d_dotnet_native.so" "$out/android/$abi/"
+    ls -l "$out/android/$abi"
+  done
+  ;;
 *)
-  echo "usage: $0 web|native|server" >&2
+  echo "usage: $0 web|native|server|android [arm64-v8a|x86_64]" >&2
   exit 1
   ;;
 esac

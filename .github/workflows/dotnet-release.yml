@@ -16,7 +16,7 @@ on:
         required: true
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
-    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/build-engine.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/player.mjs", "dotnet/tools/gameserver.mjs", "dotnet/tools/bundle/**", "dotnet/src/Space3d.Player/**", "dotnet/src/Space3d.Server/**", "crates/space3d-dotnet-server/**"]
+    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/build-engine.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/player.mjs", "dotnet/tools/gameserver.mjs", "dotnet/tools/bundle/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Player/**", "dotnet/src/Space3d.Server/**", "crates/space3d-dotnet-server/**"]
 
 permissions:
   contents: read

@@ -134,6 +134,9 @@ on Android:
   activity first (`Activity.finish()`), then the same happens. List every change the game
   handles itself in the manifest's `configChanges` (the example's `Cargo.toml` has the list),
   or a split screen, a keyboard plugged in or a new system language restarts the process.
+  A second activity can start while the first is still there (Back and at once the icon, or a
+  start that clears the task), and a process runs one game, for winit makes one event loop in it:
+  `android_main_run` then ends the process at once, and Android starts the new activity in a new one.
 - **Input**: multi-touch `Touch`es, `Binding::TouchRegion`; `WindowPlugin::touch_as_mouse` makes
   fingers the mouse too, for controls and a UI written for one (`platform::touch_pointer`): a
   tap is a left click whose press comes a frame after the pointer (so a UI knows whose click it
