@@ -6473,6 +6473,7 @@ dependencies = [
 name = "space3d-texture-edit"
 version = "0.2.0"
 dependencies = [
+ "glam 0.34.4",
  "rayon",
  "space3d-core",
 ]
