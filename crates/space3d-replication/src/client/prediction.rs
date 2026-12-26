@@ -269,11 +269,17 @@ pub(crate) fn client_pace(ctx: &mut SystemCtx) {
     let prediction = &mut net.prediction;
     prediction.nominal_hz = hz;
     let mut realigned = false;
+    let fell_behind = conn.clock.take_fell_behind();
+    // The render clock never runs backwards. A short lead over a server that fell behind it
+    // works off by playing slowly (a server that is a little too slow all the time would
+    // otherwise make everybody else jump back again and again); after a long stall that would
+    // leave them without interpolation for as long, so it starts over.
+    if fell_behind && net.interp.render_tick().is_some_and(|r| r - est > hz / 2.0) {
+        net.interp.reset();
+    }
     // The server stalled and skipped ticks: what we predicted and sent past where it is now is
     // for a time it has not reached. Start over from there.
-    if conn.clock.take_fell_behind()
-        && let Some(next) = prediction.next_tick
-    {
+    if fell_behind && let Some(next) = prediction.next_tick {
         let reached = conn.last_input_sent.map_or(next, |s| s.next().max(next));
         if f64::from(reached.0) - target > hard * 1.5 {
             let to = Tick(target.round().max(1.0) as u32);
@@ -287,9 +293,6 @@ pub(crate) fn client_pace(ctx: &mut SystemCtx) {
             prediction.feedback_after = Some(Tick(to.0.saturating_add(SLACK_SETTLE_TICKS)));
             prediction.clock_hold_until = None;
             conn.pacer.reset();
-            // The render clock never runs backwards: it would stand still until the server got
-            // there again.
-            net.interp.reset();
             realigned = true;
         }
     }

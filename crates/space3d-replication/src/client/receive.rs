@@ -323,6 +323,9 @@ fn on_welcome(
         net.prediction.stop();
         net.timed_messages.clear();
         net.recv_ack = None;
+        // The render clock ran on while the link was silent, and a server that stalled is
+        // behind it now: kept, it would stay ahead for seconds, as it never runs backwards.
+        net.interp.reset();
     } else {
         net.clear_session_state(true);
         if w.resumed {

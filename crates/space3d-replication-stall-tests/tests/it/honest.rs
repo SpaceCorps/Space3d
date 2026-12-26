@@ -283,6 +283,8 @@ fn a_server_slower_than_its_tick_rate_kicks_nobody() {
             after.inputs_late - before.inputs_late
         );
         assert!(g.ticks_to_get_back_in_step(240).is_some(), "{case}: not back in step");
+        // What the render clock still leads by it works off a few percent at a time.
+        g.play(120);
         g.assert_in_step(&case);
         g.assert_nobody_punished(&case);
     }
@@ -301,18 +303,63 @@ fn a_short_stall_on_a_slow_link_does_not_leave_inputs_late() {
 }
 
 /// Longer than the client's idle timeout (5 s): it reconnects and resumes its slot, and what
-/// the old link still had queued is no violation.
+/// the old link still had queued is no violation. Past 10 s it also gave up on a first resume
+/// while the server was still away, and tries again with the same token: that used to be
+/// refused (`ResumeExpired`), which a player with a single-use join ticket cannot get past.
 #[test]
 fn a_stall_past_the_clients_idle_timeout_is_a_resume_not_a_kick() {
-    let mut g = Game::new(11, Semantics::Stream);
-    let slots: Vec<_> = g.players.iter().map(|p| g.h.client_net(p.handle).client_id()).collect();
-    g.stall(7.0);
-    g.play(300);
-    let stats = g.h.server_net().room_stats();
-    assert_eq!((stats.strikes, stats.kicks), (0, 0), "(strikes, kicks)");
-    assert_eq!((stats.joins, stats.resumes), (2, 2), "(joins, resumes)");
-    for (p, slot) in g.players.iter().zip(slots) {
-        assert!(g.h.client_net(p.handle).is_connected());
-        assert_eq!(g.h.client_net(p.handle).client_id(), slot);
+    for seconds in [7.0, 12.0] {
+        let mut g = Game::new(11, Semantics::Stream);
+        let slots: Vec<_> = g.players.iter().map(|p| g.h.client_net(p.handle).client_id()).collect();
+        g.stall(seconds);
+        g.play(120);
+        // The render clock ran on through the silence: left there, it would stay ahead of the
+        // server for seconds, and others would move in steps.
+        let server_tick = f64::from(g.h.server_net().tick().0);
+        for p in &g.players {
+            let render = g.h.client_net(p.handle).render_tick().unwrap();
+            assert!(
+                render < server_tick,
+                "{seconds} s: renders tick {render:.0}, the server is at {server_tick}"
+            );
+        }
+        g.play(180);
+        let stats = g.h.server_net().room_stats();
+        assert_eq!(
+            (stats.strikes, stats.kicks, stats.rejects),
+            (0, 0, 0),
+            "{seconds} s: (strikes, kicks, rejects)"
+        );
+        assert_eq!((stats.joins, stats.resumes), (2, 2), "{seconds} s: (joins, resumes)");
+        for (p, slot) in g.players.iter().zip(slots) {
+            assert!(g.h.client_net(p.handle).is_connected());
+            assert_eq!(g.h.client_net(p.handle).client_id(), slot);
+        }
     }
+}
+
+/// A host a little too slow loses a few ticks all the time. Each time the client corrects its
+/// prediction, but it must not throw the render clock back with it: everybody else would jump.
+#[test]
+fn a_server_a_little_too_slow_does_not_make_others_jump_back() {
+    let mut g = Game::new(13, Semantics::Datagram);
+    let step = Duration::from_secs_f64(1.0 / 60.0);
+    let mut last = [f64::MIN; 2];
+    // Three ticks in ten never happen, for half a minute.
+    for t in 0..1800 {
+        if t % 10 == 0 {
+            g.h.stall_server(3 * step);
+        }
+        g.play(1);
+        for (i, p) in g.players.iter().enumerate() {
+            let render = g.h.client_net(p.handle).render_tick().unwrap();
+            assert!(
+                render >= last[i],
+                "player {i}: render tick went from {:.1} back to {render:.1}",
+                last[i]
+            );
+            last[i] = render;
+        }
+    }
+    g.assert_nobody_punished("a little too slow");
 }
