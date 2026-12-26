@@ -231,7 +231,9 @@ public abstract class NetRoom
     /// players with <see cref="NetResult.Place"/> 1 who are on no team win, and several of them draw with each other; if
     /// there is none, it is a draw. The room takes no new players from then on, and those in it stay until
     /// <see cref="Close"/> or until they leave. A room ends one match: a second call does nothing, and is logged. For
-    /// rounds in one room use <see cref="SubmitScore"/>.
+    /// rounds in one room use <see cref="SubmitScore"/>. A room that closes, by <see cref="Close"/> or because the
+    /// server stops, takes no result once it has sent its players away, so none from the <see cref="Left"/> calls that
+    /// follow: end the match before, or in the same tick.
     /// </summary>
     public void EndMatch(NetResult[] results, int winningTeam = -1)
     {
@@ -286,7 +288,8 @@ public abstract class NetRoom
     /// <summary>
     /// Close the room: after this tick its players are disconnected and told <paramref name="why"/> (at most 128 bytes
     /// of it), <see cref="Left"/> is called for each, and then the room is gone. Their games do not come back to it by
-    /// themselves; they may <see cref="Net.Connect"/> again, for another room.
+    /// themselves; they may <see cref="Net.Connect"/> again, for another room. What is saved or submitted in those calls
+    /// is kept, but <see cref="EndMatch"/> there is too late.
     /// </summary>
     public void Close(string why = "")
     {

@@ -245,19 +245,23 @@ can send a room any message as often as it likes, so check what you count (the a
 each player).
 
 ```csharp
-// In a NetRoom: each player's points, everyone who raced, and the end of the match.
-readonly Dictionary<ulong, long> points = [];
+// In a NetRoom: everyone who raced, also those who left since, their points, and the end of the match.
 readonly Dictionary<ulong, NetPlayer> racers = [];
+readonly Dictionary<ulong, long> points = [];
 
-public override void Joined(NetPlayer player) => racers[player.Id] = player;
+public override void Joined(NetPlayer player)
+{
+    racers[player.Id] = player;
+    points.TryAdd(player.Id, 0);
+}
 
 void Finish()
 {
     // Those who left come behind those who stayed: leaving saves nobody from a loss.
-    long Standing(ulong id) => Players.Any(player => player.Id == id) ? points.GetValueOrDefault(id) : -1;
-    foreach (var (id, player) in racers) SubmitScore(player, "race.best", points.GetValueOrDefault(id));
+    long Standing(ulong id) => Players.Any(player => player.Id == id) ? points[id] : -1;
+    foreach (var (id, player) in racers) SubmitScore(player, "race.best", points[id]);
     // Equal points, equal place: two players of place 1 both win.
-    EndMatch([.. racers.Values.Select(player => new NetResult(player, points.GetValueOrDefault(player.Id),
+    EndMatch([.. racers.Values.Select(player => new NetResult(player, points[player.Id],
         1 + racers.Keys.Count(other => Standing(other) > Standing(player.Id))))]);
     Close("the race is over");
 }
@@ -280,7 +284,8 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
   a loss. The players of `winningTeam` win; without one, those of `Place` 1 who are on no team (all, with quick play;
   several draw with each other), or else it is a draw. `Place` 0 means none. The room takes no new players from then
   on; those in it stay until `Close` or until they leave. For rounds in one room use `SubmitScore` instead. Results and
-  scores go to the server's player service after the tick.
+  scores go to the server's player service after the tick. A closing room takes no result once it has sent its players
+  away, so none from the `Left` calls that follow: call `EndMatch` before `Close`, or in the same tick.
 - **Open and Close.** A new room is open. While `Open` is false, quick play sends nobody there and nobody new is let
   in; those in it stay, and come back after a short drop (within 20 seconds). After `EndMatch`, `Close` or a server
   stop, setting it to true does nothing. `Close(why)` disconnects everyone with that reason, calls `Left` for each and
