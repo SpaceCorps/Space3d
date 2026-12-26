@@ -1,18 +1,20 @@
-//! The server of C# games with the engine's in-memory clients. The C# side is played by Rust functions.
+//! The server of C# games with the engine's in-memory clients. The C# side is played by Rust functions. The results of
+//! a room are tried with a real player service too (the engine's test cluster).
 #![cfg(not(target_arch = "wasm32"))]
 
 use space3d_core::{App, Entity, EventReader, Events};
 use space3d_dotnet_schema::{CsInput, Look, MessageSlot, MovementHost, Pose, Protocol, StateSlot, install};
 use space3d_dotnet_server::CsGame;
 use space3d_dotnet_server::abi::{self, Callbacks, RoomInfo};
-use space3d_replication::api::PlayerDataEntry;
+use space3d_replication::api::{Assignment, LeaderboardRow, PlayerDataEntry};
 use space3d_replication::client::{ConnectionState, FailReason, Mispredicted, NetClient};
 use space3d_replication::harness::{ClientHandle, ClientSpec, HarnessConfig, NetHarness};
 use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
 use space3d_replication::server::{PlayerJoined, PlayerLeft};
-use space3d_replication::{AppReplicationExt, ControlledBy, FromServer, NetId, PlayerId, Simulated};
+use space3d_replication::{AppReplicationExt, ControlledBy, FromServer, MatchId, NetId, PlayerId, Simulated};
 use space3d_server::game::GameDefinition;
-use space3d_server::gs::room::{PlayerDataLoaded, RoomControl, RoomRequest};
+use space3d_server::gs::room::{MatchResult, PlayerDataLoaded, RoomControl, RoomRequest};
+use space3d_server::testing::{TestCluster, TestClusterConfig};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -84,11 +86,15 @@ fn description(changed: bool, aim: bool) -> Vec<u8> {
 }
 
 /// The C# room of these tests: each player has a runner; what a player says, everyone hears. `load <key>` and
-/// `save <key> <value>` ask for the player's saved data.
+/// `save <key> <value>` ask for the player's saved data; `score <board> <score>` submits a score of the sender; `end`
+/// (or `end <winning team>`) ends the match with the sender first and the others second; `shut`, `open` and `open?` are
+/// whether newcomers are let in; `close <why>` closes the room; `who` tells the sender's team and rating.
 #[derive(Default)]
 struct Room {
     runners: Vec<(u64, u64)>,
     requests: u32,
+    /// Each player's team and rating, as they joined.
+    who: Vec<(u64, i32, f64)>,
 }
 
 /// Tell everyone `words` in the name of `player`. 1 if it was sent.
@@ -149,6 +155,8 @@ unsafe extern "C" fn joined(
     player: u64,
     name: *const u8,
     name_len: u32,
+    team: i32,
+    rating: f64,
     error: *mut u8,
     error_room: u32,
 ) -> u32 {
@@ -167,7 +175,9 @@ unsafe extern "C" fn joined(
         if thing == 0 || !(set(4) || set(8)) {
             return throw(error, error_room, "no runner");
         }
-        (*room.cast::<Room>()).runners.push((player, thing));
+        let room = &mut *room.cast::<Room>();
+        room.runners.push((player, thing));
+        room.who.push((player, team, rating));
     }
     0
 }
@@ -175,7 +185,9 @@ unsafe extern "C" fn joined(
 unsafe extern "C" fn left(room: *mut c_void, ctx: *mut c_void, player: u64, _: *mut u8, _: u32) -> u32 {
     // SAFETY: made by `room_new`; the context is that of this call.
     unsafe {
-        (*room.cast::<Room>()).runners.retain(|(p, _)| *p != player);
+        let room = &mut *room.cast::<Room>();
+        room.runners.retain(|(p, _)| *p != player);
+        room.who.retain(|(p, ..)| *p != player);
         save(ctx, player, "last", "left");
     }
     0
@@ -234,6 +246,9 @@ unsafe extern "C" fn message(
             }
             return 0;
         }
+        if results(room, ctx, player, &words) {
+            return 0;
+        }
         // The longest value, and one byte more.
         if &bytes[2..] == b"big" {
             let most = "a".repeat(16 * 1024);
@@ -284,6 +299,56 @@ unsafe extern "C" fn message(
         }
     }
     0
+}
+
+/// The words about the results of a room; false for others.
+unsafe fn results(room: *mut c_void, ctx: *mut c_void, player: u64, words: &str) -> bool {
+    // SAFETY: the room is this call's.
+    let room = unsafe { &*room.cast::<Room>() };
+    let say = |said: String| {
+        // SAFETY: the context is that of the call that runs.
+        unsafe { tell_all(ctx, player, &said) };
+    };
+    if let Some((board, score)) = words.strip_prefix("score ").and_then(|w| w.split_once(' ')) {
+        let (len, score) = (board.len() as u32, score.parse().expect("a score"));
+        // SAFETY: the context is that of the call that runs, and the board has its length.
+        if unsafe { abi::s3ds_submit_score(ctx, player, board.as_ptr(), len, score) } == 0 {
+            say("refused".into());
+        }
+    } else if let Some(winning) = words.strip_prefix("end") {
+        let mut players: Vec<abi::MatchPlayer> = room
+            .who
+            .iter()
+            .map(|&(id, team, _)| abi::MatchPlayer {
+                player: id,
+                score: i64::from(id == player),
+                place: if id == player { 1 } else { 2 },
+                team,
+            })
+            .collect();
+        if winning == "-bad" {
+            players[0].player = 0;
+        }
+        let (count, winning) = (players.len() as u32, winning.trim().parse().unwrap_or(-1));
+        // SAFETY: the context is that of the call that runs, and `players` has `count` lines.
+        let ended = unsafe { abi::s3ds_end_match(ctx, players.as_ptr(), count, winning) };
+        say(format!("ended {ended}"));
+    } else if let Some(why) = words.strip_prefix("close ") {
+        // SAFETY: the context is that of the call that runs, and `why` has its length.
+        unsafe { abi::s3ds_close(ctx, why.as_ptr(), why.len() as u32) };
+    } else if words == "shut" || words == "open" {
+        // SAFETY: the context is that of the call that runs.
+        unsafe { abi::s3ds_set_open(ctx, u32::from(words == "open")) };
+    } else if words == "open?" {
+        // SAFETY: the context is that of the call that runs.
+        say(format!("open {}", unsafe { abi::s3ds_is_open(ctx) }));
+    } else if words == "who" {
+        let found = room.who.iter().find(|(id, ..)| *id == player);
+        say(found.map_or_else(String::new, |(_, team, rating)| format!("{team} {rating}")));
+    } else {
+        return false;
+    }
+    true
 }
 
 unsafe extern "C" fn tick(_: *mut c_void, _: *mut c_void, _: u32, _: *mut u8, _: u32) -> u32 {
@@ -369,19 +434,26 @@ fn keys(x: f32, z: f32) -> Keys {
     Keys(CsInput::new(&[x.to_le_bytes(), z.to_le_bytes()].concat()))
 }
 
+/// What a client of the game registers: its protocol, its movement function and its input.
+fn client_of(app: &mut App, protocol: &Arc<Protocol>) {
+    install(protocol, app);
+    // SAFETY: the movement function needs no context and does not unwind.
+    app.insert_resource(unsafe { MovementHost::new(movement, std::ptr::null_mut()) });
+    app.init_resource::<Keys>();
+    app.set_input_sampler::<CsInput>(|ctx| {
+        ctx.resources
+            .get::<Keys>()
+            .map_or_else(CsInput::default, |k| k.0.clone())
+    });
+}
+
 fn join(h: &mut NetHarness, protocol: &Arc<Protocol>, name: &str) -> ClientHandle {
+    join_as(h, protocol, ClientSpec::named(name))
+}
+
+fn join_as(h: &mut NetHarness, protocol: &Arc<Protocol>, spec: ClientSpec) -> ClientHandle {
     let protocol = protocol.clone();
-    h.add_client(ClientSpec::named(name), move |app| {
-        install(&protocol, app);
-        // SAFETY: the movement function needs no context and does not unwind.
-        app.insert_resource(unsafe { MovementHost::new(movement, std::ptr::null_mut()) });
-        app.init_resource::<Keys>();
-        app.set_input_sampler::<CsInput>(|ctx| {
-            ctx.resources
-                .get::<Keys>()
-                .map_or_else(CsInput::default, |k| k.0.clone())
-        });
-    })
+    h.add_client(spec, move |app| client_of(app, &protocol))
 }
 
 /// The client's own runner.
@@ -452,7 +524,11 @@ fn said(bytes: &[u8]) -> Option<(u64, String, u64)> {
 }
 
 fn say(h: &mut NetHarness, c: ClientHandle, bytes: Vec<u8>) {
-    h.client_mut(c)
+    send(h.client_mut(c), bytes);
+}
+
+fn send(client: &mut App, bytes: Vec<u8>) {
+    client
         .resources
         .expect_mut::<NetClient>()
         .send(&MessageSlot::<SAY>(bytes))
@@ -706,6 +782,8 @@ fn asked(h: &mut NetHarness) -> Vec<(PlayerId, String)> {
     let requests = control.take().into_iter().map(|request| match request {
         RoomRequest::LoadPlayerData { player, keys } => (player, format!("load {}", keys.join(" "))),
         RoomRequest::WritePlayerData { player, key, value } => (player, format!("save {key} {value}")),
+        RoomRequest::SubmitScore { board, player, score } => (player, format!("score {board} {score}")),
+        RoomRequest::Close(why) => (PlayerId(0), format!("close {why}")),
         other => panic!("{other:?}"),
     });
     requests.collect()
@@ -831,4 +909,219 @@ fn a_room_saves_what_it_is_told_and_refuses_what_is_no_key_or_too_long() {
     assert_eq!(exchange(&mut h, alice, &mut reader, &["big"]), ["big 1 0"]);
     let most = "a".repeat(16 * 1024);
     assert_eq!(asked(&mut h), [(player, format!("save big \"{most}\""))]);
+}
+
+/// The result that the room asked the engine to record.
+fn result(h: &mut NetHarness) -> MatchResult {
+    let control = h.server_mut().resources.expect_mut::<RoomControl>();
+    match &control.take()[..] {
+        [RoomRequest::EndMatch(result)] => result.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn is_refused(h: &mut NetHarness, c: ClientHandle) {
+    assert!(h.run_until(600, |h| matches!(h.client_net(c).state(), ConnectionState::Failed(_))));
+    let state = h.client_net(c).state();
+    assert!(
+        matches!(state, ConnectionState::Failed(FailReason::Rejected(reject)) if reject.code == RejectCode::RoomClosed),
+        "{state:?}"
+    );
+}
+
+#[test]
+fn a_room_submits_scores_and_lets_newcomers_in_or_not() {
+    let game = game();
+    let mut h = server(&game);
+    let alice = join(&mut h, game.schema(), "alice");
+    joined_up(&mut h, &[alice]);
+    let player = h.player(alice);
+    let mut reader = EventReader::default();
+    let words = [
+        "score arena.points 12",
+        "score bad/board 1",
+        "score .. 2",
+        "who",
+        "open?",
+    ];
+    assert_eq!(
+        exchange(&mut h, alice, &mut reader, &words),
+        ["refused", "refused", "-1 1500", "open 1"]
+    );
+    assert_eq!(asked(&mut h), [(player, "score arena.points 12".to_owned())]);
+
+    assert_eq!(exchange(&mut h, alice, &mut reader, &["shut", "open?"]), ["open 0"]);
+    let bob = join(&mut h, game.schema(), "bob");
+    is_refused(&mut h, bob);
+    assert_eq!(exchange(&mut h, alice, &mut reader, &["open", "open?"]), ["open 1"]);
+    let carol = join(&mut h, game.schema(), "carol");
+    joined_up(&mut h, &[alice, carol]);
+
+    assert_eq!(
+        exchange(&mut h, alice, &mut reader, &["close bye", "close "]),
+        [] as [&str; 0]
+    );
+    let closes = ["close bye", "close closed by the game"].map(|why| (PlayerId(0), why.to_owned()));
+    assert_eq!(asked(&mut h), closes);
+}
+
+#[test]
+fn the_result_of_a_match_names_the_room_and_its_players_and_shuts_the_room() {
+    let game = game();
+    let mut h = server(&game);
+    let alice = join_as(&mut h, game.schema(), ClientSpec::named("alice").with_team(3));
+    let bob = join(&mut h, game.schema(), "bob");
+    joined_up(&mut h, &[alice, bob]);
+    let (first, second) = (h.player(alice), h.player(bob));
+    let mut reader = EventReader::default();
+    assert_eq!(exchange(&mut h, alice, &mut reader, &["who"]), ["3 1500"]);
+    // A line without a player is no result: nothing is asked and the room stays open.
+    assert_eq!(
+        exchange(&mut h, alice, &mut reader, &["end-bad", "open?"]),
+        ["ended 0", "open 1"]
+    );
+    assert_eq!(asked(&mut h), []);
+
+    assert_eq!(exchange(&mut h, alice, &mut reader, &["end 3"]), ["ended 1"]);
+    let spec = game.dev_room_spec();
+    let result = result(&mut h);
+    // Without one of matchmaking, the match is the room's: the player service records it once.
+    assert_eq!(
+        (result.match_id, result.room_id, result.mode.as_str()),
+        (MatchId(spec.room_id.0), spec.room_id, "dev")
+    );
+    assert!(result.started_ms > 0 && result.ended_ms >= result.started_ms);
+    assert_eq!(result.winner_team, Some(3));
+    let lines: Vec<_> = result
+        .players
+        .iter()
+        .map(|p| (p.player, p.team, p.score, p.placement))
+        .collect();
+    assert_eq!(lines, [(first, Some(3), 1, Some(1)), (second, None, 0, Some(2))]);
+    assert!(result.scores.is_empty());
+    assert_eq!(exchange(&mut h, alice, &mut reader, &["open?"]), ["open 0"]);
+    let carol = join(&mut h, game.schema(), "carol");
+    is_refused(&mut h, carol);
+    assert!(h.client_net(alice).is_connected() && h.client_net(bob).is_connected());
+}
+
+/// Join with a ticket of the player service.
+fn enter(cluster: &mut TestCluster, game: &Arc<Protocol>, assignment: &Assignment) -> ClientHandle {
+    let protocol = game.clone();
+    cluster.connect(assignment, move |app| client_of(app, &protocol))
+}
+
+fn connected(cluster: &mut TestCluster, clients: &[ClientHandle]) {
+    assert!(
+        cluster.run_until(600, |c| clients
+            .iter()
+            .all(|h| c.client_net(*h).is_connected() && mine(c.client(*h)).is_some())),
+        "{:?}",
+        clients
+            .iter()
+            .map(|h| cluster.client_net(*h).state())
+            .collect::<Vec<_>>()
+    );
+}
+
+fn hears(cluster: &mut TestCluster, c: ClientHandle, words: &str) -> String {
+    let mut reader = EventReader::default();
+    let read = |cluster: &TestCluster, reader: &mut EventReader| {
+        let events = cluster.client(c).resources.get::<Events<FromServer<MessageSlot<0>>>>();
+        events.map_or_else(Vec::new, |events| {
+            reader
+                .read(events)
+                .filter_map(|got| said(&got.message.0).map(|(_, text, _)| text))
+                .collect()
+        })
+    };
+    read(cluster, &mut reader);
+    send(cluster.client_mut(c), text(words));
+    for _ in 0..120 {
+        cluster.step();
+        if let Some(answer) = read(cluster, &mut reader).pop() {
+            return answer;
+        }
+    }
+    panic!("no answer to {words}");
+}
+
+#[test]
+fn a_real_player_service_keeps_the_best_scores_and_rates_a_match_once() {
+    let protocol = game().schema().clone();
+    let mut cluster = TestCluster::new(game(), TestClusterConfig::default());
+    let players = ["alice", "bob", "carol", "dan"].map(|name| cluster.guest(name));
+    let [alice, bob, carol] = [0, 1, 2].map(|i| cluster.quick_play(&players[i], "play").expect("a room"));
+    assert_eq!((alice.room_id, alice.room_id), (bob.room_id, carol.room_id));
+    let (a, b) = (
+        enter(&mut cluster, &protocol, &alice),
+        enter(&mut cluster, &protocol, &bob),
+    );
+    connected(&mut cluster, &[a, b]);
+    assert_eq!(hears(&mut cluster, a, "who"), "-1 1500");
+
+    for (client, words) in [
+        (a, "score arena.points 10"),
+        (a, "score arena.points 5"),
+        (b, "score arena.points 7"),
+    ] {
+        send(cluster.client_mut(client), text(words));
+        cluster.step_ticks(5);
+    }
+    // Twice: the room's match is recorded once, whatever a room does.
+    for _ in 0..2 {
+        assert_eq!(hears(&mut cluster, a, "end"), "ended 1");
+    }
+    send(cluster.client_mut(a), text("score arena.after 1"));
+    cluster.step_ticks(30);
+    let api = cluster.api(&players[0]);
+    let board = |name: &str| api.leaderboard(name, 10).block().expect("an answer").expect("a board");
+    // Sent in order: once this one is there, those before are done.
+    assert!(cluster.settle(Duration::from_secs(20), |_| !board("arena.after").is_empty()));
+    let rows: Vec<_> = board("arena.points")
+        .iter()
+        .map(|row: &LeaderboardRow| (row.rank, row.display_name.clone(), row.score))
+        .collect();
+    assert_eq!(rows, [(1, "alice".to_owned(), 10), (2, "bob".to_owned(), 7)]);
+    let rating = |cluster: &TestCluster, who: usize| {
+        let profile = cluster.api(&players[who]).me().block().expect("an answer");
+        profile.expect("a profile").rating
+    };
+    let (won, lost) = (rating(&cluster, 0), rating(&cluster, 1));
+    assert!(
+        (won - 1516.0).abs() < 1e-6 && (lost - 1484.0).abs() < 1e-6,
+        "{won} {lost}"
+    );
+
+    // A ticket from before the end does not get in, and quick play goes to another room.
+    let late = enter(&mut cluster, &protocol, &carol);
+    assert!(cluster.run_until(600, |c| matches!(
+        c.client_net(late).state(),
+        ConnectionState::Failed(_)
+    )));
+    let state = cluster.client_net(late).state();
+    assert!(
+        matches!(state, ConnectionState::Failed(FailReason::Rejected(reject)) if reject.code == RejectCode::RoomClosed),
+        "{state:?}"
+    );
+    cluster.step_ticks(240);
+    let dan = cluster.quick_play(&players[3], "play").expect("a room");
+    assert_ne!(dan.room_id, alice.room_id);
+
+    // The next room is told the new rating.
+    cluster.client_mut(a).resources.expect_mut::<NetClient>().disconnect();
+    cluster.step_ticks(30);
+    let again = cluster.quick_play(&players[0], "play").expect("a room");
+    let a = enter(&mut cluster, &protocol, &again);
+    connected(&mut cluster, &[a]);
+    assert_eq!(hears(&mut cluster, a, "who"), "-1 1516");
+
+    // Closing sends the players away for good, with the reason.
+    send(cluster.client_mut(a), text("close done for today"));
+    assert!(cluster.run_until(600, |c| matches!(c.client_net(a).state(), ConnectionState::Failed(_))));
+    let state = cluster.client_net(a).state();
+    assert!(
+        matches!(state, ConnectionState::Failed(FailReason::Disconnected(DisconnectCode::RoomClosed, why)) if why == "done for today"),
+        "{state:?}"
+    );
 }

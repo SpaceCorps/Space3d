@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Space3d;
 
@@ -22,6 +23,13 @@ public abstract class NetRoom
     readonly Dictionary<Type, System.Action<NetPlayer, object>> handlers = [];
     /// <summary>The loads that wait for their answer, by their number.</summary>
     readonly Dictionary<uint, (ulong Player, System.Action<string?> Loaded, System.Action? Failed)> loads = [];
+    /// <summary>
+    /// The team and the rating that each player came with, also of those who left: a match's results may name them.
+    /// </summary>
+    readonly Dictionary<ulong, (int Team, double Rating)> standings = [];
+    /// <summary>The rating of a player whom the player service does not know, as of a new account.</summary>
+    const double Unrated = 1500;
+    bool ended, closed;
     uint requests;
     RoomHost? host;
     NetProtocol? protocol;
@@ -199,6 +207,103 @@ public abstract class NetRoom
             throw new InvalidOperationException($"\"{key}\" was not saved.");
     }
 
+    // ---- results and leaderboards ----------------------------------------------------------
+
+    /// <summary>
+    /// Put a player's score on the leaderboard <paramref name="board"/>, which is named as a key of saved data is (1 to
+    /// 64 of <c>A-Z a-z 0-9 _ . -</c>). A board keeps each player's highest score, so a lower one changes nothing. It
+    /// goes to the server's player service after this tick, and players read it with <see cref="Net.Leaderboard"/> and
+    /// <see cref="Net.MyScore"/>. Only a room writes scores: a player's game cannot.
+    /// </summary>
+    public void SubmitScore(NetPlayer player, string board, long score)
+    {
+        SavedData.CheckKey(board);
+        if (!Host.SubmitScore(player.Id, board, score))
+            throw new InvalidOperationException($"The score for \"{board}\" was not submitted.");
+    }
+
+    /// <summary>
+    /// The match of this room is over. The server's player service records <paramref name="results"/> after this tick and
+    /// rates the players with accounts by them (Elo): the players of <paramref name="winningTeam"/> win, or, without a
+    /// winning team (-1), the player with <see cref="NetResult.Place"/> 1; with neither it is a draw. The room takes no
+    /// new players from then on (see <see cref="Open"/>), and those in it stay until <see cref="Close"/> or until they
+    /// leave. A room ends one match: a second call does nothing, and is logged. For rounds in one room use
+    /// <see cref="SubmitScore"/>.
+    /// </summary>
+    public void EndMatch(NetResult[] results, int winningTeam = -1)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        if (winningTeam is < -1 or > ushort.MaxValue)
+            throw new ArgumentException($"A winning team is a team from 0 to {ushort.MaxValue}, or -1 for none: not {winningTeam}.");
+        var server = Host;
+        if (ended)
+        {
+            Log.Warn("NetRoom.EndMatch was called again: a room ends one match.");
+            return;
+        }
+        var lines = new MatchPlayer[results.Length];
+        var named = new HashSet<ulong>();
+        var teamed = false;
+        for (var i = 0; i < results.Length; i++)
+        {
+            var (player, score, place) = results[i];
+            if (player.Id == 0 || !named.Add(player.Id))
+                throw new ArgumentException($"Each result is of another player: {player} is none, or is there twice.");
+            if (place is < 0 or > ushort.MaxValue)
+                throw new ArgumentException($"A place is from 1 (the winner) to {ushort.MaxValue}, or 0 for none: not {place}.");
+            var team = TeamOf(player);
+            teamed |= team == winningTeam;
+            lines[i] = new MatchPlayer { Player = player.Id, Score = score, Place = (uint)place, Team = team };
+        }
+        if (winningTeam >= 0 && !teamed)
+        {
+            // Else nobody would have won, whatever their places say.
+            Log.Warn($"NetRoom.EndMatch: no player of the results is on team {winningTeam}, so their places say who won.");
+            winningTeam = -1;
+        }
+        if (!server.EndMatch(lines, winningTeam)) throw new InvalidOperationException("The results were not recorded.");
+        ended = true;
+    }
+
+    /// <summary>
+    /// Whether new players are let into the room. A room is open when it is new. While it is not, none are sent there or
+    /// let in; those in it stay, and come back after a broken link. <see cref="EndMatch"/> and a server that stops close
+    /// it, and a server that stops keeps it closed.
+    /// </summary>
+    public bool Open
+    {
+        get => Host.IsOpen();
+        set
+        {
+            var server = Host;
+            if (!closed) server.SetOpen(value);
+        }
+    }
+
+    /// <summary>
+    /// Close the room: after this tick its players are disconnected and told <paramref name="why"/> (at most 128 bytes
+    /// of it), <see cref="Left"/> is called for each, and then the room is gone. Their games do not come back to it by
+    /// themselves; they may <see cref="Net.Connect"/> again, for another room.
+    /// </summary>
+    public void Close(string why = "")
+    {
+        ArgumentNullException.ThrowIfNull(why);
+        Host.Close(why);
+        closed = true;
+    }
+
+    /// <summary>
+    /// The team that matchmaking put a player on, or -1 for none. Quick play, which <see cref="Net.Connect"/> uses, makes
+    /// no teams, so without matchmaking it is -1 for everyone.
+    /// </summary>
+    public int TeamOf(NetPlayer player) => standings.TryGetValue(player.Id, out var found) ? found.Team : -1;
+
+    /// <summary>
+    /// A player's rating (Elo) when they came: 1500 for a new account, and for a player whom the player service does not
+    /// know (the developer's <c>ws://</c> way). <see cref="EndMatch"/> changes it; nothing matches players by it yet.
+    /// </summary>
+    public double RatingOf(NetPlayer player) => standings.TryGetValue(player.Id, out var found) ? found.Rating : Unrated;
+
     // ---- what the server calls -------------------------------------------------------------
 
     internal void Attach(RoomHost by, NetProtocol of, ulong id, ulong seed, double tickHz)
@@ -216,8 +321,9 @@ public abstract class NetRoom
         Start();
     }
 
-    internal void RunJoined(NetPlayer player)
+    internal void RunJoined(NetPlayer player, int team = -1, double rating = Unrated)
     {
+        standings[player.Id] = (team, rating);
         players.Add(player);
         Joined(player);
     }
@@ -286,4 +392,19 @@ internal abstract class RoomHost
     public abstract bool Kick(ulong player, string reason);
     public abstract bool Load(ulong player, string key, uint request);
     public abstract bool Save(ulong player, string key, string value);
+    public abstract bool SubmitScore(ulong player, string board, long score);
+    public abstract bool EndMatch(ReadOnlySpan<MatchPlayer> players, int winningTeam);
+    public abstract void Close(string why);
+    public abstract bool IsOpen();
+    public abstract void SetOpen(bool open);
+}
+
+/// <summary>A line of the results of a match, as the server takes it (<c>MatchPlayer</c> in crates/space3d-dotnet-server).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct MatchPlayer
+{
+    public ulong Player;
+    public long Score;
+    public uint Place;
+    public int Team;
 }

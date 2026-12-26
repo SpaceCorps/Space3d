@@ -24,7 +24,7 @@ internal unsafe struct Callbacks
     public delegate* unmanaged[Cdecl]<nint, RoomInfo*, nint*, byte*, uint, uint> RoomNew;
     public delegate* unmanaged[Cdecl]<nint, void> RoomFree;
     public delegate* unmanaged[Cdecl]<nint, nint, uint, byte*, uint, uint> Start;
-    public delegate* unmanaged[Cdecl]<nint, nint, ulong, byte*, uint, byte*, uint, uint> Joined;
+    public delegate* unmanaged[Cdecl]<nint, nint, ulong, byte*, uint, int, double, byte*, uint, uint> Joined;
     public delegate* unmanaged[Cdecl]<nint, nint, ulong, byte*, uint, uint> Left;
     public delegate* unmanaged[Cdecl]<nint, nint, ulong, uint, byte*, uint, byte*, uint, uint> Message;
     public delegate* unmanaged[Cdecl]<nint, nint, uint, byte*, uint, uint> Tick;
@@ -38,7 +38,7 @@ internal static unsafe partial class Native
     const string Library = "space3d_dotnet_server";
 
     /// <summary>The version of the interface this program was written for.</summary>
-    public const uint Abi = 2;
+    public const uint Abi = 3;
 
     static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Find);
 
@@ -71,4 +71,9 @@ internal static unsafe partial class Native
     [LibraryImport(Library)] public static partial uint s3ds_kick(nint ctx, ulong player, byte* reason, uint length);
     [LibraryImport(Library)] public static partial uint s3ds_load(nint ctx, ulong player, byte* key, uint keyLength, uint request);
     [LibraryImport(Library)] public static partial uint s3ds_save(nint ctx, ulong player, byte* key, uint keyLength, byte* value, uint valueLength);
+    [LibraryImport(Library)] public static partial uint s3ds_submit_score(nint ctx, ulong player, byte* board, uint length, long score);
+    [LibraryImport(Library)] public static partial uint s3ds_end_match(nint ctx, MatchPlayer* players, uint count, int winningTeam);
+    [LibraryImport(Library)] public static partial uint s3ds_close(nint ctx, byte* why, uint length);
+    [LibraryImport(Library)] public static partial uint s3ds_is_open(nint ctx);
+    [LibraryImport(Library)] public static partial void s3ds_set_open(nint ctx, uint open);
 }

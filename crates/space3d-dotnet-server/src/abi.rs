@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The version of this interface. C# refuses another one.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 3;
 
 /// What [`LoadedFn`] is told: the value is there, nothing is saved, or it could not be read.
 pub const LOADED_VALUE: u32 = 0;
@@ -28,6 +28,18 @@ pub struct RoomInfo {
     pub max_players: u32,
 }
 
+/// One line of the results of a match ([`s3ds_end_match`]).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct MatchPlayer {
+    pub player: u64,
+    pub score: i64,
+    /// 1 is the winner; 0: not placed.
+    pub place: u32,
+    /// -1: no team.
+    pub team: i32,
+}
+
 pub type RoomNewFn = unsafe extern "C" fn(
     context: *mut c_void,
     info: *const RoomInfo,
@@ -39,12 +51,15 @@ pub type RoomFreeFn = unsafe extern "C" fn(room: *mut c_void);
 /// Start, and a tick (`what` is the tick then).
 pub type RoomCallFn =
     unsafe extern "C" fn(room: *mut c_void, ctx: *mut c_void, what: u32, error: *mut u8, error_room: u32) -> u32;
+/// A player came: their name, the team that their ticket names (-1: none) and their rating (1500 when unknown).
 pub type JoinedFn = unsafe extern "C" fn(
     room: *mut c_void,
     ctx: *mut c_void,
     player: u64,
     name: *const u8,
     name_len: u32,
+    team: i32,
+    rating: f64,
     error: *mut u8,
     error_room: u32,
 ) -> u32;
@@ -349,4 +364,90 @@ pub unsafe extern "C" fn s3ds_kick(ctx: *mut c_void, player: u64, reason: *const
         let reason = slice(reason, len);
         on(ctx, 0, |room| u32::from(room.kick(player, reason)))
     }
+}
+
+/// Put a player's score on the leaderboard `board`, after this tick; a board keeps each player's highest. 1 if it is a
+/// player and a key.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`; `board` is valid for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_submit_score(
+    ctx: *mut c_void,
+    player: u64,
+    board: *const u8,
+    len: u32,
+    score: i64,
+) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        let board = slice(board, len);
+        on(ctx, 0, |room| u32::from(room.submit_score(player, board, score)))
+    }
+}
+
+/// The match of the room is over: its result goes to the player service after this tick, which records one for each
+/// match of the room and rates it once, and the room takes no new players. `winning_team` is -1 for none. 1 if the
+/// lines are results: players, places of at most 65535, teams of at most 65535.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`; `players` is valid for reading `count` of them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_end_match(
+    ctx: *mut c_void,
+    players: *const MatchPlayer,
+    count: u32,
+    winning_team: i32,
+) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        let players = if count == 0 || players.is_null() {
+            &[]
+        } else {
+            std::slice::from_raw_parts(players, count as usize)
+        };
+        on(ctx, 0, |room| u32::from(room.end_match(players, winning_team)))
+    }
+}
+
+/// Close the room after this tick: its players are disconnected for good, with `why`, and `left` is called for each.
+/// 1 if the room is there.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`; `why` is valid for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_close(ctx: *mut c_void, why: *const u8, len: u32) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        let why = slice(why, len);
+        on(ctx, 0, |room| {
+            room.close(why);
+            1
+        })
+    }
+}
+
+/// 1 while new players are let into the room.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_is_open(ctx: *mut c_void) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe { on(ctx, 0, |room| u32::from(room.is_open())) }
+}
+
+/// Whether new players are let into the room (0: not). A server that stops keeps its rooms closed.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_set_open(ctx: *mut c_void, open: u32) {
+    // SAFETY: promised by the caller.
+    unsafe { on(ctx, (), |room| room.set_open(open != 0)) }
 }

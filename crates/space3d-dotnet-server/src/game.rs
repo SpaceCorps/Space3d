@@ -2,16 +2,20 @@
 
 use crate::abi::{Callbacks, LOADED_FAILED, LOADED_NOTHING, LOADED_VALUE, RoomInfo};
 use crate::data::{Answer, Data, Found};
-use crate::room::{CsThing, Outbox, RoomCtx, here};
+use crate::room::{CsThing, MatchInfo, Outbox, RoomCtx, here};
 use space3d_core::{App, Entity, EventReader, Events, Resources, Stage, SystemCtx, TickRate};
 use space3d_dotnet_schema::{MessageSlot, MovementHost, MovementProblem, Protocol, install, message_slot};
 use space3d_replication::protocol::handshake::DisconnectCode;
-use space3d_replication::server::{NetServer, PlayerJoined, PlayerLeft};
-use space3d_replication::{FromClient, PlayerId, Replicated};
+use space3d_replication::server::{NetServer, PlayerIdentity, PlayerJoined, PlayerLeft};
+use space3d_replication::{FromClient, MatchId, PlayerId, Replicated};
+use space3d_server::clock::{SystemUnixClock, UnixClock};
 use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
-use space3d_server::gs::room::{PlayerDataLoaded, RoomControl};
+use space3d_server::gs::room::{PlayerDataLoaded, RoomContext, RoomControl};
 use std::ffi::c_void;
 use std::sync::Arc;
+
+/// The rating of a player whose ticket names none, as of a new account.
+const UNRATED: f64 = 1500.0;
 
 /// A game written in C#.
 pub struct CsGame {
@@ -77,6 +81,13 @@ impl GameDefinition for CsGame {
         // The server has these in its rooms; a harness without its plugin does not.
         app.init_resource::<RoomControl>();
         app.add_event::<PlayerDataLoaded>();
+        let created = app.resources.get::<RoomContext>().map(|c| c.created_ms);
+        let match_info = MatchInfo {
+            match_id: spec.match_id.unwrap_or(MatchId(spec.room_id.0)),
+            room_id: spec.room_id,
+            mode: spec.mode.clone(),
+            started_ms: created.unwrap_or_else(|| SystemUnixClock.now_ms()),
+        };
         let mut rules = Rules {
             messages: vec![EventReader::default(); self.schema.messages.len()],
             protocol: self.schema.clone(),
@@ -86,6 +97,7 @@ impl GameDefinition for CsGame {
             loaded: EventReader::default(),
             outbox: Outbox::default(),
             data: Data::new(info.tick_hz),
+            match_info,
             started: false,
         };
         app.add_system_named(Stage::Update, "cs::room", move |ctx| rules.run(ctx));
@@ -144,10 +156,31 @@ impl Drop for Room {
 /// What C# is told in a tick, in this order: who came, what they sent, who left, and the loads that are answered
 /// (none of a player who left before).
 enum Call {
-    Joined(u64, String),
+    Joined(Newcomer),
     Message(u64, usize, Vec<u8>),
     Left(u64),
     Loaded(Answer),
+}
+
+/// A player who came, as their ticket says.
+struct Newcomer {
+    player: u64,
+    name: String,
+    /// -1: no team.
+    team: i32,
+    rating: f64,
+}
+
+impl From<&PlayerIdentity> for Newcomer {
+    fn from(identity: &PlayerIdentity) -> Self {
+        let rating = identity.extra.get("rating").and_then(serde_json::Value::as_f64);
+        Self {
+            player: identity.player.0,
+            name: identity.display_name.clone(),
+            team: identity.team.map_or(-1, i32::from),
+            rating: rating.unwrap_or(UNRATED),
+        }
+    }
 }
 
 /// The system of a room that calls C#, after the simulation of the tick.
@@ -161,6 +194,7 @@ struct Rules {
     loaded: EventReader,
     outbox: Outbox,
     data: Data,
+    match_info: MatchInfo,
     started: bool,
 }
 
@@ -183,10 +217,13 @@ impl Rules {
             }
         }
         let calls = self.collect(ctx.resources);
-        // Out of the resources while C# runs, so that its calls can reach it.
+        // Out of the resources while C# runs, so that its calls can reach them.
         let Some(mut server) = ctx.resources.remove::<NetServer>() else {
             return;
         };
+        let mut control = ctx.resources.remove::<RoomControl>().unwrap_or_default();
+        let context = ctx.resources.get::<RoomContext>();
+        let draining = context.is_some_and(|context| context.drain_deadline_ms.is_some());
         let tick = server.tick().0;
         let mut cx = RoomCtx {
             world: ctx.world,
@@ -194,14 +231,16 @@ impl Rules {
             protocol: &self.protocol,
             outbox: &mut self.outbox,
             data: &mut self.data,
+            control: &mut control,
+            info: &self.match_info,
+            draining,
         };
         let result = tell(&self.room, &mut cx, tick, &mut self.started, calls);
         cx.outbox.flush(cx.world, cx.server, cx.protocol);
         ctx.resources.insert(server);
         // The engine takes these at the end of the tick.
-        if let Some(control) = ctx.resources.get_mut::<RoomControl>() {
-            self.data.send(control, tick);
-        }
+        self.data.send(&mut control, tick);
+        ctx.resources.insert(control);
         if let Err(error) = result {
             fail(&error);
         }
@@ -211,7 +250,7 @@ impl Rules {
         let mut calls = Vec::new();
         if let Some(events) = resources.get::<Events<PlayerJoined>>() {
             let joined = self.joined.read(events);
-            calls.extend(joined.map(|j| Call::Joined(j.identity.player.0, j.identity.display_name.clone())));
+            calls.extend(joined.map(|j| Call::Joined(Newcomer::from(&j.identity))));
         }
         for (index, reader) in self.messages.iter_mut().enumerate() {
             message_slot!(index, I => {
@@ -229,7 +268,7 @@ impl Rules {
                 let again = server.is_some_and(|server| server.client_of(left.player).is_some());
                 let joined = calls
                     .iter()
-                    .position(|call| matches!(call, Call::Joined(id, _) if *id == player));
+                    .position(|call| matches!(call, Call::Joined(new) if new.player == player));
                 match joined {
                     Some(at) if again => calls.insert(at, Call::Left(player)),
                     _ => calls.push(Call::Left(player)),
@@ -262,10 +301,12 @@ fn tell(room: &Room, cx: &mut RoomCtx<'_>, tick: u32, started: &mut bool, calls:
     let mut left = Vec::new();
     for next in calls {
         match next {
-            Call::Joined(player, name) => {
+            Call::Joined(new) => {
                 let cx = pointer(cx);
-                let result =
-                    call(|e, n| unsafe { (c.joined)(handle, cx, player, name.as_ptr(), name.len() as u32, e, n) });
+                let (name, name_len) = (new.name.as_ptr(), new.name.len() as u32);
+                let result = call(|e, n| unsafe {
+                    (c.joined)(handle, cx, new.player, name, name_len, new.team, new.rating, e, n)
+                });
                 named("Joined", result)?;
             }
             Call::Message(player, index, mut bytes) => {
