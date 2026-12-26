@@ -46,9 +46,9 @@ use space3d::particles::prelude::*;
 use space3d::prelude::*;
 use space3d::render::InstanceTransform;
 use space3d::render::{
-    Bloom, ColorGrading, CubemapHandle, DirectionalShadow, EnvironmentLight, FilmGrain, Fog, FrameSettings,
-    FxaaQuality, GpuTimings, GraphicsQuality, IblSettings, LightingSettings, RayTracing, RenderStats, Renderer,
-    RtReflections, ShadingModel, ShadowFit, Ssao, Ssr, Vignette,
+    Bloom, ColorGrading, CubemapHandle, DirectionalShadow, DynamicResolution, EnvironmentLight, FilmGrain, Fog,
+    FrameSettings, FxaaQuality, GpuTimings, GraphicsQuality, IblSettings, LightingSettings, RayTracing, RenderStats,
+    Renderer, RtReflections, ShadingModel, ShadowFit, Ssao, Ssr, Vignette,
 };
 use space3d::tasks::Task;
 use vehicles::Rolling;
@@ -198,6 +198,7 @@ struct Demo {
     ripples: Vec<TextureHandle>,
     ripple_frame: usize,
     pace: pace::Pace,
+    headless: bool,
 }
 
 /// Marks a puddle mesh (its normal map plays the ripple frames).
@@ -285,6 +286,7 @@ fn add_game(app: &mut App, headless: bool) {
         } else {
             pace::Pace::new()
         },
+        headless,
     });
     app.add_system(Stage::Startup, setup);
     app.add_system(Stage::PreUpdate, choose_quality);
@@ -327,6 +329,16 @@ fn set_quality(ctx: &mut SystemCtx, q: GraphicsQuality) {
     if low {
         ctx.resources.expect_mut::<FrameSettings>().render_scale = 0.6;
     }
+    // In a large window Low goes down to 0.43 while it is under 30 frames a second. Not for
+    // pictures: they must not depend on the frame rate.
+    let d = ctx.resources.expect::<Demo>();
+    let live = !d.headless && d.shots.is_none();
+    let mut resolution = DynamicResolution::default();
+    if low && live {
+        resolution = DynamicResolution::on(30.0);
+        resolution.min_scale = 0.72;
+    }
+    *ctx.resources.expect_mut::<DynamicResolution>() = resolution;
     let reach = knob("CITY_SHADOW_DISTANCE", if low { 120.0 } else { 360.0 });
     for shadow in ctx.world.query_mut::<&mut DirectionalShadow>() {
         if let ShadowFit::Camera { max_distance, .. } = &mut shadow.fit {
