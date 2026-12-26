@@ -1,6 +1,6 @@
-# Docker build context = the workspace root (crates/space3d-server/deploy/Dockerfile).
+# Docker build context = the workspace root (src/crates/space3d-server/deploy/Dockerfile).
 # Keep it to what `cargo build --locked` needs: sources, manifests, Cargo.lock,
-# rust-toolchain.toml, third_party/ (the [patch.crates-io] epaint) and the deploy config.
+# rust-toolchain.toml, src/third_party/ (the [patch.crates-io] epaint) and the deploy config.
 # Without this the multi-GB target/ directory is sent to the daemon on every build.
 
 # VCS, CI, agent and editor state
@@ -23,11 +23,14 @@ pkg
 **/*.sqlite3
 
 # not needed to compile the server
-dotnet
-docs
-scripts
+src/dotnet
+src/docs
+src/scripts
+src/site
+src/daily
+src/integrations
 **/__screenshots__
-examples/shield_demo/assets
+src/examples/shield_demo/assets
 AGENTS.md
 README.md
 LICENSE
