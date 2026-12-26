@@ -110,7 +110,18 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # The action gives up at the first time-out or reset of GitHub's API, which these Macs have now and then, and the
+      # library takes a quarter of an hour to build: so a second try, a minute later.
       - uses: actions/download-artifact@v8
+        id: library
+        continue-on-error: true
+        with:
+          name: space3d-dotnet-native-ios
+          path: src/dotnet/artifacts/ios
+      - if: steps.library.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/download-artifact@v8
+        if: steps.library.outcome == 'failure'
         with:
           name: space3d-dotnet-native-ios
           path: src/dotnet/artifacts/ios
@@ -121,6 +132,7 @@ jobs:
       - name: Xcode
         run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" && xcodebuild -version
       - name: The .NET workload for iOS
+        id: workload
         working-directory: src/dotnet
         run: dotnet workload install ios --version 11.0.101.2
       - name: The app for the simulator
@@ -130,14 +142,16 @@ jobs:
         timeout-minutes: 45
         run: |
           node src/dotnet/tools/try-ios.mjs "$(find src/dotnet/artifacts/dotnet/bin/Space3d.iOS -type d -name '*.app' -path '*iossimulator*' | sed -n 1p)"
+      # The last two steps run when the simulator's ones failed too, but not when there is nothing to build with: they
+      # would only bury the reason.
       - name: The app for iPhones, unsigned
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         working-directory: src/dotnet
         run: >-
           dotnet build src/Space3d.iOS -c Release -p:RuntimeIdentifier=ios-arm64 -p:Space3dIosVersion="$XCODE"
           -p:EnableCodeSigning=false
       - name: Both apps export what C# calls, and their sizes
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         run: |
           # .NET looks these up by name in the running program ("__Internal"): the linker must keep them, and the
           # build of an iPhone app, which strips its program, too.
