@@ -504,7 +504,7 @@ impl RenderOverlay for AdditiveSprites {
             // Step 3: values above 1 feed bloom and the tonemapper outside Direct mode.
             Some((output, exposure, tonemapper, mode)) => (output, exposure, tonemapper, mode == FrameMode::Direct),
             // The 249c874 rule (wrong for float targets: `shader_encodes_srgb` is right).
-            None if !target.format.is_srgb() => (OutputEncoding::ManualSrgb, 1.0, Tonemapper::None, true),
+            None if !target.format.has_srgb_suffix() => (OutputEncoding::ManualSrgb, 1.0, Tonemapper::None, true),
             None => (OutputEncoding::Linear, 1.0, Tonemapper::None, true),
         };
         let (w, h) = (target.size.0 as f32, target.size.1 as f32);

@@ -4,9 +4,9 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: ["site/**", "docs/**", "integrations/**", "README.md", ".github/workflows/site.yml"]
+    paths: ["site/**", "docs/**", "integrations/**", "crates/**", "examples/**", "Cargo.lock", "README.md", ".github/workflows/site.yml"]
   pull_request:
-    paths: ["site/**", "docs/**", "integrations/**", "README.md", ".github/workflows/site.yml"]
+    paths: ["site/**", "docs/**", "integrations/**", "crates/**", "examples/**", "Cargo.lock", "README.md", ".github/workflows/site.yml"]
   workflow_call:
     inputs:
       version_tag: { type: string, required: false, default: "" }
@@ -43,8 +43,11 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Registry cache, not type=gha: the repo's 10 GB Actions cache is always full, so GitHub evicted the
+          # big Rust (wasm) layers and every site commit recompiled all examples. ghcr has no such cap.
+          # PRs only read it; main/release builds write it (first main build after this is cold, then cached).
+          cache-from: type=registry,ref=ghcr.io/spacecorps/space3d-site:buildcache
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=registry,ref=ghcr.io/spacecorps/space3d-site:buildcache,mode=max,image-manifest=true,oci-mediatypes=true' || '' }}
       # Sliplane: create the service from this image once, then add its deploy webhook URL as the
       # repo secret SLIPLANE_DEPLOY_HOOK. Skipped while the secret is unset.
       - name: Redeploy on Sliplane
@@ -52,3 +55,90 @@ jobs:
         env: { HOOK: "${{ secrets.SLIPLANE_DEPLOY_HOOK }}" }
         run: |
           if [ -z "$HOOK" ]; then echo "SLIPLANE_DEPLOY_HOOK not set; skipping"; else curl -fsS -X POST "$HOOK"; fi
+
+  # The committed site/src/spacecorps-tokens.css must equal what the published design-system
+  # version (site/design-system.json) contains. Needs this repo to have read access to the
+  # private @spacecorps/components package (package settings -> Manage Actions access).
+  tokens:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions: { contents: read, packages: read }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: node site/scripts/sync-tokens.mjs
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}", SYNC_SOFT_FAIL: "1" }
+      - run: git diff --exit-code -- site/src/spacecorps-tokens.css
+
+  # Routes of the nginx config against the built static site (cheap: no wasm, no image build).
+  routes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: corepack enable && corepack install
+        working-directory: site
+      - run: pnpm install --frozen-lockfile && pnpm run build && pnpm run check:links && pnpm run check:chrome
+        working-directory: site
+      - name: Serve dist with site/nginx.conf and crawl the site
+        run: |
+          docker run -d --name s3d -p 8080:8080             -v "$PWD/site/dist:/usr/share/nginx/html:ro"             -v "$PWD/site/nginx.conf:/etc/nginx/conf.d/default.conf:ro"             nginxinc/nginx-unprivileged:stable-alpine
+          sleep 3
+          B=http://localhost:8080
+          fail=0
+          bad() { echo "FAIL: $*"; fail=1; }
+          # routes that must answer 200 (redirects followed)
+          for p in / /play/editor/ /docs /docs/ /docs.html /docs/getting-started/ /docs/graphics/frame/ /examples.html /claude-code.html                    /pricing/ /cli/ /about/ /contact/ /privacy/ /agents/ /llms.txt /llms-full.txt /robots.txt /sitemap.xml /openapi.json                    /api/examples.json /api/docs.json /api/posts.json /feed.xml /blog/ /api/posts.json /feed.xml /blog/ /.well-known/api-catalog /.well-known/agent-skills/index.json; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -L "$B$p")
+            echo "$code $p"; [ "$code" = 200 ] || bad "$p -> $code"
+          done
+          # Markdown negotiation: Markdown for Accept: text/markdown, HTML otherwise, Vary: Accept on both
+          for p in / /docs/getting-started/ /cli/ /pricing/ /examples.html /play/editor/ /blog/ /blog/fixing-flaky-tests-at-the-root/; do
+            h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" )
+            echo "$h" | grep -qi '^content-type: text/markdown' || bad "$p: no text/markdown"
+            echo "$h" | grep -qi '^vary:.*accept' || bad "$p: no Vary: Accept"
+            [ "$(wc -c < /tmp/md)" -gt 100 ] || bad "$p: markdown body too short"
+            curl -s -D - -o /dev/null "$B$p" | grep -qi '^content-type: text/html' || bad "$p: HTML lost"
+          done
+          # a real 404 in three forms
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$B/__nope__")" = 404 ] || bad "html 404 status"
+          curl -s "$B/__nope__" | grep -q 'Page not found' || bad "html 404 body"
+          curl -s -o /tmp/md -w '%{http_code} %{content_type}' -H 'Accept: text/markdown' "$B/__nope__" | grep -q '^404 text/markdown' || bad "markdown 404"
+          [ "$(wc -c < /tmp/md)" -ge 20 ] || bad "markdown 404 body"
+          curl -s -o /tmp/js -w '%{http_code} %{content_type}' "$B/api/nope" | grep -q '^404 application/json' || bad "json 404"
+          python3 -c "import json;e=json.load(open('/tmp/js'))['error'];assert e['code'] and e['message']" || bad "json 404 body"
+          # JSON endpoints parse; the sitemap lists only pages that resolve
+          for p in /openapi.json /api/examples.json /api/docs.json /api/posts.json /.well-known/api-catalog /.well-known/agent-skills/index.json; do
+            curl -s "$B$p" | python3 -m json.tool > /dev/null || bad "$p is not JSON"
+          done
+          for u in $(curl -s $B/sitemap.xml | grep -o '<loc>[^<]*' | sed 's/<loc>//; s#https://space3d.dev##'); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$B$u"); [ "$code" = 200 ] || bad "sitemap url $u -> $code"
+          done
+          # every page has a canonical URL, one H1 and JSON-LD; every internal link on the main pages resolves
+          for page in $(curl -s $B/sitemap.xml | grep -o '<loc>[^<]*' | sed 's/<loc>//; s#https://space3d.dev##'); do
+            html=$(curl -s "$B$page")
+            echo "$html" | grep -q 'rel="canonical"' || bad "$page: no canonical"
+            echo "$html" | grep -q 'application/ld+json' || bad "$page: no JSON-LD"
+            [ "$(echo "$html" | grep -o '<h1[ >]' | wc -l)" = 1 ] || bad "$page: not exactly one h1"
+            for l in $(echo "$html" | grep -o 'href="/[^"#]*' | cut -d'"' -f2 | sort -u); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' -L "$B$l")
+              [ "$code" = 200 ] || bad "BROKEN $code $l (on $page)"
+            done
+          done
+          # www redirects to the apex, keeping path and query
+          curl -sI -H 'Host: www.space3d.dev' "$B/blog/?a=1" | grep -qi '^location: https://space3d.dev/blog/?a=1' || bad "www does not redirect"
+          # twins point at their page; non-pages are kept out of the index; pages are not
+          curl -sI "$B/docs/getting-started/index.md" | grep -qi '^link: <https://space3d.dev/docs/getting-started/>; rel="canonical"' || bad "twin canonical"
+          for p in /llms.txt /llms-full.txt /feed.xml /claude/SKILL.md /api/posts.json; do
+            curl -sI "$B$p" | grep -qi '^x-robots-tag: noindex' || bad "$p: no X-Robots-Tag"
+          done
+          for p in / /blog/ /blog/page/2/ /play/editor/ /sitemap.xml /video/hero.webm; do
+            curl -sI "$B$p" | grep -qi '^x-robots-tag' && bad "$p: must be indexable"
+          done
+          # the feed is RSS and lists every post; pages carry a feed autodiscovery link
+          curl -s $B/feed.xml | python3 -c "import sys,xml.dom.minidom as m;d=m.parseString(sys.stdin.read());assert d.getElementsByTagName('item')" || bad "feed.xml"
+          curl -s $B/ | grep -q 'application/rss+xml' || bad "no feed autodiscovery link"
+          exit $fail

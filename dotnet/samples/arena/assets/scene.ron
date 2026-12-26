@@ -1,0 +1,44 @@
+(entities: [
+  (id: "00000000-0000-0000-0000-000000000001", components: {
+    "Name": "floor",
+    "MeshSource": {"Cube": {"size": 1.0}},
+    "Material": {"base_color": [0.07, 0.09, 0.13, 1.0], "metallic": 0.0, "roughness": 0.8, "emissive": [0.0, 0.0, 0.0]},
+    "Transform": {"translation": [0.0, -0.5, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [16.0, 1.0, 16.0]},
+  }),
+  (id: "00000000-0000-0000-0000-000000000002", components: {
+    "Name": "post 1",
+    "MeshSource": {"Cube": {"size": 1.0}},
+    "Material": {"base_color": [0.35, 0.4, 0.5, 1.0], "metallic": 0.0, "roughness": 0.8, "emissive": [0.0, 0.0, 0.0]},
+    "Transform": {"translation": [-7.75, 0.75, -7.75], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [0.5, 1.5, 0.5]},
+  }),
+  (id: "00000000-0000-0000-0000-000000000003", components: {
+    "Name": "post 2",
+    "MeshSource": {"Cube": {"size": 1.0}},
+    "Material": {"base_color": [0.35, 0.4, 0.5, 1.0], "metallic": 0.0, "roughness": 0.8, "emissive": [0.0, 0.0, 0.0]},
+    "Transform": {"translation": [7.75, 0.75, -7.75], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [0.5, 1.5, 0.5]},
+  }),
+  (id: "00000000-0000-0000-0000-000000000004", components: {
+    "Name": "post 3",
+    "MeshSource": {"Cube": {"size": 1.0}},
+    "Material": {"base_color": [0.35, 0.4, 0.5, 1.0], "metallic": 0.0, "roughness": 0.8, "emissive": [0.0, 0.0, 0.0]},
+    "Transform": {"translation": [-7.75, 0.75, 7.75], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [0.5, 1.5, 0.5]},
+  }),
+  (id: "00000000-0000-0000-0000-000000000005", components: {
+    "Name": "post 4",
+    "MeshSource": {"Cube": {"size": 1.0}},
+    "Material": {"base_color": [0.35, 0.4, 0.5, 1.0], "metallic": 0.0, "roughness": 0.8, "emissive": [0.0, 0.0, 0.0]},
+    "Transform": {"translation": [7.75, 0.75, 7.75], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [0.5, 1.5, 0.5]},
+  }),
+  (id: "00000000-0000-0000-0000-000000000006", components: {
+    "Name": "sun",
+    "DirectionalLight": {"color": [1.0, 0.96, 0.9], "intensity": 2.6},
+    "DirectionalShadow": {},
+    "Transform": {"translation": [0.0, 10.0, 0.0], "rotation": [-0.46831396, 0.4094242, 0.25956193, 0.73870265], "scale": [1.0, 1.0, 1.0]},
+  }),
+  (id: "00000000-0000-0000-0000-000000000007", components: {
+    "Name": "camera",
+    "Camera3d": {"active": true, "clear_color": [0.05, 0.06, 0.1, 1.0], "order": 0, "viewport": (),
+      "projection": {"Perspective": {"fov_y_degrees": 60.0, "near": 0.1, "far": 1000.0}}},
+    "Transform": {"translation": [0.0, 14.0, 12.0], "rotation": [-0.4226, 0.0, 0.0, 0.9063], "scale": [1.0, 1.0, 1.0]},
+  }),
+])

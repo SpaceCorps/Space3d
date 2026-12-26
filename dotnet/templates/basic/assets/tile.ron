@@ -1,0 +1,8 @@
+(entities: [
+  (id: "00000000-0000-0000-0000-000000000001", components: {
+    "Name": "tile",
+    "MeshSource": {"Cube": {"size": 1.0}},
+    "Material": {"base_color": [0.06, 0.08, 0.18, 1.0], "metallic": 0.1, "roughness": 0.45, "emissive": [0.0, 0.0, 0.0]},
+    "Transform": {"translation": [0.0, -0.2, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.94, 0.4, 1.94]},
+  }),
+])

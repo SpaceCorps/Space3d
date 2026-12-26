@@ -1,32 +1,50 @@
-//! [`EditorPlugin`], [`EditorState`] and the main editor UI system.
+//! [`EditorPlugin`], [`EditorState`] and the main editor UI system: the menu bar, the play
+//! toolbar, the dock areas with their tabs ([`crate::panels`]) and the viewport.
 
+use crate::asset_browser::{
+    AssetAction, AssetBrowser, AssetDrag, AssetJobs, AssetKind, EditorAssetsPlugin, spawn_asset,
+};
+use crate::camera::{EditorCamera, add_editor_camera, editor_camera_input, screen_aspect, shown_camera};
 use crate::components::{MeshSource, ensure_stable_id, register_editor_components};
-use crate::files::{IoJobs, read_file_with, write_file_with};
-use crate::hierarchy::{HierarchyAction, hierarchy_ui};
-use crate::history::{EditCommand, EditorHistory};
+use crate::files::{IoJobs, read_file_with, write_file, write_file_with};
+use crate::hierarchy::{HierarchyAction, RenameState, hierarchy_ui};
+use crate::history::{EditCommand, EditorHistory, HistoryMark};
+use crate::host::{Pressed, read_keys};
 use crate::inspector::{InspectorState, inspector_ui};
 use crate::model_editor::ModelEditor;
+use crate::panels::{
+    DockArea, DockLayout, EditorPanels, PanelCtx, Selection, TabAction, builtin, tab_bar, viewport_drop_zones,
+};
+use crate::project::{ProjectAction, ProjectSettings, project_ui};
+use crate::scene_file::SceneFile;
 use crate::scene_ops::{self, AddKind};
 use crate::sim::{SimControl, SimControlPlugin};
 use crate::texture_editor::TextureEditor;
-use crate::viewport::Gizmo;
+use crate::view_tools::{By, Seen, ViewTools, add_outlines, axis_widget};
+use crate::viewport::{Gizmo, GizmoSettings, ViewportOutcome, gizmo_toolbar};
 use space3d_core::glam::Vec3;
 use space3d_core::hecs::{Entity, World};
-use space3d_core::{App, Name, Plugin, Stage, SystemCtx, TickRate, Time, Transform};
-use space3d_render::{Material, Mesh3d, RenderAssets, Renderer, TextureHandle};
-use space3d_scene::{ComponentRegistry, Scene, SceneFormat, ScenePlugin};
+use space3d_core::{App, Name, Parent, Plugin, Stage, SystemCtx, TickRate, Time, Transform};
+use space3d_level_assets::LevelAssets;
+use space3d_render::{Material, Mesh3d, RenderAssets, TextureHandle};
+use space3d_scene::{ComponentRegistry, SceneFormat, ScenePlugin, WorldSnapshot};
 use space3d_ui::{Console, DebugOverlay, EguiContext, Profiler, UiPlugin, set_tool_dock_area};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
+/// The world as it was when Play was pressed (Stop brings it back).
+pub(crate) struct PlaySession {
+    snapshot: WorldSnapshot,
+    history: HistoryMark,
+}
+
 /// Editor state (resource inserted by [`EditorPlugin`]).
 pub struct EditorState {
-    /// Selected entity.
+    /// Primary selected entity (the inspector and the gizmo show it). Setting it selects only
+    /// that entity; [`EditorState::selection`] holds the whole multi-selection.
     pub selected: Option<Entity>,
-    /// Show the hierarchy panel.
-    pub show_hierarchy: bool,
-    /// Show the inspector panel.
-    pub show_inspector: bool,
+    /// All selected entities (primary last).
+    pub selection: Selection,
     /// Draw the editor UI at all (F1 toggles).
     pub visible: bool,
     /// Scene file for save/load (`.ron` or `.json`).
@@ -35,13 +53,56 @@ pub struct EditorState {
     pub step_count: u64,
     /// Hierarchy search text.
     pub hierarchy_filter: String,
+    /// Which tab is where.
+    pub layout: DockLayout,
+    /// File the layout is saved to (`None`: not saved).
+    pub layout_path: Option<String>,
+    /// Project settings (loaded from / saved to `project_path`).
+    pub project: ProjectSettings,
+    /// Project settings file.
+    pub project_path: String,
+    /// Gizmo mode, space and snapping.
+    pub gizmo_settings: GizmoSettings,
+    /// The asset browser (its root follows `project.asset_dir`).
+    pub assets: AssetBrowser,
+    rename: RenameState,
     status: String,
     inspector: InspectorState,
-    gizmo: Gizmo,
-    scene_reads: IoJobs<Scene>,
+    pub(crate) gizmo: Gizmo,
+    pub(crate) view_tools: ViewTools,
+    pub(crate) play: Option<PlaySession>,
+    /// Framed by a host page ([`crate::connect_host`]): scenes are loaded from and saved to it.
+    pub(crate) hosted: bool,
+    /// Only the 3D view is drawn, and its grid and gizmo: the page has panels of its own.
+    pub(crate) bare: bool,
+    /// The person asked to save, but not now: hosted the host system answers, else it waits until the
+    /// file was read.
+    pub(crate) save_requested: bool,
+    /// What the keys pressed in the frame ask of the host system.
+    pub(crate) pressed: Vec<Pressed>,
+    /// What went wrong while hosted, for the host system to tell the page.
+    pub(crate) problems: Vec<String>,
+    scene_reads: IoJobs<SceneFile>,
+    /// Whether what the game put up at the start was looked at, and the file it is from.
+    started: bool,
+    start_reads: IoJobs<SceneFile>,
+    /// Files that are not saved to, and what the person is told then: what is on screen is not all that
+    /// is in them.
+    refuse_save: HashMap<String, String>,
     /// Pending scene writes, labelled with a note appended to the status when done.
     scene_writes: IoJobs<String>,
-    mesh_fingerprints: HashMap<Entity, u64>,
+    layout_reads: IoJobs<DockLayout>,
+    project_reads: IoJobs<ProjectSettings>,
+    other_writes: IoJobs<String>,
+    /// Layout JSON last written (or read), and when the current one should be written.
+    layout_saved: String,
+    layout_save_at: Option<f64>,
+    /// Apply the layout's panel sizes this frame (after loading one).
+    apply_sizes: bool,
+    /// Where the added panels were drawn last frame: plain-key editor shortcuts (Delete, Space,
+    /// Ctrl+Z, ...) are left to a panel while the pointer is over it.
+    panel_rects: Vec<egui::Rect>,
+    mesh_prints: HashMap<Entity, MeshPrint>,
     /// Textures the editor uploaded ("Use on selection"); freed when unused after the undo
     /// history is cleared (new/open scene).
     owned_textures: Vec<TextureHandle>,
@@ -54,28 +115,72 @@ impl std::fmt::Debug for EditorState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EditorState")
             .field("selected", &self.selected)
+            .field("selection", &self.selection)
             .field("scene_path", &self.scene_path)
+            .field("playing", &self.play.is_some())
             .field("status", &self.status)
             .finish()
     }
 }
 
+/// The default tabs and where they open.
+const BUILTIN_TABS: [(&str, &str, DockArea); 6] = [
+    (builtin::HIERARCHY, "Hierarchy", DockArea::Left),
+    (builtin::INSPECTOR, "Inspector", DockArea::Right),
+    (builtin::PROJECT, "Project", DockArea::Right),
+    (builtin::ASSETS, "Assets", DockArea::Bottom),
+    (builtin::CONSOLE, "Console", DockArea::Bottom),
+    (builtin::HISTORY, "History", DockArea::Bottom),
+];
+
+fn default_layout() -> DockLayout {
+    let mut l = DockLayout::default();
+    for (id, _, area) in BUILTIN_TABS {
+        l.ensure(id, area);
+    }
+    l
+}
+
 impl EditorState {
-    fn new(scene_path: String) -> Self {
+    fn new(plugin: &EditorPlugin) -> Self {
+        let layout = default_layout();
         Self {
             selected: None,
-            show_hierarchy: true,
-            show_inspector: true,
+            selection: Selection::default(),
             visible: true,
-            scene_path,
+            scene_path: plugin.scene_path.clone(),
             step_count: 10,
             hierarchy_filter: String::new(),
+            layout_saved: serde_json::to_string(&layout).unwrap_or_default(),
+            layout,
+            layout_path: plugin.layout_path.clone(),
+            project: ProjectSettings::default(),
+            project_path: plugin.project_path.clone(),
+            gizmo_settings: GizmoSettings::default(),
+            assets: AssetBrowser::new(ProjectSettings::default().asset_dir),
+            rename: RenameState::default(),
             status: String::new(),
             inspector: InspectorState::default(),
             gizmo: Gizmo::default(),
+            view_tools: ViewTools::default(),
+            play: None,
+            hosted: false,
+            bare: false,
+            save_requested: false,
+            pressed: Vec::new(),
+            problems: Vec::new(),
             scene_reads: IoJobs::default(),
+            started: false,
+            start_reads: IoJobs::default(),
+            refuse_save: HashMap::new(),
             scene_writes: IoJobs::default(),
-            mesh_fingerprints: HashMap::new(),
+            layout_reads: IoJobs::default(),
+            project_reads: IoJobs::default(),
+            other_writes: IoJobs::default(),
+            layout_save_at: None,
+            apply_sizes: false,
+            panel_rects: Vec::new(),
+            mesh_prints: HashMap::new(),
             owned_textures: Vec::new(),
             applied_texture: None,
         }
@@ -94,12 +199,68 @@ impl EditorState {
 
     /// Whether a scene file operation is in flight.
     pub fn io_pending(&self) -> bool {
-        !self.scene_reads.is_empty() || !self.scene_writes.is_empty()
+        self.is_reading() || !self.scene_writes.is_empty()
+    }
+
+    /// Whether the file of the scene is still being read.
+    fn is_reading(&self) -> bool {
+        !self.scene_reads.is_empty() || !self.start_reads.is_empty()
+    }
+
+    /// Whether a play session is running or paused (Stop restores the scene).
+    pub fn is_playing(&self) -> bool {
+        self.play.is_some()
+    }
+
+    /// Whether the layout file is being read or written.
+    pub fn layout_io_pending(&self) -> bool {
+        !self.layout_reads.is_empty() || self.layout_save_at.is_some() || !self.other_writes.is_empty()
+    }
+
+    /// Whether the menu, the toolbar and the docks are drawn.
+    pub fn shows_panels(&self) -> bool {
+        self.visible && !self.bare
+    }
+
+    /// Scenes come from and go to a host page: what is about local files is put away.
+    pub(crate) fn set_hosted(&mut self) {
+        self.hosted = true;
+        self.bare = true;
+        self.layout_path = None;
+        self.close_file_tabs();
+    }
+
+    /// Close the tabs that browse and write local files (a framed page has none).
+    fn close_file_tabs(&mut self) {
+        self.layout.set_open(builtin::PROJECT, false, DockArea::Right);
+        self.layout.set_open(builtin::ASSETS, false, DockArea::Bottom);
+    }
+
+    /// Select only `e` (`None`: nothing).
+    pub fn select(&mut self, e: Option<Entity>) {
+        match e {
+            Some(e) => self.selection.set_single(e),
+            None => self.selection.clear(),
+        }
+        self.selected = e;
+    }
+
+    /// Select these; the last one is the primary one.
+    pub(crate) fn select_all(&mut self, entities: impl IntoIterator<Item = Entity>) {
+        self.selection.set(entities);
+        self.selected = self.selection.primary();
+    }
+
+    /// Forget selected entities that are gone.
+    pub(crate) fn drop_gone(&mut self, world: &World) {
+        self.selection.retain_alive(world);
+        self.selected = self.selection.primary();
     }
 }
 
-/// The in-app editor: hierarchy, inspector, gizmo + picking, play/pause/step, scene
-/// save/load, undo/redo, texture editor and model editor. See the [crate docs](crate).
+/// The in-app editor: dockable hierarchy, inspector, console, history and project tabs,
+/// gizmo + picking, play / pause / stop / step, scene save/load, undo/redo, texture editor and
+/// model editor. See the [crate docs](crate).
 ///
 /// Adds [`UiPlugin`] (default settings) if no UI plugin exists yet, [`ScenePlugin`] and
 /// [`SimControlPlugin`], and registers render components in the scene
@@ -114,6 +275,10 @@ pub struct EditorPlugin {
     pub show_texture_editor: bool,
     /// Open the model editor at startup.
     pub show_model_editor: bool,
+    /// Load and save the dock layout here (`None`: the default layout, not saved).
+    pub layout_path: Option<String>,
+    /// Project settings file (read at startup when it exists).
+    pub project_path: String,
 }
 
 impl Default for EditorPlugin {
@@ -123,6 +288,8 @@ impl Default for EditorPlugin {
             scene_path: "scene.ron".into(),
             show_texture_editor: false,
             show_model_editor: false,
+            layout_path: None,
+            project_path: "project.ron".into(),
         }
     }
 }
@@ -138,8 +305,28 @@ impl Plugin for EditorPlugin {
             paused: self.start_paused,
         });
         app.init_resource::<RenderAssets>();
-        app.insert_resource(EditorState::new(self.scene_path.clone()));
+        app.init_resource::<EditorPanels>();
+        let mut state = EditorState::new(self);
+        if let Some(path) = &self.layout_path {
+            state.layout_reads.push(
+                path.clone(),
+                read_file_with(path.clone(), |path, bytes| {
+                    serde_json::from_slice::<DockLayout>(&bytes).map_err(|e| format!("{path}: {e}"))
+                }),
+            );
+        }
+        state.project_reads.push(
+            "startup",
+            read_file_with(self.project_path.clone(), |path, bytes| {
+                let text = String::from_utf8(bytes).map_err(|e| format!("{path}: {e}"))?;
+                ProjectSettings::from_ron(&text).map_err(|e| format!("{path}: {e}"))
+            }),
+        );
+        app.insert_resource(state);
         app.init_resource::<EditorHistory>();
+        add_editor_camera(app);
+        add_outlines(app);
+        app.add_plugin(EditorAssetsPlugin);
         let mut tex = TextureEditor::default();
         tex.open = self.show_texture_editor;
         app.insert_resource(tex);
@@ -150,6 +337,8 @@ impl Plugin for EditorPlugin {
             scene_ops::resolve_mesh_sources(sys.world, sys.resources.get_mut::<RenderAssets>());
         });
         app.add_system_named(Stage::Update, "editor::ui", editor_ui_system);
+        // Visual scripting: the script graph tab (Window menu, F6).
+        app.add_plugin(crate::GraphEditorPlugin);
     }
 }
 
@@ -167,21 +356,47 @@ fn fingerprint(s: &MeshSource) -> u64 {
     h.finish()
 }
 
+/// What an entity's mesh was made from.
+struct MeshPrint {
+    source: u64,
+    from_file: bool,
+}
+
 /// Rebuild GPU meshes whose [`MeshSource`] changed (edits, undo/redo).
-fn sync_mesh_sources(world: &World, assets: Option<&mut RenderAssets>, prints: &mut HashMap<Entity, u64>) {
+fn sync_mesh_sources(world: &mut World, assets: Option<&mut RenderAssets>, prints: &mut HashMap<Entity, MeshPrint>) {
     let Some(assets) = assets else { return };
     let mut seen = HashMap::with_capacity(prints.len());
+    let mut stale = Vec::new();
     for (e, source, mesh) in world.query::<(Entity, &MeshSource, &Mesh3d)>().iter() {
-        let fp = fingerprint(source);
-        if prints.get(&e).is_some_and(|&old| old != fp) {
-            assets.update_mesh(mesh.0, source.mesh());
+        let print = MeshPrint {
+            source: fingerprint(source),
+            from_file: source.file_path().is_some(),
+        };
+        if let Some(old) = prints.get(&e).filter(|old| old.source != print.source) {
+            if print.from_file || old.from_file {
+                // `space3d-level-assets` puts up and takes down what comes from files. (Their
+                // meshes are shared.)
+            } else if source.is_drawable() {
+                assets.update_mesh(mesh.0, source.mesh());
+            } else {
+                stale.push(e);
+            }
         }
-        seen.insert(e, fp);
+        seen.insert(e, print);
+    }
+    // Whatever had its mesh from a source and has none any more is not drawn as if it had.
+    let gone =
+        |e: &Entity| !seen.contains_key(e) && world.satisfies::<&Mesh3d>(*e) && !world.satisfies::<&MeshSource>(*e);
+    stale.extend(prints.keys().copied().filter(gone));
+    for e in stale {
+        // The mesh itself stays: an undo step may hold it.
+        let _ = world.remove_one::<Mesh3d>(e);
+        seen.remove(&e);
     }
     *prints = seen;
 }
 
-fn with_registry<R>(
+pub(crate) fn with_registry<R>(
     sys: &mut SystemCtx,
     f: impl FnOnce(&mut World, &ComponentRegistry, &mut space3d_core::Resources) -> R,
 ) -> Option<R> {
@@ -191,398 +406,175 @@ fn with_registry<R>(
     Some(out)
 }
 
-struct Tools<'a> {
-    state: &'a mut EditorState,
-    history: &'a mut EditorHistory,
+/// The selected entities whose ancestors are not selected (operating on them covers the rest).
+pub(crate) fn selection_roots(world: &World, selection: &[Entity]) -> Vec<Entity> {
+    let set: HashSet<Entity> = selection.iter().copied().collect();
+    let above = |e: Entity| world.get::<&Parent>(e).ok().map(|p| p.0);
+    selection
+        .iter()
+        .copied()
+        .filter(|&e| {
+            let mut seen = HashSet::from([e]);
+            let mut cur = above(e);
+            // (In a ring of parents the way up comes back: what is there has no top.)
+            while let Some(p) = cur.filter(|&p| seen.insert(p)) {
+                if set.contains(&p) {
+                    return false;
+                }
+                cur = above(p);
+            }
+            true
+        })
+        .collect()
+}
+
+pub(crate) struct Tools<'a> {
+    pub(crate) state: &'a mut EditorState,
+    pub(crate) history: &'a mut EditorHistory,
     tex: &'a mut TextureEditor,
     model: &'a mut ModelEditor,
 }
 
-impl Tools<'_> {
-    fn undo(&mut self, sys: &mut SystemCtx) {
-        let label = with_registry(sys, |w, r, _| self.history.undo(w, r)).flatten();
-        match label {
-            Some(l) => self.state.set_status(format!("undo: {l}")),
-            None => self.state.set_status("nothing to undo"),
-        }
-    }
-
-    fn redo(&mut self, sys: &mut SystemCtx) {
-        let label = with_registry(sys, |w, r, _| self.history.redo(w, r)).flatten();
-        match label {
-            Some(l) => self.state.set_status(format!("redo: {l}")),
-            None => self.state.set_status("nothing to redo"),
-        }
-    }
-
-    /// Serialize the scene now (it needs the world) and encode + write it in the background.
-    fn save_scene(&mut self, sys: &mut SystemCtx) {
-        let path = self.state.scene_path.clone();
-        let result = with_registry(sys, |w, r, _| {
-            scene_ops::save_scene(w, r).map(|scene| (scene, scene_ops::session_only_render_state(w, r)))
-        });
-        match result {
-            Some(Ok((scene, session_only))) => {
-                let format = SceneFormat::from_path(&path);
-                let note = if session_only > 0 {
-                    format!(
-                        " · {session_only} entities have a mesh without MeshSource or a texture: \
-                         kept in this session only"
-                    )
-                } else {
-                    String::new()
-                };
-                self.state.set_status(format!("saving {path}..."));
-                self.state.scene_writes.push(
-                    note,
-                    write_file_with(path, move || scene.to_bytes(format).map_err(|e| e.to_string())),
-                );
-            }
-            Some(Err(e)) => self.state.set_status(format!("save failed: {e}")),
-            None => self.state.set_status("no component registry"),
-        }
-    }
-
-    /// Read + parse the scene file in the background; [`Self::poll_io`] swaps it in.
-    fn open_scene(&mut self) {
-        let path = self.state.scene_path.clone();
-        self.state.set_status(format!("loading {path}..."));
-        let task = read_file_with(path.clone(), |path, bytes| {
-            Scene::from_bytes(&bytes, SceneFormat::from_path(path)).map_err(|e| format!("{path}: {e}"))
-        });
-        self.state.scene_reads.push(path, task);
-    }
-
-    fn new_scene(&mut self, sys: &mut SystemCtx) {
-        with_registry(sys, |w, r, res| {
-            scene_ops::clear_scene(w, r, res.get_mut::<RenderAssets>())
-        });
-        self.history.clear();
-        self.state.selected = None;
-        self.free_unused_textures(sys);
-        self.state.set_status("new scene");
-    }
-
-    /// Free editor-uploaded textures no material uses (only valid right after the undo history
-    /// was cleared: history entries may reference textures).
-    fn free_unused_textures(&mut self, sys: &mut SystemCtx) {
-        let used: HashSet<TextureHandle> = sys
-            .world
-            .query::<&Material>()
-            .iter()
-            .filter_map(|m| m.base_color_texture)
-            .collect();
-        let Some(assets) = sys.resources.get_mut::<RenderAssets>() else {
-            return;
-        };
-        self.state.owned_textures.retain(|t| {
-            let keep = used.contains(t);
-            if !keep {
-                assets.remove_texture(*t);
-            }
-            keep
-        });
-        if self
-            .state
-            .applied_texture
-            .is_some_and(|(_, t)| !self.state.owned_textures.contains(&t))
-        {
-            self.state.applied_texture = None;
-        }
-    }
-
-    fn poll_io(&mut self, sys: &mut SystemCtx) {
-        for (path, loaded) in self.state.scene_reads.poll() {
-            match loaded {
-                Ok(scene) => {
-                    let result = with_registry(sys, |w, r, res| {
-                        scene_ops::load_scene(w, r, res.get_mut::<RenderAssets>(), &scene)
-                    });
-                    match result {
-                        Some(Ok(spawned)) => {
-                            self.history.clear();
-                            self.state.selected = None;
-                            self.free_unused_textures(sys);
-                            self.state
-                                .set_status(format!("loaded {path} ({} entities)", spawned.len()));
-                        }
-                        Some(Err(e)) => self.state.set_status(format!("load failed: {e}")),
-                        None => self.state.set_status("no component registry"),
-                    }
-                }
-                Err(e) => self.state.set_status(format!("load failed: {e}")),
-            }
-        }
-        for (note, result) in self.state.scene_writes.poll() {
-            let msg = match result {
-                Ok(msg) => msg + &note,
-                Err(e) => format!("save failed: {e}"),
-            };
-            self.state.set_status(msg);
-        }
-    }
-
-    fn add(&mut self, sys: &mut SystemCtx, kind: AddKind, parent: Option<Entity>) {
-        let e = scene_ops::add_entity(sys, self.history, kind, parent);
-        self.state.selected = Some(e);
-        self.state.set_status(format!("added {}", kind.label()));
-    }
-
-    fn delete_selected(&mut self, sys: &mut SystemCtx) {
-        if let Some(e) = self.state.selected.take() {
-            scene_ops::delete_entity(sys, self.history, e);
-            self.state.set_status("deleted");
-        }
-    }
-
-    fn duplicate_selected(&mut self, sys: &mut SystemCtx) {
-        if let Some(e) = self.state.selected
-            && let Some(copy) = scene_ops::duplicate_entity(sys, self.history, e)
-        {
-            self.state.selected = Some(copy);
-            self.state.set_status("duplicated");
-        }
-    }
-
-    fn apply_hierarchy(&mut self, sys: &mut SystemCtx, action: HierarchyAction) {
-        match action {
-            HierarchyAction::Select(e) => self.state.selected = Some(e),
-            HierarchyAction::Delete(e) => {
-                scene_ops::delete_entity(sys, self.history, e);
-                if self.state.selected == Some(e) {
-                    self.state.selected = None;
-                }
-            }
-            HierarchyAction::Duplicate(e) => {
-                self.state.selected = Some(e);
-                self.duplicate_selected(sys);
-            }
-            HierarchyAction::Add(kind, parent) => self.add(sys, kind, parent),
-            HierarchyAction::Reparent { child, parent } => {
-                let Some(id) = ensure_stable_id(sys.world, child) else {
-                    return;
-                };
-                let before = sys
-                    .world
-                    .get::<&space3d_core::Parent>(child)
-                    .ok()
-                    .map(|p| p.0)
-                    .and_then(|p| ensure_stable_id(sys.world, p));
-                let after = parent.and_then(|p| ensure_stable_id(sys.world, p));
-                if before != after {
-                    let history = &mut *self.history;
-                    with_registry(sys, |w, r, _| {
-                        history.execute(EditCommand::reparent(id, before, after), w, r)
-                    });
-                    self.state.set_status("reparented");
-                }
-            }
-        }
-    }
-
-    /// Texture editor "use on selection": set the image as the selected entity's material
-    /// texture (undoable). The uploaded texture is re-used while the image is unchanged.
-    fn texture_to_selection(&mut self, sys: &mut SystemCtx) {
-        self.tex.apply_to_selection = false;
-        let (Some(e), true) = (self.state.selected, self.tex.image().is_some()) else {
-            self.state.set_status("select an entity with a material first");
-            return;
-        };
-        let Some(id) = ensure_stable_id(sys.world, e) else {
-            return;
-        };
-        let Some(assets) = sys.resources.get_mut::<RenderAssets>() else {
-            return;
-        };
-        let revision = self.tex.revision();
-        let handle = match self.state.applied_texture {
-            Some((rev, handle)) if rev == revision && self.state.owned_textures.contains(&handle) => handle,
-            _ => {
-                let Some(img) = self.tex.image().cloned() else { return };
-                let handle = assets.add_image(img);
-                self.state.owned_textures.push(handle);
-                self.state.applied_texture = Some((revision, handle));
-                handle
-            }
-        };
-        let before = sys.world.get::<&Material>(e).ok().map(|m| (*m).clone());
-        let mut after = before.clone().unwrap_or_default();
-        after.base_color_texture = Some(handle);
-        let _ = sys.world.insert_one(e, after.clone());
-        self.history
-            .push(EditCommand::set("Set texture", id, before, Some(after)));
-        self.state.set_status("texture applied to selection");
-    }
-
-    /// Model editor "add to scene" (undoable).
-    fn model_to_scene(&mut self, sys: &mut SystemCtx) {
-        self.model.add_to_scene = false;
-        let mesh = self.model.mesh().clone();
-        let color = self.model.color;
-        let Some(assets) = sys.resources.get_mut::<RenderAssets>() else {
-            return;
-        };
-        let handle = assets.add_mesh(mesh.clone());
-        let e = sys.world.spawn((
-            Name("Model".into()),
-            Transform::IDENTITY,
-            MeshSource::Data(mesh),
-            Mesh3d(handle),
-            Material::color(color.into()),
-        ));
-        scene_ops::record_spawn(sys, self.history, "Add model", &[e]);
-        self.state.selected = Some(e);
-        self.state.set_status("model added to scene");
-    }
-}
-
-fn menu_bar(ui: &mut egui::Ui, sys: &mut SystemCtx, t: &mut Tools) {
-    let frame = crate::widgets::menu_bar_frame(ui.style());
-    egui::Panel::top("space3d_editor_menu").frame(frame).show(ui, |ui| {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("New scene").clicked() {
-                    t.new_scene(sys);
-                    ui.close();
-                }
-                ui.horizontal(|ui| {
-                    ui.label("file");
-                    ui.text_edit_singleline(&mut t.state.scene_path);
-                });
-                if ui.button("Open").clicked() {
-                    t.open_scene();
-                    ui.close();
-                }
-                if ui.button("Save").clicked() {
-                    t.save_scene(sys);
-                    ui.close();
-                }
-                if ui.button("Quit").clicked() {
-                    sys.send(space3d_core::AppExit);
-                }
-            });
-            ui.menu_button("Edit", |ui| {
-                let undo = t
-                    .history
-                    .undo_label()
-                    .map(|l| format!("Undo {l}"))
-                    .unwrap_or("Undo".into());
-                if ui.add_enabled(t.history.can_undo(), egui::Button::new(undo)).clicked() {
-                    t.undo(sys);
-                    ui.close();
-                }
-                let redo = t
-                    .history
-                    .redo_label()
-                    .map(|l| format!("Redo {l}"))
-                    .unwrap_or("Redo".into());
-                if ui.add_enabled(t.history.can_redo(), egui::Button::new(redo)).clicked() {
-                    t.redo(sys);
-                    ui.close();
-                }
-                ui.separator();
-                let has_sel = t.state.selected.is_some();
-                if ui.add_enabled(has_sel, egui::Button::new("Duplicate")).clicked() {
-                    t.duplicate_selected(sys);
-                    ui.close();
-                }
-                if ui.add_enabled(has_sel, egui::Button::new("Delete")).clicked() {
-                    t.delete_selected(sys);
-                    ui.close();
-                }
-            });
-            ui.menu_button("Add", |ui| {
-                for kind in AddKind::ALL {
-                    if ui.button(kind.label()).clicked() {
-                        t.add(sys, kind, None);
-                        ui.close();
-                    }
-                }
-            });
-            ui.menu_button("Window", |ui| {
-                ui.checkbox(&mut t.state.show_hierarchy, "Hierarchy");
-                ui.checkbox(&mut t.state.show_inspector, "Inspector");
-                ui.checkbox(&mut t.tex.open, "Texture editor");
-                ui.checkbox(&mut t.model.open, "Model editor");
-                if let Some(d) = sys.resources.get_mut::<DebugOverlay>() {
-                    ui.checkbox(&mut d.visible, "Debug overlay (F3)");
-                }
-                if let Some(p) = sys.resources.get_mut::<Profiler>() {
-                    ui.checkbox(&mut p.visible, "Profiler (F4)");
-                }
-                if let Some(c) = sys.resources.get_mut::<Console>() {
-                    ui.checkbox(&mut c.visible, "Console (`)");
-                }
-            });
-            ui.separator();
-            sim_controls(ui, sys, t.state);
-            ui.separator();
-            ui.label(egui::RichText::new(&t.state.status).weak());
-        });
-    });
-}
-
-fn sim_controls(ui: &mut egui::Ui, sys: &mut SystemCtx, state: &mut EditorState) {
-    let (tick, hz) = (
-        sys.resources.get::<Time>().map_or(0, |t| t.tick),
-        sys.resources.get::<TickRate>().map_or(0.0, |r| r.hz),
-    );
-    let Some(sim) = sys.resources.get_mut::<SimControl>() else {
-        return;
+/// Run `f` with the editor's tools. `None` when the editor's resources are missing.
+pub(crate) fn with_tools<R>(sys: &mut SystemCtx, f: impl FnOnce(&mut SystemCtx, &mut Tools) -> R) -> Option<R> {
+    let mut state = sys.resources.remove::<EditorState>();
+    let mut history = sys.resources.remove::<EditorHistory>();
+    let mut tex = sys.resources.remove::<TextureEditor>();
+    let mut model = sys.resources.remove::<ModelEditor>();
+    let out = match (&mut state, &mut history, &mut tex, &mut model) {
+        (Some(state), Some(history), Some(tex), Some(model)) => Some(f(
+            sys,
+            &mut Tools {
+                state,
+                history,
+                tex,
+                model,
+            },
+        )),
+        _ => None,
     };
-    let label = if sim.is_paused() { "Play" } else { "Pause" };
-    if ui.button(label).on_hover_text("Space").clicked() {
-        sim.toggle();
+    if let Some(state) = state {
+        sys.resources.insert(state);
     }
-    if ui.button("Step").on_hover_text("Run one fixed tick (.)").clicked() {
-        sim.step(1);
+    if let Some(history) = history {
+        sys.resources.insert(history);
     }
-    ui.add(
-        egui::DragValue::new(&mut state.step_count)
-            .range(1..=100_000)
-            .suffix(" ticks"),
-    );
-    if ui.button("Step N").clicked() {
-        sim.step(state.step_count);
+    if let Some(tex) = tex {
+        sys.resources.insert(tex);
     }
-    let run = if sim.is_paused() { "paused" } else { "running" };
-    ui.label(format!("tick {tick} @ {hz} Hz · {run}"));
+    if let Some(model) = model {
+        sys.resources.insert(model);
+    }
+    out
 }
 
-fn shortcuts(ctx: &egui::Context, sys: &mut SystemCtx, t: &mut Tools) {
-    if ctx.egui_wants_keyboard_input() {
-        return;
+mod actions;
+mod controls;
+mod docking;
+
+use controls::{leave_keys_to_the_game, menu_bar, over_a_panel, panel_keys, shortcuts, toolbar};
+use docking::{apply_tab_actions, dock_area, floating_tabs};
+
+/// The 3D view: its camera, the gizmo, what is drawn over it, and what a click or a box selects.
+fn view_system(ctx: &egui::Context, viewport: egui::Rect, sys: &mut SystemCtx, t: &mut Tools) {
+    let aspect = screen_aspect(sys.resources);
+    let paused = sys.resources.get::<SimControl>().is_none_or(|s| s.is_paused());
+    // While the game runs in a page the mouse is the game's.
+    let watching = t.state.hosted && t.state.is_playing();
+    let ours = !watching || paused;
+    if ours
+        && let Some(camera) = sys.resources.get_mut::<EditorCamera>().filter(|c| c.enabled)
+        && let Some(end) = axis_widget(ctx, viewport, camera)
+    {
+        camera.look_from_side(end.direction());
     }
-    use egui::{Key, KeyboardShortcut, Modifiers};
-    let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
-    if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
-        t.redo(sys);
-    } else if pressed(Modifiers::COMMAND, Key::Z) {
-        t.undo(sys);
+    if t.state.gizmo.is_dragging()
+        && let Some(camera) = sys.resources.get_mut::<EditorCamera>()
+    {
+        camera.leave_the_finger();
     }
-    if pressed(Modifiers::COMMAND, Key::S) {
-        t.save_scene(sys);
+    editor_camera_input(ctx, viewport, sys, t.state.selection.as_slice());
+    // The first of two fingers may have come down on an arrow.
+    if sys
+        .resources
+        .get::<EditorCamera>()
+        .is_some_and(EditorCamera::has_two_fingers)
+    {
+        t.state.gizmo.put_back(sys.world);
     }
-    if pressed(Modifiers::COMMAND, Key::O) {
-        t.open_scene();
+    let mut tools = std::mem::take(&mut t.state.view_tools);
+    if ours && let Some(seen) = seen(ctx, viewport, sys, t.state, aspect) {
+        tools.paint_under(&seen);
     }
-    if pressed(Modifiers::COMMAND, Key::D) {
-        t.duplicate_selected(sys);
-    }
-    if pressed(Modifiers::NONE, Key::Delete) {
-        t.delete_selected(sys);
-    }
-    if pressed(Modifiers::NONE, Key::F1) {
-        t.state.visible = !t.state.visible;
-    }
-    if let Some(sim) = sys.resources.get_mut::<SimControl>() {
-        if pressed(Modifiers::NONE, Key::Space) {
-            sim.toggle();
+    let camera = sys.resources.get::<EditorCamera>();
+    let outcome = if watching {
+        // Stop puts everything back: nothing is moved before that.
+        match paused {
+            true => Gizmo::click_only(ctx, viewport, camera),
+            false => ViewportOutcome::default(),
         }
-        if pressed(Modifiers::NONE, Key::Period) {
-            sim.step(1);
+    } else {
+        t.state.gizmo.interact(
+            ctx,
+            viewport,
+            sys.world,
+            t.history,
+            t.state.selection.as_slice(),
+            &mut t.state.gizmo_settings,
+            camera,
+            aspect,
+        )
+    };
+    let busy = outcome.dragging || camera.is_some_and(EditorCamera::is_dragging);
+    let taken = match seen(ctx, viewport, sys, t.state, aspect) {
+        Some(seen) if ours => tools.take(&seen, outcome.pressed, busy),
+        _ => {
+            tools.forget();
+            None
         }
+    };
+    t.state.view_tools = tools;
+    let Some(taken) = taken else { return };
+    let more = ctx.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
+    match (taken.by, more) {
+        (By::Click, true) => {
+            for e in taken.entities {
+                t.state.selection.toggle(e);
+            }
+            t.state.selected = t.state.selection.primary();
+        }
+        (By::Box, true) => {
+            let mut all = t.state.selection.as_slice().to_vec();
+            let new = taken.entities.into_iter().filter(|e| !all.contains(e));
+            let new: Vec<Entity> = new.collect();
+            all.extend(new);
+            t.state.select_all(all);
+        }
+        (_, false) => t.state.select_all(taken.entities),
     }
+}
+
+/// What the view shows now. `None` without a camera.
+fn seen<'a>(
+    ctx: &'a egui::Context,
+    view: egui::Rect,
+    sys: &'a SystemCtx,
+    state: &'a EditorState,
+    aspect: f32,
+) -> Option<Seen<'a>> {
+    let own = sys.resources.get::<EditorCamera>();
+    Some(Seen {
+        ctx,
+        view,
+        world: sys.world,
+        assets: sys.resources.get::<RenderAssets>(),
+        files: sys.resources.get::<LevelAssets>(),
+        camera: shown_camera(sys.world, own, aspect)?,
+        own_camera: own.is_some_and(|camera| camera.enabled),
+        aspect,
+        selected: state.selection.as_slice(),
+        hosted: state.hosted,
+    })
 }
 
 /// `Stage::Update`: the whole editor UI.
@@ -598,6 +590,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
     ) else {
         return;
     };
+    let mut panels = sys.resources.remove::<EditorPanels>().unwrap_or_default();
     {
         let mut t = Tools {
             state: &mut state,
@@ -605,69 +598,68 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             tex: &mut tex,
             model: &mut model,
         };
+        t.look_at_the_start(sys);
         t.poll_io(sys);
-        if t.state.selected.is_some_and(|e| !sys.world.contains(e)) {
-            t.state.selected = None;
+        t.poll_assets(sys);
+        // `selected` set from outside (games, tests) selects just that entity.
+        if t.state.selected != t.state.selection.primary() {
+            let e = t.state.selected;
+            t.state.select(e);
         }
-        shortcuts(&ctx, sys, &mut t);
+        t.state.selection.retain_alive(sys.world);
+        t.state.selected = t.state.selection.primary();
+        for p in &panels.panels {
+            t.state.layout.ensure(p.id(), p.default_area());
+        }
+        // Background work of the added panels.
+        for p in panels.panels.iter_mut() {
+            let mut status = None;
+            let mut cx = PanelCtx {
+                world: sys.world,
+                resources: sys.resources,
+                selection: &mut t.state.selection,
+                history: t.history,
+                status: &mut status,
+            };
+            p.update(&mut cx);
+            if let Some(s) = status {
+                t.state.set_status(s);
+            }
+        }
+        t.state.selected = t.state.selection.primary();
+        t.state.view_tools.give_up(&ctx);
+        t.state.gizmo.give_up(&ctx, sys.world);
+        if t.state.hosted {
+            leave_keys_to_the_game(&ctx, sys);
+            if !t.state.bare && !ctx.egui_wants_keyboard_input() {
+                panel_keys(&ctx, sys, &mut t, &panels);
+            }
+            let ours = !over_a_panel(&ctx, t.state);
+            let pressed = read_keys(&ctx, sys, t.state.is_playing(), ours);
+            t.state.pressed.extend(pressed);
+        } else {
+            shortcuts(&ctx, sys, &mut t, &panels);
+        }
+        t.state.panel_rects.clear();
 
         let mut viewport = ctx.content_rect();
-        if t.state.visible {
+        let show_panels = t.state.shows_panels();
+        if show_panels {
+            let mut actions = Vec::new();
             EguiContext::with_root_ui(sys, |ui, sys| {
-                menu_bar(ui, sys, &mut t);
-                if t.state.show_hierarchy {
-                    let mut actions = Vec::new();
-                    let frame = crate::widgets::panel_frame(ui.style());
-                    egui::Panel::left("space3d_editor_hierarchy")
-                        .default_size(210.0)
-                        .size_range(160.0..=400.0)
-                        .frame(frame)
-                        .show(ui, |ui| {
-                            let count = crate::hierarchy::entity_count(sys.world);
-                            crate::widgets::panel_title(ui, "Hierarchy", &format!("{count} entities"));
-                            crate::widgets::visible_scroll_bars(ui);
-                            actions = hierarchy_ui(ui, sys.world, t.state.selected, &mut t.state.hierarchy_filter);
-                        });
-                    for a in actions {
-                        t.apply_hierarchy(sys, a);
-                    }
-                }
-                if t.state.show_inspector {
-                    let frame = crate::widgets::panel_frame(ui.style());
-                    egui::Panel::right("space3d_editor_inspector")
-                        .default_size(280.0)
-                        .size_range(220.0..=480.0)
-                        .frame(frame)
-                        .show(ui, |ui| {
-                            crate::widgets::panel_title(ui, "Inspector", "");
-                            crate::widgets::visible_scroll_bars(ui);
-                            // Full width whatever is selected: the panel keeps its width.
-                            egui::ScrollArea::vertical()
-                                .id_salt("space3d_inspector_scroll")
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| {
-                                    match (t.state.selected, sys.resources.get::<ComponentRegistry>()) {
-                                        (Some(e), Some(registry)) => {
-                                            // MeshSource edits are picked up by `sync_mesh_sources`.
-                                            let _mesh_changed = inspector_ui(
-                                                ui,
-                                                sys.world,
-                                                registry,
-                                                sys.resources.get::<RenderAssets>(),
-                                                t.history,
-                                                &mut t.state.inspector,
-                                                e,
-                                            );
-                                        }
-                                        _ => {
-                                            ui.label("Select an entity (hierarchy or click in the viewport).");
-                                        }
-                                    }
-                                });
-                        });
+                menu_bar(ui, sys, &mut t, &panels);
+                toolbar(ui, sys, &mut t);
+                for area in DockArea::DOCKED {
+                    actions.extend(dock_area(ui, area, sys, &mut t, &mut panels));
                 }
                 viewport = ui.available_rect_before_wrap();
             });
+            t.state.apply_sizes = false;
+            apply_tab_actions(&mut t.state.layout, actions);
+            floating_tabs(&ctx, sys, &mut t, &mut panels, viewport);
+            if let Some(action) = viewport_drop_zones(&ctx, viewport, &t.state.layout) {
+                apply_tab_actions(&mut t.state.layout, vec![action]);
+            }
             // Over the viewport: never over the menu bar or the side panels.
             t.tex.show_in(&ctx, viewport);
             t.model.show_in(&ctx, viewport);
@@ -675,6 +667,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
             t.tex.poll_io();
             t.model.poll_io();
         }
+        t.state.selected = t.state.selection.primary();
         if t.tex.apply_to_selection {
             t.texture_to_selection(sys);
         }
@@ -692,35 +685,81 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
         // and the side panels (the whole screen while the editor UI is hidden).
         set_tool_dock_area(sys.resources, viewport);
 
-        // Viewport: gizmo + picking.
-        if t.state.visible {
-            let aspect = sys
-                .resources
-                .get::<Renderer>()
-                .map(|r| r.size())
-                .map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32);
-            let assets = sys.resources.get::<RenderAssets>();
-            let outcome =
-                t.state
-                    .gizmo
-                    .interact(&ctx, viewport, sys.world, assets, t.history, t.state.selected, aspect);
-            if let Some(sel) = outcome.select {
-                t.state.selected = sel;
-            }
+        // Assets dropped on the viewport: meshes / prefabs where the pointer ray meets the
+        // picked surface (or the ground plane), textures onto the entity under the pointer.
+        if show_panels
+            && ctx.input(|i| i.pointer.any_released())
+            && let Some(p) = ctx.pointer_interact_pos().filter(|p| viewport.contains(*p))
+            && ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)
+            && let Some(drag) = egui::DragAndDrop::take_payload::<AssetDrag>(&ctx)
+        {
+            let aspect = screen_aspect(sys.resources);
+            let screen = ctx.content_rect().size();
+            let size = space3d_core::glam::Vec2::new(screen.x, screen.y);
+            let cam = shown_camera(sys.world, sys.resources.get::<EditorCamera>(), aspect);
+            let (at, target) = match cam {
+                Some(cam) => {
+                    let (o, d) = cam.ray(space3d_core::glam::Vec2::new(p.x, p.y), size);
+                    let hit = crate::viewport::pick(sys.world, sys.resources.get::<RenderAssets>(), o, d);
+                    let point = match hit {
+                        Some((_, dist)) => o + d * dist,
+                        None if d.y < -1e-4 => o + d * (-o.y / d.y),
+                        None => o + d * 5.0,
+                    };
+                    (Transform::from_xyz(point.x, point.y, point.z), hit.map(|h| h.0))
+                }
+                None => (Transform::IDENTITY, None),
+            };
+            // A texture goes onto the entity under the pointer; meshes and prefabs are placed
+            // at the hit point, not parented.
+            let target = if drag.kind == AssetKind::Texture { target } else { None };
+            t.drop_asset(sys, &drag, at, target);
+        }
+
+        // Viewport: camera, gizmo and selecting.
+        if t.state.visible || t.state.bare {
+            view_system(&ctx, viewport, sys, &mut t);
+        } else {
+            t.state.view_tools.forget();
         }
         sync_mesh_sources(
             sys.world,
             sys.resources.get_mut::<RenderAssets>(),
-            &mut t.state.mesh_fingerprints,
+            &mut t.state.mesh_prints,
         );
+        t.persist_layout(sys);
     }
     sys.resources.insert(state);
     sys.resources.insert(history);
     sys.resources.insert(tex);
     sys.resources.insert(model);
+    // Panels added while the UI ran (by a panel) land in a fresh resource: keep both.
+    if let Some(added) = sys.resources.remove::<EditorPanels>() {
+        for p in added.panels {
+            panels.panels.retain(|q| q.id() != p.id());
+            panels.panels.push(p);
+        }
+    }
+    sys.resources.insert(panels);
 }
 
 /// Look at `target` from `eye` (convenience for editor setups).
 pub fn camera_transform(eye: Vec3, target: Vec3) -> Transform {
     Transform::from_xyz(eye.x, eye.y, eye.z).looking_at(target, Vec3::Y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_roots_skip_selected_descendants() {
+        let mut w = World::new();
+        let a = w.spawn(());
+        let b = w.spawn((Parent(a),));
+        let c = w.spawn((Parent(b),));
+        let d = w.spawn(());
+        assert_eq!(selection_roots(&w, &[c, a, d]), vec![a, d]);
+        assert_eq!(selection_roots(&w, &[c, b]), vec![b]);
+    }
 }

@@ -97,9 +97,10 @@ impl HttpServer {
 
     /// Serve files from `dir` under `route` (`"/"` = everything not matched by
     /// another route). Directories serve their `index.html`; `.wasm` is sent as
-    /// `application/wasm`.
+    /// `application/wasm`. A precompressed `<file>.br` / `<file>.gz` next to a file is sent
+    /// instead when the request accepts it (`Content-Encoding`, `Vary: Accept-Encoding`).
     pub fn serve_dir(mut self, route: &str, dir: impl AsRef<Path>) -> Self {
-        let svc = ServeDir::new(dir.as_ref());
+        let svc = ServeDir::new(dir.as_ref()).precompressed_br().precompressed_gzip();
         let route = route.trim_end_matches('/');
         self.router = if route.is_empty() {
             self.router.fallback_service(svc)
@@ -110,9 +111,16 @@ impl HttpServer {
     }
 
     /// Single-page-app hosting: files from `dir`, with `dir/index.html` for any unknown path.
+    /// Precompressed `.br` / `.gz` copies are used as in [`Self::serve_dir`].
     pub fn serve_spa(mut self, dir: impl AsRef<Path>) -> Self {
         let dir = dir.as_ref();
-        let svc = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
+        let index = ServeFile::new(dir.join("index.html"))
+            .precompressed_br()
+            .precompressed_gzip();
+        let svc = ServeDir::new(dir)
+            .precompressed_br()
+            .precompressed_gzip()
+            .fallback(index);
         self.router = self.router.fallback_service(svc);
         self
     }

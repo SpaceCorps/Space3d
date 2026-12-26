@@ -15,6 +15,12 @@ beams, textures and flipbooks, light flashes, 14 built-ins, the `.pfx.ron` asset
 back-to-front sorting, quality presets and LOD calibrated with the Battle scene, HDR calibration
 against `Bloom::glow()`) are in.
 
+## Editing effect definitions
+
+The `space3d-particle-data` crate owns the RON format, validation, curves and layer definitions.
+Run `cargo test -p space3d-particle-data --lib` to check them independently of the simulation,
+asset loader and render passes. The runtime and facade keep the same imports shown below.
+
 ## Quick start
 
 ```rust
@@ -791,7 +797,7 @@ paravirtual GPUs) cannot measure Dev-machine budgets. Run it alone on an idle De
 
 ```sh
 cargo test -p space3d-particles --lib gpu_100k_within_budget -- --ignored --nocapture
-cargo test -p space3d-particles --test battle battle_gpu_cost -- --ignored --nocapture
+cargo test -p space3d-particles --test it battle_gpu_cost -- --ignored --nocapture
 ```
 
 

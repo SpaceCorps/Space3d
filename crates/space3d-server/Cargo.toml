@@ -22,12 +22,13 @@ path = "src/bin/space3d-server.rs"
 # --target wasm32-unknown-unknown` stays green.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 space3d-core.workspace = true
+space3d-server-ops.workspace = true
 space3d-tasks.workspace = true
 space3d-net.workspace = true
 space3d-db.workspace = true
 space3d-scene.workspace = true
 space3d-replication = { workspace = true, features = ["server", "client", "api"] }
-tokio = { workspace = true, features = ["signal"] }
+tokio.workspace = true
 futures.workspace = true
 async-channel.workspace = true
 crossbeam-channel.workspace = true

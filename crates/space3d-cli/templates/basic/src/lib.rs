@@ -1,18 +1,28 @@
 //! {{title}} — a [Space3d](https://github.com/SpaceCorps/Space3d) game.
 //!
+//! The level (ground, player, props, light and camera) is `assets/scene.ron`; `space3d editor`
+//! edits it. The code gives its entities behaviour by their `Tags` ([`add_behaviour`]).
+//!
 //! * [`build`] configures the whole app: engine plugins (window, renderer, input, audio, …)
 //!   plus [`GamePlugin`]. `space3d::main!` in `src/main.rs` and `mobile/` call it.
 //! * [`GamePlugin`] is only the gameplay, so tests and stories can run it headless.
 
+use space3d::level::{self, Tags};
 use space3d::prelude::*;
 
 pub mod stories;
 
-/// The cube the player moves.
+/// The level, compiled into the game.
+const LEVEL: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/scene.ron"));
+
+/// The cube the player moves (tag `player`).
 pub struct Player;
 
-/// Decorative cube spinning at this many radians per second.
+/// A cube spinning at this many radians per second (tag `spin:<speed>`).
 pub struct Spin(pub f32);
+
+/// Marks what [`add_behaviour`] gave behaviour to, so that new tags take exactly that back.
+struct Tagged;
 
 /// Player speed in units per second.
 pub const PLAYER_SPEED: f32 = 3.0;
@@ -58,9 +68,16 @@ impl Plugin for GamePlugin {
         app.add_plugin(InputPlugin); // no-op when the engine plugins already added it
         bind_controls(app.resources.expect_mut::<ActionMap>());
         app.add_system(Stage::Startup, setup_scene);
-        // Gameplay runs on the deterministic fixed tick (60 Hz by default).
+        // The models and pictures the level names by path (`assets/...`).
+        app.add_plugin(space3d::level_assets::LevelAssetsPlugin::default());
+        // Before the tick, also for entities that appear later (the editor, your code).
+        app.add_system(Stage::PreUpdate, add_behaviour);
+        // Gameplay runs on the deterministic fixed tick (60 Hz by default), so nothing moves
+        // while the editor edits the paused scene.
         app.add_system(Stage::FixedUpdate, move_player);
         app.add_system(Stage::FixedUpdate, spin);
+        // A game does not close its browser tab.
+        #[cfg(not(target_arch = "wasm32"))]
         app.add_system(Stage::Update, quit_on_escape);
     }
 }
@@ -87,53 +104,44 @@ pub fn bind_controls(map: &mut ActionMap) {
         .bind(actions::QUIT, Binding::Key(KeyCode::Escape));
 }
 
-/// Ground, player, props, lights and camera.
+/// Spawn the level and set the ambient light.
 pub fn setup_scene(ctx: &mut SystemCtx) {
-    let (cube, ground) = {
-        let assets = ctx.resources.expect_mut::<RenderAssets>();
-        (
-            assets.add_mesh(MeshData::cube(1.0)),
-            assets.add_mesh(MeshData::plane(2.0 * ARENA + 2.0)),
-        )
-    };
-    ctx.world.spawn((
-        Name("ground".into()),
-        Transform::default(),
-        Mesh3d(ground),
-        Material::srgb(0.32, 0.36, 0.42).with_metallic_roughness(0.0, 0.9),
-    ));
-    ctx.world.spawn((
-        Name("player".into()),
-        Player,
-        Transform::from_xyz(0.0, 0.5, 0.0),
-        Mesh3d(cube),
-        Material::srgb(0.95, 0.45, 0.2).with_metallic_roughness(0.1, 0.35),
-    ));
-    for (i, (x, z)) in [(-3.0, -3.0), (3.0, -3.0), (0.0, -4.5)].into_iter().enumerate() {
-        ctx.world.spawn((
-            Name(format!("prop {i}")),
-            Transform::from_xyz(x, 0.75, z).with_scale(Vec3::splat(0.5)),
-            Mesh3d(cube),
-            Material::srgb(0.25, 0.55 + 0.15 * i as f32, 0.95).with_metallic_roughness(0.6, 0.3),
-            Spin(0.8 + 0.4 * i as f32),
-        ));
+    if let Err(err) = level::load_level(ctx, LEVEL) {
+        space3d::tracing::error!("assets/scene.ron: {err}");
     }
-    ctx.world.spawn((
-        Transform::default().looking_at(Vec3::new(-0.4, -1.0, -0.3), Vec3::Y),
-        DirectionalLight {
-            color: Vec3::new(1.0, 0.96, 0.9),
-            intensity: 2.5,
-        },
-    ));
     ctx.resources.insert(AmbientLight {
         color: Vec3::new(0.7, 0.8, 1.0),
         intensity: 0.2,
     });
-    ctx.world.spawn((
-        Name("camera".into()),
-        Transform::from_xyz(0.0, 6.0, 8.0).looking_at(Vec3::new(0.0, 0.0, -0.5), Vec3::Y),
-        Camera3d::default().with_clear_color(Vec4::new(0.05, 0.06, 0.09, 1.0)),
-    ));
+}
+
+/// Give tagged entities their behaviour.
+pub fn add_behaviour(ctx: &mut SystemCtx) {
+    for (entity, tags) in level::changed_tags(ctx.world) {
+        if ctx.world.remove_one::<Tagged>(entity).is_ok() {
+            let _ = ctx.world.remove_one::<Player>(entity);
+            let _ = ctx.world.remove_one::<Spin>(entity);
+        }
+        let player = tags.has("player");
+        let spin = spin_speed(&tags);
+        if player {
+            let _ = ctx.world.insert_one(entity, Player);
+        }
+        if let Some(speed) = spin {
+            let _ = ctx.world.insert_one(entity, Spin(speed));
+        }
+        if player || spin.is_some() {
+            let _ = ctx.world.insert_one(entity, Tagged);
+        }
+    }
+}
+
+/// The speed of the tags `spin:<speed>` (radians per second) or plain `spin`.
+fn spin_speed(tags: &Tags) -> Option<f32> {
+    match tags.value("spin") {
+        Some(speed) => speed.parse().ok(),
+        None => tags.has("spin").then_some(1.0),
+    }
 }
 
 /// Move the player from the input actions (fixed tick → deterministic).

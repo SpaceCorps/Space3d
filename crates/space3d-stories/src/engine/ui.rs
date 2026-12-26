@@ -128,7 +128,7 @@ fn theme_story(id: &str, theme: Option<UiTheme>) -> Story {
         // `default_pos` window against the edge of this small capture.
         app.add_ui_system(move |ctx, _| {
             egui::Window::new("Asset browser")
-                .id(egui::Id::new("space3d_theme_story"))
+                .id(egui::Id::unique("space3d_theme_story"))
                 .fixed_pos([12.0, 12.0])
                 .auto_sized()
                 .collapsible(false)
@@ -332,7 +332,7 @@ fn game_style() -> Story {
         // A window of the game itself, in the game's style.
         app.add_ui_system(|ctx, _| {
             egui::Window::new("Cargo hold")
-                .id(egui::Id::new("space3d_game_style_story"))
+                .id(egui::Id::unique("space3d_game_style_story"))
                 .fixed_pos([170.0, 150.0])
                 .resizable(false)
                 .collapsible(false)

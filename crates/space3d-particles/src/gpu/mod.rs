@@ -24,6 +24,8 @@
 //! positions come from sums of integers, never from the order of atomics.
 
 mod readback;
+mod uploads;
+use uploads::DrawOrder;
 pub(crate) mod sort;
 pub(crate) mod tables;
 #[cfg(test)]
@@ -181,7 +183,7 @@ pub(crate) struct GpuSim {
     tick_bytes: Vec<u8>,
     /// Per entry: particles of the tick still to be written (scratch, `u32::MAX` untouched).
     keep: Vec<u32>,
-    keys: Vec<(u32, u64, u32)>,
+    order: DrawOrder,
     group_words: Vec<Word>,
     frame_params: Option<GpuFrame>,
     pub readback: readback::AliveReadback,
@@ -307,7 +309,7 @@ impl GpuSim {
             spawn_list: Vec::new(),
             tick_bytes: Vec::new(),
             keep: Vec::new(),
-            keys: Vec::new(),
+            order: DrawOrder::default(),
             group_words: Vec::new(),
             frame_params: None,
             readback: readback::AliveReadback::default(),
@@ -327,7 +329,8 @@ impl GpuSim {
             + self.spawn_list.capacity()
             + self.tick_bytes.capacity()
             + self.keep.capacity()
-            + self.keys.capacity()
+            + self.order.input.capacity()
+            + self.order.sorted.capacity()
             + self.group_words.capacity()
             + self.reset_words.capacity()
     }
@@ -370,40 +373,38 @@ impl GpuSim {
         input: &GpuInput<'_>,
         items: &mut Vec<PackItem>,
     ) {
-        self.keys.clear();
-        for (i, e) in rt.entries.iter().enumerate() {
+        // Check membership every frame. Only ordering is reusable: positions,
+        // bounds, tails, tint and draw groups are always rebuilt below.
+        let keys = self.order.update(rt.entries.iter().enumerate().filter_map(|(i, e)| {
             if !rt.may_be_alive(e, input.dt) || rt.instances[e.instance as usize].hidden {
-                continue;
+                return None;
             }
-            if let Some(l) = layer_of(e) {
-                self.keys.push((l.id, e.serial, i as u32));
-            }
-        }
-        self.keys.sort_unstable();
+            layer_of(e).map(|l| (l.id, e.serial, i as u32))
+        }));
         let jobs_at = self.entry_cap * ENTRY_WORDS;
         self.words.truncate(jobs_at);
         self.group_words.clear();
         let (mut records, mut out, mut blocks) = (0u32, 0u32, 0u32);
         let mut k = 0;
-        while k < self.keys.len() {
-            let (id, serial, first) = self.keys[k];
+        while k < keys.len() {
+            let (id, serial, first) = keys[k];
             let e0 = &rt.entries[first as usize];
             let Some(layer) = layer_of(e0) else {
                 k += 1;
                 continue;
             };
             let end = if layer.batched {
-                self.keys[k..]
+                keys[k..]
                     .iter()
                     .position(|&(l, _, _)| l != id)
-                    .map_or(self.keys.len(), |n| k + n)
+                    .map_or(keys.len(), |n| k + n)
             } else {
                 k + 1
             };
             let g = self.group_words.len() as u32;
             let (first_out, first_record) = (out, records);
             let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-            for &(_, _, ei) in &self.keys[k..end] {
+            for &(_, _, ei) in &keys[k..end] {
                 let e = &rt.entries[ei as usize];
                 let inst = &rt.instances[e.instance as usize];
                 let pose = input
@@ -579,24 +580,25 @@ impl GpuSim {
         // Uploads: the changed table words (the entry section only when rebuilt), the carried
         // CPU pool, the tick data, the frame parameters.
         let jobs_at = self.entry_cap * ENTRY_WORDS;
-        if self.uploaded.len() != self.words.len() {
-            self.uploaded.resize(self.words.len(), [u32::MAX; 4]);
-        }
-        let mut tables_changed = false;
         let from = if entries_rebuilt || rebind_compact { 0 } else { jobs_at };
-        let (new, old) = (&self.words[from..], &self.uploaded[from..]);
-        if let Some(lo) = new.iter().zip(old).position(|(a, b)| a != b) {
-            let hi = new.len() - new.iter().zip(old).rev().position(|(a, b)| a != b).unwrap_or(0);
-            let (lo, hi) = (from + lo, from + hi);
+        let mut tables_changed = false;
+        for range in uploads::ranges(&self.words, &self.uploaded, from).into_iter().flatten() {
             ctx.upload(
                 self.tables.get(),
-                lo as u64 * 16,
-                bytemuck::cast_slice(&self.words[lo..hi]),
+                (range.start * 16) as u64,
+                bytemuck::cast_slice(&self.words[range.clone()]),
             );
-            stats.bytes += (hi - lo) as u64 * 16;
-            self.uploaded[lo..hi].copy_from_slice(&self.words[lo..hi]);
+            stats.bytes += (range.len() * 16) as u64;
+            // A new suffix is copied below. Never assume a sentinel differs
+            // from real GPU data (including all-one bit patterns).
+            let end = range.end.min(self.uploaded.len());
+            if range.start < end {
+                self.uploaded[range.start..end].copy_from_slice(&self.words[range.start..end]);
+            }
             tables_changed = true;
         }
+        self.uploaded.truncate(self.words.len());
+        self.uploaded.extend_from_slice(&self.words[self.uploaded.len()..]);
         if let Some(carry) = input.carry {
             // The CPU pool continues on the GPU (whatever the GPU pool held before is stale).
             ctx.encoder.clear_buffer(self.pool.get(), 0, None);

@@ -34,8 +34,9 @@ fn echo_roundtrip_text_and_binary() {
     let mut server = echo_server_app(&ws);
 
     let conn = WsClient::connect(handle.ws_url("/game"));
-    assert_eq!(conn.state(), WsState::Connecting);
-    // Queued while connecting, delivered once open.
+    // Sent right after connecting: queued while the handshake runs, delivered once open. On a
+    // loopback socket the handshake can already be done here, so the state is not asserted.
+    assert!(!conn.is_closed());
     conn.send("hello").unwrap();
     conn.send(vec![1u8, 2, 3]).unwrap();
 

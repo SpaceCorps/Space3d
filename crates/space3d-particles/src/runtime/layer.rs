@@ -8,6 +8,18 @@ use crate::effect::{
 };
 use space3d_core::glam::{Vec3, Vec4};
 
+/// `t^exponent` for a throttle `t` ≥ 0 (1 for a zero exponent, including at `t = 0`: sizes
+/// and brightness of layers that do not respond stay put).
+fn throttle_factor(t: f32, exponent: f32) -> f32 {
+    if exponent == 0.0 {
+        1.0
+    } else if exponent == 1.0 {
+        t.max(0.0)
+    } else {
+        t.max(0.0).powf(exponent)
+    }
+}
+
 /// Largest ring per layer instance.
 pub(crate) const MAX_LAYER_CAPACITY: u32 = 65_536;
 /// Default emitter speed `rate_per_distance` rings are sized for (world units per second):
@@ -167,15 +179,15 @@ impl LayerSim {
 
     /// Initial speed multiplier of the throttle `rate_scale` (`ThrottleResponse::speed`).
     pub fn speed_throttle(&self, rate_scale: f32) -> f32 {
-        ThrottleResponse::factor(self.throttle_of(rate_scale), self.throttle.speed)
+        throttle_factor(self.throttle_of(rate_scale), self.throttle.speed)
     }
 
     /// `(size, brightness)` multipliers of the throttle `rate_scale`.
     pub fn draw_throttle(&self, rate_scale: f32) -> (f32, f32) {
         let t = self.throttle_of(rate_scale);
         (
-            ThrottleResponse::factor(t, self.throttle.size),
-            ThrottleResponse::factor(t, self.throttle.intensity),
+            throttle_factor(t, self.throttle.size),
+            throttle_factor(t, self.throttle.intensity),
         )
     }
 }
@@ -197,12 +209,12 @@ pub(crate) struct Reach {
 impl Reach {
     fn new(l: &ParticleLayer, window: f32) -> Self {
         let shape = match l.shape {
-            EmitShape::Point => 0.0,
             EmitShape::Sphere { radius, .. } => radius.abs(),
             EmitShape::Cone { radius, .. } => radius.abs(),
             EmitShape::Ring { radius, width, .. } => radius.abs() + 0.5 * width.abs(),
             EmitShape::Box { half_extents } => half_extents.abs().length(),
             EmitShape::Line { length } => 0.5 * length.abs(),
+            _ => 0.0,
         } + l.offset.length();
         // One tick more than the life window: extrapolation and the sub-tick pre-aging.
         let t = window + 0.1;
@@ -228,6 +240,7 @@ impl Reach {
                 Force::Turbulence { strength, .. } => strength.abs() * 3f32.sqrt(),
                 // (each component of the curl is within 3: `cpu::curl_noise`)
                 Force::Curl { strength, .. } => strength.abs() * 3.0 * 3f32.sqrt(),
+                _ => 0.0,
             };
         }
         let accel = if l.world_forces != 0 {
@@ -236,7 +249,7 @@ impl Reach {
             0.5 * accel * t * t
         };
         // The throttle may speed particles up (`ThrottleResponse::speed` above a throttle of 1).
-        let throttle = ThrottleResponse::factor(l.spawn.max_rate_scale.max(1.0), l.throttle.speed).max(1.0);
+        let throttle = throttle_factor(l.spawn.max_rate_scale.max(1.0), l.throttle.speed).max(1.0);
         Self {
             shape,
             speed: l.speed.min.abs().max(l.speed.max.abs()) * throttle,
@@ -287,6 +300,11 @@ pub(crate) fn window_ticks(window: f32, dt: f32) -> u32 {
 /// largest throttle (`max_rate_scale^ThrottleResponse::rate`, at least 1) ×
 /// window × 1.05, the bursts that can overlap within the window, the distance rate at 100 u/s,
 /// clamped to 1..=65 536; `ParticleLayer::capacity` overrides it.
+///
+/// Burst cycles are counted per window, which assumes a burst `interval` of at least one tick:
+/// a shorter interval fires several cycles in every tick (all of them spawn), so the ring is
+/// undersized and overwrites its oldest particles (the ring's fallback); set
+/// `ParticleLayer::capacity` for such a layer.
 pub(crate) fn capacity(l: &ParticleLayer) -> u32 {
     capacity_at(l, 1.0)
 }
@@ -309,7 +327,7 @@ pub(crate) fn capacity_for(l: &ParticleLayer, q: f32, speed: f32) -> u32 {
     let win = window_secs(l);
     let s = &l.spawn;
     // The rates at the largest throttle (`ThrottleResponse::rate`), never below 1×.
-    let scale = crate::effect::ThrottleResponse::factor(s.max_rate_scale.max(1.0), l.throttle.rate).max(1.0) * q;
+    let scale = throttle_factor(s.max_rate_scale.max(1.0), l.throttle.rate).max(1.0) * q;
     let mut n = 0.0f64;
     if s.rate > 0.0 && scale > 0.0 {
         n += (s.rate as f64 * scale as f64 * win as f64 * 1.05).ceil() + 1.0;

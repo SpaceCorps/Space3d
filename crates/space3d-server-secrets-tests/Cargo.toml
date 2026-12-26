@@ -1,0 +1,11 @@
+[package]
+name = "space3d-server-secrets-tests"
+description = "Tests of the secrets the server loads: what guards its internal routes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+space3d-server.workspace = true

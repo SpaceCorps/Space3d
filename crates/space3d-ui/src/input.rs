@@ -15,6 +15,12 @@
 //! egui (`key_pressed(egui::Key::M)`) therefore fire on the key labelled M; to compare them
 //! with physical-key bindings, translate with [`physical_key_for_egui_key`].
 //!
+//! **Modifiers.** A key event carries the modifiers held when it happened, from the order of
+//! [`Input::key_events`], not those left at the end of the frame: a shortcut whose keys all go
+//! down and up between two frames (a page that draws slowly) is still that shortcut, and types
+//! nothing. Keys pressed without an event (`inject_key_down`) have no order; they get what is
+//! held at the end of the frame.
+//!
 //! **Pointer.** Mouse buttons are sent in the order they happened
 //! ([`Input::mouse_button_events`]), each where the cursor was at the time: egui's pointer first
 //! moves there (so a release after a move beyond egui's click distance is no click), then the
@@ -59,337 +65,11 @@
 //! deterministic under `App::step_ticks`.
 
 use space3d_core::glam::Vec2;
-use space3d_platform::{
-    Input, KeyCode, LogicalKey, MouseButton, MouseButtonCause, MouseButtonEvent, NamedKey, is_writing_system_key,
-};
+use space3d_platform::{ImeEvent, Input, KeyCode, MouseButton, MouseButtonCause, MouseButtonEvent};
 
-/// Map a logical (layout) key to an egui key — the mapping egui-winit uses: characters by
-/// [`egui::Key::from_name`] (`"z"` → `Z`, `"?"` → `Questionmark`), named keys (Enter, arrows,
-/// F-keys, ...) directly; `None` for dead keys, modifiers and characters egui has no key for
-/// (`"é"`, `"я"`).
-pub fn egui_logical_key(key: &LogicalKey) -> Option<egui::Key> {
-    match key {
-        LogicalKey::Named(named) => egui_named_key(*named),
-        LogicalKey::Character(s) => egui::Key::from_name(s.as_str()),
-        LogicalKey::Unidentified(_) | LogicalKey::Dead(_) => None,
-    }
-}
-
-fn egui_named_key(key: NamedKey) -> Option<egui::Key> {
-    use NamedKey as N;
-    use egui::Key as E;
-    Some(match key {
-        N::Enter => E::Enter,
-        N::Tab => E::Tab,
-        N::ArrowDown => E::ArrowDown,
-        N::ArrowLeft => E::ArrowLeft,
-        N::ArrowRight => E::ArrowRight,
-        N::ArrowUp => E::ArrowUp,
-        N::End => E::End,
-        N::Home => E::Home,
-        N::PageDown => E::PageDown,
-        N::PageUp => E::PageUp,
-        N::Backspace => E::Backspace,
-        N::Delete => E::Delete,
-        N::Insert => E::Insert,
-        N::Escape => E::Escape,
-        N::Cut => E::Cut,
-        N::Copy => E::Copy,
-        N::Paste => E::Paste,
-        N::Space => E::Space,
-        N::F1 => E::F1,
-        N::F2 => E::F2,
-        N::F3 => E::F3,
-        N::F4 => E::F4,
-        N::F5 => E::F5,
-        N::F6 => E::F6,
-        N::F7 => E::F7,
-        N::F8 => E::F8,
-        N::F9 => E::F9,
-        N::F10 => E::F10,
-        N::F11 => E::F11,
-        N::F12 => E::F12,
-        N::F13 => E::F13,
-        N::F14 => E::F14,
-        N::F15 => E::F15,
-        N::F16 => E::F16,
-        N::F17 => E::F17,
-        N::F18 => E::F18,
-        N::F19 => E::F19,
-        N::F20 => E::F20,
-        N::F21 => E::F21,
-        N::F22 => E::F22,
-        N::F23 => E::F23,
-        N::F24 => E::F24,
-        N::F25 => E::F25,
-        N::F26 => E::F26,
-        N::F27 => E::F27,
-        N::F28 => E::F28,
-        N::F29 => E::F29,
-        N::F30 => E::F30,
-        N::F31 => E::F31,
-        N::F32 => E::F32,
-        N::F33 => E::F33,
-        N::F34 => E::F34,
-        N::F35 => E::F35,
-        N::BrowserBack => E::BrowserBack,
-        _ => return None,
-    })
-}
-
-/// The egui key for a press of physical `code`: the logical key of the frame's last press
-/// event of `code` (winit's logical key first, like egui-winit, then the modifier-free key —
-/// which still names the layout's letter when Option/AltGr changed the character), else the
-/// physical key.
-fn press_key(input: &Input, code: KeyCode) -> Option<egui::Key> {
-    let event = input
-        .key_events()
-        .iter()
-        .rev()
-        .find(|e| e.physical == code && e.pressed);
-    event
-        .and_then(|e| {
-            egui_logical_key(&e.logical_key).or_else(|| e.key_without_modifiers.as_ref().and_then(egui_logical_key))
-        })
-        .or_else(|| egui_key(code))
-}
-
-/// The physical key that sends `key` to egui on the player's current layout when pressed
-/// without modifiers — the inverse of the translation above. Relates egui key reads
-/// (`i.key_pressed(egui::Key::M)`) to physical-key bindings ([`space3d_platform::Binding::Key`],
-/// [`Input::pressed`]): on AZERTY egui's `M` is `KeyCode::Semicolon`, on Dvorak `G` is
-/// `KeyCode::KeyU`, on QWERTY and QWERTZ it is `KeyCode::KeyM`.
-///
-/// It is the writing-system key whose layout label ([`Input::key_label`]) egui reads as
-/// `key` (the first in keyboard order when several are); else the physical key [`egui_key`]
-/// maps to `key`, unless the layout makes that key send another egui key (a label egui has no
-/// key for, such as Cyrillic `я` in Z's position, still sends the physical key's). `None` when
-/// the layout moved `key` to a position whose label is still unknown (no OS table, key not
-/// pressed yet), or no key sends it.
-///
-/// Cheap enough for every frame: it walks the layout's cached reverse map
-/// ([`KeyboardLayout::key_for_label_matching`](space3d_platform::KeyboardLayout::key_for_label_matching)),
-/// which is rebuilt only when the labels change, and does not allocate otherwise.
-pub fn physical_key_for_egui_key(input: &Input, key: egui::Key) -> Option<KeyCode> {
-    // What egui reads for a typed character: `egui_logical_key(&LogicalKey::Character(label))`.
-    let sends = egui::Key::from_name;
-    let layout = input.keyboard_layout();
-    if let Some(code) = layout.key_for_label_matching(|label| sends(label) == Some(key)) {
-        return Some(code);
-    }
-    KEYS.iter().copied().find(|&code| {
-        egui_key(code) == Some(key)
-            && (!is_writing_system_key(code) || layout.label_text(code).and_then(sends).is_none())
-    })
-}
-
-/// Map a physical key to the egui key it produces (US layout for punctuation).
-pub fn egui_key(code: KeyCode) -> Option<egui::Key> {
-    use KeyCode as K;
-    use egui::Key as E;
-    Some(match code {
-        K::ArrowDown => E::ArrowDown,
-        K::ArrowLeft => E::ArrowLeft,
-        K::ArrowRight => E::ArrowRight,
-        K::ArrowUp => E::ArrowUp,
-        K::Escape => E::Escape,
-        K::Tab => E::Tab,
-        K::Backspace => E::Backspace,
-        K::Enter | K::NumpadEnter => E::Enter,
-        K::Space => E::Space,
-        K::Insert => E::Insert,
-        K::Delete => E::Delete,
-        K::Home => E::Home,
-        K::End => E::End,
-        K::PageUp => E::PageUp,
-        K::PageDown => E::PageDown,
-        K::Copy => E::Copy,
-        K::Cut => E::Cut,
-        K::Paste => E::Paste,
-        K::Comma => E::Comma,
-        K::Backslash => E::Backslash,
-        // The ISO key right of left Shift (`<` on AZERTY/QWERTZ), as egui-winit maps it.
-        K::IntlBackslash => E::IntlBackslash,
-        K::Slash | K::NumpadDivide => E::Slash,
-        K::BracketLeft => E::OpenBracket,
-        K::BracketRight => E::CloseBracket,
-        K::Backquote => E::Backtick,
-        K::Minus | K::NumpadSubtract => E::Minus,
-        K::Period | K::NumpadDecimal => E::Period,
-        K::NumpadAdd => E::Plus,
-        K::Equal | K::NumpadEqual => E::Equals,
-        K::Semicolon => E::Semicolon,
-        K::Quote => E::Quote,
-        K::Digit0 | K::Numpad0 => E::Num0,
-        K::Digit1 | K::Numpad1 => E::Num1,
-        K::Digit2 | K::Numpad2 => E::Num2,
-        K::Digit3 | K::Numpad3 => E::Num3,
-        K::Digit4 | K::Numpad4 => E::Num4,
-        K::Digit5 | K::Numpad5 => E::Num5,
-        K::Digit6 | K::Numpad6 => E::Num6,
-        K::Digit7 | K::Numpad7 => E::Num7,
-        K::Digit8 | K::Numpad8 => E::Num8,
-        K::Digit9 | K::Numpad9 => E::Num9,
-        K::KeyA => E::A,
-        K::KeyB => E::B,
-        K::KeyC => E::C,
-        K::KeyD => E::D,
-        K::KeyE => E::E,
-        K::KeyF => E::F,
-        K::KeyG => E::G,
-        K::KeyH => E::H,
-        K::KeyI => E::I,
-        K::KeyJ => E::J,
-        K::KeyK => E::K,
-        K::KeyL => E::L,
-        K::KeyM => E::M,
-        K::KeyN => E::N,
-        K::KeyO => E::O,
-        K::KeyP => E::P,
-        K::KeyQ => E::Q,
-        K::KeyR => E::R,
-        K::KeyS => E::S,
-        K::KeyT => E::T,
-        K::KeyU => E::U,
-        K::KeyV => E::V,
-        K::KeyW => E::W,
-        K::KeyX => E::X,
-        K::KeyY => E::Y,
-        K::KeyZ => E::Z,
-        K::F1 => E::F1,
-        K::F2 => E::F2,
-        K::F3 => E::F3,
-        K::F4 => E::F4,
-        K::F5 => E::F5,
-        K::F6 => E::F6,
-        K::F7 => E::F7,
-        K::F8 => E::F8,
-        K::F9 => E::F9,
-        K::F10 => E::F10,
-        K::F11 => E::F11,
-        K::F12 => E::F12,
-        K::BrowserBack => E::BrowserBack,
-        K::ShiftLeft => E::ShiftLeft,
-        K::ShiftRight => E::ShiftRight,
-        K::ControlLeft => E::ControlLeft,
-        K::ControlRight => E::ControlRight,
-        K::AltLeft => E::AltLeft,
-        K::AltRight => E::AltRight,
-        K::SuperLeft => E::SuperLeft,
-        K::SuperRight => E::SuperRight,
-        _ => return None,
-    })
-}
-
-/// Every key [`egui_key`] maps (scanned for edges each frame).
-const KEYS: &[KeyCode] = {
-    use KeyCode as K;
-    &[
-        K::ArrowDown,
-        K::ArrowLeft,
-        K::ArrowRight,
-        K::ArrowUp,
-        K::Escape,
-        K::Tab,
-        K::Backspace,
-        K::Enter,
-        K::NumpadEnter,
-        K::Space,
-        K::Insert,
-        K::Delete,
-        K::Home,
-        K::End,
-        K::PageUp,
-        K::PageDown,
-        K::Copy,
-        K::Cut,
-        K::Paste,
-        K::Comma,
-        K::Backslash,
-        K::IntlBackslash,
-        K::Slash,
-        K::NumpadDivide,
-        K::BracketLeft,
-        K::BracketRight,
-        K::Backquote,
-        K::Minus,
-        K::NumpadSubtract,
-        K::Period,
-        K::NumpadDecimal,
-        K::NumpadAdd,
-        K::Equal,
-        K::NumpadEqual,
-        K::Semicolon,
-        K::Quote,
-        K::Digit0,
-        K::Digit1,
-        K::Digit2,
-        K::Digit3,
-        K::Digit4,
-        K::Digit5,
-        K::Digit6,
-        K::Digit7,
-        K::Digit8,
-        K::Digit9,
-        K::Numpad0,
-        K::Numpad1,
-        K::Numpad2,
-        K::Numpad3,
-        K::Numpad4,
-        K::Numpad5,
-        K::Numpad6,
-        K::Numpad7,
-        K::Numpad8,
-        K::Numpad9,
-        K::KeyA,
-        K::KeyB,
-        K::KeyC,
-        K::KeyD,
-        K::KeyE,
-        K::KeyF,
-        K::KeyG,
-        K::KeyH,
-        K::KeyI,
-        K::KeyJ,
-        K::KeyK,
-        K::KeyL,
-        K::KeyM,
-        K::KeyN,
-        K::KeyO,
-        K::KeyP,
-        K::KeyQ,
-        K::KeyR,
-        K::KeyS,
-        K::KeyT,
-        K::KeyU,
-        K::KeyV,
-        K::KeyW,
-        K::KeyX,
-        K::KeyY,
-        K::KeyZ,
-        K::F1,
-        K::F2,
-        K::F3,
-        K::F4,
-        K::F5,
-        K::F6,
-        K::F7,
-        K::F8,
-        K::F9,
-        K::F10,
-        K::F11,
-        K::F12,
-        K::BrowserBack,
-        K::ShiftLeft,
-        K::ShiftRight,
-        K::ControlLeft,
-        K::ControlRight,
-        K::AltLeft,
-        K::AltRight,
-        K::SuperLeft,
-        K::SuperRight,
-    ]
-};
+mod keyboard;
+use keyboard::{KEYS, press_key};
+pub use keyboard::{egui_key, egui_logical_key, physical_key_for_egui_key};
 
 /// Held keys that auto-repeat (editing and navigation keys; printable characters repeat
 /// through the OS text events instead).
@@ -437,7 +117,7 @@ const CANCEL_DETOUR: egui::Pos2 = egui::pos2(-1.0e6, -1.0e6);
 struct PointerCancels([Option<MouseButtonCause>; BUTTONS.len()]);
 
 fn pointer_cancels_id() -> egui::Id {
-    egui::Id::new("space3d_ui::pointer_cancels")
+    egui::Id::unique("space3d_ui::pointer_cancels")
 }
 
 /// Record which releases of the pass that begins now are cancels.
@@ -479,13 +159,13 @@ pub fn pointer_cancelled_this_frame(ctx: &egui::Context) -> bool {
         .is_some_and(|c| c.0.iter().any(Option::is_some))
 }
 
-/// Modifier state derived from held keys.
-pub(crate) fn modifiers(input: &Input) -> egui::Modifiers {
+/// Modifier state derived from the keys `held` says are down.
+fn modifiers(held: impl Fn(KeyCode) -> bool) -> egui::Modifiers {
     use KeyCode as K;
-    let shift = input.any_pressed([K::ShiftLeft, K::ShiftRight]);
-    let ctrl = input.any_pressed([K::ControlLeft, K::ControlRight]);
-    let alt = input.any_pressed([K::AltLeft, K::AltRight]);
-    let sup = input.any_pressed([K::SuperLeft, K::SuperRight]);
+    let shift = held(K::ShiftLeft) || held(K::ShiftRight);
+    let ctrl = held(K::ControlLeft) || held(K::ControlRight);
+    let alt = held(K::AltLeft) || held(K::AltRight);
+    let sup = held(K::SuperLeft) || held(K::SuperRight);
     let mac = cfg!(any(target_os = "macos", target_os = "ios"));
     egui::Modifiers {
         alt,
@@ -499,6 +179,111 @@ pub(crate) fn modifiers(input: &Input) -> egui::Modifiers {
         } else {
             ctrl
         },
+    }
+}
+
+/// The modifiers held at one moment of a frame.
+#[derive(Clone, Copy)]
+struct Held {
+    mods: egui::Modifiers,
+    /// [`altgr_held`].
+    altgr: bool,
+}
+
+impl Held {
+    fn new(held: impl Fn(KeyCode) -> bool) -> Self {
+        let mods = modifiers(&held);
+        Self {
+            mods,
+            altgr: altgr_held(&held, mods),
+        }
+    }
+
+    /// At the end of the frame.
+    fn now(input: &Input) -> Self {
+        Self::new(|key| input.pressed(key))
+    }
+
+    /// Right after event `i` of the frame's [`Input::key_events`]: what is held at the frame's
+    /// end, with the modifier keys' later events undone. A shortcut that goes down and up
+    /// between two frames (a page that draws slowly, a fast tap) has left no modifier held at
+    /// the end of the frame it is read in: read there, Ctrl+S would be a plain S.
+    fn after_event(input: &Input, i: usize) -> Self {
+        let later = &input.key_events()[i + 1..];
+        Self::new(|key| match later.iter().find(|e| e.physical == key) {
+            Some(e) => !e.pressed || e.repeat,
+            None => input.pressed(key),
+        })
+    }
+
+    /// At the frame's last press (or release) of `key`; the end of the frame when it came
+    /// without an event ([`Input::inject_key_down`]).
+    fn at(input: &Input, key: KeyCode, pressed: bool) -> Self {
+        let event = |e: &space3d_platform::KeyEvent| e.physical == key && e.pressed == pressed && !e.repeat;
+        match input.key_events().iter().rposition(event) {
+            Some(i) => Self::after_event(input, i),
+            None => Self::now(input),
+        }
+    }
+
+    /// What egui gets with a key event ([`key_modifiers`]).
+    fn for_keys(self) -> egui::Modifiers {
+        key_modifiers(self.mods, self.altgr)
+    }
+
+    /// A shortcut's modifiers: its keys type no text (the AltGr layer does, see [`altgr_held`]).
+    fn chord(self) -> bool {
+        !self.altgr && (self.mods.command || self.mods.ctrl)
+    }
+}
+
+/// The text typed this frame, without what the keys of a shortcut would type.
+fn typed_text(input: &Input) -> String {
+    let chord_now = Held::now(input).chord();
+    let mut typed = String::new();
+    let mut rest = input.text();
+    for (i, e) in input.key_events().iter().enumerate() {
+        let Some(text) = e.text.as_deref().filter(|t| e.pressed && !t.is_empty()) else {
+            continue;
+        };
+        let Some(at) = rest.find(text) else { continue };
+        // (what lies between came from no key: an on-screen keyboard, a script)
+        if !chord_now {
+            typed.push_str(&rest[..at]);
+        }
+        if !Held::after_event(input, i).chord() {
+            typed.push_str(text);
+        }
+        rest = &rest[at + text.len()..];
+    }
+    if !chord_now {
+        typed.push_str(rest);
+    }
+    typed.retain(printable);
+    typed
+}
+
+/// Whether the AltGr layer is held: Ctrl and Alt together, and no Super key. Windows reports AltGr as Ctrl+Alt (a browser on Windows
+/// does too: `ctrlKey` and `altKey`, and winit's web input holds both `ControlLeft` and `AltRight`), and it maps Ctrl+Alt of either Alt
+/// to the AltGr layer, so what the platform delivers as text under it (`$ @ { } [ ] \ ~ €` and the letters of the Estonian, Polish or
+/// Hungarian layouts) is typed text and not a shortcut. A chord with Ctrl alone, or with Cmd or the Windows key, stays one.
+fn altgr_held(held: impl Fn(KeyCode) -> bool, mods: egui::Modifiers) -> bool {
+    mods.ctrl && mods.alt && !held(KeyCode::SuperLeft) && !held(KeyCode::SuperRight)
+}
+
+/// The modifiers egui gets with a key event. Under AltGr the Ctrl is the fake one that comes with it, so the key event carries Alt and Shift and no Ctrl and no Command: egui's text
+/// fields run Ctrl and Command chords on a key event whatever Alt says (`TextEdit`: Ctrl+A selects all, Ctrl+Z and Ctrl+Y undo and redo, Ctrl+H, +K, +U and +W delete), and the
+/// character AltGr+A, +Z, +H, +K, +U or +W types (the Polish ą and ż, the Maltese ħ, the Nordic å) arrives as an `Event::Text` after the key event in the same pass: with the chord live, "ą" would
+/// replace the whole field and "å" would take the word before the cursor with it. (`ModifiersChanged` still says Ctrl and Alt: that is what is held.)
+fn key_modifiers(mods: egui::Modifiers, altgr: bool) -> egui::Modifiers {
+    if altgr {
+        egui::Modifiers {
+            ctrl: false,
+            command: false,
+            ..mods
+        }
+    } else {
+        mods
     }
 }
 
@@ -538,6 +323,9 @@ pub(crate) struct InputTranslator {
     repeats: Vec<(KeyCode, f64)>,
     /// Held keys and the egui key their press was sent as (the release and repeats reuse it).
     held: Vec<(KeyCode, egui::Key)>,
+    /// An input method's composition is going on as far as egui was told: a preedit with text
+    /// was sent and no commit, empty preedit or `Disabled` since.
+    ime_composing: bool,
 }
 
 impl InputTranslator {
@@ -546,6 +334,57 @@ impl InputTranslator {
         if focused == self.unfocused {
             self.unfocused = !focused;
             out.push(egui::Event::WindowFocused(focused));
+        }
+    }
+
+    /// An input method's events as egui's `Event::Ime`, which a focused `TextEdit` takes: a
+    /// preedit with text shows it (underlined, in the bound string) and replaces the one before;
+    /// a commit replaces the preedit with the finished text. An empty preedit, a commit and a
+    /// `Disabled` end a composition. egui 0.36 ignores its deprecated `Enabled`/`Disabled` and
+    /// ignores an empty preedit when no composition is going on, so what is sent is only what
+    /// it follows: a `Disabled` that finds a composition becomes an empty preedit (the text the
+    /// IME was composing is taken out of the field), one that does not is nothing. That holds
+    /// while the field that composed still has the focus: a `TextEdit` takes no event of an input
+    /// method without it, so a field that lost the focus in the middle of a composition keeps the
+    /// letters as plain text (a game that wants them gone drops them when its field loses the
+    /// focus: egui's `Event::Ime` tells it a composition was going on).
+    fn ime(&mut self, events: &[ImeEvent], out: &mut Vec<egui::Event>) {
+        for event in events {
+            match event {
+                ImeEvent::Enabled => {}
+                ImeEvent::Preedit { text, cursor } if !text.is_empty() => {
+                    // (the cursor is in characters, within the text: a script's event may not be)
+                    let chars = text.chars().count();
+                    let active = cursor.as_ref().map(|c| c.start.min(chars)..c.end.min(chars));
+                    self.ime_composing = true;
+                    out.push(egui::Event::Ime(egui::ImeEvent::Preedit {
+                        text: text.clone(),
+                        active_range_chars: active.map(|r| r.start.min(r.end)..r.end),
+                    }));
+                }
+                ImeEvent::Commit(text) => {
+                    // (a line break is the Enter key's, not text an input method commits)
+                    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                    if text.is_empty() {
+                        self.end_ime_composition(out);
+                    } else {
+                        // egui takes the preedit out itself, then enters the text
+                        self.ime_composing = false;
+                        out.push(egui::Event::Ime(egui::ImeEvent::Commit(text)));
+                    }
+                }
+                ImeEvent::Preedit { .. } | ImeEvent::Disabled => self.end_ime_composition(out),
+            }
+        }
+    }
+
+    /// An empty preedit if a composition is going on (egui takes its text out), else nothing.
+    fn end_ime_composition(&mut self, out: &mut Vec<egui::Event>) {
+        if std::mem::take(&mut self.ime_composing) {
+            out.push(egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: String::new(),
+                active_range_chars: None,
+            }));
         }
     }
 
@@ -563,7 +402,8 @@ impl InputTranslator {
         out: &mut Vec<egui::Event>,
     ) -> bool {
         let to_points = |p: Vec2| egui::pos2(p.x / ppp, p.y / ppp);
-        let mods = modifiers(input);
+        let now = Held::now(input);
+        let mods = now.mods;
         if mods != self.last_modifiers {
             out.push(egui::Event::ModifiersChanged(mods));
             self.last_modifiers = mods;
@@ -621,11 +461,16 @@ impl InputTranslator {
         if wheel != Vec2::ZERO {
             out.push(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Line,
+                source: egui::MouseWheelSource::Unknown,
                 delta: egui::vec2(wheel.x, wheel.y),
                 phase: egui::TouchPhase::Move,
                 modifiers: mods,
             });
         }
+
+        // The input method (desktops: `Input::ime_events`), before the keys: a commit and the
+        // Enter that follows it in one frame must enter the text first.
+        self.ime(input.ime_events(), out);
 
         // Keys (+ clipboard shortcuts): the physical keys egui knows, then any other key that
         // produced an event this frame (its logical key may still be one egui knows).
@@ -657,7 +502,9 @@ impl InputTranslator {
                 held.map(|i| self.held.remove(i).1).or_else(|| press_key(input, code))
             };
             let Some(key) = key else { continue };
-            if down && mods.command {
+            // (Ctrl+Alt is no clipboard shortcut: it is AltGr, and AltGr+C, +X and +V type "&", "#" and "@" on a Hungarian layout.)
+            let press = Held::at(input, code, true);
+            if down && press.mods.command && !press.altgr {
                 match key {
                     egui::Key::C => {
                         out.push(egui::Event::Copy);
@@ -678,22 +525,22 @@ impl InputTranslator {
             }
             for pressed in [true, false] {
                 if (pressed && down) || (!pressed && up) {
+                    let held = if pressed { press } else { Held::at(input, code, false) };
                     out.push(egui::Event::Key {
                         key,
                         physical_key,
                         pressed,
                         repeat: false,
-                        modifiers: mods,
+                        modifiers: held.for_keys(),
                     });
                 }
             }
         }
 
-        self.key_repeats(input, time, mods, out);
+        self.key_repeats(input, time, now.for_keys(), out);
 
-        // Typed text (not while a command shortcut is held).
-        let text: String = input.text().chars().filter(|&c| printable(c)).collect();
-        if !text.is_empty() && !(mods.command || (mods.ctrl && !mods.alt)) {
+        let text = typed_text(input);
+        if !text.is_empty() {
             out.push(egui::Event::Text(text));
         }
 
@@ -960,769 +807,4 @@ impl InputTranslator {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use space3d_platform::NamedKey;
-
-    fn repeats(ev: &[egui::Event], key: egui::Key) -> usize {
-        ev.iter()
-            .filter(|e| matches!(e, egui::Event::Key { key: k, pressed: true, repeat: true, .. } if *k == key))
-            .count()
-    }
-
-    #[test]
-    fn held_editing_keys_repeat_after_a_delay() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_key_down(KeyCode::Backspace);
-        input.inject_key_down(KeyCode::KeyA);
-        let mut ev = Vec::new();
-        t.translate(&input, 1.0, 10.0, "", &mut ev);
-        assert_eq!(repeats(&ev, egui::Key::Backspace), 0, "first frame: only the press");
-        assert!(ev.iter().any(|e| matches!(
-            e,
-            egui::Event::Key {
-                key: egui::Key::Backspace,
-                pressed: true,
-                repeat: false,
-                ..
-            }
-        )));
-        let mut total = 0;
-        let mut frame_time = 10.0;
-        for _ in 0..60 {
-            input.end_frame();
-            frame_time += 1.0 / 60.0;
-            ev.clear();
-            t.translate(&input, 1.0, frame_time, "", &mut ev);
-            if frame_time - 10.0 < REPEAT_DELAY - 1e-9 {
-                assert_eq!(repeats(&ev, egui::Key::Backspace), 0, "no repeat before the delay");
-            }
-            total += repeats(&ev, egui::Key::Backspace);
-            assert_eq!(repeats(&ev, egui::Key::A), 0, "letters repeat through text events");
-        }
-        // 1 s held: repeats during the last 0.5 s at 30 Hz.
-        assert!((13..=17).contains(&total), "{total} repeats");
-        // A long frame does not burst.
-        input.end_frame();
-        ev.clear();
-        t.translate(&input, 1.0, frame_time + 5.0, "", &mut ev);
-        assert!(repeats(&ev, egui::Key::Backspace) <= MAX_REPEATS_PER_FRAME as usize);
-        // Released: no more repeats; pressed again: delay starts over.
-        input.end_frame();
-        input.inject_key_up(KeyCode::Backspace);
-        ev.clear();
-        t.translate(&input, 1.0, frame_time + 6.0, "", &mut ev);
-        assert_eq!(repeats(&ev, egui::Key::Backspace), 0);
-        input.end_frame();
-        input.inject_key_down(KeyCode::Backspace);
-        ev.clear();
-        t.translate(&input, 1.0, frame_time + 7.0, "", &mut ev);
-        input.end_frame();
-        ev.clear();
-        t.translate(&input, 1.0, frame_time + 7.1, "", &mut ev);
-        assert_eq!(repeats(&ev, egui::Key::Backspace), 0);
-    }
-
-    fn ch(s: &str) -> LogicalKey {
-        LogicalKey::Character(s.into())
-    }
-
-    /// `(key, physical_key, pressed)` of every `Event::Key` in `ev`.
-    fn keys(ev: &[egui::Event]) -> Vec<(egui::Key, Option<egui::Key>, bool)> {
-        ev.iter()
-            .filter_map(|e| match e {
-                egui::Event::Key {
-                    key,
-                    physical_key,
-                    pressed,
-                    ..
-                } => Some((*key, *physical_key, *pressed)),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn translate_frame(t: &mut InputTranslator, input: &mut Input, clipboard: &str) -> Vec<egui::Event> {
-        let mut ev = Vec::new();
-        t.translate(input, 1.0, 0.0, clipboard, &mut ev);
-        input.end_frame();
-        ev
-    }
-
-    #[test]
-    fn logical_key_mapping_matches_egui_winit() {
-        use egui::Key as E;
-        assert_eq!(egui_logical_key(&ch("z")), Some(E::Z));
-        assert_eq!(egui_logical_key(&ch("Z")), Some(E::Z));
-        assert_eq!(egui_logical_key(&ch("?")), Some(E::Questionmark));
-        assert_eq!(egui_logical_key(&ch(":")), Some(E::Colon));
-        assert_eq!(egui_logical_key(&ch("+")), Some(E::Plus));
-        assert_eq!(egui_logical_key(&ch("é")), None);
-        assert_eq!(egui_logical_key(&ch("я")), None);
-        assert_eq!(egui_logical_key(&LogicalKey::Named(NamedKey::Enter)), Some(E::Enter));
-        assert_eq!(egui_logical_key(&LogicalKey::Named(NamedKey::F5)), Some(E::F5));
-        assert_eq!(egui_logical_key(&LogicalKey::Named(NamedKey::Shift)), None);
-        assert_eq!(egui_logical_key(&LogicalKey::Dead(Some('^'))), None);
-    }
-
-    #[test]
-    fn egui_gets_the_logical_key_and_the_physical_key() {
-        use egui::Key as E;
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        // (physical key, modifier-free key, logical key if different, egui key, egui physical key)
-        type Case = (KeyCode, LogicalKey, Option<LogicalKey>, E, Option<E>);
-        let cases: [Case; 11] = [
-            // AZERTY: QWERTY's W position is labelled Z.
-            (KeyCode::KeyW, ch("z"), None, E::Z, Some(E::W)),
-            // QWERTZ: QWERTY's Y position is labelled Z.
-            (KeyCode::KeyY, ch("z"), None, E::Z, Some(E::Y)),
-            // Dvorak: QWERTY's period position types "v".
-            (KeyCode::Period, ch("v"), None, E::V, Some(E::Period)),
-            // JIS: QWERTY's quote position types ":".
-            (KeyCode::Quote, ch(":"), None, E::Colon, Some(E::Quote)),
-            // AZERTY digit row types "&": egui has no such key, the physical key is used.
-            (KeyCode::Digit1, ch("&"), None, E::Num1, Some(E::Num1)),
-            // Cyrillic: non-Latin letters fall back to the physical key (Ctrl+Z still works).
-            (KeyCode::KeyZ, ch("я"), None, E::Z, Some(E::Z)),
-            // US Shift+/: the shifted logical key, like egui-winit.
-            (KeyCode::Slash, ch("/"), Some(ch("?")), E::Questionmark, Some(E::Slash)),
-            // macOS AZERTY Option+(labelled W): logical "Ω", the modifier-free key names W.
-            (KeyCode::KeyZ, ch("w"), Some(ch("Ω")), E::W, Some(E::Z)),
-            // A key egui has no physical key for, whose character it knows (JIS ろ).
-            (KeyCode::IntlRo, ch("\\"), None, E::Backslash, None),
-            // The ISO key right of left Shift: "`" on US/British Macs, "<" (no egui key: the
-            // physical key, like egui-winit) on French/German keyboards.
-            (
-                KeyCode::IntlBackslash,
-                ch("`"),
-                None,
-                E::Backtick,
-                Some(E::IntlBackslash),
-            ),
-            (
-                KeyCode::IntlBackslash,
-                ch("<"),
-                None,
-                E::IntlBackslash,
-                Some(E::IntlBackslash),
-            ),
-        ];
-        for (code, key, logical, want, want_physical) in cases {
-            let mut press = space3d_platform::KeyEvent::press(code, key.clone());
-            if let Some(l) = logical {
-                press = press.with_logical_key(l);
-            }
-            input.inject_key_event(press);
-            input.inject_key_up_logical(code, key);
-            let ev = translate_frame(&mut t, &mut input, "");
-            assert_eq!(
-                keys(&ev),
-                vec![(want, want_physical, true), (want, want_physical, false)],
-                "{code:?}"
-            );
-        }
-        // Legacy injection (no logical key): physical for both.
-        input.inject_key_tap(KeyCode::KeyW);
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert_eq!(keys(&ev), vec![(E::W, Some(E::W), true), (E::W, Some(E::W), false)]);
-    }
-
-    #[test]
-    fn release_matches_its_press() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        // US: Shift, then "/" pressed as "?"; Shift released before the key.
-        input.inject_key_down(KeyCode::ShiftLeft);
-        input.inject_key_event(space3d_platform::KeyEvent::press(KeyCode::Slash, ch("/")).with_logical_key(ch("?")));
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert_eq!(
-            keys(&ev),
-            vec![
-                (egui::Key::Questionmark, Some(egui::Key::Slash), true),
-                (egui::Key::ShiftLeft, Some(egui::Key::ShiftLeft), true)
-            ]
-        );
-        input.inject_key_up(KeyCode::ShiftLeft);
-        translate_frame(&mut t, &mut input, "");
-        input.inject_key_up_logical(KeyCode::Slash, ch("/"));
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert_eq!(
-            keys(&ev),
-            vec![(egui::Key::Questionmark, Some(egui::Key::Slash), false)],
-            "egui sees the key it saw pressed go up"
-        );
-    }
-
-    #[test]
-    fn clipboard_shortcuts_follow_the_layout() {
-        let cmd = if cfg!(any(target_os = "macos", target_os = "ios")) {
-            KeyCode::SuperLeft
-        } else {
-            KeyCode::ControlLeft
-        };
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_key_down(cmd);
-        // Dvorak: "v" is on QWERTY's period position; QWERTY's V position types "k".
-        input.inject_key_tap_logical(KeyCode::Period, ch("v"));
-        let ev = translate_frame(&mut t, &mut input, "clip");
-        assert!(ev.contains(&egui::Event::Paste("clip".into())), "{ev:?}");
-        assert!(
-            !ev.iter().any(|e| matches!(e, egui::Event::Text(_))),
-            "no text under Cmd"
-        );
-        input.inject_key_tap_logical(KeyCode::KeyV, ch("k"));
-        let ev = translate_frame(&mut t, &mut input, "clip");
-        assert!(!ev.iter().any(|e| matches!(e, egui::Event::Paste(_))));
-        assert_eq!(keys(&ev)[0].0, egui::Key::K);
-        // AZERTY: "c" and "x" keep their QWERTY positions.
-        input.inject_key_tap_logical(KeyCode::KeyC, ch("c"));
-        input.inject_key_tap_logical(KeyCode::KeyX, ch("x"));
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert!(ev.contains(&egui::Event::Copy) && ev.contains(&egui::Event::Cut));
-    }
-
-    #[test]
-    fn physical_key_for_egui_key_inverts_the_translation() {
-        use egui::Key as E;
-        type Layout = &'static [(KeyCode, &'static str)];
-        type Expected = &'static [(E, Option<KeyCode>)];
-        // (layout, keys taught, egui key → expected physical key)
-        let cases: [(&str, Layout, Expected); 8] = [
-            (
-                "unknown (US assumed)",
-                &[],
-                &[(E::M, Some(KeyCode::KeyM)), (E::G, Some(KeyCode::KeyG))],
-            ),
-            (
-                "AZERTY",
-                &[(KeyCode::Semicolon, "m"), (KeyCode::KeyM, ","), (KeyCode::KeyW, "z")],
-                &[
-                    (E::M, Some(KeyCode::Semicolon)),
-                    (E::Comma, Some(KeyCode::KeyM)),
-                    (E::Z, Some(KeyCode::KeyW)),
-                    (E::L, Some(KeyCode::KeyL)),
-                ],
-            ),
-            (
-                "AZERTY, M's position not seen yet",
-                &[(KeyCode::KeyM, ",")],
-                &[(E::M, None)],
-            ),
-            (
-                "Dvorak",
-                &[
-                    (KeyCode::KeyU, "g"),
-                    (KeyCode::KeyP, "l"),
-                    (KeyCode::KeyG, "i"),
-                    (KeyCode::KeyL, "n"),
-                ],
-                &[(E::G, Some(KeyCode::KeyU)), (E::L, Some(KeyCode::KeyP))],
-            ),
-            (
-                "Cyrillic",
-                &[(KeyCode::KeyM, "ь"), (KeyCode::KeyZ, "я")],
-                &[(E::M, Some(KeyCode::KeyM)), (E::Z, Some(KeyCode::KeyZ))],
-            ),
-            (
-                "US on an ISO Mac: ` right of left Shift",
-                &[(KeyCode::Backquote, "§"), (KeyCode::IntlBackslash, "`")],
-                &[(E::Backtick, Some(KeyCode::IntlBackslash))],
-            ),
-            (
-                "German on an ISO Mac",
-                &[(KeyCode::Backquote, "^"), (KeyCode::IntlBackslash, "<")],
-                &[
-                    (E::IntlBackslash, Some(KeyCode::IntlBackslash)),
-                    (E::Backtick, Some(KeyCode::Backquote)),
-                ],
-            ),
-            (
-                "named keys",
-                &[],
-                &[
-                    (E::Enter, Some(KeyCode::Enter)),
-                    (E::Escape, Some(KeyCode::Escape)),
-                    (E::F1, Some(KeyCode::F1)),
-                ],
-            ),
-        ];
-        for (name, taught, expected) in cases {
-            let mut input = Input::default();
-            for &(code, c) in taught {
-                input.inject_key_tap_logical(code, ch(c));
-            }
-            input.end_frame();
-            for &(key, want) in expected {
-                assert_eq!(physical_key_for_egui_key(&input, key), want, "{name}: {key:?}");
-                // Pressing that key sends `key` to egui.
-                let Some(code) = want else { continue };
-                let label = input.key_label(code).filter(|_| is_writing_system_key(code));
-                let mut t = InputTranslator::default();
-                match label {
-                    Some(l) => input.inject_key_tap_logical(code, ch(&l)),
-                    None => input.inject_key_tap(code),
-                }
-                let ev = translate_frame(&mut t, &mut input, "");
-                assert_eq!(keys(&ev)[0].0, key, "{name}: {code:?} sends {key:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn keys_table_is_fully_mapped() {
-        for &k in KEYS {
-            assert!(egui_key(k).is_some(), "{k:?} unmapped");
-        }
-        assert_eq!(egui_key(KeyCode::KeyA), Some(egui::Key::A));
-        assert_eq!(egui_key(KeyCode::CapsLock), None);
-    }
-
-    #[test]
-    fn mouse_click_text_and_wheel() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_mouse_move(Vec2::new(20.0, 40.0));
-        input.inject_mouse_button_down(MouseButton::Left);
-        input.inject_mouse_button_up(MouseButton::Left);
-        input.inject_text("hi\u{8}");
-        input.inject_wheel(Vec2::new(0.0, -1.0));
-        let mut ev = Vec::new();
-        t.translate(&input, 2.0, 0.0, "", &mut ev);
-        assert!(ev.contains(&egui::Event::PointerMoved(egui::pos2(10.0, 20.0))));
-        let presses: Vec<bool> = ev
-            .iter()
-            .filter_map(|e| match e {
-                egui::Event::PointerButton { pressed, .. } => Some(*pressed),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(presses, vec![true, false], "tap = press then release");
-        assert!(ev.contains(&egui::Event::Text("hi".into())), "control chars filtered");
-        assert!(ev.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. })));
-        // Unchanged position: no new move event.
-        input.end_frame();
-        ev.clear();
-        t.translate(&input, 2.0, 0.0, "", &mut ev);
-        assert!(ev.is_empty(), "{ev:?}");
-        input.inject_mouse_left();
-        t.translate(&input, 2.0, 0.0, "", &mut ev);
-        assert_eq!(ev, vec![egui::Event::PointerGone]);
-    }
-
-    /// The pointer events of `ev`: moves, gone, `(button, pressed)` at a position.
-    #[derive(Debug, PartialEq)]
-    enum P {
-        Moved(egui::Pos2),
-        Gone,
-        Button(egui::PointerButton, bool, egui::Pos2),
-        Focused(bool),
-    }
-
-    fn pointer(ev: &[egui::Event]) -> Vec<P> {
-        ev.iter()
-            .filter_map(|e| match *e {
-                egui::Event::PointerMoved(p) => Some(P::Moved(p)),
-                egui::Event::PointerGone => Some(P::Gone),
-                egui::Event::PointerButton {
-                    pos, button, pressed, ..
-                } => Some(P::Button(button, pressed, pos)),
-                egui::Event::WindowFocused(f) => Some(P::Focused(f)),
-                _ => None,
-            })
-            .collect()
-    }
-
-    const PRIMARY: egui::PointerButton = egui::PointerButton::Primary;
-
-    #[test]
-    fn button_events_are_sent_in_order_where_they_happened() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        let (a, b, c) = (egui::pos2(10.0, 10.0), egui::pos2(40.0, 10.0), egui::pos2(60.0, 30.0));
-        let at = |p: egui::Pos2| Vec2::new(p.x, p.y);
-        input.inject_mouse_move(at(a));
-        input.inject_mouse_button_down(MouseButton::Left);
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert_eq!(pointer(&ev), [P::Moved(a), P::Button(PRIMARY, true, a)]);
-        // Released after a move, pressed again (double click), then dragged on: all in one frame.
-        input.inject_mouse_move(at(b));
-        input.inject_mouse_button_up(MouseButton::Left);
-        input.inject_mouse_button_down(MouseButton::Left);
-        input.inject_mouse_move(at(c));
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert_eq!(
-            pointer(&ev),
-            [
-                P::Moved(b),
-                P::Button(PRIMARY, false, b),
-                P::Button(PRIMARY, true, b),
-                P::Moved(c),
-            ]
-        );
-        assert!(t.down[0], "egui holds the button, like Input");
-        // A tap within one frame.
-        input.inject_mouse_button_up(MouseButton::Left);
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert_eq!(pointer(&ev), [P::Button(PRIMARY, false, c)]);
-        input.inject_mouse_button_down(MouseButton::Right);
-        input.inject_mouse_button_up(MouseButton::Right);
-        let ev = translate_frame(&mut t, &mut input, "");
-        let secondary = egui::PointerButton::Secondary;
-        assert_eq!(
-            pointer(&ev),
-            [P::Button(secondary, true, c), P::Button(secondary, false, c)]
-        );
-    }
-
-    #[test]
-    fn buttons_outside_the_window_go_to_the_last_known_position() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        let a = egui::pos2(5.0, 7.0);
-        input.inject_mouse_move(Vec2::new(10.0, 14.0));
-        input.inject_mouse_button_down(MouseButton::Left);
-        let mut ev = Vec::new();
-        t.translate(&input, 2.0, 0.0, "", &mut ev);
-        input.end_frame();
-        assert_eq!(pointer(&ev), [P::Moved(a), P::Button(PRIMARY, true, a)]);
-        input.inject_mouse_left();
-        let mut ev = Vec::new();
-        t.translate(&input, 2.0, 0.0, "", &mut ev);
-        input.end_frame();
-        assert_eq!(pointer(&ev), [P::Gone]);
-        // Released outside: where egui last saw the pointer, which is gone again right after,
-        // and never a click there (egui's pointer detours first): not a cancel either.
-        input.inject_mouse_button_up(MouseButton::Left);
-        let mut ev = Vec::new();
-        assert!(t.translate(&input, 2.0, 0.0, "", &mut ev), "drops what is dragged");
-        assert_eq!(t.cancelled_buttons(), [None; 5], "a device release");
-        input.end_frame();
-        assert_eq!(
-            pointer(&ev),
-            [P::Moved(CANCEL_DETOUR), P::Button(PRIMARY, false, a), P::Gone]
-        );
-        let mut ev = Vec::new();
-        t.translate(&input, 2.0, 0.0, "", &mut ev);
-        assert!(ev.is_empty(), "{ev:?}");
-        // Back inside.
-        input.inject_mouse_move(Vec2::new(20.0, 20.0));
-        let mut ev = Vec::new();
-        t.translate(&input, 2.0, 0.0, "", &mut ev);
-        assert_eq!(pointer(&ev), [P::Moved(egui::pos2(10.0, 10.0))]);
-    }
-
-    #[test]
-    fn cancelled_releases_detour_off_screen_first() {
-        for cause in [MouseButtonCause::FocusLost, MouseButtonCause::OsReconciled] {
-            let mut t = InputTranslator::default();
-            let mut input = Input::default();
-            let a = egui::pos2(30.0, 40.0);
-            input.inject_mouse_move(Vec2::new(a.x, a.y));
-            input.inject_mouse_button_down(MouseButton::Left);
-            input.inject_mouse_button_down(MouseButton::Middle);
-            translate_frame(&mut t, &mut input, "");
-            if cause == MouseButtonCause::FocusLost {
-                input.release_all();
-            } else {
-                input.release_mouse_button(MouseButton::Left, cause);
-                input.release_mouse_button(MouseButton::Middle, cause);
-            }
-            let mut ev = Vec::new();
-            assert!(t.translate(&input, 1.0, 0.0, "", &mut ev), "{cause:?}: a cancel");
-            input.end_frame();
-            let middle = egui::PointerButton::Middle;
-            assert_eq!(
-                pointer(&ev),
-                [
-                    P::Moved(CANCEL_DETOUR),
-                    P::Moved(a),
-                    P::Button(PRIMARY, false, a),
-                    P::Moved(CANCEL_DETOUR),
-                    P::Moved(a),
-                    P::Button(middle, false, a),
-                ],
-                "{cause:?}"
-            );
-            // Then nothing: the pointer is where it was.
-            let mut ev = Vec::new();
-            assert!(!t.translate(&input, 1.0, 0.0, "", &mut ev));
-            assert!(ev.is_empty(), "{ev:?}");
-        }
-        // The cursor outside: released at the last known position, gone again after.
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_mouse_move(Vec2::new(3.0, 4.0));
-        input.inject_mouse_button_down(MouseButton::Left);
-        input.inject_mouse_left();
-        translate_frame(&mut t, &mut input, "");
-        input.release_all();
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert_eq!(
-            pointer(&ev),
-            [
-                P::Moved(CANCEL_DETOUR),
-                P::Button(PRIMARY, false, egui::pos2(3.0, 4.0)),
-                P::Gone
-            ]
-        );
-        // Device releases inside the window are not cancels.
-        input.inject_mouse_move(Vec2::new(3.0, 4.0));
-        input.inject_mouse_button_down(MouseButton::Left);
-        input.inject_mouse_button_up(MouseButton::Left);
-        let mut ev = Vec::new();
-        assert!(!t.translate(&input, 1.0, 0.0, "", &mut ev));
-        assert!(!ev.contains(&egui::Event::PointerMoved(CANCEL_DETOUR)));
-        assert_eq!(t.cancelled_buttons(), [None; 5]);
-    }
-
-    /// Which buttons a frame cancelled is told apart (a cancel of one is no cancel of another),
-    /// and the flags are those of the last translated frame only.
-    #[test]
-    fn cancelled_buttons_tell_which_button() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_mouse_move(Vec2::new(30.0, 40.0));
-        input.inject_mouse_button_down(MouseButton::Left);
-        input.inject_mouse_button_down(MouseButton::Right);
-        input.inject_mouse_button_down(MouseButton::Middle);
-        translate_frame(&mut t, &mut input, "");
-        assert_eq!(t.cancelled_buttons(), [None; 5]);
-        input.release_mouse_button(MouseButton::Right, MouseButtonCause::OsReconciled);
-        input.inject_mouse_button_up(MouseButton::Left);
-        let mut ev = Vec::new();
-        assert!(t.translate(&input, 1.0, 0.0, "", &mut ev));
-        input.end_frame();
-        assert_eq!(
-            t.cancelled_buttons(),
-            [None, Some(MouseButtonCause::OsReconciled), None, None, None]
-        );
-        // The next frame: the middle button by a focus loss.
-        input.release_all();
-        translate_frame(&mut t, &mut input, "");
-        assert_eq!(
-            t.cancelled_buttons(),
-            [None, None, Some(MouseButtonCause::FocusLost), None, None]
-        );
-        translate_frame(&mut t, &mut input, "");
-        assert_eq!(t.cancelled_buttons(), [None; 5], "nothing this frame");
-        // A cancelled pointer touch is the primary button's.
-        let mut input2 = Input::default();
-        input2.inject_touch(1, space3d_platform::TouchPhase::Started, Vec2::new(5.0, 5.0));
-        let mut t2 = InputTranslator::default();
-        translate_frame(&mut t2, &mut input2, "");
-        input2.inject_touch(1, space3d_platform::TouchPhase::Cancelled, Vec2::new(5.0, 5.0));
-        let mut ev = Vec::new();
-        assert!(t2.translate(&input2, 1.0, 0.0, "", &mut ev));
-        assert_eq!(
-            t2.cancelled_buttons(),
-            [Some(MouseButtonCause::FocusLost), None, None, None, None]
-        );
-        assert!(ev.iter().any(|e| matches!(
-            e,
-            egui::Event::Touch {
-                phase: egui::TouchPhase::Cancel,
-                ..
-            }
-        )));
-    }
-
-    /// A cancel goes ahead of other buttons' clicks in its frame but keeps its place after its
-    /// own button's events, other cancels, and the release that closes an earlier click.
-    #[test]
-    fn a_cancel_is_ordered_before_other_buttons_clicks() {
-        let (l, r, m) = (MouseButton::Left, MouseButton::Right, MouseButton::Middle);
-        let order = |t: &mut InputTranslator, input: &Input| {
-            t.button_order(input.mouse_button_events());
-            t.order.clone()
-        };
-        let cancel = MouseButtonCause::OsReconciled;
-        // Left held from an earlier frame; right clicks; left cancelled (index 2 of 3).
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_mouse_move(Vec2::new(10.0, 10.0));
-        input.inject_mouse_button_down(l);
-        translate_frame(&mut t, &mut input, "");
-        input.inject_mouse_button_down(r);
-        input.inject_mouse_button_up(r);
-        input.release_mouse_button(l, cancel);
-        assert_eq!(order(&mut t, &input), [2, 0, 1], "cancel first");
-        // Its own button's earlier events stay before it.
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_mouse_move(Vec2::new(10.0, 10.0));
-        input.inject_mouse_button_down(m);
-        input.inject_mouse_button_down(l);
-        input.inject_mouse_button_down(r);
-        input.release_mouse_button(l, cancel);
-        input.inject_mouse_button_up(r);
-        assert_eq!(order(&mut t, &input), [0, 1, 3, 2, 4], "after its own press only");
-        // The release that closes a click begun in an earlier frame comes first.
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_mouse_move(Vec2::new(10.0, 10.0));
-        input.inject_mouse_button_down(l);
-        input.inject_mouse_button_down(r);
-        translate_frame(&mut t, &mut input, "");
-        input.inject_mouse_button_up(r);
-        input.release_mouse_button(l, cancel);
-        assert_eq!(order(&mut t, &input), [0, 1], "right's click is complete");
-        // Two cancels keep their order, both ahead of another button's click.
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_mouse_move(Vec2::new(10.0, 10.0));
-        input.inject_mouse_button_down(l);
-        input.inject_mouse_button_down(m);
-        translate_frame(&mut t, &mut input, "");
-        input.inject_mouse_button_down(r);
-        input.inject_mouse_button_up(r);
-        input.release_mouse_button(m, cancel);
-        input.release_mouse_button(l, cancel);
-        assert_eq!(order(&mut t, &input), [2, 3, 0, 1]);
-        // Nothing to move: the frame's own order.
-        input.end_frame();
-        input.inject_mouse_button_down(l);
-        input.inject_mouse_button_up(l);
-        assert_eq!(order(&mut t, &input), [0, 1]);
-    }
-
-    /// Before any pointer position is known a button event is dropped, its release with it.
-    #[test]
-    fn buttons_before_a_position_is_known_are_dropped_as_a_pair() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_mouse_button_down(MouseButton::Left);
-        input.inject_mouse_button_down(MouseButton::Right);
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert!(pointer(&ev).is_empty(), "{ev:?}");
-        assert_eq!(t.down, [false; 5]);
-        // The position becomes known while both are held: the release of a dropped press goes
-        // nowhere, a new press works.
-        input.inject_mouse_move(Vec2::new(4.0, 4.0));
-        input.inject_mouse_button_up(MouseButton::Left);
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert_eq!(pointer(&ev), [P::Moved(egui::pos2(4.0, 4.0))], "no release, no press");
-        input.inject_mouse_button_up(MouseButton::Right);
-        input.inject_mouse_button_down(MouseButton::Left);
-        input.inject_mouse_button_up(MouseButton::Left);
-        let ev = translate_frame(&mut t, &mut input, "");
-        let at = egui::pos2(4.0, 4.0);
-        assert_eq!(
-            pointer(&ev),
-            [P::Button(PRIMARY, true, at), P::Button(PRIMARY, false, at)]
-        );
-        // A press before the pointer is known but after egui saw one is not dropped (outside the
-        // window: at the last position).
-        input.inject_mouse_left();
-        input.inject_mouse_button_down(MouseButton::Left);
-        let ev = translate_frame(&mut t, &mut input, "");
-        assert_eq!(pointer(&ev), [P::Button(PRIMARY, true, at), P::Gone]);
-    }
-
-    #[test]
-    fn buttons_egui_still_holds_are_released_as_cancels() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_mouse_move(Vec2::new(8.0, 9.0));
-        input.inject_mouse_button_down(MouseButton::Left);
-        translate_frame(&mut t, &mut input, "");
-        // `Input` replaced mid-press (or egui was not told of the release).
-        let mut input = Input::default();
-        input.inject_mouse_move(Vec2::new(8.0, 9.0));
-        let mut ev = Vec::new();
-        assert!(t.translate(&input, 1.0, 0.0, "", &mut ev));
-        let a = egui::pos2(8.0, 9.0);
-        assert_eq!(
-            pointer(&ev),
-            [P::Moved(CANCEL_DETOUR), P::Moved(a), P::Button(PRIMARY, false, a)]
-        );
-        assert!(!t.down[0]);
-    }
-
-    #[test]
-    fn focus_changes_reach_egui_once() {
-        let mut t = InputTranslator::default();
-        let mut ev = Vec::new();
-        t.focus(true, &mut ev);
-        assert!(ev.is_empty(), "egui starts focused");
-        t.focus(false, &mut ev);
-        t.focus(false, &mut ev);
-        assert_eq!(pointer(&ev), [P::Focused(false)]);
-        ev.clear();
-        t.focus(true, &mut ev);
-        t.focus(true, &mut ev);
-        assert_eq!(pointer(&ev), [P::Focused(true)]);
-    }
-
-    #[test]
-    fn keys_modifiers_and_clipboard() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        let cmd = if cfg!(any(target_os = "macos", target_os = "ios")) {
-            KeyCode::SuperLeft
-        } else {
-            KeyCode::ControlLeft
-        };
-        input.inject_key_down(cmd);
-        input.inject_key_tap(KeyCode::KeyV);
-        let mut ev = Vec::new();
-        t.translate(&input, 1.0, 0.0, "pasted", &mut ev);
-        assert!(
-            ev.iter()
-                .any(|e| matches!(e, egui::Event::ModifiersChanged(m) if m.command))
-        );
-        assert!(ev.contains(&egui::Event::Paste("pasted".into())));
-        assert!(
-            !ev.iter()
-                .any(|e| matches!(e, egui::Event::Key { key: egui::Key::V, .. }))
-        );
-        input.end_frame();
-        input.inject_key_up(cmd);
-        input.inject_key_tap(KeyCode::Enter);
-        ev.clear();
-        t.translate(&input, 1.0, 0.0, "", &mut ev);
-        let enter: Vec<bool> = ev
-            .iter()
-            .filter_map(|e| match e {
-                egui::Event::Key {
-                    key: egui::Key::Enter,
-                    pressed,
-                    ..
-                } => Some(*pressed),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(enter, vec![true, false]);
-    }
-
-    #[test]
-    fn touch_drives_pointer() {
-        let mut t = InputTranslator::default();
-        let mut input = Input::default();
-        input.inject_touch(7, space3d_platform::TouchPhase::Started, Vec2::new(10.0, 10.0));
-        let mut ev = Vec::new();
-        t.translate(&input, 1.0, 0.0, "", &mut ev);
-        assert!(ev.iter().any(|e| matches!(
-            e,
-            egui::Event::Touch {
-                phase: egui::TouchPhase::Start,
-                ..
-            }
-        )));
-        assert!(
-            ev.iter()
-                .any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
-        );
-        input.end_frame();
-        input.inject_touch(7, space3d_platform::TouchPhase::Ended, Vec2::new(12.0, 10.0));
-        ev.clear();
-        t.translate(&input, 1.0, 0.0, "", &mut ev);
-        assert!(
-            ev.iter()
-                .any(|e| matches!(e, egui::Event::PointerButton { pressed: false, .. }))
-        );
-        assert_eq!(ev.last(), Some(&egui::Event::PointerGone));
-    }
-}
+mod tests;

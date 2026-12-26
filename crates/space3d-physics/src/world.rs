@@ -90,6 +90,12 @@ struct BodyEntry {
 struct Collector(Mutex<Vec<rp::CollisionEvent>>);
 
 impl rp::EventHandler for Collector {
+    fn handle_soft_body_tear_event(
+        &self,
+        _: &rapier3d::dynamics::SoftBodySet,
+        _: &rapier3d::dynamics::SoftBodyTearEvent,
+    ) {
+    }
     fn handle_collision_event(
         &self,
         _bodies: &rp::RigidBodySet,
@@ -137,14 +143,17 @@ fn entity_bits(e: Entity) -> u128 {
 }
 
 fn pose(t: &Transform) -> rp::Pose {
-    rp::Pose::from_parts(t.translation, t.rotation)
+    rp::Pose::from_parts(
+        t.translation.to_array().into(),
+        rapier3d::glamx::Quat::from_array(t.rotation.to_array()),
+    )
 }
 
 impl Physics {
     /// Empty physics world with the given gravity.
     pub fn new(gravity: Vec3) -> Self {
         let mut world = rp::PhysicsWorld::new();
-        world.gravity = gravity;
+        world.gravity = gravity.to_array().into();
         Self {
             world,
             entries: BTreeMap::new(),
@@ -158,12 +167,12 @@ impl Physics {
 
     /// Current gravity (m/s²).
     pub fn gravity(&self) -> Vec3 {
-        self.world.gravity
+        self.world.gravity.to_array().into()
     }
 
     /// Change gravity; takes effect on the next tick.
     pub fn set_gravity(&mut self, gravity: Vec3) {
-        self.world.gravity = gravity;
+        self.world.gravity = gravity.to_array().into();
     }
 
     /// Pause/resume stepping (ECS sync still happens so edits are not lost).
@@ -220,7 +229,7 @@ impl Physics {
         };
         match self.world.bodies.get_mut(h) {
             Some(b) => {
-                b.apply_impulse(impulse, true);
+                b.apply_impulse(impulse.to_array().into(), true);
                 true
             }
             None => false,
@@ -241,7 +250,7 @@ impl Physics {
         if dir == Vec3::ZERO {
             return None;
         }
-        let ray = rp::Ray::new(origin, dir);
+        let ray = rp::Ray::new(origin.to_array().into(), dir.to_array().into());
         let mut qf = rp::QueryFilter::default();
         if !filter.include_sensors {
             qf = qf.exclude_sensors();
@@ -253,8 +262,8 @@ impl Physics {
         let entity = self.collider_entity(handle)?;
         Some(RayHit {
             entity,
-            point: ray.point_at(hit.time_of_impact),
-            normal: hit.normal,
+            point: ray.point_at(hit.time_of_impact).to_array().into(),
+            normal: hit.normal.to_array().into(),
             toi: hit.time_of_impact,
         })
     }
@@ -287,7 +296,11 @@ impl Physics {
                 rp::ColliderBuilder::capsule_y(half_height * s.y, radius * s.x.max(s.z))
             }
             Collider::TriMesh(mesh) => {
-                let verts = mesh.positions.iter().map(|p| Vec3::from(*p) * scale).collect();
+                let verts = mesh
+                    .positions
+                    .iter()
+                    .map(|p| (Vec3::from(*p) * scale).to_array().into())
+                    .collect();
                 let idx = mesh.indices.as_chunks::<3>().0.to_vec();
                 match rp::ColliderBuilder::trimesh(verts, idx) {
                     Ok(b) => b,
@@ -375,8 +388,8 @@ impl Physics {
                     let v = vel.copied().unwrap_or_default();
                     let body = builder
                         .pose(pose(&t))
-                        .linvel(v.linear)
-                        .angvel(v.angular)
+                        .linvel(v.linear.to_array().into())
+                        .angvel(v.angular.to_array().into())
                         .gravity_scale(gravity_scale)
                         .user_data(entity_bits(e))
                         .build();
@@ -432,8 +445,8 @@ impl Physics {
                     && let Some(v) = vel
                     && Some(*v) != entry.vel
                 {
-                    body.set_linvel(v.linear, true);
-                    body.set_angvel(v.angular, true);
+                    body.set_linvel(v.linear.to_array().into(), true);
+                    body.set_angvel(v.angular.to_array().into(), true);
                     entry.vel = Some(*v);
                 }
 
@@ -496,12 +509,12 @@ impl Physics {
                 continue;
             };
             let p = body.position();
-            t.translation = p.translation;
-            t.rotation = p.rotation;
+            t.translation = p.translation.to_array().into();
+            t.rotation = Quat::from_array(p.rotation.to_array());
             entry.pose = (t.translation, t.rotation);
             if let Some(v) = v {
-                v.linear = body.linvel();
-                v.angular = body.angvel();
+                v.linear = body.linvel().to_array().into();
+                v.angular = body.angvel().to_array().into();
                 entry.vel = Some(*v);
             }
         }

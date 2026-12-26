@@ -1,6 +1,7 @@
 //! Log context (its own test binary: `tracing` caches callsite interest process-wide, so a
 //! scoped subscriber must not race tests on other threads that log without one).
 
+#[path = "it/common/mod.rs"]
 mod common;
 
 use common::{DuelProtocol, remote_count};

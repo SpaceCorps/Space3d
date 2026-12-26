@@ -47,11 +47,11 @@
 //! ```
 
 mod app;
-pub mod compare;
+pub use space3d_test_image::compare;
 pub mod determinism;
 pub mod env;
 pub mod gpu;
-pub mod image_io;
+pub use space3d_test_image::image_io;
 pub mod input;
 mod keys;
 pub mod perf;

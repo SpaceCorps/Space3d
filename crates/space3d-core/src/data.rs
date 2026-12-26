@@ -162,6 +162,38 @@ impl MeshData {
         m
     }
 
+    /// Axis-aligned box centred at origin with the given extents whose UVs are in tiles of
+    /// `tile` world units: a face `w` x `h` units spans `w / tile` x `h / tile` in UV, so a
+    /// repeating texture keeps its real-world scale on any box size (facades, walls, floors).
+    /// Same vertex layout and face order as [`Self::cube`] (unit size, then scaled).
+    pub fn cuboid_tiled(size: Vec3, tile: f32) -> Self {
+        let mut m = Self::cube(1.0);
+        let tile = tile.max(1e-6);
+        for ((p, uv), n) in m.positions.iter_mut().zip(m.uvs.iter_mut()).zip(&m.normals) {
+            // The face's two extents: the axes the normal is not along.
+            let (a, b) = if n[0].abs() > 0.5 {
+                (size.z, size.y)
+            } else if n[1].abs() > 0.5 {
+                (size.x, size.z)
+            } else {
+                (size.x, size.y)
+            };
+            *uv = [uv[0] * a / tile, uv[1] * b / tile];
+            *p = [p[0] * size.x, p[1] * size.y, p[2] * size.z];
+        }
+        m
+    }
+
+    /// XZ plane facing +Y with UVs in tiles of `tile` world units (see [`Self::cuboid_tiled`]).
+    pub fn plane_tiled(size: f32, tile: f32) -> Self {
+        let mut m = Self::plane(size);
+        let t = size / tile.max(1e-6);
+        for uv in &mut m.uvs {
+            *uv = [uv[0] * t, uv[1] * t];
+        }
+        m
+    }
+
     /// XZ plane facing +Y.
     pub fn plane(size: f32) -> Self {
         let h = size / 2.0;
@@ -228,5 +260,33 @@ mod tests {
         assert_eq!(img.get(2, 0), [0, 0, 0, 255]);
         img.set(1, 1, [1, 2, 3, 4]);
         assert_eq!(img.get(1, 1), [1, 2, 3, 4]);
+    }
+}
+
+/// Per-vertex data beyond `MeshData` (which stays frozen), for
+/// `space3d_render::RenderAssets::add_mesh_with`.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct MeshExtras {
+    /// MikkTSpace tangents `[x, y, z, w]` (w = ±1 bitangent sign); empty = per-pixel tangents.
+    pub tangents: Vec<[f32; 4]>,
+    /// Second UV set (glTF `TEXCOORD_1`); empty = none.
+    pub uvs1: Vec<[f32; 2]>,
+}
+
+impl MeshExtras {
+    /// No extras.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// With tangents.
+    pub fn with_tangents(mut self, t: Vec<[f32; 4]>) -> Self {
+        self.tangents = t;
+        self
+    }
+    /// With a second UV set.
+    pub fn with_uvs1(mut self, uv: Vec<[f32; 2]>) -> Self {
+        self.uvs1 = uv;
+        self
     }
 }

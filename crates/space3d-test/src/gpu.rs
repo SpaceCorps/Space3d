@@ -41,6 +41,12 @@ impl GpuInfo {
             driver: format!("{} {}", a.driver, a.driver_info).trim().to_string(),
         }
     }
+
+    /// A software rasterizer (Mesa lavapipe / llvmpipe, WARP): it rounds, filters and derives mip
+    /// levels differently from the hardware that blessed the goldens.
+    pub fn is_software(&self) -> bool {
+        self.device_type == "cpu"
+    }
 }
 
 /// Short, file-name friendly backend name (`metal`, `vulkan`, `dx12`, `gl`, `webgpu`, `noop`).

@@ -1,0 +1,43 @@
+name: GPU tests (software Vulkan)
+# Nightly / manual: the GPU tests on Mesa lavapipe, a software rasterizer: slow, so kept out of
+# push/PR checks. Scene goldens get a wider tolerance there (docs/testing.md). Real GPU runners
+# should run `cargo test --workspace` with SPACE3D_REQUIRE_GPU=1.
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gpu-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: System deps + software GPU (Mesa lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libdbus-1-dev pkg-config mesa-vulkan-drivers
+      # cargo-nextest: every test in its own process. lavapipe can crash the process (SIGSEGV), and
+      # with cargo test one crash loses every test left in that binary (docs/build-speed.md).
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-nextest }
+      - run: cargo nextest run --profile software-gpu --workspace --exclude hello_cube_mobile --no-fail-fast
+        env:
+          SPACE3D_PERF_BUDGET_SCALE: "4"
+      # nextest does not run doctests.
+      - if: ${{ !cancelled() }}
+        run: cargo test --workspace --exclude hello_cube_mobile --doc
+      - name: Upload screenshot diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-diffs-lavapipe
+          path: |
+            **/__screenshots__/**/*.actual.png
+            **/__screenshots__/**/*.diff.png
+          if-no-files-found: ignore

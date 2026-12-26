@@ -23,9 +23,11 @@ pkg
 **/*.sqlite3
 
 # not needed to compile the server
+dotnet
 docs
 scripts
 **/__screenshots__
+examples/shield_demo/assets
 AGENTS.md
 README.md
 LICENSE

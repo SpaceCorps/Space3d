@@ -1,0 +1,17 @@
+[package]
+name = "space3d-render-data"
+description = "Space3d scene components, texture sources, material and lighting contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+space3d-core.workspace = true
+space3d-render-math.workspace = true
+space3d-instance-layout.workspace = true
+glam.workspace = true
+wgpu.workspace = true
+ahash.workspace = true

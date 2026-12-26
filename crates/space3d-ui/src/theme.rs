@@ -23,8 +23,8 @@ use egui::{CornerRadius, Margin, Style, TextStyle, vec2};
 /// Size tokens of a UI density (all in egui points).
 ///
 /// [`UiDensity::compact`] is the engine preset; [`UiDensity::egui_default`] holds egui's own
-/// defaults (applying it to a default style changes nothing but the hovered widgets' corner
-/// radius, which egui rounds one point more than the other states). Start from either and
+/// defaults (applying it to a default style changes nothing but the widgets' corner
+/// radii, which egui varies by state). Start from either and
 /// change fields for a density of your own ([`UiTheme::Custom`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiDensity {
@@ -119,14 +119,14 @@ impl UiDensity {
         }
     }
 
-    /// egui's default sizes as tokens (egui 0.36).
+    /// egui's default sizes as tokens (egui 0.38).
     pub const fn egui_default() -> Self {
         Self {
-            item_spacing: vec2(8.0, 3.0),
-            button_padding: vec2(4.0, 1.0),
+            item_spacing: vec2(8.0, 4.0),
+            button_padding: vec2(8.0, 2.0),
             window_margin: 6.0,
             menu_margin: 6.0,
-            control_height: 18.0,
+            control_height: 20.0,
             control_min_width: 40.0,
             indent: 18.0,
             icon_size: 14.0,
@@ -140,10 +140,10 @@ impl UiDensity {
             button_size: 13.0,
             small_size: 9.0,
             monospace_size: 13.0,
-            widget_radius: 2.0,
+            widget_radius: 6.0,
             window_radius: 6.0,
             menu_radius: 6.0,
-            table_row_height: 18.0,
+            table_row_height: 20.0,
             tooltip_delay: 0.5,
         }
     }
@@ -218,7 +218,7 @@ impl UiDensity {
 }
 
 fn density_id() -> egui::Id {
-    egui::Id::new("space3d_ui::UiDensity")
+    egui::Id::unique("space3d_ui::UiDensity")
 }
 
 /// The density [`apply_theme`] gave a context, with the last style [`UiDensity::of`] checked it
@@ -727,8 +727,9 @@ mod tests {
     fn egui_default_tokens_match_egui() {
         let base = Style::default();
         let mut expected = base.clone();
-        // egui rounds hovered widgets one point more; the tokens have one radius for all.
-        expected.visuals.widgets.hovered.corner_radius = CornerRadius::same(2);
+        // The tokens use the interactive radius for all states.
+        expected.visuals.widgets.noninteractive.corner_radius = CornerRadius::same(6);
+        expected.visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
         assert_eq!(compact_style(&base, &UiDensity::egui_default()), expected);
     }
 

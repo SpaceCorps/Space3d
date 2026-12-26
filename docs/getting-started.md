@@ -3,8 +3,11 @@
 ## 1. Install
 
 * Rust **1.98+** (`rustup update stable`).
-* The CLI: `cargo install --path crates/space3d-cli` from a Space3d checkout (installs the
-  `space3d` binary into `~/.cargo/bin`).
+* The CLI, prebuilt (Windows, macOS, Linux; x64 and arm64), checksum-verified by the script:
+  `curl -fsSL https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.sh | sh`, or on
+  Windows `irm https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.ps1 | iex`.
+  From source instead: `cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli --locked`
+  (a few minutes the first time), or `cargo install --path crates/space3d-cli` in a checkout.
 * Run `space3d doctor` — it lists what is installed for each platform and prints the exact
   command for anything missing (wasm target, `wasm-bindgen-cli`, Android NDK, Xcode, …).
 
@@ -116,7 +119,8 @@ Environment switches understood by both:
 
 ## 6. Cargo features of `space3d`
 
-Default: `render`, `platform`, `assets`, `audio`, `physics`, `scene`, `net`, `db`, `ui`.
+Default: `render`, `platform`, `assets`, `audio`, `physics`, `scene`, `level`, `level-assets`,
+`net`, `db`, `ui`.
 Optional: `editor`, `github`, `stories`, `test` (generated projects enable `stories` and
 `editor`, plus `test` for their tests; `stories` holds the engine's UI stories, so it builds
 egui even without `ui`). The engine crates of features you leave off stay out of your
