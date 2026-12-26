@@ -2,11 +2,11 @@
 
 use crate::hud::Text;
 use crate::words::Reader;
-use crate::{Bridge, action_name, keys};
+use crate::{Bridge, action_name, extension, keys};
 use space3d::audio::{Audio, PlayParams};
 use space3d::core::SystemCtx;
 use space3d::glam::Vec3;
-use space3d::platform::{ActionMap, Binding};
+use space3d::platform::ActionMap;
 use space3d::render::{AmbientLight, RenderAssets};
 use space3d::tracing;
 use space3d_dotnet_rows::Slot;
@@ -93,11 +93,11 @@ fn one(ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
             bridge.bound = bridge.bound.max(action.saturating_add(1).min(wire::MAX_ACTIONS));
             if part == wire::PART_DRAG {
                 bridge.dragged |= 1u32.checked_shl(action)?;
-            } else if let Some(key) = keys::key(name) {
+            } else if let Some(binding) = keys::binding(name) {
                 let map = ctx.resources.expect_mut::<ActionMap>();
-                map.bind(action_name(action, part), Binding::Key(key));
+                map.bind(action_name(action, part), binding);
             } else {
-                tracing::error!("there is no key {name}");
+                tracing::error!("there is no key or button {name}");
             }
         }
         wire::AMBIENT => {
@@ -112,7 +112,7 @@ fn one(ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
             (1, line) => tracing::warn!("{line}"),
             (_, line) => tracing::error!("{line}"),
         },
-        _ => return None,
+        _ => return extension::with(ctx, |extension, ctx| extension.command(ctx, op, words))?,
     }
     Some(())
 }

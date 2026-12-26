@@ -165,6 +165,9 @@ pub(super) fn apply_snapshot(
             } else {
                 match entry.mode {
                     ClientMode::Apply | ClientMode::Predict => entry.ops.apply(world, entity, bytes, &mut ctx),
+                    // A predicted entity is drawn ahead of the render clock, which never samples
+                    // its buffers: what is not predicted on it is written as it comes.
+                    ClientMode::Interpolate if predicted => entry.ops.apply(world, entity, bytes, &mut ctx),
                     ClientMode::Interpolate | ClientMode::PredictAndInterpolate => entry.ops.push_sample(
                         world,
                         entity,

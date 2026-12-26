@@ -32,8 +32,8 @@ export function tarZst(files) {
   });
 }
 
-/** A .zip of `{name: bytes}`. */
-export function zip(files) {
+/** A .zip of `{name: bytes}`; the names in `programs` can be run after unpacking on Linux and macOS. */
+export function zip(files, programs = new Set()) {
   const parts = [], list = [];
   let at = 0;
   for (const [name, bytes] of sorted(files)) {
@@ -50,7 +50,7 @@ export function zip(files) {
     same.writeUInt16LE(path.length, 22);
     const local = Buffer.concat([Buffer.from("PK\x03\x04", "latin1"), same, path, packed]);
     const rest = Buffer.alloc(14); // comment, disk, attributes
-    rest.writeUInt32LE((0o100644 << 16) >>> 0, 6);
+    rest.writeUInt32LE(((programs.has(name) ? 0o100755 : 0o100644) << 16) >>> 0, 6);
     rest.writeUInt32LE(at, 10);
     list.push(Buffer.concat([Buffer.from("PK\x01\x02\x14\x03", "latin1"), same, rest, path]));
     parts.push(local);

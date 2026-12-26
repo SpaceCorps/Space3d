@@ -23,6 +23,13 @@ internal sealed unsafe class Engine
     public bool RowsChanged;
     public int RowsUsed;
 
+    /// <summary>The shell plays multiplayer games: it put the engine's network client on its app.</summary>
+    public bool Networked;
+    /// <summary>The server's address and the player's name, as the shell was told: they win over the game's.</summary>
+    public string? Server, PlayerName;
+    /// <summary>The "server" of game.json, which the game's code wins over.</summary>
+    public string? GameServer;
+
     public Engine(byte* region, delegate*<uint, int, int> call)
     {
         this.region = region;
@@ -157,6 +164,38 @@ internal sealed unsafe class Engine
         End(words);
     }
 
+    public void NetConnect(string url, string name)
+    {
+        var words = Command(Op.NetConnect, Room(url) + Room(name));
+        words.Text(url);
+        words.Text(name);
+        End(words);
+    }
+
+    public void NetLeave() => End(Command(Op.NetLeave, 0));
+
+    public void NetSend(int message, ReadOnlySpan<byte> bytes)
+    {
+        var words = Command(Op.NetSend, 4 + 8 + bytes.Length);
+        words.UInt((uint)message);
+        words.Bytes(bytes);
+        End(words);
+    }
+
+    public void NetBind(uint id, Vector3 at, ReadOnlySpan<Entity> parts)
+    {
+        var words = Command(Op.NetBind, 20 + parts.Length * 8);
+        words.UInt(id);
+        words.Vector(at);
+        words.UInt((uint)parts.Length);
+        foreach (var part in parts)
+        {
+            words.UInt((uint)part.Slot);
+            words.UInt(part.Generation);
+        }
+        End(words);
+    }
+
     // ---- direct calls --------------------------------------------------------------------
 
     public float* CallFloats => (float*)(region + Wire.CallAt);
@@ -170,6 +209,25 @@ internal sealed unsafe class Engine
         throw new InvalidOperationException(answer == int.MinValue
             ? "The engine can only be asked while the game runs."
             : Encoding.UTF8.GetString(region + Wire.CallAt, -answer));
+    }
+
+    /// <summary>What happened on the network since the last question, copied to <paramref name="to"/>; its length.</summary>
+    public int NetPoll(byte[] to)
+    {
+        var length = Ask(Op.NetPoll, 0);
+        new ReadOnlySpan<byte>(region + Wire.CallAt, length).CopyTo(to);
+        return length;
+    }
+
+    /// <summary>A replicated struct of a thing, packed. False when it has none.</summary>
+    public bool NetState(uint id, int state, Span<byte> to)
+    {
+        CallWords[0] = id;
+        CallWords[1] = (uint)state;
+        var length = Ask(Op.NetState, 8);
+        if (CallWords[0] == 0 || length != 4 + to.Length) return false;
+        new ReadOnlySpan<byte>(region + Wire.CallAt + 4, to.Length).CopyTo(to);
+        return true;
     }
 
     public Reader Describe(string path)
@@ -232,6 +290,21 @@ internal unsafe ref struct Words(byte* start, uint op)
         var count = Encoding.UTF8.GetBytes(text, new Span<byte>(at + 4, most));
         *(int*)at = count;
         at += 4 + count;
+        Fill();
+    }
+
+    /// <summary>A length, then that many bytes.</summary>
+    public void Bytes(ReadOnlySpan<byte> bytes)
+    {
+        UInt((uint)bytes.Length);
+        bytes.CopyTo(new Span<byte>(at, bytes.Length));
+        at += bytes.Length;
+        Fill();
+    }
+
+    /// <summary>Up to four bytes.</summary>
+    void Fill()
+    {
         while ((at - start) % 4 != 0) *at++ = 0;
     }
 
@@ -243,16 +316,31 @@ internal unsafe ref struct Words(byte* start, uint op)
     }
 }
 
-/// <summary>Reads an answer.</summary>
-internal sealed class Reader(byte[] bytes)
+/// <summary>Reads an answer: the first <paramref name="length"/> bytes, or all of them.</summary>
+internal sealed class Reader(byte[] bytes, int length = -1)
 {
     int at;
+
+    public bool AtEnd => at >= (length < 0 ? bytes.Length : length);
 
     public int Int()
     {
         at += 4;
         return BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(at - 4));
     }
+
+    public uint UInt() => (uint)Int();
+
+    /// <summary>A length, then that many bytes.</summary>
+    public ReadOnlySpan<byte> Counted()
+    {
+        var count = Int();
+        var found = bytes.AsSpan(at, count);
+        at += count + 3 & ~3;
+        return found;
+    }
+
+    public Quaternion Quaternion() => new(Float(), Float(), Float(), Float());
 
     public float Float()
     {
@@ -262,11 +350,5 @@ internal sealed class Reader(byte[] bytes)
 
     public Vector3 Vector() => new(Float(), Float(), Float());
 
-    public string Text()
-    {
-        var length = Int();
-        var text = Encoding.UTF8.GetString(bytes, at, length);
-        at += length + 3 & ~3;
-        return text;
-    }
+    public string Text() => Encoding.UTF8.GetString(Counted());
 }

@@ -106,7 +106,8 @@ pub enum ClientMode {
     /// Write when the client's render clock reaches the snapshot tick (stays in sync with
     /// interpolated poses, e.g. health bars, animation state).
     Delayed,
-    /// Buffer and interpolate at the render clock ([`Interpolate`] required).
+    /// Buffer and interpolate at the render clock ([`Interpolate`] required). On a predicted entity
+    /// the newest value is written as it comes.
     Interpolate,
     /// Predicted on the controlling client (rollback + replay on mismatch), `Apply` elsewhere.
     Predict,

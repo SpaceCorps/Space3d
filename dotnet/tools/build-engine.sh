@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The prebuilt engine: `web` (artifacts/engine) or `native` (artifacts/native), once for all C# games.
+# The prebuilt engine: `web` (artifacts/engine) or `native` (artifacts/native), once for all C# games; `server`
+# (artifacts/server) for multiplayer ones.
 # In release mode and in a cargo folder of its own (artifacts/cargo). The settings for the browser are
 # those of the engine's `space3d build --target web --release`; they stand here and not in a new
 # profile, which would cost everybody who builds the workspace gigabytes.
@@ -36,6 +37,11 @@ web)
   ls -l "$out/engine"
   ;;
 native)
+  # On Windows the C runtime is part of the library. Otherwise a game's program only starts on a PC that has the
+  # Visual C++ Redistributable, which not every PC has.
+  case "$(rustc -vV)" in
+  *-pc-windows-msvc*) export CARGO_ENCODED_RUSTFLAGS="$CARGO_ENCODED_RUSTFLAGS"$'\x1f'"-Ctarget-feature=+crt-static" ;;
+  esac
   cargo build --locked --release -p space3d-dotnet-native --config 'profile.release.strip=true'
   rm -rf "$out/native"
   mkdir -p "$out/native"
@@ -44,8 +50,27 @@ native)
   done
   ls -l "$out/native"
   ;;
+server)
+  # What dotnet/src/Space3d.Server loads. `--profile server` unwinds: a room that fails is rebuilt and the others
+  # go on. And, for the C# tests (artifacts/server-test), the same server in memory with virtual clients.
+  case "$(rustc -vV)" in
+  *-pc-windows-msvc*) export CARGO_ENCODED_RUSTFLAGS="$CARGO_ENCODED_RUSTFLAGS"$'\x1f'"-Ctarget-feature=+crt-static" ;;
+  esac
+  rm -rf "$out/server" "$out/server-test"
+  mkdir -p "$out/server" "$out/server-test"
+  cargo build --locked --profile server -p space3d-dotnet-server --config 'profile.server.strip=true'
+  for file in space3d_dotnet_server.dll libspace3d_dotnet_server.so libspace3d_dotnet_server.dylib; do
+    if [ -f "$CARGO_TARGET_DIR/server/$file" ]; then cp "$CARGO_TARGET_DIR/server/$file" "$out/server/"; fi
+  done
+  cargo build --locked --profile server -p space3d-dotnet-server-tests --example space3d_dotnet_server_driver \
+    --config 'profile.server.strip=true'
+  for file in space3d_dotnet_server_driver.dll libspace3d_dotnet_server_driver.so libspace3d_dotnet_server_driver.dylib; do
+    if [ -f "$CARGO_TARGET_DIR/server/examples/$file" ]; then cp "$CARGO_TARGET_DIR/server/examples/$file" "$out/server-test/"; fi
+  done
+  ls -l "$out/server" "$out/server-test"
+  ;;
 *)
-  echo "usage: $0 web|native" >&2
+  echo "usage: $0 web|native|server" >&2
   exit 1
   ;;
 esac

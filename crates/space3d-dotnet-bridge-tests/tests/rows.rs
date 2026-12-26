@@ -66,6 +66,33 @@ fn an_old_generation_and_a_value_that_is_no_number_change_nothing() {
 }
 
 #[test]
+fn every_marked_thing_is_read_back_and_a_row_without_one_is_counted() {
+    let mut world = World::new();
+    let mut slots = Slots::default();
+    let things: Vec<_> = (0..3)
+        .map(|slot| {
+            let entity = world.spawn((Slot(slot), Transform::default()));
+            assert!(slots.put(slot, 1, entity));
+            entity
+        })
+        .collect();
+    let mut rows = vec![Row::default(); 4];
+    slots.pack(&mut world, &mut rows);
+    // The second thing goes, and C# writes every row, also one that never held anything.
+    world.despawn(slots.take(1, 1).unwrap()).unwrap();
+    for row in &mut rows {
+        row.position = [5.0; 3];
+        row.changed = wire::CHANGED_POSITION;
+    }
+    slots.apply(&mut world, &mut rows);
+    for thing in [things[0], things[2]] {
+        assert_eq!(world.get::<&Transform>(thing).unwrap().translation, Vec3::splat(5.0));
+    }
+    assert!(rows.iter().all(|row| row.changed == 0));
+    assert_eq!(slots.stale, 2);
+}
+
+#[test]
 fn a_taken_slot_and_one_out_of_range_are_refused() {
     let (mut world, mut slots, _) = one_thing();
     let other = world.spawn(());

@@ -95,7 +95,7 @@ pub use layout::{
     is_writing_system_key, us_qwerty_label, writing_system_keys,
 };
 #[cfg(target_os = "android")]
-pub use mobile::{AndroidApp, android_app, android_main_entry};
+pub use mobile::{AndroidApp, android_app, android_main_entry, android_main_run};
 pub use mobile::{immersive, set_immersive};
 pub use title_bar::{TitleBar, TitleBarRect, WindowButton, WindowControl};
 #[cfg(target_arch = "wasm32")]
