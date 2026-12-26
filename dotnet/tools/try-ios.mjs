@@ -105,6 +105,8 @@ function keep() {
 
 function fail(why) {
   console.error(`${why}\n--- the app's output ---\n${output().slice(-30_000)}`);
+  // macOS writes a crash report a little after the crash.
+  if (pid && !alive()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000);
   if (device) keep();
   discard();
   process.exit(1);
