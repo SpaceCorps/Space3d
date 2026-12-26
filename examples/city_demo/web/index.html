@@ -9,20 +9,46 @@
     /* `!important`: the runner sets the canvas' CSS size from the window size; the page decides. */
     canvas#space3d { display: block; width: 100vw !important; height: 100vh !important; touch-action: none; outline: none; }
     #status { position: fixed; left: 12px; bottom: 10px; opacity: .7; pointer-events: none; }
+    #lost { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: #020306; }
+    #lost[hidden] { display: none; }
+    #lost p { margin: 0; max-width: 34em; line-height: 1.5; }
+    #lost a { color: #9cf; }
   </style>
 </head>
 <body>
   <canvas id="space3d" tabindex="0"></canvas>
   <div id="status">loading… (the page fetches its textures, models and sky as it starts; see the middle of the screen)</div>
+  <div id="lost" role="alert" hidden>
+    <p>The graphics card stopped responding, so the demo can't go on.</p>
+    <p id="lighter"><a href="?webgl2">Try the lighter version (WebGL2)</a></p>
+    <p><a href="">Reload the page</a></p>
+  </div>
   <script type="module">
     // `space3d build --target web` runs wasm-bindgen with --out-name city_demo.
     import init from "./city_demo.js";
     const status = document.getElementById("status");
     // `?webgl2`: hide WebGPU so wgpu falls back to WebGL2 (the Low tier's path) in a browser
     // that has both.
-    if (new URLSearchParams(location.search).has("webgl2")) {
+    const webgl2 = new URLSearchParams(location.search).has("webgl2");
+    if (webgl2) {
       Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
     }
+    // A lost GPU device does not come back: say so instead of leaving the page black.
+    const showLost = () => {
+      document.getElementById("lighter").hidden = webgl2 || !navigator.gpu;
+      document.getElementById("lost").hidden = false;
+      status.hidden = true;
+    };
+    if (globalThis.GPUAdapter) {
+      const requestDevice = GPUAdapter.prototype.requestDevice;
+      GPUAdapter.prototype.requestDevice = async function (...args) {
+        const device = await requestDevice.apply(this, args);
+        // "destroyed": the engine let go of it itself.
+        device.lost.then((info) => { if (info.reason !== "destroyed") showLost(); });
+        return device;
+      };
+    }
+    document.getElementById("space3d").addEventListener("webglcontextlost", showLost);
     init()
       .then(() => { status.textContent = "Q quality · F free-fly · P pause · H panel"; })
       .catch((e) => { status.textContent = "failed to start: " + e; console.error(e); });
