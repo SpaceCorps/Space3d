@@ -121,6 +121,11 @@ in frame.md, "Choose the look explicitly"). Clear colors pass through exposure
 and the tonemapper like everything else. `FrameSettings::post = false` turns post off globally.
 ([frame.md](graphics/frame.md))
 
+**Show highlights on an HDR monitor.** `app.insert_resource(HdrOutput { mode: HdrOutputMode::Auto,
+..Default::default() })`: where the graphics API offers an extended-range window and the display
+shows HDR, what is brighter than white in the scene is shown brighter than the UI's white, up to
+the display's peak. Off by default. ([post.md](graphics/post.md#hdr-display-output))
+
 **Make things glow.** Bloom is on in `PostProcess::default()` (`Bloom::glow()`: threshold 1, a
 soft knee): anything brighter than 1 after exposure glows — emissive above 1, additive
 particles, stars in an HDR sky. `Bloom::natural()` is a photographic veil. Emissive maps ×
@@ -198,7 +203,9 @@ when there is room. ([frame.md](graphics/frame.md#dynamic-resolution))
 
 **Draw small models with fewer triangles.** `lod::simplify_to(&mesh, &extras, 0.25)` makes a
 coarser mesh; `MeshLod::new(radius, &[full, mid, low])` on the entity lets the renderer set its
-`Mesh3d` each frame from its size on screen (`LodSettings`). Shadow maps draw the same level.
+`Mesh3d` each frame from its size on screen (`LodSettings`). Shadow maps draw the same level. For
+thin parts (fins, plates) that clustering holes, `lod::simplify_edges(&mesh, &extras,
+&EdgeCollapse::to_ratio(&mesh, 0.3))` collapses edges by quadric error and keeps the outline.
 ([frame.md](graphics/frame.md#levels-of-detail))
 
 **Preview a ship in the UI.** A render target (`add_render_target_with(w, h,
@@ -250,6 +257,10 @@ compute, and `ParticleSettings::for_quality_on` gives the particles Low's CPU bu
 the tier. Test any path on any GPU with `FrameSettings::downlevel` (`DownlevelOverride::webgl2()`
 forces all three limits); `Engine/Showcase/WebGL2 *` are the showcase under it. On this Mac, ANGLE
 runs the GL backend (`--features angle`, `WGPU_BACKEND=gl`; see the spec §5.0).
+
+Windows' software adapter (WARP: a PC without a graphics card, CI runners) offers compute shaders, but its
+driver crashes the program in the engine's. The renderer takes the paths without compute there: CPU culling and
+CPU particles.
 
 ## Budgets
 
@@ -334,7 +345,7 @@ renderer.prewarm(&q.prewarm_request(&materials));
 
 Every area has its own stories (`Engine/Frame/*`, `Engine/Materials/*`, `Engine/Environment/*`,
 `Engine/Lights/*`, `Engine/Post/*`, `Engine/Particles/*`) and goldens; the whole book runs as one
-golden test (`cargo test -p space3d-stories --test storybook`), on Metal and on ANGLE (GL
+golden test (`cargo test -p space3d-stories --test it -- storybook::`), on Metal and on ANGLE (GL
 variants `*.gl.png` where drivers differ).
 
 ![Battle](../crates/space3d-stories/tests/__screenshots__/Engine/Showcase/Battle.png)

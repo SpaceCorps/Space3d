@@ -11,6 +11,7 @@
 //! SPACE3D_HEADLESS=1 SPACE3D_EXIT_AFTER_FRAMES=60 cargo run -p pbr_showcase   # no window (CI)
 //! ```
 //! Controls: `Esc` quits, `Space` pauses, `S` toggles the shadow, `E` the environment light.
+//! `SPACE3D_PBR_OFF=shadow,env` starts with those two off (for captures and comparisons).
 //!
 //! Content is generated off the frame (AGENTS rule 2): the glTF decode, its MikkTSpace tangents,
 //! the sky's faces and the rock meshes run on the compute pool, and a system spawns them when the
@@ -49,6 +50,8 @@ struct Showcase {
     shadow: bool,
     environment: bool,
     sky: Option<CubemapHandle>,
+    /// `SPACE3D_PBR_OFF=shadow,env`: toggle these off once the content exists (captures, comparisons).
+    start_off: Vec<String>,
 }
 
 fn build(app: &mut App) {
@@ -60,6 +63,9 @@ fn build(app: &mut App) {
 fn add_game(app: &mut App) {
     app.init_resource::<Loading>();
     app.init_resource::<Showcase>();
+    if let Ok(list) = std::env::var("SPACE3D_PBR_OFF") {
+        app.resources.expect_mut::<Showcase>().start_off = list.split(',').map(|w| w.trim().to_lowercase()).collect();
+    }
     app.add_system(Stage::Startup, setup);
     app.add_system(Stage::Update, spawn_content);
     app.add_system(Stage::Update, controls);
@@ -264,6 +270,16 @@ fn controls(ctx: &mut SystemCtx) {
         ctx.send(AppExit);
     }
     let s = ctx.resources.expect_mut::<Showcase>();
+    let ready = s.sun.is_some() && s.camera.is_some() && s.sky.is_some();
+    let start_off = if ready {
+        std::mem::take(&mut s.start_off)
+    } else {
+        Vec::new()
+    };
+    let (shadow, env) = (
+        shadow || (s.shadow && start_off.iter().any(|w| w == "shadow")),
+        env || (s.environment && start_off.iter().any(|w| w == "env")),
+    );
     if pause {
         s.paused = !s.paused;
     }

@@ -96,7 +96,21 @@ fn convolve_rows(src: &[Px], w: usize, h: usize, kernel: &[f32]) -> Vec<Px> {
         padded.extend(std::iter::repeat_n(row[0], r));
         padded.extend_from_slice(row);
         padded.extend(std::iter::repeat_n(row[w - 1], r));
-        for (x, o) in out.iter_mut().enumerate() {
+        // Independent accumulators expose parallel multiplies without changing tap order.
+        let (blocks, tail) = out.as_chunks_mut::<4>();
+        let start = blocks.len() * 4;
+        for (x, block) in blocks.iter_mut().enumerate() {
+            let mut sums = [[0.0f32; 4]; 4];
+            for (window, &weight) in padded[4 * x..].array_windows::<4>().zip(kernel) {
+                for (sum, pixel) in sums.iter_mut().zip(window) {
+                    for c in 0..4 {
+                        sum[c] += pixel[c] * weight;
+                    }
+                }
+            }
+            *block = sums;
+        }
+        for (x, o) in (start..).zip(tail) {
             let mut acc = [0.0f32; 4];
             for (p, &k) in padded[x..x + kernel.len()].iter().zip(kernel) {
                 acc[0] += p[0] * k;
@@ -185,6 +199,24 @@ pub fn normal_map_from_height(img: &ImageData, strength: f32) -> ImageData {
 mod tests {
     use super::*;
     use crate::edit::texture::{checker, white_noise};
+
+    #[test]
+    fn convolution_keeps_tap_order_at_edges_and_tails() {
+        let kernel = [0.1, 0.2, 0.4, 0.2, 0.1];
+        for w in 1..18 {
+            let row: Vec<Px> = (0..w).map(|i| [i as f32, (i * i) as f32, 0.5, 0.0]).collect();
+            for (x, got) in convolve_rows(&row, w, 1, &kernel).iter().enumerate() {
+                let mut expected = [0.0; 4];
+                for (i, &weight) in kernel.iter().enumerate() {
+                    let p = row[(x + i).saturating_sub(2).min(w - 1)];
+                    for c in 0..4 {
+                        expected[c] += p[c] * weight;
+                    }
+                }
+                assert_eq!(*got, expected);
+            }
+        }
+    }
 
     #[test]
     fn blur_preserves_constant_images() {

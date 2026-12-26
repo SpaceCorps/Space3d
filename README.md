@@ -1,7 +1,15 @@
-# Space3d
+# Space3d: cross-platform 3D game engine in Rust
 
-**A cross-platform 3D game engine in Rust — one codebase for desktop, the web, Android and iOS,
-with testing built in from the first line.**
+[![A space battle rendered with Space3d](site/public/img/og.png)](https://space3d.dev)
+
+[![CI](https://github.com/SpaceCorps/Space3d/actions/workflows/ci.yml/badge.svg)](https://github.com/SpaceCorps/Space3d/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/SpaceCorps/Space3d?label=version)](https://github.com/SpaceCorps/Space3d/releases/latest)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+**One Rust codebase for desktop, the web, Android and iOS, with testing built in from the first
+line.** Space3d is the engine behind the space MMO [SpaceCorps 2027](https://play.spacecorps.tech/).
+
+[Website](https://space3d.dev) · [Documentation](https://space3d.dev/docs/) · [Install](#install) · [Quickstart](#quickstart) · [Platform support](#platform-support) · [Examples](#examples)
 
 Space3d is a small, modular engine built on [wgpu](https://wgpu.rs) and
 [winit](https://github.com/rust-windowing/winit): an ECS (hecs) with a deterministic fixed
@@ -118,6 +126,8 @@ Frame:  Startup (once) → PreUpdate (task completions, input, network inbox)
 | [`space3d-physics`](crates/space3d-physics) | rapier integration |
 | [`space3d-audio`](crates/space3d-audio) | kira integration |
 | [`space3d-scene`](crates/space3d-scene) | scenes, prefabs, snapshots |
+| [`space3d-level`](crates/space3d-level) | a game's `assets/scene.ron`: its components, `load_level`, `Tags` |
+| [`space3d-level-assets`](crates/space3d-level-assets) | the models and pictures a level names by path ([docs](docs/level-assets.md)) |
 | [`space3d-ui`](crates/space3d-ui) | egui integration, debug tools |
 | [`space3d-editor`](crates/space3d-editor) | scene inspector, texture and model editors |
 | [`space3d-stories`](crates/space3d-stories) | storybook |
@@ -155,6 +165,8 @@ GraphicsQuality::recommended_for(renderer).apply(ctx.world, ctx.resources);  // 
 | bloom | position-stable, energy-proportional, resolution-independent; emissive, particles and HDR skies glow |
 | post chain | color grading (white balance, lift/gamma/gain, 3D LUTs, WGSL hooks), FXAA, vignette, chromatic aberration, film grain |
 | distortion | heat haze and shockwaves from particles, `DistortionMaterial` meshes and render nodes |
+| city effects | opt-in on a `PostProcess` camera: height/distance fog with sun in-scatter, SSAO (GTAO, half-res, depth-aware blur), screen-space reflections with an IBL fallback; off on Low and in the Ldr fallback (`docs/graphics/post.md`) |
+| hardware ray tracing | opt-in `PostProcess::rt`: traced sun shadows, reflections and AO on devices with wgpu ray queries (BLAS per mesh, TLAS rebuilt only on change); SSR/SSAO/shadow map as lossless fallback; Ultra (High: reflections + AO at 1 ray); `SPACE3D_RT=0` forces off (`docs/graphics/ray-tracing.md`) |
 | materials | normal, ORM, metallic-roughness, occlusion and emissive maps; opaque, alpha-mask, alpha, premultiplied and additive blending; GGX shading |
 | glTF | every material slot straight from the file, sRGB/linear by slot, `texCoord` sets, texture transforms, MikkTSpace tangents |
 | sky and IBL | cubemaps from faces, three.js faces or panoramas (LDR/HDR); `Skybox`; diffuse + GGX-prefiltered specular baked on the GPU |
@@ -170,11 +182,41 @@ Overview and how-tos: [docs/graphics.md](docs/graphics.md) · adopting it in a g
 [docs/graphics/migration.md](docs/graphics/migration.md) · try it:
 `cargo run -p graphics_showcase --release`.
 
+## Install
+
+Prebuilt `space3d` CLI binaries are attached to every
+[GitHub Release](https://github.com/SpaceCorps/Space3d/releases) for Windows (x64, arm64),
+macOS (Apple silicon, Intel) and Linux (x64, arm64), each with a SHA-256 checksum. The install
+scripts download the latest release, refuse it if the checksum does not match, and put the
+binary on your PATH:
+
+```sh
+# macOS / Linux: installs to ~/.space3d/bin
+curl -fsSL https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell): installs to %LOCALAPPDATA%\space3d\bin and adds it to the user PATH
+irm https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.ps1 | iex
+```
+
+`SPACE3D_VERSION=v0.1.1` pins a release and `SPACE3D_INSTALL_DIR` picks the folder (both
+scripts). To verify by hand instead: download the archive and `SHA256SUMS` from the release page
+and run `sha256sum -c SHA256SUMS --ignore-missing`.
+
+Games still build with Rust (1.98+); `space3d doctor` lists the toolchain pieces each target
+needs. **Build from source** instead of a prebuilt binary:
+
+```sh
+cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli --locked
+# ... or from a checkout of this repository
+cargo install --path crates/space3d-cli --locked
+```
+
 ## Quickstart
 
 ```sh
-# install the CLI from this repository
-cargo install --path crates/space3d-cli
+space3d doctor                           # lists what is missing, with the fix for each
 
 space3d new my_game --template 3d        # basic | 3d | multiplayer
 cd my_game
@@ -287,6 +329,11 @@ the [`instancing_million`](examples/instancing_million) example:
 `RenderStats` (draw calls, instances, triangles, bytes uploaded, draw path, …) is a resource, and
 the debug overlay (F3) shows it live. More: [docs/performance.md](docs/performance.md).
 
+**Web download size.** `space3d build --target web --release` builds with a size-tuned profile,
+runs `wasm-opt` and writes `.br`/`.gz` copies, which `space3d serve` sends with
+`Content-Encoding`. The `basic` template's wasm went from 16.1 MB to 9.5 MB uncompressed
+(3.0 MB as brotli). Measurements and hosting notes: [docs/web-size.md](docs/web-size.md).
+
 ## Examples
 
 | example | shows |
@@ -302,6 +349,7 @@ the debug overlay (F3) shows it live. More: [docs/performance.md](docs/performan
 | [`pbr_showcase`](examples/pbr_showcase) | a glTF ship with PBR maps, skybox + IBL, a shadow-casting sun, every blend mode |
 | [`post_processing`](examples/post_processing) | every post effect toggled with keys |
 | [`particles`](examples/particles), [`particles_stress`](examples/particles_stress) | the particle library in a small battle; 100k+ particles |
+| [`jungle_shooter`](examples/jungle_shooter) | a first-person shooter in a dense jungle city: instanced vegetation, wind, volumetric light shafts, the post stack, headless pictures |
 
 ```sh
 cargo run -p hello_cube
@@ -310,6 +358,15 @@ SPACE3D_EXIT_AFTER_FRAMES=120 cargo run -p physics_playground   # smoke test: qu
 SPACE3D_HEADLESS=1 SPACE3D_EXIT_AFTER_FRAMES=60 cargo run -p hello_cube   # no window at all
 SPACE3D_HEADLESS=1 cargo run -p graphics_showcase --release   # writes graphics_showcase.png
 ```
+
+## Games in C# (preview)
+
+Games can also be written in C#. They run on the same engine, built once in release mode, so a changed line is on the
+page after a C# compile and without a Rust build. Take C# for small games, alone or (within limits) together; take Rust
+for large online games, very many things or the best speed. It is a preview: the browser and the desktop, a part of the
+engine, and names may still change.
+Start at [dotnet/README.md](dotnet/README.md); the measurements are in [dotnet/docs/PROOF.md](dotnet/docs/PROOF.md).
+Nobody who writes a game in Rust needs .NET.
 
 ## Dependency policy: latest stable only
 
@@ -332,10 +389,23 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+## Related projects
+
+- [SpaceCorps 2027](https://github.com/SpaceCorps/play): the space MMO built on Space3d
+- [Space3d-Molecular](https://github.com/SpaceCorps/Space3d-Molecular): molecular dynamics with a live Space3d viewer
+- [open-apple-models](https://github.com/SpaceCorps/open-apple-models): tool calling and game AI for Apple's on-device Foundation Models
+- [rux](https://github.com/SpaceCorps/rux): one tool for Rust toolchains, builds and disk use
+
+Built by [SpaceCorps](https://spacecorps.tech). More projects: [github.com/SpaceCorps](https://github.com/SpaceCorps).
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for the
 copyright line and the third-party code kept in this repository.
+
+This covers the whole history: earlier revisions and other branches, some of which still carry
+the proprietary licence text from before the source was published, are offered under the
+Apache License 2.0 as well.
 
 Unless you say otherwise, any contribution you submit for inclusion in Space3d is licensed
 under the same terms, without additional conditions.

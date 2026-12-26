@@ -16,9 +16,7 @@ assets = ["dep:space3d-assets"]
 space3d-core.workspace = true
 space3d-render.workspace = true
 space3d-assets = { workspace = true, optional = true }
-serde.workspace = true
-ron.workspace = true
-thiserror.workspace = true
+space3d-particle-data.workspace = true
 tracing.workspace = true
 bytemuck.workspace = true
 ahash.workspace = true

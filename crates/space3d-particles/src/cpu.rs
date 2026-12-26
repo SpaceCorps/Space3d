@@ -8,7 +8,7 @@
 //! change after the spawn (size, color, rotation and spin, coverage, flicker phase) are derived
 //! from the seed at pack time instead of being stored.
 
-use crate::effect::{EmitDirection, EmitShape, Facing, Falloff, Force, ParticleBlend};
+use crate::effect::{EmitDirection, EmitShape, Facing, ParticleBlend};
 use crate::pack::{f16_bits, oct_decode, oct_encode};
 use crate::rng::{GOLDEN, particle_seed, pcg, range, range_exact, rnd, stream};
 use crate::runtime::{Entry, LayerSim, Runtime, SpawnRecord, WorldAttractor, XformRow};
@@ -140,8 +140,6 @@ fn sample_shape(s: &LayerSim, seed: u32, scale: f32, outward: bool) -> (Vec3, Ve
         rnd(seed, stream::SHAPE_C),
     );
     match s.shape {
-        EmitShape::Point if !outward => (Vec3::ZERO, Vec3::NEG_Z),
-        EmitShape::Point => (Vec3::ZERO, uniform_dir(u, v)),
         EmitShape::Sphere { radius, inner } => {
             let d = uniform_dir(u, v);
             let i3 = inner.clamp(0.0, 1.0).powi(3);
@@ -172,146 +170,43 @@ fn sample_shape(s: &LayerSim, seed: u32, scale: f32, outward: bool) -> (Vec3, Ve
             (p, out)
         }
         EmitShape::Line { length } => (Vec3::new((u - 0.5) * length * scale, 0.0, 0.0), Vec3::NEG_Z),
+        // Point emission is also the GPU fallback for a shape unknown to this runtime.
+        _ if !outward => (Vec3::ZERO, Vec3::NEG_Z),
+        _ => (Vec3::ZERO, uniform_dir(u, v)),
     }
 }
 
 /// Position and velocity after `t` seconds under constant `gravity` and exponential `drag`
 /// (closed form; the pre-aging of particles emitted within a tick or synthesized by prewarm).
+///
+/// With `k = (1 − e^(−drag·t)) / drag` the position is `x + v·k + gravity·(t − k) / drag`. For a
+/// small `drag·t` that difference cancels catastrophically in `f32` (`t − k` is ~1e-9 of `t`,
+/// below the rounding of `k`, and the division by `drag` multiplies the error: a particle with
+/// drag 5.6e-5 and gravity 8.8 was born 47 m from its emitter), so below [`PRE_AGE_SERIES`] both
+/// are the series `k = t·(1 − x/2 + x²/6 − x³/24)` and
+/// `(t − k)/drag = t²·(1/2 − x/6 + x²/24 − x³/120)` with `x = drag·t` (truncation below 1e-7
+/// relative). `simulate.wgsl`'s `s3dp_pre_age` is the same sum in the same order.
 fn pre_age(x: Vec3, v: Vec3, gravity: Vec3, drag: f32, t: f32) -> (Vec3, Vec3) {
-    if drag > 1e-6 {
-        let e = (-drag * t).exp();
-        let k = (1.0 - e) / drag;
-        (x + v * k + gravity * ((t - k) / drag), v * e + gravity * k)
+    let u = drag * t;
+    let e = (-u).exp();
+    let (k, c) = if u < PRE_AGE_SERIES {
+        let kp = u.mul_add(u.mul_add(u.mul_add(-1.0 / 24.0, 1.0 / 6.0), -0.5), 1.0);
+        let cp = u.mul_add(u.mul_add(u.mul_add(-1.0 / 120.0, 1.0 / 24.0), -1.0 / 6.0), 0.5);
+        (t * kp, t * t * cp)
     } else {
-        (x + v * t + gravity * (0.5 * t * t), v + gravity * t)
-    }
-}
-
-/// The step of [`curl_noise`]'s differences, in lattice cells.
-const CURL_STEP: f32 = 0.1;
-
-/// The curl of the vector field whose three components are [`value_noise`] of the three seeds
-/// [`Force::Turbulence`] uses, by central differences [`CURL_STEP`] apart: a flow without
-/// divergence. Each component is within ±3 (the noise's slope is at most 1.5 a cell).
-/// `simulate.wgsl`'s `s3dp_curl_noise` is the same sum in the same order.
-fn curl_noise(p: Vec3) -> Vec3 {
-    const SEEDS: [u32; 3] = [0x1f12_3bb5, 0x9e37_79b9, 0x7feb_352d];
-    let (dx, dy, dz) = (Vec3::X * CURL_STEP, Vec3::Y * CURL_STEP, Vec3::Z * CURL_STEP);
-    // d(component `c`) along `d`, times twice the step
-    let diff = |c: usize, d: Vec3| value_noise(p + d, SEEDS[c]) - value_noise(p - d, SEEDS[c]);
-    Vec3::new(
-        diff(2, dy) - diff(1, dz),
-        diff(0, dz) - diff(2, dx),
-        diff(1, dx) - diff(0, dy),
-    ) * (0.5 / CURL_STEP)
-}
-
-/// Value noise in 0..1 on the integer lattice (smoothstep-blended corners).
-fn value_noise(p: Vec3, seed: u32) -> f32 {
-    let i = p.floor();
-    let f = p - i;
-    let w = f * f * (Vec3::splat(3.0) - 2.0 * f);
-    let (x, y, z) = (i.x as i32, i.y as i32, i.z as i32);
-    let h = |dx: i32, dy: i32, dz: i32| {
-        let k = pcg((x + dx) as u32 ^ pcg((y + dy) as u32 ^ pcg((z + dz) as u32 ^ seed)));
-        (k >> 8) as f32 * (1.0 / 16_777_216.0)
+        let k = (1.0 - e) / drag;
+        (k, (t - k) / drag)
     };
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let x0 = lerp(
-        lerp(h(0, 0, 0), h(1, 0, 0), w.x),
-        lerp(h(0, 1, 0), h(1, 1, 0), w.x),
-        w.y,
-    );
-    let x1 = lerp(
-        lerp(h(0, 0, 1), h(1, 0, 1), w.x),
-        lerp(h(0, 1, 1), h(1, 1, 1), w.x),
-        w.y,
-    );
-    lerp(x0, x1, w.z)
+    (x + v * k + gravity * c, v * e + gravity * k)
 }
 
-fn attract(center: Vec3, x: Vec3, strength: f32, radius: f32, falloff: Falloff) -> Vec3 {
-    let d = center - x;
-    let dist = d.length();
-    if dist < 1e-5 || (radius > 0.0 && dist > radius) {
-        return Vec3::ZERO;
-    }
-    let k = match falloff {
-        Falloff::Constant => 1.0,
-        Falloff::Linear if radius > 0.0 => 1.0 - dist / radius,
-        Falloff::Linear => 1.0,
-        Falloff::InverseSquare => 1.0 / (dist * dist).max(0.01),
-    };
-    d * (strength * k / dist)
-}
+/// `drag·t` below which [`pre_age`] uses its series (the WGSL constant `S3DP_PRE_AGE_SERIES`).
+const PRE_AGE_SERIES: f32 = 0.05;
 
-/// Acceleration from the layer's forces and the world attractors on a particle at `x`.
-fn forces(s: &LayerSim, x: Vec3, row: &XformRow, time: f32, world: &[WorldAttractor]) -> Vec3 {
-    let mut a = Vec3::ZERO;
-    for f in s.forces.iter().flatten() {
-        a += match *f {
-            Force::Attractor {
-                position,
-                strength,
-                radius,
-                falloff,
-            } => {
-                let c = if s.local {
-                    position * row.scale
-                } else {
-                    row.pos + row.rot * (position * row.scale)
-                };
-                attract(c, x, strength, radius * row.scale, falloff)
-            }
-            Force::Vortex { axis, strength, pull } => {
-                let (o, ax) = if s.local {
-                    (Vec3::ZERO, axis.normalize_or(Vec3::Y))
-                } else {
-                    (row.pos, (row.rot * axis).normalize_or(Vec3::Y))
-                };
-                let r = x - o;
-                let rp = r - ax * r.dot(ax);
-                let d = rp.length();
-                if d < 1e-5 {
-                    Vec3::ZERO
-                } else {
-                    let out = rp / d;
-                    ax.cross(out) * strength - out * pull
-                }
-            }
-            Force::Turbulence {
-                strength,
-                frequency,
-                speed,
-            } => {
-                let p = x * frequency + Vec3::splat(time * speed);
-                Vec3::new(
-                    value_noise(p, 0x1f12_3bb5),
-                    value_noise(p, 0x9e37_79b9),
-                    value_noise(p, 0x7feb_352d),
-                ) * (2.0 * strength)
-                    - Vec3::splat(strength)
-            }
-            Force::Curl {
-                strength,
-                frequency,
-                speed,
-            } => curl_noise(x * frequency + Vec3::splat(time * speed)) * strength,
-        };
-    }
-    if s.world_forces != 0 {
-        for w in world.iter().filter(|w| w.mask & s.world_forces != 0) {
-            let c = if s.local {
-                row.rot.inverse() * (w.position - row.pos)
-            } else {
-                w.position
-            };
-            a += attract(c, x, w.strength, w.radius, w.falloff);
-        }
-    }
-    a
-}
-
+mod forces;
+use forces::forces;
+#[cfg(test)]
+use forces::{curl_noise, value_noise};
 /// The CPU simulation state (owned by the render node).
 #[derive(Debug, Default)]
 pub(crate) struct CpuSim {
@@ -529,11 +424,11 @@ fn spawn_particle(
     if moving {
         let fixed = matches!(s.direction, EmitDirection::Fixed(_));
         let mut dir = match s.direction {
-            EmitDirection::Shape => outward,
             EmitDirection::Fixed(_) => s.fixed_dir.0,
             EmitDirection::Random => uniform_dir(rnd(seed, stream::DIR_A), rnd(seed, stream::DIR_B)),
             EmitDirection::Inward => -outward,
             EmitDirection::Tangent => Vec3::Y.cross(outward).try_normalize().unwrap_or(Vec3::X),
+            _ => outward,
         };
         if s.flatten > 0.0 {
             dir = flat(dir).try_normalize().unwrap_or(dir);
@@ -822,12 +717,55 @@ fn pack_particle(
     } else {
         rot.to_bits()
     };
+    let (vel_age, tint) = pack_halves([dir.x, dir.y, dir.z, t], [rgb.x, rgb.y, rgb.z, a]);
     out.push(ParticleInstance {
         pos_size: [pos.x, pos.y, pos.z, size],
-        vel_age: [f16_bits(dir.x), f16_bits(dir.y), f16_bits(dir.z), f16_bits(t)],
-        tint: [f16_bits(rgb.x), f16_bits(rgb.y), f16_bits(rgb.z), f16_bits(a)],
+        vel_age,
+        tint,
         rot_frame: [rot_bits, pcg(seed.wrapping_add(stream::BITS.wrapping_mul(GOLDEN)))],
     });
+}
+
+/// Pack both four-component vertex attributes in one conversion.
+#[inline]
+fn pack_halves(v: [f32; 4], tint: [f32; 4]) -> ([u16; 4], [u16; 4]) {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("f16c") && std::is_x86_feature_detected!("avx") {
+        // SAFETY: F16C and OS support for AVX were checked above.
+        return unsafe { pack_f16c(v, tint) };
+    }
+    (v.map(f16_bits), tint.map(f16_bits))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx,f16c")]
+unsafe fn pack_f16c(v: [f32; 4], tint: [f32; 4]) -> ([u16; 4], [u16; 4]) {
+    use crate::pack::F16_MAX;
+    use std::arch::x86_64::*;
+    // SAFETY: both arrays contain four floats. Loads do not require alignment.
+    let x = unsafe { _mm256_set_m128(_mm_loadu_ps(tint.as_ptr()), _mm_loadu_ps(v.as_ptr())) };
+    let finite = _mm256_and_ps(x, _mm256_cmp_ps::<_CMP_ORD_Q>(x, x));
+    let limited = _mm256_max_ps(_mm256_set1_ps(-F16_MAX), _mm256_min_ps(_mm256_set1_ps(F16_MAX), finite));
+    let bits = _mm256_cvtps_ph::<_MM_FROUND_TO_NEAREST_INT>(limited);
+    // SAFETY: 128 bits of packed integer lanes, all bit patterns valid.
+    let [a, b] = unsafe { std::mem::transmute::<__m128i, [[u16; 4]; 2]>(bits) };
+    (a, b)
+}
+
+#[test]
+fn packed_attributes_match_scalar_rounding() {
+    let mut seed = 42u32;
+    for _ in 0..16384 {
+        let mut sample = || {
+            f32::from_bits({
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed
+            })
+        };
+        let a = std::array::from_fn(|_| sample());
+        let b = std::array::from_fn(|_| sample());
+        assert_eq!(pack_halves(a, b), (a.map(f16_bits), b.map(f16_bits)));
+    }
 }
 
 /// Inputs of [`pack_bridges`].
@@ -925,6 +863,44 @@ pub(crate) fn pack_bridges(
 
 #[cfg(test)]
 mod tests {
+    /// `pre_age` against an `f64` reference over the whole range of drags (zero, tiny, around the
+    /// series switch, large) and ages: no catastrophic cancellation (a drag of 5.6e-5 once put a
+    /// particle 47 m from its emitter).
+    #[test]
+    fn pre_age_matches_an_f64_reference_for_every_drag() {
+        let reference = |x: f64, v: f64, g: f64, drag: f64, t: f64| -> (f64, f64) {
+            if drag * t < 1e-9 {
+                (x + v * t + g * 0.5 * t * t, v + g * t)
+            } else {
+                let e = (-drag * t).exp();
+                let k = -(-drag * t).exp_m1() / drag;
+                (x + v * k + g * (t - k) / drag, v * e + g * k)
+            }
+        };
+        let mut worst = 0.0f64;
+        for drag in [0.0f32, 1e-8, 1e-6, 5.5877004e-5, 1e-3, 0.02, 0.1, 1.0, 5.0] {
+            for t in [0.0f32, 0.0125, 0.05, 0.3, 1.2, 4.0, 10.0] {
+                let (p, v) = pre_age(
+                    Vec3::new(1.0, 2.0, 3.0),
+                    Vec3::new(4.0, -5.0, 6.0),
+                    Vec3::new(0.0, -8.845601, 2.0),
+                    drag,
+                    t,
+                );
+                for (i, (x, vel, g)) in [(1.0f64, 4.0f64, 0.0f64), (2.0, -5.0, -8.845601), (3.0, 6.0, 2.0)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let (rp, rv) = reference(x, vel, g, f64::from(drag), f64::from(t));
+                    let (gp, gv) = ([p.x, p.y, p.z][i] as f64, [v.x, v.y, v.z][i] as f64);
+                    let scale = 1.0 + rp.abs().max(rv.abs());
+                    worst = worst.max(((gp - rp).abs() / scale).max((gv - rv).abs() / scale));
+                }
+            }
+        }
+        assert!(worst < 2e-4, "worst relative error {worst}");
+    }
+
     use super::*;
 
     /// The curl-noise flow has no sources or sinks: what flows into a small box flows out of it, where the noise the turbulence

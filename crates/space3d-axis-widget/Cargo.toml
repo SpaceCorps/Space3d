@@ -1,0 +1,12 @@
+[package]
+name = "space3d-axis-widget"
+description = "Space3d editors: the small axes in a corner that show where the camera looks from, and turn it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+egui.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "space3d-dotnet-schema"
+description = "The network protocol of a multiplayer game in C#: its types as bytes, and how the engine replicates them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Server and client, native and web. The replication crate does not build without a half; the client's is the one
+# that a web game has, and the server crate switches on its own.
+[dependencies]
+serde.workspace = true
+space3d-core.workspace = true
+space3d-replication = { path = "../space3d-replication", default-features = false, features = ["client"] }

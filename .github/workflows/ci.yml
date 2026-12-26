@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -17,16 +18,16 @@ jobs:
         with: { components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@v2
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libdbus-1-dev pkg-config
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --workspace --exclude hello_cube_mobile --all-targets -- -D warnings
       # Kinsoku (Chinese and Japanese line breaking): third_party/epaint must be exactly the
       # published epaint + third_party/epaint.kinsoku.patch, have egui's version and be what
       # cargo resolves; after an egui bump run `python3 scripts/update-epaint.py`.
       - name: Patched epaint is consistent and used
         run: python3 scripts/update-epaint.py --check
       - name: Patched epaint tests (kinsoku + upstream)
-        run: cargo test --manifest-path third_party/epaint/Cargo.toml --target-dir target/third_party --lib
+        run: cargo test --manifest-path third_party/epaint/Cargo.toml --target-dir target/third_party --features default_fonts --lib
 
   test:
     strategy:
@@ -42,14 +43,30 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers
-      - run: cargo test --workspace
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libdbus-1-dev pkg-config mesa-vulkan-drivers
+      # Hosted runners have no real GPU (lavapipe, WARP, paravirtual Metal): GPU tests render
+      # differently there or crash the driver, so they take their documented skip path
+      # (SPACE3D_NO_GPU, see space3d-render). Everything else runs. GPU tests run in gpu-tests.yml (nightly).
+      # cargo-nextest: every test in its own process, all binaries at once (docs/build-speed.md);
+      # it does not run doctests, so they run next with cargo test --doc.
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-nextest }
+      - run: cargo nextest run --workspace --exclude hello_cube_mobile --no-fail-fast
+        env:
+          SPACE3D_NO_GPU: "1"
+          # Shared runners are slower than the dev machine the timing gates are calibrated on.
+          SPACE3D_PERF_BUDGET_SCALE: "4"
+      - run: cargo test --workspace --exclude hello_cube_mobile --doc
+        env:
+          SPACE3D_NO_GPU: "1"
       - name: Upload screenshot diffs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: screenshot-diffs-${{ matrix.os }}
-          path: "**/__screenshots__/**/*.{actual,diff}.png"
+          path: |
+            **/__screenshots__/**/*.actual.png
+            **/__screenshots__/**/*.diff.png
           if-no-files-found: ignore
 
   wasm:
@@ -65,7 +82,12 @@ jobs:
             -p space3d-core -p space3d-tasks -p space3d-render -p space3d-platform \
             -p space3d-assets -p space3d-net -p space3d-db -p space3d-audio \
             -p space3d-physics -p space3d-scene -p space3d-ui -p space3d-particles -p space3d \
-            -p space3d-replication
+            -p space3d-replication -p space3d-level -p space3d-level-assets -p space3d-host-bridge -p space3d-editor-protocol \
+            -p space3d-component-values -p space3d-scene-ids -p space3d-scene-loss -p space3d-scene-outline -p space3d-placement -p space3d-view-fit \
+            -p space3d-ground-grid -p space3d-selection-outline -p space3d-box-select -p space3d-axis-widget \
+            -p space3d-view-icons -p space3d-view-guides -p space3d-editor-reports -p space3d-editor \
+            -p space3d-dotnet-wire -p space3d-dotnet-rows -p space3d-dotnet-scenes -p space3d-dotnet-host -p space3d-dotnet-web \
+            -p space3d-dotnet-schema
           cargo check --target wasm32-unknown-unknown -p space3d --features particles
       # Web game clients build the replication crate client-only (§15.3).
       - name: Check the replication client for web
@@ -81,18 +103,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Room panics are contained (profile server)
         run: |
-          cargo test --profile server -p space3d-server --test cluster -- \
+          cargo test --profile server -p space3d-server --test it -- \
             room_crash_is_contained a_crash_looping_room_is_closed a_room_crash_during_its_drain_handoff \
             a_stale_copy_rebuilt_after_a_crash
-          cargo test --profile server -p space3d-server --test handoff -- crash
-          cargo test --profile server -p space3d-server --test e2e
+          cargo test --profile server -p space3d-server --test it -- handoff::a_crash
+          cargo test --profile server -p space3d-server --test it -- e2e::
 
   mobile:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-apple-ios,aarch64-linux-android" }
+      # rust-toolchain.toml pins the toolchain: add the targets to that one, not to `stable`.
+      - run: rustup target add aarch64-apple-ios aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
       - name: iOS check
         run: cargo check --target aarch64-apple-ios -p space3d
@@ -104,5 +127,6 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           export CC_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android35-clang
+          export AR_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-ar
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CC_aarch64_linux_android
           cargo check --target aarch64-linux-android -p space3d

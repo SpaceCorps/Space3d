@@ -1,0 +1,231 @@
+using System.Numerics;
+
+namespace Space3d;
+
+/// <summary>
+/// The rules of one room of a multiplayer game, run by the server: who is in it, the things in it, the messages.
+/// A game has one class that derives from this; each room has its own object, and rooms run at the same time, so
+/// keep what belongs to a room in its fields, not in statics.
+/// <para>
+/// What the server changes (things, their <see cref="ReplicatedAttribute"/> structs) reaches the players by itself.
+/// Each player's thing moves by the game's <see cref="MovementAttribute"/> function and their
+/// <see cref="NetInputAttribute"/>, at once on their own screen.
+/// </para>
+/// <para>The methods below work only inside Start, Joined, Left, Tick and the handlers of <see cref="On{T}"/>.</para>
+/// </summary>
+public abstract class NetRoom
+{
+    readonly List<NetPlayer> players = [];
+    readonly Dictionary<Type, System.Action<NetPlayer, object>> handlers = [];
+    RoomHost? host;
+    NetProtocol? protocol;
+    Random32 random = new(1);
+
+    // ---- what a game overrides ------------------------------------------------------------
+
+    /// <summary>The room is new: make what is in it from the start.</summary>
+    public virtual void Start() { }
+
+    /// <summary>A player came. Give them a thing to control, if the game has one for each.</summary>
+    public virtual void Joined(NetPlayer player) { }
+
+    /// <summary>A player left. The things they control are removed after this.</summary>
+    public virtual void Left(NetPlayer player) { }
+
+    /// <summary>Once per tick, after the movement of everyone.</summary>
+    public virtual void Tick() { }
+
+    // ---- the room -------------------------------------------------------------------------
+
+    /// <summary>Who is in the room.</summary>
+    public IReadOnlyList<NetPlayer> Players => players;
+
+    /// <summary>The number of this room.</summary>
+    public ulong Id { get; private set; }
+
+    /// <summary>The server's tick.</summary>
+    public uint Ticks { get; private set; }
+
+    /// <summary>Seconds between two ticks.</summary>
+    public float Step { get; private set; }
+
+    /// <summary>A random number from 0 up to, not including, 1 times the range: from <paramref name="from"/> to <paramref name="to"/>.</summary>
+    public float Range(float from, float to) => random.Range(from, to);
+
+    /// <summary>A random whole number from 0 up to, not including, <paramref name="count"/>.</summary>
+    public int Below(int count) => random.Below(count);
+
+    // ---- things ---------------------------------------------------------------------------
+
+    /// <summary>
+    /// Make a thing drawn as <paramref name="scene"/> (a file of the game). <paramref name="owner"/> controls it, and
+    /// its movement follows their input. Its <paramref name="name"/> is the owner's unless you give one; of a long
+    /// one the first 128 bytes stay.
+    /// </summary>
+    public NetEntity Spawn(string scene, Vector3 at, NetPlayer? owner = null, string? name = null) =>
+        Spawn(scene, new Pose(at), owner, name);
+
+    public NetEntity Spawn(string scene, Pose pose, NetPlayer? owner = null, string? name = null)
+    {
+        var made = Host.Spawn(scene, in pose, owner?.Id ?? 0, name ?? owner?.Name ?? "");
+        return made != 0
+            ? new NetEntity(made)
+            : throw new ArgumentException($"{scene} was not spawned: its path is at most 128 bytes, and the pose has finite numbers.");
+    }
+
+    /// <summary>Remove a thing. Nothing happens if it went already.</summary>
+    public void Despawn(NetEntity thing) => Host.Despawn(thing.Id);
+
+    public bool Exists(NetEntity thing) => Host.Pose(thing.Id, out _);
+
+    public Pose PoseOf(NetEntity thing) => Host.Pose(thing.Id, out var pose) ? pose : throw Gone(thing);
+
+    public void SetPose(NetEntity thing, Pose pose)
+    {
+        if (Host.SetPose(thing.Id, in pose)) return;
+        if (!Exists(thing)) throw Gone(thing);
+        throw new ArgumentException("A pose has finite numbers.");
+    }
+
+    /// <summary>Put a <see cref="ReplicatedAttribute"/> struct on a thing, or change it.</summary>
+    public void Set<T>(NetEntity thing, in T value) where T : unmanaged
+    {
+        var (state, packed) = State<T>();
+        Span<byte> bytes = stackalloc byte[packed.Size];
+        packed.Pack(in value, bytes);
+        if (!Host.SetState(thing.Id, state, bytes)) throw Gone(thing);
+    }
+
+    /// <summary>The <see cref="ReplicatedAttribute"/> struct of a thing.</summary>
+    public T Get<T>(NetEntity thing) where T : unmanaged =>
+        TryGet<T>(thing, out var value) ? value : throw new InvalidOperationException($"The thing {thing.Id} has no {typeof(T).Name}.");
+
+    public bool TryGet<T>(NetEntity thing, out T value) where T : unmanaged
+    {
+        var (state, packed) = State<T>();
+        Span<byte> bytes = stackalloc byte[packed.Size];
+        value = default;
+        if (!Host.State(thing.Id, state, bytes)) return false;
+        packed.Unpack(bytes, ref value);
+        return true;
+    }
+
+    public void Remove<T>(NetEntity thing) where T : unmanaged => Host.RemoveState(thing.Id, State<T>().Index);
+
+    /// <summary>
+    /// What the player who controls a thing holds down in this tick. False for a thing that nobody controls, and
+    /// until their first input came.
+    /// </summary>
+    public bool TryGetInput<T>(NetEntity thing, out T input) where T : unmanaged
+    {
+        var packed = Protocol.Input as NetPacked<T>
+            ?? throw new InvalidOperationException($"{typeof(T).Name} is not the [NetInput] of the game.");
+        Span<byte> bytes = stackalloc byte[packed.Size];
+        input = default;
+        if (!Host.Input(thing.Id, bytes)) return false;
+        packed.Unpack(bytes, ref input);
+        return true;
+    }
+
+    // ---- players and messages -------------------------------------------------------------
+
+    /// <summary>Call <paramref name="handler"/> with each message of this type that a player sends.</summary>
+    protected void On<T>(System.Action<NetPlayer, T> handler) where T : struct
+    {
+        if (typeof(T).GetCustomAttributes(typeof(NetMessageAttribute), false) is not [NetMessageAttribute { By: not SentBy.Server }])
+            throw new InvalidOperationException($"{typeof(T).Name} is not a [NetMessage] that a client sends.");
+        System.Action<NetPlayer, object> typed = (player, message) => handler(player, (T)message);
+        handlers[typeof(T)] = handlers.TryGetValue(typeof(T), out var before) ? before + typed : typed;
+    }
+
+    public void Send<T>(NetPlayer to, in T message) where T : struct => Send(to.Id, 0, message);
+
+    public void SendAll<T>(in T message, NetPlayer? except = null) where T : struct => Send(0, except?.Id ?? 0, message);
+
+    /// <summary>Disconnect a player for good.</summary>
+    public void Kick(NetPlayer player, string reason) => Host.Kick(player.Id, reason);
+
+    void Send<T>(ulong to, ulong except, in T message) where T : struct
+    {
+        var kind = Protocol.Message(typeof(T));
+        if (kind.By == SentBy.Client)
+            throw new InvalidOperationException($"{typeof(T).Name} is sent by clients only: see its [NetMessage].");
+        if (!Host.Send(kind.Index, to, except, kind.Encode(message)))
+            throw new InvalidOperationException($"{typeof(T).Name} was not sent.");
+    }
+
+    // ---- what the server calls -------------------------------------------------------------
+
+    internal void Attach(RoomHost by, NetProtocol of, ulong id, ulong seed, double tickHz)
+    {
+        host = by;
+        protocol = of;
+        Id = id;
+        random = new Random32((uint)(seed ^ (seed >> 32) ^ id));
+        Step = (float)(1.0 / tickHz);
+    }
+
+    internal void RunStart(uint tick)
+    {
+        Ticks = tick;
+        Start();
+    }
+
+    internal void RunJoined(NetPlayer player)
+    {
+        players.Add(player);
+        Joined(player);
+    }
+
+    internal void RunLeft(ulong id)
+    {
+        var at = players.FindIndex(player => player.Id == id);
+        if (at < 0) return;
+        var player = players[at];
+        players.RemoveAt(at);
+        Left(player);
+    }
+
+    internal void RunMessage(ulong from, NetMessageType kind, ReadOnlySpan<byte> bytes)
+    {
+        var at = players.FindIndex(player => player.Id == from);
+        if (at >= 0 && handlers.TryGetValue(kind.Type, out var handler)) handler(players[at], kind.Decode(bytes));
+    }
+
+    internal void RunTick(uint tick)
+    {
+        Ticks = tick;
+        Tick();
+    }
+
+    RoomHost Host => host is { Running: true } ? host : throw new InvalidOperationException(
+        "A room can be changed only inside its Start, Joined, Left, Tick and message handlers, on their thread.");
+
+    NetProtocol Protocol => protocol ?? throw new InvalidOperationException("The room is not on a server.");
+
+    (int Index, NetPacked<T> Packed) State<T>() where T : unmanaged
+    {
+        var state = Protocol.State(typeof(T));
+        return (state.Index, (NetPacked<T>)state.Packed);
+    }
+
+    static InvalidOperationException Gone(NetEntity thing) => new($"The thing {thing.Id} is gone.");
+}
+
+/// <summary>What the server does for a room: the engine's side of <see cref="NetRoom"/>.</summary>
+internal abstract class RoomHost
+{
+    /// <summary>Whether this thread is inside a call of the room.</summary>
+    public abstract bool Running { get; }
+
+    public abstract ulong Spawn(string scene, in Pose pose, ulong owner, string name);
+    public abstract bool Despawn(ulong thing);
+    public abstract bool Pose(ulong thing, out Pose pose);
+    public abstract bool SetPose(ulong thing, in Pose pose);
+    public abstract bool State(ulong thing, int state, Span<byte> to);
+    public abstract bool SetState(ulong thing, int state, ReadOnlySpan<byte> bytes);
+    public abstract bool RemoveState(ulong thing, int state);
+    public abstract bool Input(ulong thing, Span<byte> to);
+    public abstract bool Send(int message, ulong to, ulong except, ReadOnlySpan<byte> bytes);
+    public abstract bool Kick(ulong player, string reason);
+}

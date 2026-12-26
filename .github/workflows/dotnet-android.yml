@@ -1,0 +1,107 @@
+name: C# games on Android
+# The engine library of a C# game's Android app (crates/space3d-dotnet-native), for phones (arm64) and emulators
+# (x86_64). Built with the runner's NDK and looked into: it needs only Android's own libraries, has the functions
+# that NativeActivity and C# look for, and is aligned for 16 KB pages, which Google Play asks for.
+on:
+  push:
+    branches: [main]
+    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml"]
+  pull_request:
+    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet-android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  library:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-linux-android, x86_64-linux-android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml pins the toolchain: add the target to that one, not to `stable`.
+      - run: rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The clang of API 28 (Android 9, the oldest the engine's apps run on), from the runner's latest NDK: its
+      # default one is older, and does not align for 16 KB pages by itself.
+      - name: The compiler and linker of the NDK
+        run: |
+          bin=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          clang=$bin/${TARGET}28-clang
+          test -x "$clang"
+          name=${TARGET//-/_}
+          {
+            echo "NDK_BIN=$bin"
+            echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME"
+            echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME"
+            echo "CC_$name=$clang"
+            echo "AR_$name=$bin/llvm-ar"
+            echo "CARGO_TARGET_${name^^}_LINKER=$clang"
+          } >> "$GITHUB_ENV"
+      # --no-undefined: a function that Android 9 lacks stops the build here. Without it the library links, and
+      # then does not load on such a phone.
+      - name: Build the library
+        run: >-
+          cargo rustc --locked --release -p space3d-dotnet-native --target "$TARGET"
+          --config 'profile.release.strip=true' -- -C link-arg=-Wl,--no-undefined
+      - name: What it needs, its functions and its pages
+        run: |
+          lib=${CARGO_TARGET_DIR:-target}/$TARGET/release/libspace3d_dotnet_native.so
+          ls -l "$lib"
+
+          # It may need only libraries of Android 9 itself: the app brings no other with it. A C++ dependency would
+          # ask for libc++_shared.so, which links here and is missing on the phone.
+          dynamic=$("$NDK_BIN/llvm-readelf" -dW "$lib")
+          needed=$(sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' <<< "$dynamic")
+          [ -n "$needed" ]
+          for name in $needed; do
+            [ -f "$NDK_BIN/../sysroot/usr/lib/$TARGET/28/$name" ] || { echo "::error::needs $name, not of Android 9"; exit 1; }
+          done
+          echo "Needs: ${needed//$'\n'/ }"
+          # Android expects a library to say its own name (the crate's build.rs does).
+          grep -qF 'soname: [libspace3d_dotnet_native.so]' <<< "$dynamic" || { echo "::error::no SONAME"; exit 1; }
+
+          # NativeActivity looks for ANativeActivity_onCreate, C# for the s3d_ functions: all that the source has.
+          functions=$(grep -rhoE 'extern "C" fn s3d_[a-z0-9_]+' crates/space3d-dotnet-native/src | awk '{print $NF}')
+          grep -qx s3d_android_open <<< "$functions" || { echo "::error::the source was not searched rightly"; exit 1; }
+          exports=$("$NDK_BIN/llvm-nm" --dynamic --defined-only --format=just-symbols "$lib")
+          missing=0
+          for name in ANativeActivity_onCreate $functions; do
+            grep -qx "$name" <<< "$exports" || { echo "::error::$name is not exported"; missing=1; }
+          done
+          [ "$missing" = 0 ]
+          echo "Exported: ANativeActivity_onCreate and $(wc -w <<< "$functions") s3d_ functions"
+
+          # 16 KB pages: every part that is loaded into memory is aligned to 16384 bytes or more.
+          aligns=$("$NDK_BIN/llvm-readelf" -lW "$lib" | awk '$1 == "LOAD" { print $NF }')
+          [ -n "$aligns" ]
+          for align in $aligns; do
+            (( align >= 16384 )) || { echo "::error::a LOAD segment is aligned to $align, less than 16 KB"; exit 1; }
+          done
+          echo "LOAD segments aligned to: ${aligns//$'\n'/ }"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: space3d-dotnet-native-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/libspace3d_dotnet_native.so
+          if-no-files-found: error
+          retention-days: 7

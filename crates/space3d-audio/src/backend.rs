@@ -7,13 +7,19 @@ use kira::listener::ListenerHandle;
 use kira::sound::PlaybackState;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::track::{SpatialTrackBuilder, SpatialTrackDistances, SpatialTrackHandle, TrackBuilder, TrackHandle};
-use kira::{AudioManager, AudioManagerSettings, DefaultBackend, Tween};
+use kira::{AudioManager, AudioManagerSettings, Tween};
 use space3d_core::glam::{Quat, Vec3};
 use space3d_core::hecs::Entity;
 use std::collections::{HashMap, HashSet};
 
+#[cfg(not(target_arch = "wasm32"))]
+use kira::DefaultBackend as DeviceBackend;
+// kira's own never asks a suspended browser to resume (see `web`).
+#[cfg(target_arch = "wasm32")]
+use crate::web::WebBackend as DeviceBackend;
+
 pub(crate) enum Manager {
-    Device(Box<AudioManager<DefaultBackend>>),
+    Device(Box<AudioManager<DeviceBackend>>),
     Mock(Box<AudioManager<MockBackend>>),
 }
 
@@ -44,7 +50,7 @@ pub(crate) struct Backend {
 impl Backend {
     /// Open the default output device.
     pub fn device() -> Result<Self, String> {
-        let m = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default()).map_err(|e| e.to_string())?;
+        let m = AudioManager::<DeviceBackend>::new(AudioManagerSettings::default()).map_err(|e| e.to_string())?;
         Self::with_manager(Manager::Device(Box::new(m)))
     }
 
@@ -109,6 +115,40 @@ impl Backend {
 
     pub fn emitter_track_count(&self) -> usize {
         self.emitters.len()
+    }
+
+    /// Pause everything that plays (`true`) or resume what this paused (`false`): the two
+    /// buses, every emitter's track and the sounds on the master bus. `paused` is the list
+    /// of sounds this paused itself; a sound the game had paused stays paused.
+    pub fn set_background(&mut self, background: bool, paused: &mut Vec<SoundId>) {
+        let t = Tween {
+            duration: std::time::Duration::from_millis(30),
+            ..Default::default()
+        };
+        if background {
+            self.music.pause(t);
+            self.sfx.pause(t);
+            for e in self.emitters.values_mut() {
+                e.handle.pause(t);
+            }
+            for (id, h) in &mut self.sounds {
+                if h.state() == PlaybackState::Playing {
+                    h.pause(t);
+                    paused.push(*id);
+                }
+            }
+        } else {
+            self.music.resume(t);
+            self.sfx.resume(t);
+            for e in self.emitters.values_mut() {
+                e.handle.resume(t);
+            }
+            for id in paused.drain(..) {
+                if let Some(h) = self.sounds.get_mut(&id) {
+                    h.resume(t);
+                }
+            }
+        }
     }
 
     /// Forget handles of sounds that finished.

@@ -250,7 +250,7 @@ fn handle_join(
             &req,
             RejectCode::SchemaMismatch,
             &format!(
-                "schema {:016x} != server {:016x}",
+                "client and server are built from different code (schema {:016x} != server {:016x})",
                 hello.schema_hash,
                 registry.schema_hash()
             ),

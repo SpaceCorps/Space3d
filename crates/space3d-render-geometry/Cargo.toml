@@ -1,0 +1,21 @@
+[package]
+name = "space3d-render-geometry"
+description = "Space3d mesh arena, instance buffers and incremental bounds"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-render-data.workspace = true
+space3d-render-math.workspace = true
+space3d-instance-layout.workspace = true
+space3d-gpu.workspace = true
+glam.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon.workspace = true

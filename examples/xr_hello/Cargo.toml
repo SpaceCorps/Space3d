@@ -1,0 +1,16 @@
+[package]
+name = "xr_hello"
+description = "Space3d example: XR hello world: a room, both controllers drawn, grab the red cube (OpenXR or the simulator)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+space3d-core.workspace = true
+space3d-render.workspace = true
+space3d-platform.workspace = true
+space3d-xr = { workspace = true, features = ["openxr"] }
+image.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -22,9 +22,13 @@
 //! loss or suspension releases every held key and button ([`Input::release_all`]; mouse buttons
 //! as cancels).
 
+mod events;
+
+use crate::ime::ImeState;
 use crate::input::{Input, KeyEvent, MouseButton, TouchPhase};
 use crate::layout::LayoutWatch;
 use crate::os_buttons::ButtonReconciler;
+use crate::title_bar::TitleBar;
 use crate::window::{PlatformEvent, WindowPlugin, WindowState};
 use glam::{UVec2, Vec2};
 use space3d_core::{App, Events};
@@ -41,6 +45,14 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 /// Pixels per "line" when converting pixel-precise scrolling (trackpads) to lines.
 const PIXELS_PER_LINE: f32 = 40.0;
 
+/// A window of a desktop (Windows, macOS, Linux, the BSDs): not a phone, not the web. The input
+/// method support (`crate::ime`) is for these; the phones' keyboard path below is the old one.
+const DESKTOP: bool = cfg!(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_arch = "wasm32"
+)));
+
 pub(crate) struct WinitRunner {
     app: App,
     settings: WindowPlugin,
@@ -48,6 +60,9 @@ pub(crate) struct WinitRunner {
     last_frame: Option<Instant>,
     renderer_requested: bool,
     raw_mouse_motion: bool,
+    /// Keeps a browser's false jumps of a locked pointer from the game.
+    #[cfg(target_arch = "wasm32")]
+    spikes: crate::spikes::SpikeGuard,
     exiting: bool,
     applied_title: String,
     applied_cursor: (bool, bool),
@@ -56,6 +71,42 @@ pub(crate) struct WinitRunner {
     surface_retry: SurfaceRetry,
     layout_watch: LayoutWatch,
     buttons: ButtonReconciler,
+    /// The OS input method (IME) of a desktop window (`crate::ime`).
+    ime: ImeState,
+    /// Windows: the window has its content under the title bar (`crate::title_bar`).
+    #[cfg(target_os = "windows")]
+    chrome: Option<crate::title_bar::windows::Chrome>,
+    /// macOS: whether the last left press was taken to drag the window (its release is not the
+    /// app's), and when and where the last one that dragged was (a second one soon after
+    /// maximises).
+    #[cfg(target_os = "macos")]
+    title_drag: (bool, Option<(Instant, Vec2)>),
+    /// The pads of the OS (`crate::gamepad`), polled before every frame.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pads: crate::gamepad::Backend,
+    /// Android: pads by the input device their key and motion events name.
+    #[cfg(target_os = "android")]
+    pads: crate::gamepad::AndroidPads<DeviceId>,
+    /// Android: when the OS was last asked for its gamepads.
+    #[cfg(target_os = "android")]
+    pads_asked: Option<Instant>,
+    /// Whether the on-screen keyboard was last asked for (`TextInput`, phones).
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    keyboard_shown: bool,
+    /// Frames until the on-screen keyboard is asked for again (a finger lifted; see `Touch`).
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    keyboard_again: u8,
+    /// Where each finger on the screen went down, any of which may bring the keyboard back
+    /// (`Touch`): one slot per finger, so a second finger does not lose the first one's tap.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    touch_down: Vec<(u64, Vec2)>,
+    /// Android: frames since the keyboard's height was asked (`KeyboardInset`).
+    #[cfg(target_os = "android")]
+    keyboard_asked: u32,
+    /// Android: the window's insets as Java gave them last, the window size they were asked
+    /// for and the frames since.
+    #[cfg(target_os = "android")]
+    insets: (Option<crate::window::SafeArea>, (u32, u32), u32),
     #[cfg(target_arch = "wasm32")]
     pending: std::rc::Rc<std::cell::RefCell<Option<Result<Renderer, space3d_render::RenderError>>>>,
 }
@@ -66,9 +117,9 @@ fn build_event_loop() -> Result<EventLoop<()>, winit::error::EventLoopError> {
         use winit::platform::android::EventLoopBuilderExtAndroid;
         let Some(android_app) = crate::mobile::android_app() else {
             tracing::error!("Android: start the app through space3d_platform::android_main_entry");
-            return Err(winit::error::EventLoopError::NotSupported(
-                winit::error::NotSupportedError::new(),
-            ));
+            // `NotSupportedError::new` is private in winit 0.30; `ExitFailure` is the public error
+            // for "the loop cannot run".
+            return Err(winit::error::EventLoopError::ExitFailure(1));
         };
         EventLoop::builder().with_android_app(android_app).build()
     }
@@ -136,10 +187,34 @@ fn attach_surface(r: &mut Renderer, window: &Arc<Window>) -> Result<(), RenderEr
         Some(c) => r.set_surface(space3d_render::wgpu::SurfaceTarget::Canvas(c))?,
         None => return Err(RenderError::Surface("window has no canvas".into())),
     }
-    let size = window.inner_size();
+    let size = drawable_size(window);
     r.resize(size.width.max(1), size.height.max(1));
     Ok(())
 }
+
+/// The size of what the window draws to, in physical pixels. winit's `inner_size` everywhere
+/// but iOS: there it is the safe area only (the screen without the notch and the home bar),
+/// while the Metal layer and the touches cover the whole screen, which `outer_size` is.
+fn drawable_size(window: &Window) -> winit::dpi::PhysicalSize<u32> {
+    #[cfg(target_os = "ios")]
+    {
+        window.outer_size()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        window.inner_size()
+    }
+}
+
+/// How the loop runs while frames are drawn. `Poll` (a frame as soon as the last is done; the
+/// surface's vsync paces it) everywhere but iOS: there a redraw request becomes the view's
+/// `drawRect` at the display's pace, and `Poll` only spins the main run loop between two of
+/// them (seen in the Simulator: hundreds of thousands of empty turns a second).
+const FRAME_FLOW: ControlFlow = if cfg!(target_os = "ios") {
+    ControlFlow::Wait
+} else {
+    ControlFlow::Poll
+};
 
 /// Runner installed by [`WindowPlugin`]. Falls back to the headless runner when no event loop
 /// can be created (e.g. CI without a display server).
@@ -152,7 +227,15 @@ pub(crate) fn run(app: App, settings: WindowPlugin) {
             return;
         }
     };
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(FRAME_FLOW);
+    // Desktops: `WindowPlugin::ime`, and the environment's `SPACE3D_NO_IME` over it.
+    let ime = DESKTOP && crate::ime::resolve_enabled(settings.ime, |k| std::env::var(k).ok());
+    if DESKTOP && !ime {
+        tracing::info!(target: "ime", "input methods (IME) are off ({} or WindowPlugin::ime)", crate::ime::ENV_NO_IME);
+    }
+    // iOS: the scene delegate's class must exist before UIKit starts (`crate::ios`).
+    #[cfg(target_os = "ios")]
+    crate::ios::register();
     let runner = WinitRunner {
         applied_title: settings.title.clone(),
         app,
@@ -161,12 +244,38 @@ pub(crate) fn run(app: App, settings: WindowPlugin) {
         last_frame: None,
         renderer_requested: false,
         raw_mouse_motion: false,
+        #[cfg(target_arch = "wasm32")]
+        spikes: Default::default(),
         exiting: false,
         applied_cursor: (true, false),
         applied_icon: None,
         surface_retry: SurfaceRetry::default(),
         layout_watch: LayoutWatch::default(),
         buttons: ButtonReconciler::default(),
+        ime: ImeState::new(ime),
+        #[cfg(target_os = "windows")]
+        chrome: None,
+        #[cfg(target_os = "macos")]
+        title_drag: (false, None),
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        pads: Default::default(),
+        #[cfg(target_os = "android")]
+        pads_asked: None,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        keyboard_shown: false,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        keyboard_again: 0,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        touch_down: Vec::new(),
+        #[cfg(target_os = "android")]
+        keyboard_asked: 0,
+        #[cfg(target_os = "android")]
+        insets: (None, (0, 0), 0),
         #[cfg(target_arch = "wasm32")]
         pending: Default::default(),
     };
@@ -219,10 +328,25 @@ impl WinitRunner {
         #[allow(unused_mut)]
         let mut attrs = Window::default_attributes()
             .with_title(s.title.clone())
-            .with_inner_size(winit::dpi::LogicalSize::new(s.width as f64, s.height as f64))
             .with_resizable(s.resizable);
+        // iOS: the window is the screen. A size asked for makes a `UIWindow` of that size in
+        // points, which is not the screen's (seen: a 1280 x 720 window, a third of it off screen).
+        if !cfg!(target_os = "ios") {
+            attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(s.width as f64, s.height as f64));
+        }
         if crate::background::background_mode() {
             attrs = attrs.with_active(false);
+        }
+        // iOS: the status bar hidden and the home indicator faded until touched
+        // ([`crate::set_immersive`]).
+        #[cfg(target_os = "ios")]
+        if crate::mobile::immersive() {
+            use winit::platform::ios::{ScreenEdge, WindowAttributesExtIOS};
+            // (and the bottom edge's swipe home asks twice: the stick and the fire button sit on it)
+            attrs = attrs
+                .with_prefers_status_bar_hidden(true)
+                .with_prefers_home_indicator_hidden(true)
+                .with_preferred_screen_edges_deferring_system_gestures(ScreenEdge::BOTTOM);
         }
         if let Some(icon) = &s.icon {
             match winit::window::Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height) {
@@ -241,13 +365,136 @@ impl WinitRunner {
         {
             attrs = crate::web::window_attributes(attrs, s.canvas_id.as_deref());
         }
+        #[cfg(target_os = "macos")]
+        if s.content_under_title_bar {
+            attrs = crate::title_bar::macos::window_attributes(attrs);
+        }
+        // Windows: made hidden, so that no frame with a system title bar is ever on screen.
+        #[cfg(target_os = "windows")]
+        let under_title_bar = s.content_under_title_bar;
+        #[cfg(target_os = "windows")]
+        if under_title_bar {
+            attrs = attrs.with_visible(false);
+        }
         match event_loop.create_window(attrs) {
-            Ok(w) => Some(Arc::new(w)),
+            Ok(w) => {
+                #[cfg(target_os = "windows")]
+                if under_title_bar {
+                    self.put_content_under_title_bar(&w);
+                    // (winit shows it as it shows any window: activated, unless it was asked
+                    // for inactive)
+                    w.set_visible(true);
+                }
+                Some(Arc::new(w))
+            }
             Err(e) => {
                 tracing::error!("failed to create window: {e}");
                 None
             }
         }
+    }
+
+    /// Windows: the title bar's area becomes part of the window's picture, which gets the size
+    /// the settings ask for (winit made room for a title bar on top of it).
+    #[cfg(target_os = "windows")]
+    fn put_content_under_title_bar(&mut self, window: &Window) {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = window.window_handle() else {
+            tracing::warn!("title bar: the window has no handle; the system keeps the title bar");
+            return;
+        };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return;
+        };
+        let scale = window.scale_factor();
+        // SAFETY: the window just made, on the event loop's thread, which owns it.
+        self.chrome = unsafe { crate::title_bar::windows::Chrome::install(handle.hwnd.get(), scale as f32) };
+        if let Some(chrome) = &self.chrome {
+            let size: winit::dpi::PhysicalSize<i32> =
+                winit::dpi::LogicalSize::new(f64::from(self.settings.width), f64::from(self.settings.height))
+                    .to_physical(scale);
+            chrome.fit_client(size.width, size.height);
+        }
+    }
+
+    /// Writes what the title bar is for the frame about to run ([`TitleBar`]) and drops the
+    /// app's claims of the last one.
+    fn sync_title_bar(&mut self) {
+        let Some(bar) = self.app.resources.get_mut::<TitleBar>() else {
+            return;
+        };
+        bar.clear_app_claims();
+        #[cfg(target_os = "windows")]
+        if let Some(chrome) = &self.chrome {
+            chrome.sync(bar);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.settings.content_under_title_bar
+            && let Some(window) = &self.window
+            && let Some((height, lights)) = crate::title_bar::macos::measure(window)
+        {
+            let scale = window.scale_factor();
+            bar.set_traffic_lights(
+                (height * scale).round() as u32,
+                (lights * scale).round() as i32,
+                scale as f32,
+            );
+            return;
+        }
+        bar.set_inactive();
+    }
+
+    /// Hands what the frame that just ran claimed of the strip to the system's questions to
+    /// come.
+    fn publish_title_bar(&mut self) {
+        #[cfg(target_os = "windows")]
+        if let Some(chrome) = &self.chrome
+            && let Some(bar) = self.app.resources.get::<TitleBar>()
+        {
+            chrome.publish(bar);
+        }
+    }
+
+    /// macOS: a left press in the strip, outside the app's rectangles, drags the window (twice
+    /// in a row: maximises it, as the system's title bar does). `true`: the press is taken.
+    #[cfg(target_os = "macos")]
+    fn title_bar_press(&mut self) -> bool {
+        /// How soon, and how near (points), a second press must be to count as a double click.
+        const TWICE: Duration = Duration::from_millis(500);
+        const NEAR: f32 = 4.0;
+        let Some(window) = self.window.clone() else {
+            return false;
+        };
+        let Some(at) = self.input().mouse_position() else {
+            return false;
+        };
+        let width = drawable_size(&window).width;
+        let dragging = self
+            .app
+            .resources
+            .get::<TitleBar>()
+            .is_some_and(|bar| bar.drags_at(at.x as i32, at.y as i32, width));
+        if !dragging {
+            self.title_drag.1 = None;
+            return false;
+        }
+        let now = Instant::now();
+        let near = NEAR * window.scale_factor() as f32;
+        let twice = self
+            .title_drag
+            .1
+            .is_some_and(|(then, was)| now.duration_since(then) <= TWICE && was.distance(at) <= near);
+        if twice {
+            window.set_maximized(!window.is_maximized());
+            self.title_drag.1 = None;
+        } else {
+            if let Err(e) = window.drag_window() {
+                tracing::debug!("title bar: the window cannot be dragged: {e}");
+            }
+            self.title_drag.1 = Some((now, at));
+        }
+        true
     }
 
     fn on_resize(&mut self, size: UVec2) {
@@ -272,12 +519,19 @@ impl WinitRunner {
         if self.renderer_requested {
             return;
         }
-        let size = window.inner_size();
+        let size = drawable_size(window);
         let size = UVec2::new(size.width, size.height).max(UVec2::ONE);
         self.renderer_requested = true;
         let config = self.renderer_config(size);
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if let Some(request) = self.app.resources.get::<space3d_render::DlssRequest>().copied()
+                && let Some(renderer) =
+                    pollster::block_on(Renderer::try_dlss(request, config.clone(), Some(window.clone().into())))
+            {
+                self.app.insert_resource(renderer);
+                return;
+            }
             let display: space3d_render::DisplayHandle = Box::new(event_loop.owned_display_handle());
             match pollster::block_on(Renderer::new_with_surface_and_display(
                 window.clone(),
@@ -374,6 +628,15 @@ impl WinitRunner {
         if self.exiting || self.state().suspended {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if crate::web::is_web_paused() {
+                return;
+            }
+            if crate::web::take_resumed() {
+                self.last_frame = None;
+            }
+        }
         let now = Instant::now();
         let dt = self.last_frame.map_or(Duration::ZERO, |last| now - last);
         self.last_frame = Some(now);
@@ -384,15 +647,80 @@ impl WinitRunner {
         let active = ButtonReconciler::active(self.state().focused, crate::background::background_mode());
         let input = self.app.resources.init::<Input>();
         self.buttons.frame(active, input, now, crate::os_buttons::query);
+        // What the pads did since the last frame (desktop; Android's come as window events).
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        self.pads.poll(input, active);
+        // Android: winit says nothing of a pad that went away; Android is asked once a second.
+        #[cfg(target_os = "android")]
+        if self
+            .pads_asked
+            .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1))
+        {
+            self.pads_asked = Some(now);
+            if let Some(listed) = crate::mobile::android_app().and_then(|a| crate::android::gamepads(&a))
+                && self.pads.os_pads(listed, input)
+            {
+                tracing::info!(target: "gamepad", "a gamepad went away: every pad is disconnected");
+            }
+        }
         if let Some(w) = &self.window {
             w.pre_present_notify();
         }
+        self.sync_title_bar();
         self.app.update(dt);
+        self.publish_title_bar();
         self.apply_window_state();
         if self.app.should_exit() {
             self.exiting = true;
+            // Android: the activity is finished first, and the loop ends when it is destroyed
+            // (`about_to_wait`); a process that ended under a live activity would be started again.
+            #[cfg(target_os = "android")]
+            if crate::mobile::android_app().is_some_and(|a| crate::android::finish_activity(&a)) {
+                return;
+            }
             event_loop.exit();
         }
+    }
+
+    /// A key event of a gamepad (Android): `true` when it went to the pad and is no key.
+    #[cfg(target_os = "android")]
+    fn android_pad_key(&mut self, device: DeviceId, key: &PhysicalKey, pressed: bool) -> bool {
+        use winit::keyboard::{KeyCode, NativeKeyCode};
+        let input = self.app.resources.init::<Input>();
+        match *key {
+            PhysicalKey::Unidentified(NativeKeyCode::Android(code)) => self.pads.key(device, code, pressed, input),
+            PhysicalKey::Code(code) => {
+                let button = match code {
+                    KeyCode::ArrowUp => crate::input::GamepadButton::DPadUp,
+                    KeyCode::ArrowDown => crate::input::GamepadButton::DPadDown,
+                    KeyCode::ArrowLeft => crate::input::GamepadButton::DPadLeft,
+                    KeyCode::ArrowRight => crate::input::GamepadButton::DPadRight,
+                    _ => return false,
+                };
+                self.pads.dpad_key(device, button, pressed, input)
+            }
+            _ => false,
+        }
+    }
+
+    /// The app goes to the background or loses the focus: no key, button or finger stays held.
+    fn release_input(&mut self) {
+        self.input().release_all();
+        self.app
+            .resources
+            .scope::<crate::touch_pointer::TouchMouse, _>(|res, mouse| mouse.reset(res.init::<Input>()));
+    }
+
+    /// A finger: through [`crate::touch_pointer::TouchMouse`] to the mouse, the gesture and
+    /// the touches of [`Input`] (the path a scripted touch takes too).
+    fn touch(&mut self, id: u64, phase: TouchPhase, p: Vec2) {
+        let scale = self.state().scale_factor.max(1.0) as f32;
+        self.app
+            .resources
+            .scope::<crate::touch_pointer::TouchMouse, _>(|res, mouse| {
+                mouse.scale = scale;
+                mouse.touch(res.init::<Input>(), id, phase, p);
+            });
     }
 
     /// Push game-side changes of [`WindowState`] to the OS window.
@@ -400,6 +728,143 @@ impl WinitRunner {
         let Some(window) = self.window.clone() else {
             return;
         };
+        // Phones: the on-screen keyboard is up while a text field wants text (`TextInput`).
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let wanted = self
+                .app
+                .resources
+                .get::<crate::window::TextInput>()
+                .is_some_and(|t| t.wanted);
+            if wanted != self.keyboard_shown {
+                self.keyboard_shown = wanted;
+                window.set_ime_allowed(wanted);
+            }
+            // A finger lifted a few frames ago and a text field (still) has the focus: the
+            // player may have put the keyboard away himself, which nothing tells the app.
+            // Asking for a keyboard that is up changes nothing.
+            if self.keyboard_again > 0 {
+                self.keyboard_again -= 1;
+                if self.keyboard_again == 0 && wanted {
+                    window.set_ime_allowed(true);
+                }
+            }
+        }
+        // Desktops: the OS input method (IME) is on while a text field has the focus, and not for
+        // a password field (`crate::ime`).
+        if DESKTOP {
+            let text = self
+                .app
+                .resources
+                .get::<crate::window::TextInput>()
+                .copied()
+                .unwrap_or_default();
+            let step = self.ime.step(&text);
+            if let Some(on) = step.allow {
+                tracing::debug!(target: "ime", on, "set_ime_allowed");
+                window.set_ime_allowed(on);
+            }
+            if step.restart {
+                // egui interrupted the composition (a click into the field): ending it at the OS
+                // is turning the input method off and on again.
+                tracing::debug!(target: "ime", "set_ime_allowed off and on: the composition was interrupted");
+                window.set_ime_allowed(false);
+                window.set_ime_allowed(true);
+            }
+            if step.cancel {
+                // Turned off, or restarted, in the middle of a composition: it is no more.
+                self.app
+                    .resources
+                    .init::<Input>()
+                    .inject_ime(crate::ime::ImeEvent::Disabled);
+            }
+            // The candidate list opens next to the caret (not at the window's corner).
+            if let Some(a) = step.area {
+                window.set_ime_cursor_area(
+                    winit::dpi::PhysicalPosition::new(a.x, a.y),
+                    winit::dpi::PhysicalSize::new(a.width, a.height),
+                );
+            }
+        }
+        // Android: how much of the window the keyboard covers, asked every few frames while a
+        // text field wants text (the keyboard slides in over some), and 0 otherwise.
+        #[cfg(target_os = "android")]
+        {
+            let wanted = self.keyboard_shown;
+            self.keyboard_asked += 1;
+            let known = self.app.resources.get::<crate::window::KeyboardInset>().copied();
+            let now = if !wanted {
+                Some(crate::window::KeyboardInset::default())
+            } else if self.keyboard_asked >= 6 {
+                self.keyboard_asked = 0;
+                crate::mobile::android_app()
+                    .and_then(|android| crate::android::keyboard_inset(&android))
+                    .map(|bottom| crate::window::KeyboardInset { bottom })
+            } else {
+                None
+            };
+            if let Some(now) = now
+                && known != Some(now)
+            {
+                tracing::info!("Android: the on-screen keyboard covers {} px", now.bottom);
+                // The keyboard gone: it may have brought the navigation bar back, and nothing
+                // else (no focus change, no resume) hides it again.
+                if now.bottom == 0
+                    && known.is_some_and(|k| k.bottom > 0)
+                    && crate::mobile::immersive()
+                    && let Some(android) = crate::mobile::android_app()
+                {
+                    crate::android::hide_system_bars(&android);
+                }
+                self.app.insert_resource(now);
+            }
+        }
+        // iOS: the safe area, asked every frame (it changes with the rotation, after the resize).
+        #[cfg(target_os = "ios")]
+        {
+            let size = window.outer_size();
+            let area = crate::ios::safe_area(&window).turned_for_landscape((size.width, size.height));
+            if self.app.resources.get::<crate::window::SafeArea>() != Some(&area) {
+                tracing::info!("iOS: the safe area is {area:?} of {size:?}");
+                self.app.insert_resource(area);
+            }
+        }
+        // Android: what the system bars and a cutout cover of the window. Java's insets
+        // (`crate::android`), asked again when the window's size changes and every 30 frames
+        // (nothing tells a NativeActivity app that they changed).
+        #[cfg(target_os = "android")]
+        if let Some(android) = crate::mobile::android_app() {
+            let size = window.inner_size();
+            let key = (size.width, size.height);
+            self.insets.2 += 1;
+            if self.insets.1 != key || self.insets.2 >= 30 {
+                self.insets = (crate::android::window_insets(&android), key, 0);
+            }
+            let r = android.content_rect();
+            let area = self.insets.0.unwrap_or_else(|| {
+                // No answer from Java: the content rectangle, which for an edge-to-edge window
+                // (every app from Android 15 on) is the whole window; then keep the UI off the
+                // navigation bar's pill at least.
+                let mut area = crate::window::SafeArea::from_content_rect(
+                    (r.left, r.top, r.right, r.bottom),
+                    (size.width, size.height),
+                );
+                if area == crate::window::SafeArea::default() {
+                    area.bottom =
+                        (crate::window::SafeArea::ANDROID_NAVIGATION_POINTS * window.scale_factor()).round() as u32;
+                }
+                area
+            });
+            if self.app.resources.get::<crate::window::SafeArea>() != Some(&area) {
+                let from = if self.insets.0.is_some() {
+                    "the window's insets"
+                } else {
+                    "a guess"
+                };
+                tracing::info!("Android: the safe area is {area:?} of {size:?} ({from}; content {r:?})");
+                self.app.insert_resource(area);
+            }
+        }
         let requested = self
             .app
             .resources
@@ -424,7 +889,12 @@ impl WinitRunner {
             } else {
                 CursorGrabMode::None
             };
-            if window.set_cursor_grab(mode).is_err() && cursor.1 {
+            // winit cannot ask a browser for raw mouse movement.
+            #[cfg(target_arch = "wasm32")]
+            let asked = cursor.1 && crate::web::canvas_of(&window).map(crate::web::lock_pointer).is_some();
+            #[cfg(not(target_arch = "wasm32"))]
+            let asked = false;
+            if !asked && window.set_cursor_grab(mode).is_err() && cursor.1 {
                 let _ = window.set_cursor_grab(CursorGrabMode::Confined);
             }
             self.applied_cursor = cursor;
@@ -449,187 +919,6 @@ impl WinitRunner {
             }
         }
     }
-}
-
-impl ApplicationHandler for WinitRunner {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_none() {
-            let Some(w) = self.create_window(event_loop) else {
-                event_loop.exit();
-                return;
-            };
-            self.window = Some(w);
-        }
-        let window = self.window.clone().expect("window");
-        let scale = window.scale_factor();
-        {
-            let s = self.state();
-            s.suspended = false;
-            s.scale_factor = scale;
-        }
-        self.ensure_renderer(event_loop, &window);
-        self.poll_layout(Instant::now(), true);
-        let size = window.inner_size();
-        self.on_resize(UVec2::new(size.width, size.height));
-        self.send(PlatformEvent::Resumed);
-        // Avoid a huge dt after returning from background.
-        self.last_frame = None;
-        window.request_redraw();
-    }
-
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        // Android destroys the native window while in background: drop the surface now and
-        // recreate it in `resumed`. Harmless elsewhere.
-        if let Some(r) = self.app.resources.get_mut::<Renderer>() {
-            r.remove_surface();
-        }
-        self.state().suspended = true;
-        self.input().release_all();
-        self.send(PlatformEvent::Suspended);
-    }
-
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        match event {
-            WindowEvent::CloseRequested => {
-                self.send(PlatformEvent::CloseRequested);
-                if self.settings.exit_on_close {
-                    self.exiting = true;
-                    event_loop.exit();
-                }
-            }
-            WindowEvent::Resized(size) => self.on_resize(UVec2::new(size.width, size.height)),
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.state().scale_factor = scale_factor;
-                self.send(PlatformEvent::ScaleFactorChanged(scale_factor));
-            }
-            WindowEvent::Focused(focused) => {
-                self.state().focused = focused;
-                if focused {
-                    // The layout may have been switched while another app had focus.
-                    self.poll_layout(Instant::now(), true);
-                } else {
-                    self.input().release_all();
-                }
-                self.send(PlatformEvent::Focused(focused));
-            }
-            WindowEvent::KeyboardInput { event, .. } => {
-                let pressed = event.state == ElementState::Pressed;
-                // winit 0.30 leaves some keys unidentified or reports two keys as one (macOS
-                // ISO and JIS keys): see `layout::physical_key`.
-                match crate::layout::physical_key(event.physical_key) {
-                    PhysicalKey::Code(code) => {
-                        #[cfg(target_os = "macos")]
-                        let code = if pressed {
-                            code
-                        } else {
-                            let input = self.input();
-                            crate::layout::macos_released_key(code, |k| input.pressed(k))
-                        };
-                        let key_event = KeyEvent {
-                            physical: code,
-                            key_without_modifiers: key_without_modifiers(&event),
-                            logical_key: event.logical_key,
-                            text: event.text.map(|t| t.to_string()),
-                            location: event.location,
-                            pressed,
-                            repeat: event.repeat,
-                        };
-                        // Presses/releases the physical key, appends the text, learns the label.
-                        self.input().inject_key_event(key_event);
-                    }
-                    PhysicalKey::Unidentified(_) => {
-                        if pressed && let Some(text) = &event.text {
-                            self.input().inject_text(text);
-                        }
-                    }
-                }
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
-                let b = MouseButton::from(button);
-                match state {
-                    ElementState::Pressed => self.input().os_mouse_button(b, true),
-                    ElementState::Released => self.input().os_mouse_button(b, false),
-                }
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                let p = Vec2::new(position.x as f32, position.y as f32);
-                if self.raw_mouse_motion {
-                    self.input().set_mouse_position(Some(p));
-                } else {
-                    self.input().inject_mouse_move(p);
-                }
-            }
-            WindowEvent::CursorLeft { .. } => self.input().inject_mouse_left(),
-            WindowEvent::MouseWheel { delta, .. } => {
-                let d = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => Vec2::new(x, y),
-                    MouseScrollDelta::PixelDelta(p) => Vec2::new(p.x as f32, p.y as f32) / PIXELS_PER_LINE,
-                };
-                self.input().inject_wheel(d);
-            }
-            WindowEvent::Touch(t) => {
-                let p = Vec2::new(t.location.x as f32, t.location.y as f32);
-                self.input().inject_touch(t.id, TouchPhase::from(t.phase), p);
-            }
-            WindowEvent::RedrawRequested => self.frame(event_loop),
-            _ => {}
-        }
-    }
-
-    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
-        if let DeviceEvent::MouseMotion { delta } = event {
-            // Raw motion is unaccelerated and keeps working with a locked cursor; once seen,
-            // cursor moves only update the position.
-            self.raw_mouse_motion = true;
-            self.input()
-                .inject_mouse_motion(Vec2::new(delta.0 as f32, delta.1 as f32));
-        }
-    }
-
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        #[cfg(target_arch = "wasm32")]
-        self.poll_pending_renderer();
-        if let Some(w) = &self.window {
-            w.request_redraw();
-        }
-    }
-}
-
-/// winit's `key_without_modifiers` where the platform has it (Windows, macOS, X11, Wayland).
-#[cfg(any(
-    target_os = "windows",
-    target_os = "macos",
-    all(
-        unix,
-        not(any(
-            target_os = "ios",
-            target_os = "android",
-            target_os = "emscripten",
-            target_os = "redox"
-        ))
-    )
-))]
-fn key_without_modifiers(event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
-    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-    Some(event.key_without_modifiers())
-}
-
-/// Web, Android, iOS: not reported (the logical key is used instead).
-#[cfg(not(any(
-    target_os = "windows",
-    target_os = "macos",
-    all(
-        unix,
-        not(any(
-            target_os = "ios",
-            target_os = "android",
-            target_os = "emscripten",
-            target_os = "redox"
-        ))
-    )
-)))]
-fn key_without_modifiers(_event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
-    None
 }
 
 #[cfg(test)]

@@ -76,7 +76,7 @@ impl From<serde_json::Error> for DbError {
 impl From<rusqlite::Error> for DbError {
     fn from(e: rusqlite::Error) -> Self {
         Self::Sqlite {
-            code: e.sqlite_error().map(|e| e.extended_code),
+            code: e.sqlite_error().map(|e| e.extended_code.get()),
             message: e.to_string(),
         }
     }

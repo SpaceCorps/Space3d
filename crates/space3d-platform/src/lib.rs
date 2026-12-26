@@ -4,7 +4,7 @@
 //! * [`PlatformPlugin`] / [`WindowPlugin`] — open a window, create the renderer surface and
 //!   run the frame loop (`App::run()`), handling resize, DPI, focus and mobile
 //!   suspend/resume (surface recreation).
-//! * [`Input`] — keyboard, mouse, multi-touch and (stub) gamepads, fully injectable for tests
+//! * [`Input`] — keyboard, mouse, multi-touch and gamepads ([`gamepad`]), fully injectable for tests
 //!   (`Input::inject_*`); [`ActionMap`] + [`ActionState`] map named actions to bindings.
 //!   Mouse buttons keep their order within a frame ([`Input::mouse_button_events`]); releases
 //!   that no release event reported — a focus loss, or (macOS, Windows) the OS showing a held
@@ -13,6 +13,14 @@
 //!   either ([`Input::just_cancelled_touches`]).
 //! * [Keyboard layouts](#keyboard-layouts) — logical keys ([`KeyEvent`]) and key labels
 //!   ([`Input::key_label`]) that follow the player's layout; see [`layout`].
+//! * Input methods (IME, for typing Chinese, Japanese and Korean): on a desktop the window's
+//!   input method is on while a text field has the focus ([`TextInput`]), its composition comes
+//!   as [`Input::ime_events`] ([`ImeEvent`]) and the candidate list opens at the caret
+//!   ([`ImeArea`]); `SPACE3D_NO_IME=1` ([`ENV_NO_IME`]) or `WindowPlugin::ime` switch it off.
+//!   See docs/platforms.md.
+//! * Content under the title bar ([`WindowPlugin::content_under_title_bar`], [`title_bar`]): the
+//!   app's picture fills the title bar's strip, the window buttons sit on top of it, and the
+//!   [`TitleBar`] resource says what they cover.
 //! * Web: `init_web_logging()` (wasm32 only), canvas attachment via [`WindowPlugin::canvas_id`].
 //! * Mobile: `android_main_entry` (Android) and the iOS `start_app` pattern — see [`mobile`].
 //!
@@ -55,30 +63,47 @@
 //! assert_eq!(input.key_label(KeyCode::Space).as_deref(), Some("Space"));
 //! ```
 
+#[cfg(target_os = "android")]
+mod android;
 pub mod background;
+pub mod gamepad;
+mod ime;
 mod input;
+#[cfg(target_os = "ios")]
+pub mod ios;
 pub mod layout;
 pub mod mobile;
 mod os_buttons;
 mod runner;
+#[cfg(any(target_arch = "wasm32", test))]
+mod spikes;
+pub mod title_bar;
+pub mod touch_pointer;
 #[cfg(target_arch = "wasm32")]
 mod web;
 mod window;
 
 pub use background::{background_mode, set_background_mode};
+pub use ime::{ENV_NO_IME, ImeArea, ImeEvent};
 pub use input::{
-    ActionMap, ActionState, ActionValue, Binding, ButtonState, Gamepad, GamepadAxis, GamepadButton, Input, InputPlugin,
-    KeyCode, KeyEvent, MouseButton, MouseButtonCause, MouseButtonEvent, Touch, TouchPhase,
+    ActionMap, ActionState, ActionValue, Binding, ButtonState, Gamepad, GamepadAxis, GamepadButton, GamepadChange,
+    Input, InputPlugin, KeyCode, KeyEvent, ModifiersState, MouseButton, MouseButtonCause, MouseButtonEvent, Touch,
+    TouchGesture, TouchPhase,
 };
 pub use layout::{
     KeyLabel, KeyLabelSource, KeyLocation, KeyboardLayout, LogicalKey, NamedKey, english_key_name,
     is_writing_system_key, us_qwerty_label, writing_system_keys,
 };
 #[cfg(target_os = "android")]
-pub use mobile::{AndroidApp, android_main_entry};
+pub use mobile::{AndroidApp, android_app, android_main_entry, android_main_run};
+pub use mobile::{immersive, set_immersive};
+pub use title_bar::{TitleBar, TitleBarRect, WindowButton, WindowControl};
 #[cfg(target_arch = "wasm32")]
-pub use web::{find_canvas, init_web_logging};
-pub use window::{AppliedCursor, CursorIcon, PlatformEvent, WindowCursor, WindowIcon, WindowPlugin, WindowState};
+pub use web::{find_canvas, init_web_logging, is_web_paused, set_web_paused, web_log_config};
+pub use window::{
+    AppliedCursor, CursorIcon, KeyboardInset, PlatformEvent, SafeArea, TextInput, WindowCursor, WindowIcon,
+    WindowPlugin, WindowState,
+};
 
 pub use winit;
 

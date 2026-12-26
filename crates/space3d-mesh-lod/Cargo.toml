@@ -1,0 +1,12 @@
+[package]
+name = "space3d-mesh-lod"
+description = "Space3d Mesh attributes and progressive edge-collapse simplification"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+space3d-core.workspace = true

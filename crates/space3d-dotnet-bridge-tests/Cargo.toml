@@ -1,0 +1,22 @@
+[package]
+name = "space3d-dotnet-bridge-tests"
+description = "Tests of the space3d-dotnet-* crates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[dev-dependencies]
+serde_json.workspace = true
+space3d = { path = "../space3d", default-features = false, features = ["physics"] }
+space3d-dotnet-bounds.workspace = true
+space3d-dotnet-files.workspace = true
+space3d-dotnet-gen.workspace = true
+space3d-dotnet-rows.workspace = true
+space3d-dotnet-scenes.workspace = true
+space3d-dotnet-wire.workspace = true

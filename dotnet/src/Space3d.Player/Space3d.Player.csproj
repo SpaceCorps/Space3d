@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Plays a game on the desktop: the engine's window, and the game's dll, game.json and assets from a folder.
+    tools/player.mjs publishes it for each system, self-contained, so a player needs no .NET.
+  -->
+  <PropertyGroup>
+    <!-- On Windows: no console window when it is opened by a double click. -->
+    <OutputType>WinExe</OutputType>
+    <!-- The texts of Space3d.dll are for the editor of a game, not for its players. -->
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Space3d/Space3d.csproj" />
+  </ItemGroup>
+</Project>

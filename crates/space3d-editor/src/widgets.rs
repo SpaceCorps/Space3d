@@ -36,7 +36,7 @@ const STYLE_CACHE_SIZE: usize = 32;
 /// `change` in earlier frames: `ui.spacing_mut()` would copy the whole `Style` (text styles,
 /// visuals...) for every row in every frame.
 fn cached_style(ui: &mut egui::Ui, change: StyleChange, derive: impl FnOnce(&mut egui::Style)) {
-    let id = egui::Id::new("space3d_editor::style_cache");
+    let id = egui::Id::unique("space3d_editor::style_cache");
     let base = ui.style().clone();
     let hit = ui.ctx().data_mut(|d| {
         d.get_temp_mut_or_default::<StyleCache>(id)
