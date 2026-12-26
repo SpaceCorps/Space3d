@@ -107,6 +107,8 @@ pub struct LinkLimiter {
     pub per_kind: crate::FastMap<u16, TokenBucket>,
     /// Rate-limit drops per 1 s window (sustained overflow → `RateLimited`).
     pub overflow: OverflowWindows,
+    /// When these limits started: a link gets new ones each time it is bound.
+    since: Duration,
 }
 
 impl LinkLimiter {
@@ -142,6 +144,7 @@ impl LinkLimiter {
             strikes: Vec::new(),
             per_kind: Default::default(),
             overflow: OverflowWindows::starting_at(now, pps),
+            since: now,
         }
     }
 }
@@ -794,7 +797,10 @@ fn receive_message(
                     f64::from(entry.config.rate_per_sec),
                     f64::from(entry.config.burst.max(1)),
                 )
-                .starting_at(now.saturating_sub(waited));
+                // Made on first use, but counted from the start of the link's limits: of a late
+                // tick's allowance it gets no more than the link's own age, as nothing sent over
+                // the link can have waited longer than that.
+                .starting_at(slot.limits.since);
                 bucket.refill_waited(now, waited);
                 bucket
             });

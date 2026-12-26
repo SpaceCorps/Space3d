@@ -2,6 +2,7 @@
 //! then an allowance of the ticks lost and no more, and never an input applied early.
 
 use crate::game::{Move, Protocol, Room, Rules};
+use serde::{Deserialize, Serialize};
 use space3d_core::prelude::*;
 use space3d_replication::prelude::*;
 use space3d_replication::protocol::handshake::{ClientCaps, Hello, HelloAuth};
@@ -41,6 +42,12 @@ impl LinkTx for FakeTx {
     }
 }
 
+/// A command limited to one a second, with a burst of one.
+#[derive(Serialize, Deserialize)]
+struct Shout;
+
+impl NetMessage for Shout {}
+
 /// A room with one client whose packets are written by hand.
 struct Cheat {
     app: App,
@@ -58,21 +65,38 @@ impl Cheat {
         app.insert_resource(rx);
         app.add_plugin(ServerReplicationPlugin::default());
         app.add_plugin(Protocol).add_plugin(Rules);
+        app.add_message::<Shout>(
+            "stall.shout",
+            MessageConfig::reliable(Direction::ClientToServer).rate_limit(1, 1),
+        );
         app.update(STEP);
+        let mut room = Self {
+            app,
+            clock,
+            inbox,
+            link: Arc::default(),
+        };
+        room.link = room.connect(LinkId(1), "cheat");
+        room.run(60);
+        room
+    }
+
+    /// A new link on which the player `name` joins at the room's next tick.
+    fn connect(&self, link: LinkId, name: &str) -> Arc<FakeTx> {
         let hello = Hello {
             magic: MAGIC,
             protocol: PROTOCOL_VERSION,
             game_id: "stall".into(),
             game_version: String::new(),
-            schema_hash: app.resources.expect::<ReplicationRegistry>().schema_hash(),
-            auth: HelloAuth::Dev { name: "cheat".into() },
+            schema_hash: self.app.resources.expect::<ReplicationRegistry>().schema_hash(),
+            auth: HelloAuth::Dev { name: name.into() },
             caps: ClientCaps::default(),
             client_time_us: 0,
         };
-        let link = Arc::new(FakeTx::default());
+        let tx = Arc::new(FakeTx::default());
         let join = JoinRequest {
-            link: LinkId(1),
-            tx: link.clone(),
+            link,
+            tx: tx.clone(),
             peer: PeerInfo {
                 addr: None,
                 client_ip: None,
@@ -81,17 +105,25 @@ impl Cheat {
                 transport: "memory",
             },
             hello,
-            identity: Some(PlayerIdentity::dev("cheat")),
+            identity: Some(PlayerIdentity::dev(name)),
         };
-        assert!(inbox.try_send(RoomInbound::Join(Box::new(join))).is_ok());
-        let mut room = Self {
-            app,
-            clock,
-            inbox,
-            link,
-        };
-        room.run(60);
-        room
+        assert!(self.inbox.try_send(RoomInbound::Join(Box::new(join))).is_ok());
+        tx
+    }
+
+    /// `n` [`Shout`]s over `link`, all in one packet.
+    fn shout(&self, link: LinkId, n: u32) {
+        let registry = self.app.resources.expect::<ReplicationRegistry>();
+        let mut message = Writer::new();
+        message.varu16(registry.message_kind::<Shout>().unwrap().0);
+        message.raw(&postcard::to_stdvec(&Shout).unwrap());
+        let message = message.into_vec();
+        let mut data = DataWriter::new(None, None, Tick(0));
+        for _ in 0..n {
+            data.block_bytes(ChannelId::MsgReliable, &message);
+        }
+        let bytes = data.finish();
+        assert!(self.inbox.try_send(RoomInbound::Packet { link, bytes }).is_ok());
     }
 
     fn tick(&mut self) {
@@ -226,6 +258,31 @@ fn a_room_that_stays_slow_does_not_keep_the_allowance_of_its_worst_stall() {
     let dropped = c.net().room_stats().rate_limited_packets;
     assert!(dropped >= 300, "{dropped} dropped");
     assert!(c.link.is_open());
+}
+
+/// A link bound in the half second after a long stall queued nothing for it, so it gets none of
+/// the stall's allowance, also for a kind of message whose bucket is made only when the first one
+/// arrives. A link that was there through the stall does get it.
+#[test]
+fn a_link_bound_after_a_stall_gets_none_of_its_allowance() {
+    let mut c = Cheat::join();
+    c.stall(Duration::from_secs(12));
+    // Queued while the room was away: the burst of one and ten seconds' worth, the most kept.
+    c.shout(LinkId(1), 11);
+    c.tick();
+    assert_eq!(c.net().room_stats().rate_limited_messages, 0);
+    // A new player, and the first one back on a new link.
+    for (link, name) in [(LinkId(2), "late"), (LinkId(3), "cheat")] {
+        let before = c.net().room_stats().rate_limited_messages;
+        c.connect(link, name);
+        c.tick();
+        c.shout(link, 11);
+        c.tick();
+        let dropped = c.net().room_stats().rate_limited_messages - before;
+        assert_eq!(dropped, 10, "{name}: more than the burst got through");
+    }
+    let stats = c.net().room_stats();
+    assert_eq!((stats.joins, stats.resumes), (2, 1));
 }
 
 #[test]
