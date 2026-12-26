@@ -4,7 +4,8 @@
 //! they sent meanwhile is read in one burst. None of that is held against them:
 //!
 //! * [`StallWatch::behind`] widens the "input too far ahead" violation by the ticks lost lately;
-//! * [`StallWatch::waited`] lets the queued burst through the rate limits.
+//! * [`StallWatch::waited`] lets the queued burst through the rate limits, also what a host that
+//!   stalled the whole process reads from its sockets only over the ticks after.
 
 use crate::Tick;
 use std::time::Duration;
@@ -14,6 +15,10 @@ use std::time::Duration;
 const LATE: Duration = Duration::from_millis(100);
 /// No link has more queued than this: a client gives up on a silent server well before.
 const MOST_WAITED: Duration = Duration::from_secs(10);
+/// How long after a late tick its allowance is kept: a stall of the whole process leaves
+/// packets in the sockets, which reach the inbox only after the first tick back. It is the
+/// same allowance, not another one each tick.
+const LATE_READS: Duration = Duration::from_millis(500);
 /// Room ticks per bucket of the window over which lost ticks are remembered...
 const BUCKET_TICKS: u32 = 60;
 /// ...and its buckets: 10 s of room ticks at 60 Hz, far longer than a client needs to follow.
@@ -28,6 +33,8 @@ pub(crate) struct StallWatch {
     least: [Option<(u32, f64)>; BUCKETS],
     behind: u32,
     waited: Duration,
+    /// [`LATE_READS`] after the last late tick.
+    late_until: Duration,
     /// The last tick left packets in the inbox (more than `max_inbound_per_tick`).
     queued: bool,
 }
@@ -39,7 +46,8 @@ impl StallWatch {
         self.last = Some(now);
         if gap >= LATE.max(Duration::from_secs_f64(2.0 / hz.max(1.0))) {
             self.waited = gap.min(MOST_WAITED).max(self.waited);
-        } else if !self.queued {
+            self.late_until = now + LATE_READS;
+        } else if !self.queued && now >= self.late_until {
             self.waited = Duration::ZERO;
         }
         let lead = now.as_secs_f64() * hz - f64::from(tick.0);
@@ -68,7 +76,8 @@ impl StallWatch {
         self.behind
     }
 
-    /// How long the packets read now may have waited for a late tick (zero for a tick on time).
+    /// How long the packets read now may have waited for a late tick (zero once ticks have been
+    /// on time for [`LATE_READS`]).
     pub(crate) fn waited(&self) -> Duration {
         self.waited
     }

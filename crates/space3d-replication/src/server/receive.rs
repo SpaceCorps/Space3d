@@ -235,9 +235,23 @@ pub(crate) fn server_receive(ctx: &mut SystemCtx) {
             }
         }
         server.stall.read(inbound.len() == server.config.max_inbound_per_tick);
+        // Links that are gone again already: see the resume case below.
+        let closed: Vec<LinkId> = inbound
+            .iter()
+            .filter_map(|m| match m {
+                RoomInbound::Closed { link, .. } => Some(*link),
+                _ => None,
+            })
+            .collect();
         res.scope::<ReplicationRegistry, _>(|res, registry| {
             for msg in inbound {
                 match msg {
+                    // A client that gave up waiting for the `Welcome` (the room stalled) closes
+                    // the link and resumes again with the same token. Answering the closed link
+                    // would rotate the resume secret and refuse that next try.
+                    RoomInbound::Join(req)
+                        if matches!(req.hello.auth, HelloAuth::Resume(_))
+                            && (!req.tx.is_open() || closed.contains(&req.link)) => {}
                     RoomInbound::Join(req) => handle_join(server, registry, res, *req, now),
                     RoomInbound::Packet { link, bytes } => handle_packet(server, registry, res, link, &bytes, now),
                     RoomInbound::Closed { link, reason } => handle_closed(server, link, &reason),

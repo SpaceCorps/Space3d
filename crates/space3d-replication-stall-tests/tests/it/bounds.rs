@@ -182,6 +182,29 @@ fn the_allowance_for_a_stall_runs_out() {
     assert_eq!(c.strikes(), 1, "eleven seconds later it does not");
 }
 
+/// A host that stalled the whole process, not only the room, reads its sockets after the first
+/// tick back: what arrives then waited just as long.
+#[test]
+fn what_is_read_after_the_late_tick_is_let_through_too() {
+    let mut c = Cheat::join();
+    let queued = |c: &Cheat| {
+        for _ in 0..180 {
+            c.packet(DataWriter::new(None, None, Tick(0)).finish());
+        }
+    };
+    c.stall(Duration::from_secs(3));
+    c.tick();
+    c.tick();
+    queued(&c);
+    c.tick();
+    assert_eq!(c.net().room_stats().rate_limited_packets, 0);
+    // A second later the limit is the usual one again.
+    c.run(60);
+    queued(&c);
+    c.tick();
+    assert!(c.net().room_stats().rate_limited_packets >= 100);
+}
+
 #[test]
 fn a_tick_far_ahead_gains_nothing() {
     let mut c = Cheat::join();
