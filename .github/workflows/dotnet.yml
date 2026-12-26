@@ -69,15 +69,24 @@ jobs:
       - name: A multiplayer game, its server and two desktop players
         working-directory: dotnet
         run: node tools/try-multiplayer.mjs --player-there
+      - name: The same with guest accounts
+        working-directory: dotnet
+        run: node tools/try-multiplayer.mjs --accounts --player-there
       - name: The same with the page in headless Chrome and a desktop player
         working-directory: dotnet
         run: node tools/try-multiplayer.mjs --web --player-there
+      - name: The page and a desktop player with guest accounts
+        working-directory: dotnet
+        run: node tools/try-multiplayer.mjs --web --accounts --player-there
       - name: The server's Docker image, healthy, and stopped with SIGTERM
         working-directory: dotnet
         run: node tools/try-image.mjs arena-server
       - name: Two players on the server of the image
         working-directory: dotnet
         run: node tools/try-multiplayer.mjs --image arena-server --player-there
+      - name: Two players with accounts on the server of the image, set for production
+        working-directory: dotnet
+        run: node tools/try-multiplayer.mjs --image arena-server --accounts --player-there
       - uses: actions/upload-artifact@v7
         if: always()
         with:

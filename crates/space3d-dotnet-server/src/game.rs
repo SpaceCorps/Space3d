@@ -52,6 +52,11 @@ impl GameDefinition for CsGame {
         &self.schema.game
     }
 
+    /// The mode that `Net.Connect` asks for: quick play opens no rooms of other modes that players make up.
+    fn modes(&self) -> Vec<String> {
+        vec!["play".into()]
+    }
+
     fn protocol(&self, app: &mut App) {
         install(&self.schema, app);
     }

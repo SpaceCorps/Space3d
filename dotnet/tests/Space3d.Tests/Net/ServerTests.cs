@@ -292,8 +292,8 @@ public class ServerTests
 
             Both(() => carol.Connected && dan.Connected && carol.Things.Count == 2 && dan.Things.Count == 2, "both in");
             carol.Hold(("Z", 1f));
-            Both(() => Named(dan, "carol").Pose.Position.Z > 1, "carol walked");
-            Assert.True(Mine(carol).Pose.Position.Z > 1);
+            // Both views: the clients here run at under half of real time (they take turns), so hers can be behind his.
+            Both(() => Named(dan, "carol").Pose.Position.Z > 1 && Mine(carol).Pose.Position.Z > 1, "carol walked");
             carol.Hold(("Z", 0f));
             carol.Send("Say", ("Text", "over the wire"));
             Both(() => dan.Heard.Count > 0, "a message");

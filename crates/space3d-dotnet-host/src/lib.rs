@@ -3,7 +3,7 @@
 //! The engine keeps the loop. On each fixed tick, after the physics step, [`BridgePlugin`] writes one
 //! block of numbers (input, events, one row for each thing), lets the [`Rules`] run, and then does the
 //! commands and reads the rows that C# changed. While the rules run they may ask [`call`]. An
-//! [`Extension`] adds commands and calls of its own.
+//! [`Extension`] adds commands and calls of its own; a program can add several.
 
 mod calls;
 mod commands;
@@ -345,7 +345,7 @@ fn begin(ctx: &mut SystemCtx) {
         return;
     }
     // Before the world is cleared: an extension may have things of its own in it.
-    extension::with(ctx, |extension, ctx| extension.begin(ctx));
+    extension::begin(ctx);
     let all: Vec<Entity> = ctx.world.iter().map(|entity| entity.entity()).collect();
     for entity in all {
         let _ = ctx.world.despawn(entity);

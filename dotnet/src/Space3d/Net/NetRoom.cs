@@ -142,7 +142,10 @@ public abstract class NetRoom
 
     public void SendAll<T>(in T message, NetPlayer? except = null) where T : struct => Send(0, except?.Id ?? 0, message);
 
-    /// <summary>Disconnect a player for good.</summary>
+    /// <summary>
+    /// Disconnect a player, with a reason that they are told. Their client does not come back by itself, but their game
+    /// may ask to: to keep them out, remember their <see cref="NetPlayer.Id"/> and kick them again when they join.
+    /// </summary>
     public void Kick(NetPlayer player, string reason) => Host.Kick(player.Id, reason);
 
     void Send<T>(ulong to, ulong except, in T message) where T : struct

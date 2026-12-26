@@ -604,3 +604,8 @@ fn the_limit_of_messages_is_one_for_all_kinds_together() {
     assert_eq!(heard, 100);
     assert!(h.client_net(alice).is_connected());
 }
+
+#[test]
+fn rooms_are_of_the_mode_play() {
+    assert_eq!(game().modes(), ["play"]);
+}

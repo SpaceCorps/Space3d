@@ -164,13 +164,30 @@ public override void Tick()
   once by the `[Movement]` function, the others are interpolated. `Net.Get<Runner>(thing)` reads a `[Replicated]`
   struct. A dynamic body of a scene file becomes kinematic: the server decides where things are.
 - **Connection.** `Net.Status`, `Net.OnStatus` and `Net.Why` say how it is. After a short drop the player joins again
-  by itself and keeps its things (the server waits 20 seconds).
-- **Address and name.** The address is `--server` (on the page: `?server=` in its address), else the one given to
-  `Net.Connect`, else `"server"` in `game.json`, else `ws://127.0.0.1:7777/play`; `ws` and `wss`. The name is
-  `--name` (`?name=`), else the one given, else a random one.
-- **On the web page.** An `https` page can only reach a `wss` server. A browser stops a page that is not seen (a tab
-  behind another, a minimised window), and after 10 seconds without a sign of a player the server drops it: when the
-  page is seen again, the player joins again, with its things if the server still keeps them (20 seconds), else anew.
+  by itself and keeps its things (the server waits 20 seconds). With an account, a player who is gone longer, or whose
+  server started again, asks for a room again for a minute (rooms are not saved, so it may be a new one). A game may
+  also write `if (!Net.Online) Net.Connect();` in `Tick`: tries start at least two seconds apart, and `Net.Why` says
+  meanwhile why the last one failed. Written so, it comes back after a kick as well.
+- **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
+  `"server"` in `game.json`, else `http://127.0.0.1:7777`. With `https://host` (or `https://host:port`) the player gets
+  a guest account and joins a room by quick play; `http://` is only for this computer (`localhost`, `127.0.0.1`,
+  `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which the server
+  allows only when it listens on this computer alone.
+- **Accounts.** One guest account for each device and server, made at the first join. All that is kept on the device is
+  a random secret: on the desktop in `online.db` in the folder `Space3d` of the local application data
+  (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
+  can read, so give a game an origin of its own. There is no password and no recovery: lose the file, lose the account.
+- **Name.** `--name` (`?name=`), else the one given to `Net.Connect`, else the account's own (`Guest-` and six
+  characters for a new one). A name has at most 32 characters and is not unique: the account says who a player is
+  (`Me.Id`), not the name.
+- **Two players on one computer.** `--name` also picks the account: two names are two players, and two copies with one
+  name push each other out. Without one, each copy of the desktop program that runs at the same time takes an account of
+  its own; two tabs of the page are one account, and push each other out.
+- **On the web page.** An `https` page can only reach an `https` or `wss` server, and a server on another origin has to
+  list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`). A browser stops a page
+  that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
+  server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
+  (20 seconds), else anew.
 
 ### The server
 
@@ -188,8 +205,13 @@ then `dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll <fol
 
 It is the engine's [dedicated server](../docs/design/game-server.md): settings from `--config <file>` and
 `SPACE3D__SECTION__KEY`, `/healthz`, `/readyz`, `/metrics` and `POST /admin/v1/drain` on the admin address,
-`healthcheck [--ready]` for containers. As shipped it listens on `127.0.0.1:7777` (`ws://127.0.0.1:7777/play`, admin
-on `127.0.0.1:9090`) and lets players in with just a name. The page of the game is `bin/page`, for any web server.
+`healthcheck [--ready]` for containers. As shipped it is for developing: it listens on `127.0.0.1:7777` (the player
+service and the rooms, `http://127.0.0.1:7777`; admin on `127.0.0.1:9090`), keeps guest accounts in `data/players.db`
+and also takes players with only a name (`ws://127.0.0.1:7777/play`). Where others reach it, it does not start like
+that: on an address that other machines reach, behind a proxy named in `SPACE3D__SECURITY__TRUSTED_PROXIES`, or with
+`SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. For players elsewhere it wants
+`SPACE3D__ENV=production` and `SPACE3D__GAME__ALLOW_DEV_AUTH=false`, with two secrets ([put it online](#put-it-online);
+the Docker image sets both settings). The page of the game is `bin/page`, for any web server.
 
 **A Docker image** of the server with the game is made from the Linux zip, without Rust or the .NET SDK in it:
 
@@ -198,13 +220,7 @@ docker build -f space3d/server/Dockerfile -t my-game-server .     # in the game'
 ```
 
 It listens on port 7777 (`/healthz`, `/readyz`), has a health check, drains and ends on SIGTERM, and is set for
-production: it wants `SPACE3D_KEYS` (`k1:` and 32 random bytes in base64) and `SPACE3D_ADMIN_TOKENS`. **Nobody can
-join it from another machine yet** (see the limits). To play on it from the same Linux machine:
-
-```bash
-docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_AUTH=true \
-  -e SPACE3D__GAME__BIND=127.0.0.1:7777 -e SPACE3D__PLAYER_SERVICE__BIND=127.0.0.1:7777 my-game-server
-```
+production ([put it online](#put-it-online)).
 
 To play the sample, [samples/arena](samples/arena) (walk, greet with Space), after `tools/build-engine.sh native` and
 `server` and `tools/build-dotnet.sh`:
@@ -212,13 +228,64 @@ To play the sample, [samples/arena](samples/arena) (walk, greet with Space), aft
 ```bash
 node tools/player.mjs win-x64 samples/arena             # or linux-x64, osx-arm64
 dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll artifacts/desktop/arena-win-x64/game
-artifacts/desktop/arena-win-x64/arena.exe               # twice, for two players
+artifacts/desktop/arena-win-x64/arena.exe               # twice: two players, each with an account
 ```
 
 On the web page instead (after `tools/build-engine.sh web` and `node tools/build-site.mjs`), with the server running:
 `node tools/serve.mjs samples/arena`, then <http://localhost:4780/?name=alice> and `?name=bob` in two windows side by
 side. `node tools/try-multiplayer.mjs` does this without windows, with two players whose keys are scripted: two desktop
-players, or with `--web` the page in headless Chrome and a desktop player.
+players, or with `--web` the page in headless Chrome and a desktop player; with `--accounts` they join with guest
+accounts.
+
+### Put it online
+
+The image of the server runs as in production on port 7777; a proxy with TLS before it gives players `https://` and
+`wss://`. It needs two secrets of its own, made once and kept with the host:
+
+```bash
+openssl rand -base64 32     # SPACE3D_KEYS=k1:<this>
+openssl rand -hex 32        # SPACE3D_ADMIN_TOKENS
+docker run -d --restart unless-stopped -p 127.0.0.1:7777:7777 -v game-data:/data \
+  -e SPACE3D_KEYS=k1:... -e SPACE3D_ADMIN_TOKENS=... \
+  -e SPACE3D__GAME__PUBLIC_URL=wss://game.example.com/play \
+  -e 'SPACE3D__SECURITY__TRUSTED_PROXIES=["172.16.0.0/12"]' my-game-server
+```
+
+```text
+# Caddyfile: TLS, WebSocket and X-Forwarded-For come with it
+game.example.com {
+    respond /internal/* 404
+    reverse_proxy 127.0.0.1:7777
+}
+```
+
+Players then join with `Net.Connect("https://game.example.com")`, or with `--server` (`?server=`) and that address.
+
+| Variable | What |
+| --- | --- |
+| `SPACE3D_KEYS` | `k1:` and 32 random bytes in base64. It signs sessions and tickets: who has it can be anyone |
+| `SPACE3D_ADMIN_TOKENS` | For the admin address; 16 characters or more |
+| `SPACE3D__GAME__PUBLIC_URL` | `wss://HOST/play`: where tickets send players. Without it they are sent to their own machine |
+| `SPACE3D__SECURITY__TRUSTED_PROXIES` | Where the proxy connects from, such as `["172.16.0.0/12"]` for one on the Docker host |
+| `SPACE3D__PLAYER_SERVICE__CORS_ORIGINS` | For a web page on another origin, `["https://PAGE"]`: exact origins, `*` stops the server |
+
+- **Another proxy** has to give the one port TLS, pass the WebSocket upgrade of `/play`, set `X-Forwarded-For`, wait
+  more than 25 seconds for an answer and keep `/internal/` closed. Without trusted proxies all players count as the
+  proxy's one address, which may hold 8 connections. Never trust `0.0.0.0/0` (players could then make up their
+  address), and a private range only when nothing but the proxy reaches the port.
+- **Not public:** the admin address stays inside the container (`127.0.0.1:9090`: drain, metrics, bans).
+- **Data:** the accounts are in the volume `/data` (writable by user 1654). Back it up, and run one server only.
+- **A leaked `SPACE3D_KEYS`** lets anyone be anyone: replace the value, and players sign in again by themselves. (To
+  change a key that did not leak without a break, give `k2:<new>,k1:<old>` with `SPACE3D__SECURITY__SIGNING_KID=k2` and
+  drop `k1` 30 days later: an old key counts while it is listed.)
+- **Players get the whole game.dll**, rules of the room included: keep no keys or passwords in it.
+
+To try the image on one Linux machine, without TLS or secrets:
+
+```bash
+docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_AUTH=true \
+  -e SPACE3D__GAME__BIND=127.0.0.1:7777 -e SPACE3D__PLAYER_SERVICE__BIND=127.0.0.1:7777 my-game-server
+```
 
 ### The limits
 
@@ -245,12 +312,11 @@ players, or with `--web` the page in headless Chrome and a desktop player.
   again, empty; its players are disconnected. The third time within five minutes, the room is closed instead. Rooms
   are not saved. A loop or a recursion that never ends is another matter: the first stops the rooms of its thread, the
   second ends the server.
-- **So far on one computer only.** C# games join with a name, which the engine allows on a loopback address only.
-  A server that others can reach needs the tickets of the engine's player service (it has guest accounts), which C#
-  games cannot ask for yet.
-- **Not yet:** a login, matchmaking, lag compensation, interest management and phones. With `--watch`, a change of
-  what is shared asks for a new start of the player, a page with `?live` loads again, and the server has to be started
-  again with the new dll in any case.
+- **Guest accounts only.** No passwords or recovery, and none of the player service's saves, leaderboards, matchmaking
+  or lobbies from C#. Quick play puts a player into any room with a free seat.
+- **Not yet:** lag compensation, interest management and phones. With `--watch`, a change of what is shared asks for a
+  new start of the player, a page with `?live` loads again, and the server has to be started again with the new dll in
+  any case.
 
 ## Tests
 
@@ -262,11 +328,13 @@ cargo test -p space3d-dotnet-bridge-tests                                  # lay
 cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
 cargo test -p space3d-dotnet-server-tests                                  # the multiplayer server
 cargo test -p space3d-dotnet-client-tests                                  # the client in the player
+cargo test -p space3d-dotnet-online-tests                                  # guest accounts and joining
 bash tools/check-drift.sh                                                  # a field moved only in Rust is noticed
 node tools/play.mjs                                                        # plays in a headless Chrome, with pictures
 node tools/try-player.mjs                                                  # the desktop player, without a window
 node tools/try-multiplayer.mjs                                             # server and two players, without a window
 node tools/try-multiplayer.mjs --web                                       # the page and a desktop player together
+node tools/try-multiplayer.mjs --accounts                                  # the same with guest accounts
 node tools/try-image.mjs                                                   # the server's Docker image (Linux)
 ```
 
@@ -323,6 +391,7 @@ and the page in headless Chrome.
 | `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |
 | `../crates/space3d-dotnet-schema`, `-server`, `-server-tests` | Multiplayer: the protocol, the server, their tests |
 | `../crates/space3d-dotnet-client`, `-client-tests` | Multiplayer: the client in the desktop player and the page, and its tests |
+| `../crates/space3d-dotnet-online`, `-online-tests` | Multiplayer: guest accounts and joining by quick play, and their tests |
 | `../crates/space3d-dotnet-steer-bench` | The bench's steering in Rust, for `tools/measure/steer.mjs` and `native.mjs` |
 | `../crates/space3d-dotnet-scene-bench` | The bench scene as a game in Rust, for `tools/measure/native.mjs` |
 | `src/Space3d` | What games use. Knows no platform |

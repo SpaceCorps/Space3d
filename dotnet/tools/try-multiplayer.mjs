@@ -1,15 +1,18 @@
-// node tools/try-multiplayer.mjs [--player-there] [--web] [--image <tag>]
+// node tools/try-multiplayer.mjs [--player-there] [--web] [--image <tag>] [--accounts]
 // A multiplayer game from both ends, without a window: Space3d.Server runs samples/arena on 127.0.0.1, and two
 // players walk and greet by scripted keys. Both are the desktop player, or with --web alice plays the page in a
 // headless Chrome, so that the two kinds meet in one game. Each has to see the other come and walk, get both
 // greetings, and see them counted by the server. The connection of alice is cut once on the way: she has to come
 // back to the same thing, and both have to get new greetings. What is waited for is what the players say, not a
 // time: they need not start together, and a busy computer only makes it longer.
+// They give only a name and join at ws://. With --accounts they sign in with guest accounts at http:// and join by
+// quick play; a ticket sends them through the proxy, so the cut takes both, and both have to come back.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh; --web also tools/build-site.mjs. With --image the server is the Docker
-// image of tools/try-image.mjs, on the network of this computer (Linux). The logs go to artifacts/multiplayer
-// (-web, -image), the pictures to artifacts/pictures.
+// image of tools/try-image.mjs, on the network of this computer (Linux); with --accounts as it is set for production.
+// The logs go to artifacts/multiplayer (-web, -image, -accounts), the pictures to artifacts/pictures.
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -22,7 +25,8 @@ const system = { "win32-x64": "win-x64", "linux-x64": "linux-x64", "darwin-arm64
 if (!system) throw new Error(`there is no desktop player for ${process.platform} ${process.arch}`);
 const web = process.argv.includes("--web");
 const image = process.argv.includes("--image") ? process.argv[process.argv.indexOf("--image") + 1] : undefined;
-const kind = `multiplayer${web ? "-web" : ""}${image ? "-image" : ""}`;
+const accounts = process.argv.includes("--accounts");
+const kind = `multiplayer${web ? "-web" : ""}${image ? "-image" : ""}${accounts ? "-accounts" : ""}`;
 const out = path.join(artifacts, kind), pictures = path.join(artifacts, "pictures");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
@@ -142,20 +146,34 @@ if (!image) {
 
 const [port, admin] = [await freePort(), await freePort()];
 const between = await proxy(port);
+/** The address a player is given: of the server, or of the proxy before it. */
+const address = (at) => accounts ? `http://127.0.0.1:${at}` : `ws://127.0.0.1:${at}/play`;
+const adminToken = image && accounts ? randomBytes(32).toString("hex") : undefined;
 const started = [];
 let pages, chrome, stopPlaying;
 const container = `space3d-arena-${port}`;
 try {
+  // The page is served first: the player service has to know its origin.
+  if (web) {
+    pages = await serve(path.join(root, "samples/arena"));
+    if (!pages.first.ok) throw new Error(pages.first.messages.join("\n"));
+  }
   const settings = {
     SPACE3D__GAME__BIND: `127.0.0.1:${port}`,
-    SPACE3D__GAME__PUBLIC_URL: `ws://127.0.0.1:${port}/play`,
+    // A ticket says where its room is: with accounts behind the proxy too, so that the cut takes both players.
+    SPACE3D__GAME__PUBLIC_URL: `ws://127.0.0.1:${accounts ? between.port : port}/play`,
     SPACE3D__PLAYER_SERVICE__BIND: `127.0.0.1:${port}`,
     SPACE3D__ADMIN__BIND: `127.0.0.1:${admin}`,
+    ...(accounts && web ? { SPACE3D__PLAYER_SERVICE__CORS_ORIGINS: JSON.stringify([new URL(pages.url).origin]) } : {}),
   };
-  // The image is set for production. For players who only give a name, it shares the network of this computer.
+  // The image is set for production: players with accounts take it as it is, with secrets of its own; for players who
+  // only give a name it is set for development. Either way it shares the network of this computer.
+  const inImage = accounts
+    ? { ...settings, SPACE3D_KEYS: `k1:${randomBytes(32).toString("base64")}`, SPACE3D_ADMIN_TOKENS: adminToken }
+    : { ...settings, SPACE3D__ENV: "dev", SPACE3D__GAME__ALLOW_DEV_AUTH: "true" };
   const server = image
     ? start("server", "docker", ["run", "--rm", "--name", container, "--network", "host",
-      ...Object.entries({ ...settings, SPACE3D__ENV: "dev", SPACE3D__GAME__ALLOW_DEV_AUTH: "true" }).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
+      ...Object.entries(inImage).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
       image], {})
     : start("server", dotnet, [path.join(artifacts, "dotnet/bin/Space3d.Server/release/Space3d.Server.dll"), path.join(folder, "game")],
       { SPACE3D_SERVER_NATIVE: library, ...settings });
@@ -172,15 +190,13 @@ try {
   const bobs = path.join(out, "bob");
   cpSync(path.join(folder, "game"), bobs, { recursive: true });
   const about = JSON.parse(readFileSync(path.join(bobs, "game.json"), "utf8"));
-  writeFileSync(path.join(bobs, "game.json"), JSON.stringify({ ...about, server: `ws://127.0.0.1:${port}/play` }));
-  const where = { alice: ["--server", `ws://127.0.0.1:${between.port}/play`], bob: [bobs] };
+  writeFileSync(path.join(bobs, "game.json"), JSON.stringify({ ...about, server: address(port) }));
+  const where = { alice: ["--server", address(between.port)], bob: [bobs] };
 
   const players = [];
   if (web) {
-    pages = await serve(path.join(root, "samples/arena"));
-    if (!pages.first.ok) throw new Error(pages.first.messages.join("\n"));
-    const address = `${pages.url}?server=${encodeURIComponent(`ws://127.0.0.1:${between.port}/play`)}&name=alice`;
-    chrome = await open(address, path.join(out, "web"), { width: 640, height: 360 });
+    const page = `${pages.url}?server=${encodeURIComponent(address(between.port))}&name=alice`;
+    chrome = await open(page, path.join(out, "web"), { width: 640, height: 360 });
     // The console has the lines of the game, as the desktop player writes them.
     const alice = { name: "alice", said: () => chrome.lines.join("\n"), over: () => false, picture: path.join(pictures, `${kind}-alice.png`) };
     players.push(alice);
@@ -195,7 +211,7 @@ try {
     const picture = path.join(pictures, `${kind}-${name}.png`);
     rmSync(picture, { force: true });
     const one = start(name, program, [...where[name], "--name", name, "--keys", file], {
-      SPACE3D_HEADLESS: "640x360", SPACE3D_AUDIO: "mock",
+      SPACE3D_HEADLESS: "640x360", SPACE3D_AUDIO: "mock", SPACE3D_DATA_DIR: path.join(out, "data"),
       // The picture ends the player: after about forty seconds, much more than what follows needs.
       SPACE3D_SCREENSHOT: picture, SPACE3D_SCREENSHOT_AT_FRAME: "2400", SPACE3D_EXIT_AFTER_FRAMES: "3600",
     });
@@ -206,24 +222,26 @@ try {
 
   await until("each saw both walk, got both greetings and saw them counted", () => players.every((one) => names.every((name) =>
     one.said().includes(`arena: ${name} walks`) && greetings(one.said(), name).got > 0 && greetings(one.said(), name).counted > 0)), 90, [server, ...players]);
-  const mark = alice.said().length;
-  if (between.cut() === 0) throw new Error("there was no connection of alice to cut");
-  console.log("alice's connection is cut");
-  await until("alice came back", () => {
-    const since = alice.said().slice(mark);
+  // Without accounts only alice goes through the proxy.
+  const cut = accounts ? players : [alice];
+  const marks = cut.map((one) => one.said().length);
+  if (between.cut() === 0) throw new Error("there was no connection to cut");
+  console.log(accounts ? "the connections of both are cut" : "alice's connection is cut");
+  await until(accounts ? "both came back" : "alice came back", () => cut.every((one, at) => {
+    const since = one.said().slice(marks[at]);
     const lost = since.indexOf("arena: Reconnecting");
     return lost >= 0 && since.indexOf("arena: Online", lost) >= 0;
-  }, 60, [server, ...players]);
+  }), 60, [server, ...players]);
   const before = players.map((one) => names.map((name) => greetings(one.said(), name)));
   await until("both got new greetings", () => players.every((one, at) => names.every((name, n) => {
     const now = greetings(one.said(), name);
     return now.got > before[at][n].got && now.counted > before[at][n].counted;
   })), 60, [server, ...players]);
   for (const one of players) {
-    // The one whose connection was cut kept its thing. (Looked at now: at the end, one ends before the other.)
+    // Those whose connections were cut kept their things. (Looked at now: at the end, one ends before the other.)
     for (const name of names) expect(one, `arena: ${name} left`, 0);
   }
-  expect(bob, "arena: Reconnecting", 0);
+  if (!accounts) expect(bob, "arena: Reconnecting", 0);
   if (chrome) {
     await chrome.shot(alice.picture);
     await stopPlaying();
@@ -250,13 +268,20 @@ try {
   const wrong = chrome?.lines.filter((line) => /^(error|EXCEPTION)|%cERROR|panicked/.test(line) && !/favicon|WebSocket/.test(line)) ?? [];
   if (wrong.length) throw new Error(`the page logged errors:\n${wrong.join("\n")}`);
 
+  // Signed in players are in a room of quick play, with an account kept in their folder.
+  const mode = accounts ? "play" : "dev";
+  if (!new RegExp(`mode(=|":")${mode}\\b`).test(server.said())) throw new Error(`the server opened no room of the mode ${mode}`);
+  if (accounts && !existsSync(path.join(out, "data", "online.db"))) throw new Error("no account was kept in SPACE3D_DATA_DIR");
+
   // The server ends when it is drained, and it saw nothing go wrong.
-  const drained = await fetch(`http://127.0.0.1:${admin}/admin/v1/drain`, { method: "POST" });
+  const drained = await fetch(`http://127.0.0.1:${admin}/admin/v1/drain`, {
+    method: "POST", headers: adminToken ? { authorization: `Bearer ${adminToken}` } : {},
+  });
   if (!drained.ok) throw new Error(`the drain was answered with ${drained.status}`);
   const code = await Promise.race([server.ended, new Promise((done) => setTimeout(() => done("still running"), 30_000).unref())]);
   if (code !== 0) throw new Error(`the server ended with ${code}`);
   if (/\bERROR\b|panicked/.test(server.said())) throw new Error("the server logged an error");
-  console.log("each player saw the other walk, got both greetings and saw them counted; alice came back after the cut, and both got new ones");
+  console.log(`each player saw the other walk, got both greetings and saw them counted; ${accounts ? "both" : "alice"} came back after the cut, and both got new ones`);
 } catch (error) {
   for (const one of started) console.error(`----- ${one.name} -----\n${one.said().slice(-6000)}`);
   if (chrome) console.error(`----- alice (page) -----\n${chrome.lines.join("\n").slice(-6000)}`);

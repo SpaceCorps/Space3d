@@ -6,7 +6,7 @@ namespace Space3d;
 
 internal static class Wire
 {
-    public const ulong Hash = 0x417cdbf0b49eafe2;
+    public const ulong Hash = 0xae964023364d90d1;
     public const int MaxActions = 32;
     public const int MaxEvents = 1024;
     public const int MaxRows = 16384;
@@ -82,6 +82,10 @@ internal static class Op
     public const uint NetSend = 11;
     /// <summary>id u32, at vec3, count u32, count x (slot u32, generation u32)</summary>
     public const uint NetBind = 12;
+    /// <summary>url text, name text, profile text, folder text, mode text</summary>
+    public const uint NetSignIn = 13;
+    /// <summary></summary>
+    public const uint NetSignOut = 14;
     /// <summary>path text, from u32 gives length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))</summary>
     public const uint Describe = 64;
     /// <summary>count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) gives count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3)</summary>
@@ -92,6 +96,8 @@ internal static class Op
     public const uint NetPoll = 67;
     /// <summary>id u32, state u32 gives there u32, then the bytes</summary>
     public const uint NetState = 68;
+    /// <summary>gives owns u32, status u32, reason text, name text</summary>
+    public const uint NetAccount = 69;
 }
 
 [StructLayout(LayoutKind.Explicit, Size = 48)]

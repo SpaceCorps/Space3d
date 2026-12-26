@@ -1,6 +1,7 @@
-//! The network of a multiplayer game in the browser: the client of the desktop player (`space3d-dotnet-client`),
-//! with the two functions of C# that run inside the engine's ticks reached through the page. It copies what they
-//! work on between this module and .NET, see `network` in `dotnet/web/loader.js`.
+//! The network of a multiplayer game in the browser: the client of the desktop player (`space3d-dotnet-client`,
+//! with the sign-in of `space3d-dotnet-online`), with the two functions of C# that run inside the engine's ticks
+//! reached through the page. It copies what they work on between this module and .NET, see `network` in
+//! `dotnet/web/loader.js`.
 
 use space3d::prelude::App;
 use space3d_dotnet_client::Hooks;
@@ -66,6 +67,7 @@ pub(crate) fn add(app: &mut App) {
         })
     });
     space3d_dotnet_client::add(app, protocol, Hooks { movement, input });
+    space3d_dotnet_online::add(app);
 }
 
 /// A `space3d_dotnet_schema::MoveFn` that the page runs.

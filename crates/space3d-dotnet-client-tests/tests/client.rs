@@ -2,7 +2,7 @@
 //! commands into the bridge's memory and makes its direct calls from the bridge's tick, as `Net` does.
 #![cfg(not(target_arch = "wasm32"))]
 
-use space3d::core::{App, Entity, EventReader, Events, Name, Transform};
+use space3d::core::{App, Entity, EventReader, Events, Name, Time, Transform};
 use space3d::glam::Vec3;
 use space3d::platform::ActionMap;
 use space3d_dotnet_client::{Hooks, add};
@@ -456,6 +456,27 @@ fn the_way_back_after_a_broken_link_is_reconnecting_until_online() {
     room.h.partition(room.client, Duration::from_secs(7));
     room.until("back", |game| game.statuses.last() == Some(&wire::NET_ONLINE));
     assert_eq!(room.game().statuses, [wire::NET_RECONNECTING, wire::NET_ONLINE]);
+}
+
+#[test]
+fn a_connect_that_follows_at_once_waits_its_turn() {
+    let mut room = Room::new("ws://room/play");
+    room.until("online", |game| game.status == wire::NET_ONLINE);
+    room.game().command(wire::NET_LEAVE, |_| {});
+    room.until("offline", |game| game.status == wire::NET_OFFLINE);
+    room.game().connect("ws://room/play", "alice");
+    room.h.step_ticks(30);
+    assert_eq!(room.game().status, wire::NET_CONNECTING);
+    room.until("online", |game| game.status == wire::NET_ONLINE);
+    let elapsed = room.h.client(room.client).resources.expect::<Time>().elapsed;
+    assert!(elapsed >= Duration::from_secs(2), "{elapsed:?}");
+
+    // A connect that waits goes with `Leave`.
+    room.game().connect("ws://room/play", "alice");
+    room.h.step_ticks(2);
+    room.game().command(wire::NET_LEAVE, |_| {});
+    room.h.step_ticks(200);
+    assert_eq!(room.game().status, wire::NET_OFFLINE);
 }
 
 #[test]

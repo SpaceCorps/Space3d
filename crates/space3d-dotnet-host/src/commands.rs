@@ -112,7 +112,7 @@ fn one(ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
             (1, line) => tracing::warn!("{line}"),
             (_, line) => tracing::error!("{line}"),
         },
-        _ => return extension::with(ctx, |extension, ctx| extension.command(ctx, op, words))?,
+        _ => return extension::command(ctx, op, words),
     }
     Some(())
 }

@@ -5400,6 +5400,7 @@ dependencies = [
  "space3d-dotnet-bounds",
  "space3d-dotnet-files",
  "space3d-dotnet-gen",
+ "space3d-dotnet-host",
  "space3d-dotnet-rows",
  "space3d-dotnet-scenes",
  "space3d-dotnet-wire",
@@ -5472,10 +5473,46 @@ dependencies = [
  "space3d",
  "space3d-dotnet-client",
  "space3d-dotnet-host",
+ "space3d-dotnet-online",
  "space3d-dotnet-rows",
  "space3d-dotnet-schema",
  "space3d-dotnet-window",
  "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-online"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-db",
+ "space3d-dotnet-client",
+ "space3d-dotnet-host",
+ "space3d-dotnet-wire",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-tasks",
+ "tracing",
+ "url",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-dotnet-online-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d",
+ "space3d-core",
+ "space3d-db",
+ "space3d-dotnet-client",
+ "space3d-dotnet-host",
+ "space3d-dotnet-online",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-wire",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-server",
+ "tempfile",
 ]
 
 [[package]]
@@ -5524,6 +5561,7 @@ dependencies = [
  "space3d-replication",
  "space3d-server",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -5551,6 +5589,7 @@ dependencies = [
  "space3d",
  "space3d-dotnet-client",
  "space3d-dotnet-host",
+ "space3d-dotnet-online",
  "space3d-dotnet-schema",
  "space3d-dotnet-wire",
  "wasm-bindgen",

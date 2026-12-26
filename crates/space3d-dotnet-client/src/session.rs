@@ -1,5 +1,6 @@
 //! What the client keeps for C#: the things C# was told of, and the messages that C# has not taken yet.
 
+use crate::pace::{Pace, now};
 use space3d::core::hecs::Entity;
 use space3d::core::{EventReader, Events, Resources, SystemCtx, Transform};
 use space3d::tracing;
@@ -7,7 +8,7 @@ use space3d_dotnet_host::Bridge;
 use space3d_dotnet_schema::{MessageSlot, MovementProblem, Protocol, message_slot};
 use space3d_replication::FromServer;
 use space3d_replication::client::{ConnectionEvent, ConnectionState, FailReason, NetClient};
-use space3d_replication::protocol::handshake::DisconnectCode;
+use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -35,6 +36,8 @@ pub(crate) struct Session {
     pub why: String,
     /// The link to a room broke, and the client is on its way back.
     pub returning: bool,
+    /// When what the game asks with `NET_CONNECT` starts.
+    pub pace: Pace,
     readers: Vec<EventReader>,
     connection: EventReader,
 }
@@ -49,6 +52,7 @@ impl Session {
             inbox: VecDeque::new(),
             why: String::new(),
             returning: false,
+            pace: Pace::default(),
         }
     }
 
@@ -58,6 +62,7 @@ impl Session {
         self.known.clear();
         self.inbox.clear();
         self.why.clear();
+        self.pace = Pace::default();
     }
 
     /// Take the new events of the engine's client.
@@ -109,6 +114,10 @@ impl Session {
 /// Why a connection that gave up gave up, for a person.
 pub(crate) fn gave_up(reason: &FailReason) -> String {
     match reason {
+        // Only a name, at a server that takes players from its player service.
+        FailReason::Rejected(reject) if reject.code == RejectCode::DevAuthDisabled => {
+            "this server needs accounts: connect with https://host".to_owned()
+        }
         FailReason::Rejected(reject) => reject.message.clone(),
         FailReason::Disconnected(code, message) => format!("{code:?}: {message}"),
         FailReason::Unreachable(why) => why.clone(),
@@ -118,12 +127,23 @@ pub(crate) fn gave_up(reason: &FailReason) -> String {
 /// Once a frame, after the engine took what came from the server.
 pub(crate) fn collect(ctx: &mut SystemCtx) {
     let playing = ctx.resources.get::<Bridge>().is_some_and(Bridge::is_playing);
+    let now = now(ctx);
+    // A connect that waited for its turn: none once the game stopped.
+    let due = ctx.resources.get_mut::<Session>().and_then(|session| {
+        if !playing {
+            session.pace.cancel();
+        }
+        session.pace.due(now)
+    });
     let Some(client) = ctx.resources.get_mut::<NetClient>() else {
         return;
     };
     // A game that stopped leaves its room.
     if !playing && *client.state() != ConnectionState::Idle {
         client.disconnect();
+    }
+    if let Some(target) = due {
+        client.connect(target);
     }
     let syncing = matches!(client.state(), ConnectionState::Syncing | ConnectionState::Connected);
     let online = *client.state() == ConnectionState::Connected;

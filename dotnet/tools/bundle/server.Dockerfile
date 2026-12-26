@@ -5,10 +5,11 @@
 #   2. dotnet build -c Release                                          (makes bin/page/game)
 #   3. docker build -f space3d/server/Dockerfile -t my-game-server .    (in the game's folder)
 #
-# It takes players and health checks (/healthz, /readyz) on port 7777, and drains and ends on SIGTERM. It is set
-# for production: it wants the secrets SPACE3D_KEYS (`k1:` and 32 random bytes in base64) and SPACE3D_ADMIN_TOKENS
-# (16 characters or more), and takes no player who only gives a name, which is all a C# game can do so far: see the
-# Multiplayer section of the README. Settings: SPACE3D__SECTION__KEY variables (`--print-default-config` shows them).
+# It takes players, their guest accounts and health checks (/healthz, /readyz) on port 7777, and drains and ends on
+# SIGTERM. It is set for production: it wants the secrets SPACE3D_KEYS (`k1:` and 32 random bytes in base64) and
+# SPACE3D_ADMIN_TOKENS (16 characters or more), and takes no player who only gives a name. Players on other machines
+# need a proxy with TLS before it and SPACE3D__GAME__PUBLIC_URL=wss://HOST/play: see "Put it online" in the README.
+# Settings: SPACE3D__SECTION__KEY variables (`--print-default-config` shows them).
 ARG PLATFORM=linux/amd64
 FROM --platform=$PLATFORM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled
 WORKDIR /app

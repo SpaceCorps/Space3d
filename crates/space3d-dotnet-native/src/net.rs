@@ -1,5 +1,5 @@
-//! What C# gives the player of a multiplayer game (`space3d-dotnet-client`): the protocol of the game, and the two
-//! functions that run inside the engine's ticks.
+//! What C# gives the player of a multiplayer game (`space3d-dotnet-client`, with the sign-in of
+//! `space3d-dotnet-online`): the protocol of the game, and the two functions that run inside the engine's ticks.
 
 use super::span;
 use space3d::prelude::App;
@@ -52,5 +52,8 @@ pub(crate) unsafe fn client(setup: &NetSetup) -> Result<impl FnOnce(&mut App), S
             unsafe { input(context.get(), to.as_mut_ptr(), to.len() as u32) as usize }
         }),
     };
-    Ok(move |app: &mut App| space3d_dotnet_client::add(app, protocol, hooks))
+    Ok(move |app: &mut App| {
+        space3d_dotnet_client::add(app, protocol, hooks);
+        space3d_dotnet_online::add(app);
+    })
 }

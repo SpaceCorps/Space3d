@@ -215,21 +215,47 @@ impl Http {
 
     /// Client with custom defaults.
     pub fn with_config(config: HttpConfig) -> Self {
+        Self::build(config, None)
+    }
+
+    /// A client for requests that carry a secret: it follows no redirect, so what is sent goes to the address that was
+    /// asked and nowhere else, and a 3xx answer comes back as it is. With `direct` it uses no proxy either (of the
+    /// environment or of the system), for a server on this machine that is spoken to without TLS. In a browser,
+    /// `fetch` decides both.
+    pub fn for_secrets(config: HttpConfig, direct: bool) -> Self {
+        Self::build(config, Some(direct))
+    }
+
+    fn build(config: HttpConfig, secrets: Option<bool>) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        let client = crate::tls::http_client_builder()
-            .user_agent(config.user_agent.clone())
-            .tcp_nodelay(true)
-            // Drop idle pooled connections before servers close them (`HttpServer` closes idle
-            // keep-alive connections after its 15 s header-read timeout), so a request never
-            // races the server's close.
-            .pool_idle_timeout(std::time::Duration::from_secs(5))
-            .build()
-            .unwrap_or_else(|e| {
-                tracing::error!("failed to build configured http client ({e}); using defaults");
-                reqwest::Client::new()
-            });
+        let client = {
+            let guarded = |builder: reqwest::ClientBuilder| match secrets {
+                None => builder,
+                Some(direct) => {
+                    let builder = builder.redirect(reqwest::redirect::Policy::none());
+                    if direct { builder.no_proxy() } else { builder }
+                }
+            };
+            guarded(crate::tls::http_client_builder())
+                .user_agent(config.user_agent.clone())
+                .tcp_nodelay(true)
+                // Drop idle pooled connections before servers close them (`HttpServer` closes idle
+                // keep-alive connections after its 15 s header-read timeout), so a request never
+                // races the server's close.
+                .pool_idle_timeout(std::time::Duration::from_secs(5))
+                .build()
+                .unwrap_or_else(|e| {
+                    tracing::error!("failed to build configured http client ({e}); using defaults");
+                    guarded(crate::tls::http_client_builder())
+                        .build()
+                        .expect("an HTTP client with the defaults")
+                })
+        };
         #[cfg(target_arch = "wasm32")]
-        let client = reqwest::Client::new();
+        let client = {
+            let _ = secrets;
+            reqwest::Client::new()
+        };
         Self {
             client,
             config: Arc::new(config),

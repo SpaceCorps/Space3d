@@ -2,6 +2,7 @@
 //! thing). `Net` of the C# library makes them.
 
 use crate::follow;
+use crate::pace::now;
 use crate::session::{Known, Session, gave_up};
 use space3d::core::hecs::{Entity, World};
 use space3d::core::{Name, SystemCtx, Transform};
@@ -32,8 +33,11 @@ impl Extension for Requests {
 
     fn command(&mut self, ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
         match op {
-            wire::NET_CONNECT => connect(ctx, words.text()?, words.text()?),
-            wire::NET_LEAVE => ctx.resources.get_mut::<NetClient>()?.disconnect(),
+            wire::NET_CONNECT => ask(ctx, words.text()?, words.text()?),
+            wire::NET_LEAVE => {
+                ctx.resources.get_mut::<Session>()?.pace.cancel();
+                ctx.resources.get_mut::<NetClient>()?.disconnect();
+            }
             wire::NET_SEND => send(ctx, words.u32()?, words.counted()?),
             wire::NET_BIND => bind(ctx, &mut words)?,
             _ => return None,
@@ -66,12 +70,57 @@ fn problem(ctx: &mut SystemCtx, text: String) {
     }
 }
 
-fn connect(ctx: &mut SystemCtx, url: &str, name: &str) {
-    if !(url.starts_with("ws://") || url.starts_with("wss://")) {
-        problem(
-            ctx,
-            format!("{url} is not the address of a server: it starts with ws:// or wss://"),
-        );
+/// Whether `url` can be the address of a room; says what is wrong when it cannot.
+fn is_room(ctx: &mut SystemCtx, url: &str) -> bool {
+    let fits = url.starts_with("ws://") || url.starts_with("wss://");
+    if !fits {
+        let text = format!("{url} is not the address of a server: it starts with ws:// or wss://");
+        // Said once, not in every tick that the game asks.
+        if ctx.resources.get::<Session>().is_none_or(|session| session.why != text) {
+            problem(ctx, text);
+        }
+    }
+    fits
+}
+
+/// What the game asks with `NET_CONNECT`: the room at `url` with just a name, at once or in its turn, in place of
+/// the one there is.
+fn ask(ctx: &mut SystemCtx, url: &str, name: &str) {
+    if !is_room(ctx, url) {
+        return;
+    }
+    let now = now(ctx);
+    let failed = match ctx.resources.get::<NetClient>().map(NetClient::state) {
+        Some(ConnectionState::Failed(reason)) => Some(gave_up(reason)),
+        _ => None,
+    };
+    let Some(session) = ctx.resources.get_mut::<Session>() else {
+        return;
+    };
+    // Trying the same again: what went wrong stays said until this try ends.
+    if !session.pace.is_again(url, name) {
+        session.why.clear();
+    } else if let Some(failed) = failed {
+        session.why = failed;
+    }
+    let target = session.pace.ask(url, name, now);
+    let Some(client) = ctx.resources.get_mut::<NetClient>() else {
+        return;
+    };
+    if *client.state() != ConnectionState::Idle {
+        client.disconnect();
+    }
+    if let Some(target) = target {
+        client.connect(target);
+    }
+}
+
+/// Start a connection to the room at `url`, in place of the one there is or that waits.
+pub(crate) fn connect(ctx: &mut SystemCtx, url: &str, target: ConnectTarget) {
+    if let Some(session) = ctx.resources.get_mut::<Session>() {
+        session.pace.cancel();
+    }
+    if !is_room(ctx, url) {
         return;
     }
     let Some(client) = ctx.resources.get_mut::<NetClient>() else {
@@ -80,10 +129,7 @@ fn connect(ctx: &mut SystemCtx, url: &str, name: &str) {
     if *client.state() != ConnectionState::Idle {
         client.disconnect();
     }
-    client.connect(ConnectTarget::Dev {
-        url: url.to_owned(),
-        name: name.to_owned(),
-    });
+    client.connect(target);
 }
 
 fn send(ctx: &mut SystemCtx, index: u32, bytes: &[u8]) {
@@ -211,6 +257,8 @@ fn poll(ctx: &mut SystemCtx, reply: &mut Writer) -> Option<()> {
     let client = ctx.resources.get::<NetClient>()?;
     let session = ctx.resources.get::<Session>()?;
     let (status, why) = match client.state() {
+        // A connect that waits for its turn.
+        ConnectionState::Idle if session.pace.is_waiting() => (wire::NET_CONNECTING, session.why.clone()),
         ConnectionState::Idle => (wire::NET_OFFLINE, session.why.clone()),
         ConnectionState::Connecting { .. } | ConnectionState::Handshaking | ConnectionState::Syncing => {
             // The whole way back to a room after the link broke is one thing to the game, not a new connection.
