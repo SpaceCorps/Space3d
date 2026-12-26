@@ -1,13 +1,18 @@
 name: C# games on Android
 # The engine library of a C# game's Android app (crates/space3d-dotnet-native), for phones (arm64) and emulators
 # (x86_64). Built with the runner's NDK and looked into: it needs only Android's own libraries, has the functions
-# that NativeActivity and C# look for, and is aligned for 16 KB pages, which Google Play asks for.
+# that NativeActivity and C# look for, and is aligned for 16 KB pages, which Google Play asks for. Then the app
+# (dotnet/src/Space3d.Android, Gem Hunt) runs on an emulator, where a finger rolls the ball.
 on:
   push:
     branches: [main]
-    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml"]
+    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
+            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Android/**", "dotnet/templates/basic/**",
+            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/Directory.Build.props", "dotnet/global.json"]
   pull_request:
-    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml"]
+    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
+            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Android/**", "dotnet/templates/basic/**",
+            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/Directory.Build.props", "dotnet/global.json"]
   workflow_dispatch:
 
 permissions:
@@ -25,10 +30,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [aarch64-linux-android, x86_64-linux-android]
+        include:
+          - { abi: arm64-v8a, target: aarch64-linux-android }
+          - { abi: x86_64, target: x86_64-linux-android }
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
+      ABI: ${{ matrix.abi }}
       TARGET: ${{ matrix.target }}
     defaults:
       run:
@@ -40,33 +48,16 @@ jobs:
       - run: rustup target add "$TARGET"
       - uses: Swatinem/rust-cache@v2
         with:
+          workspaces: ". -> dotnet/artifacts/cargo"
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The clang of API 28 (Android 9, the oldest the engine's apps run on), from the runner's latest NDK: its
-      # default one is older, and does not align for 16 KB pages by itself.
-      - name: The compiler and linker of the NDK
-        run: |
-          bin=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
-          clang=$bin/${TARGET}28-clang
-          test -x "$clang"
-          name=${TARGET//-/_}
-          {
-            echo "NDK_BIN=$bin"
-            echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME"
-            echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME"
-            echo "CC_$name=$clang"
-            echo "AR_$name=$bin/llvm-ar"
-            echo "CARGO_TARGET_${name^^}_LINKER=$clang"
-          } >> "$GITHUB_ENV"
-      # --no-undefined: a function that Android 9 lacks stops the build here. Without it the library links, and
-      # then does not load on such a phone.
+      # With the runner's latest NDK: its default one is older, and does not align for 16 KB pages by itself.
       - name: Build the library
-        run: >-
-          cargo rustc --locked --release -p space3d-dotnet-native --target "$TARGET"
-          --config 'profile.release.strip=true' -- -C link-arg=-Wl,--no-undefined
+        run: bash dotnet/tools/build-engine.sh android "$ABI"
       - name: What it needs, its functions and its pages
         run: |
-          lib=${CARGO_TARGET_DIR:-target}/$TARGET/release/libspace3d_dotnet_native.so
+          lib=dotnet/artifacts/android/$ABI/libspace3d_dotnet_native.so
+          NDK_BIN=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
           ls -l "$lib"
 
           # It may need only libraries of Android 9 itself: the app brings no other with it. A C++ dependency would
@@ -102,6 +93,64 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: space3d-dotnet-native-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/libspace3d_dotnet_native.so
+          path: dotnet/artifacts/android/${{ matrix.abi }}/libspace3d_dotnet_native.so
           if-no-files-found: error
+          retention-days: 7
+
+  # The app with both libraries, played on an emulator (x86_64): C# has to tick, and a finger has to roll the ball.
+  app:
+    needs: library
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: space3d-dotnet-native-aarch64-linux-android
+          path: dotnet/artifacts/android/arm64-v8a
+      - uses: actions/download-artifact@v8
+        with:
+          name: space3d-dotnet-native-x86_64-linux-android
+          path: dotnet/artifacts/android/x86_64
+      - uses: actions/setup-dotnet@v6
+        with: { global-json-file: dotnet/global.json }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: The .NET workload for Android, and the platform it builds for
+        working-directory: dotnet
+        run: |
+          dotnet workload install android --version 11.0.101.2
+          # The runner's SDK has its licences accepted: nothing to answer.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" < /dev/null > /dev/null
+      - name: The app
+        working-directory: dotnet
+        run: >-
+          dotnet build src/Space3d.Android -c Release
+          -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
+      - name: Hardware acceleration for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # Lavapipe draws Vulkan on the processor. With SwiftShader, only one of the first frames reaches the screen.
+      - name: Play it on an emulator
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu lavapipe
+          script: node dotnet/tools/try-android.mjs dotnet/artifacts/dotnet/bin/Space3d.Android/release/org.spacecorps.space3d.gemhunt-Signed.apk
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: space3d-android-app
+          path: |
+            dotnet/artifacts/pictures
+            dotnet/artifacts/dotnet/bin/Space3d.Android/release/*-Signed.apk
+          if-no-files-found: ignore
           retention-days: 7
