@@ -2,7 +2,9 @@
 //! per room `App`. The gateway (`space3d-server`) or the harness feeds it through a bounded
 //! [`NetInbox`]; it answers through each link's [`LinkTx`].
 //!
-//! Per room tick (one `App::update(step)` = exactly one fixed tick):
+//! Per room update. `space3d-server` runs exactly one fixed tick in each (`App::update(step)`);
+//! a room driven by frame time (a listen server, a test) runs none, one or several. An update is
+//! a **send tick** when at least `send_interval` ticks have passed since the last one.
 //!
 //! | stage | system | work |
 //! |---|---|---|
@@ -235,7 +237,8 @@ pub struct ServerNetConfig {
     pub room_epoch: u32,
     /// `Hello::game_id` accepted by this room.
     pub game_id: String,
-    /// Snapshot every `send_interval` ticks (default 2 → 30 Hz at 60 Hz).
+    /// Ticks between snapshots (default 2 → 30 Hz at 60 Hz). A room that runs several ticks in
+    /// an update sends at most once in it, and never sooner than this after the last time.
     pub send_interval: u8,
     /// Slots (default 16).
     pub max_clients: u16,
@@ -460,6 +463,9 @@ pub struct NetServer {
     pub(crate) pending: Vec<PendingEvent>,
     pub(crate) messages: Vec<QueuedMessage>,
     pub(crate) tick_started_at: Duration,
+    /// The last send tick, and whether this update is one (see [`NetServer::begin_send`]).
+    last_send: Tick,
+    pub(crate) send_due: bool,
     stall: stall::StallWatch,
 }
 
@@ -490,8 +496,25 @@ impl NetServer {
             pending: Vec::new(),
             messages: Vec::new(),
             tick_started_at: Duration::ZERO,
+            last_send: Tick::ZERO,
+            send_due: false,
             stall: Default::default(),
         }
+    }
+
+    /// Decide, once per update, whether its tick is a send tick, for `server_collect` and
+    /// `server_send` alike: at least `send_interval` ticks have passed since the last one. An
+    /// update runs none, one or several ticks, so this cannot be read off the tick number: a room
+    /// driven by frame time would step over every multiple of `send_interval` for as long as its
+    /// frame rate holds.
+    pub(crate) fn begin_send(&mut self) -> bool {
+        let interval = u32::from(self.config.send_interval.max(1));
+        // Wrapping: a tick set back (a restored room) is due at once.
+        self.send_due = self.tick.0.wrapping_sub(self.last_send.0) >= interval;
+        if self.send_due {
+            self.last_send = self.tick;
+        }
+        self.send_due
     }
 
     /// Settings.

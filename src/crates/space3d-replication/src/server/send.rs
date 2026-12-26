@@ -240,8 +240,7 @@ pub(crate) fn server_send(ctx: &mut SystemCtx) {
             return;
         }
         distribute_messages(server, registry);
-        let interval = u32::from(server.config.send_interval.max(1));
-        let send_tick = server.tick.0.is_multiple_of(interval);
+        let send_tick = server.send_due;
         let mut kicks = Vec::new();
         let clients = server.slots.ids();
         for c in clients {
@@ -358,7 +357,9 @@ fn send_client(
             if backlog < config.backlog_skip_bytes / 2 {
                 slot.divider = 1;
             }
-            if !(tick.0 / interval).is_multiple_of(slot.divider.max(1)) {
+            // Halved and further: by the ticks since this client's last snapshot, not by the
+            // tick number (see `NetServer::begin_send`).
+            if slot.divider > 1 && tick.0.wrapping_sub(slot.snapshot_tick.0) < interval * slot.divider {
                 snapshot_due = false;
             }
         }
@@ -390,6 +391,7 @@ fn send_client(
     let reliable: Vec<OutBlock> = std::mem::take(&mut slot.out_reliable);
     let mut snapshots: Vec<Part> = Vec::new();
     if snapshot_due {
+        slot.snapshot_tick = tick;
         let max_block = if slot.datagram {
             caps.max_unreliable.saturating_sub(DATAGRAM_OVERHEAD).max(64)
         } else {
