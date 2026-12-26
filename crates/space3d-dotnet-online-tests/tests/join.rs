@@ -756,6 +756,22 @@ fn new_names_take_no_room_from_loads_and_saves() {
     assert_eq!(player.game().name, "Name100");
 }
 
+/// Only the newest of the new names counts. It goes after what was asked before it, which `Net` wrote with the name of
+/// that time: a load that signs in first would else name the account as it was called then.
+#[test]
+fn a_name_set_after_a_load_is_the_one_kept() {
+    let server = server(free_port(), Db::open_in_memory());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    // All in one tick, before the first sign-in.
+    player.data(wire::NET_NAME, url, "Ann", folder.path(), 0, &[]);
+    player.data(wire::NET_LOAD, url, "Ann", folder.path(), 1, &["settings"]);
+    player.data(wire::NET_NAME, url, "Bob", folder.path(), 0, &[]);
+    player.data(wire::NET_LOAD, url, "Bob", folder.path(), 2, &["settings"]);
+    assert_eq!(player.answers(2), [done(1), done(2)]);
+    assert_eq!(player.game().name, "Bob");
+}
+
 /// Two sign-ins at once on a new device would each make a secret, so one waits for the session of the other.
 #[test]
 fn a_load_and_a_sign_in_into_a_room_sign_in_once_between_them() {

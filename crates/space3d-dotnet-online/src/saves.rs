@@ -103,16 +103,13 @@ pub(crate) struct Saves {
 
 impl Saves {
     /// Do `what` once its turn comes. A rename takes no answer, and its `id` is 0. Only the last name of an account
-    /// counts: it takes the place of the one that still waits, and takes no room from loads and saves.
+    /// counts: the one that still waits goes, and the new one waits behind the loads and saves asked before it, which
+    /// may sign in with an older name. Renames take no room from loads and saves.
     pub fn ask(&mut self, id: u32, who: Who, what: What) {
         if matches!(what, What::Rename) {
             let same =
                 |other: &Who| (&other.url, &other.profile, &other.folder) == (&who.url, &who.profile, &who.folder);
-            let waits = self.waiting.iter().position(|(id, other, _)| *id == 0 && same(other));
-            if let Some(at) = waits {
-                self.waiting[at].1 = who;
-                return;
-            }
+            self.waiting.retain(|(id, other, _)| *id != 0 || !same(other));
         } else if self.waiting.iter().filter(|(id, ..)| *id != 0).count() >= MOST_WAITING {
             let why = "too many loads and saves wait their turn";
             self.answers.push_back(Answer::new(id, Err(why.into())));
