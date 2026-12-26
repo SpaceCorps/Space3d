@@ -1,411 +1,152 @@
-# Space3d: cross-platform 3D game engine in Rust
-
-[![A space battle rendered with Space3d](site/public/img/og.png)](https://space3d.dev)
+# Space3d — a cross-platform 3D game engine in Rust
 
 [![CI](https://github.com/SpaceCorps/Space3d/actions/workflows/ci.yml/badge.svg)](https://github.com/SpaceCorps/Space3d/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/SpaceCorps/Space3d?label=version)](https://github.com/SpaceCorps/Space3d/releases/latest)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/SpaceCorps/Space3d?label=release)](https://github.com/SpaceCorps/Space3d/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**One Rust codebase for desktop, the web, Android and iOS, with testing built in from the first
-line.** Space3d is the engine behind the space MMO [SpaceCorps 2027](https://play.spacecorps.tech/).
+Space3d is an open-source Rust game engine for **Windows, macOS, Linux, the web, Android and iOS**.
+Build a scene in the editor, render it with **wgpu**, and test gameplay one tick at a time with
+`cargo test`. The same Rust game code runs natively and in the browser through WebAssembly.
 
-[Website](https://space3d.dev) · [Documentation](https://space3d.dev/docs/) · [Install](#install) · [Quickstart](#quickstart) · [Platform support](#platform-support) · [Examples](#examples)
+**[Try the 3D editor](https://space3d.dev/play/editor/)** · [Play the examples](https://space3d.dev/examples.html) · [Quickstart](#quickstart) · [Documentation](https://space3d.dev/docs/) · [CLI reference](https://space3d.dev/cli/)
 
-Space3d is a small, modular engine built on [wgpu](https://wgpu.rs) and
-[winit](https://github.com/rust-windowing/winit): an ECS (hecs) with a deterministic fixed
-tick, a GPU-driven renderer that draws a million instances in a handful of draw calls, async
-assets/networking/database access that never blocks a frame, and a test harness where input
-simulation and golden screenshots are ordinary `cargo test`s. The `space3d` CLI scaffolds a
-game, builds it for every platform, serves the web build, runs the storybook and publishes
-releases to GitHub.
+[![Space3d renders five ships exchanging fire among asteroids, with engine trails, shield ripples and a particle explosion](src/site/public/img/og.png)](https://space3d.dev/play/graphics_showcase/)
 
-```rust
-use space3d::prelude::*;
-
-struct Spin;
-
-fn build(app: &mut App) {
-    app.add_plugin(DefaultPlugins::new().title("Hello cube"));
-    app.add_system(Stage::Startup, |ctx| {
-        let cube = ctx.resources.expect_mut::<RenderAssets>().add_mesh(MeshData::cube(1.0));
-        ctx.world.spawn((Transform::default(), Mesh3d(cube), Material::srgb(0.9, 0.4, 0.2), Spin));
-        ctx.world.spawn((Transform::default().looking_at(Vec3::new(-0.4, -1.0, -0.3), Vec3::Y), DirectionalLight::default()));
-        ctx.world.spawn((Transform::from_xyz(0.0, 1.5, 4.0).looking_at(Vec3::ZERO, Vec3::Y), Camera3d::default()));
-    });
-    app.add_system(Stage::FixedUpdate, |ctx| {
-        let dt = ctx.time().fixed_delta.as_secs_f32();
-        for (t, _) in ctx.world.query_mut::<(&mut Transform, &Spin)>() {
-            t.rotation *= Quat::from_rotation_y(dt);
-        }
-    });
-}
-
-// `fn main` on desktop, `#[wasm_bindgen(start)]` on the web,
-// `android_main` on Android, `extern "C" start_app` on iOS.
-space3d::main!(build);
-```
-
-## Features
-
-* **Everything is a plugin.** `DefaultPlugins` / `MinimalPlugins` groups; every engine crate is
-  optional behind a cargo feature of the `space3d` facade.
-* **Deterministic simulation.** `Stage::FixedUpdate` runs at a fixed `TickRate` (60 Hz by
-  default), decoupled from the frame rate; tests drive time with `App::step_ticks(n)`.
-* **Renderer (wgpu 30).** Metallic/roughness lighting, directional + point lights, textures,
-  render-to-texture, MSAA; automatic instancing of ECS entities and explicit
-  `InstanceBuffer<T>`s for 1M+ instances; GPU frustum culling + (multi-)indirect draws with a CPU
-  fallback (WebGL2); dirty-range uploads through a staging belt; headless rendering and capture.
-* **Graphics.** HDR with AgX/ACES/Khronos tonemapping, bloom, auto exposure, color grading and
-  LUTs, FXAA, lens effects, screen-space distortion; normal, ORM and emissive maps lit straight
-  from glTF, every blend mode; cubemap skyboxes with image-based lighting; a shadow-casting sun;
-  100k GPU particles with ribbons, beams, flipbooks and a built-in effect library; render nodes
-  and HDR overlay stages for custom effects; `GraphicsQuality` presets from WebGL2 to Ultra
-  ([below](#graphics)).
-* **Never block the frame.** I/O runs on `space3d_tasks` (tokio natively,
-  `wasm-bindgen-futures` on the web); CPU work on a compute pool; systems only poll
-  `Task`s or register `AsyncQueue` callbacks.
-* **Assets.** Async asset server with typed handles and hot reload; PNG/JPEG/WebP/…, glTF/GLB and
-  OBJ; texture editing (resize, filters, brushes, flood fill, generators, undo/redo) and mesh
-  editing (normals, weld, subdivide, extrude, UV projection, decimation, OBJ/glTF export).
-* **Networking.** HTTP client and WebSocket client on every platform; HTTP/WebSocket servers
-  (axum) natively; typed channels for replication.
-* **Persistence.** SQLite on a worker thread (migrations, KV store, save slots with
-  thumbnails, leaderboards) with a `localStorage` fallback on the web.
-* **Physics, audio, scenes.** rapier rigid bodies/colliders/raycasts on the fixed tick; kira
-  audio with spatial emitters; RON/JSON scenes, prefabs and world snapshots.
-* **UI and tools.** egui integration with a compact debug overlay (F3), profiler (F4) and
-  console; an opt-in compact density (`app.insert_resource(UiTheme::compact())`); Chinese and
-  Japanese line breaking (kinsoku, plus no break before a no-break space or after an opening
-  bracket) in egui's text layout (both in [docs/ui.md](docs/ui.md));
-  scene inspector, texture and model editors; a storybook for isolated, parameterized scenes.
-* **Testing.** Headless `TestApp`, tick-accurate keyboard/mouse/touch/gamepad simulation and
-  recorded input scripts, golden screenshots with diff images and an HTML report, determinism
-  and performance assertions. GPU tests skip when there is no adapter.
-* **Shipping.** `space3d` CLI for desktop, web (wasm-bindgen), Android (cargo-apk) and iOS
-  (Xcode via XcodeGen) builds, a local web server with cross-origin isolation, GitHub Actions
-  generation and GitHub releases; in-game update checker and opt-in crash reporter.
-
-## Architecture
-
-```text
-                        ┌──────────────────────────── your game ─────────────────────────────┐
-                        │  build(app) · GamePlugin · systems · stories · tests                │
-                        └───────────────┬──────────────────────────────────────┬─────────────┘
-                                        │ space3d::prelude / space3d::main!     │ space3d::test
-┌─────────────── space3d (facade: features, DefaultPlugins, MinimalPlugins, entry points) ─────┐
-│                                                                                               │
-│  platform ── winit runner (desktop · web canvas · Android NativeActivity · iOS UIKit), Input  │
-│     │                                                                                         │
-│  render ──── wgpu: mesh arena · PBR maps · lights · IBL · shadows · HDR · post · nodes        │
-│  particles ─ GPU/CPU effects: sprites · ribbons · beams · built-in library                    │
-│  ui ──────── egui overlay · debug overlay · profiler · console        editor ── inspectors    │
-│  assets ──── asset server · loaders · hot reload · texture/mesh editing                       │
-│  physics (rapier) · audio (kira) · scene (RON) · net (HTTP/WS) · db (SQLite/localStorage)     │
-│  stories ─── storybook, gallery      test ── TestApp, input sim, goldens      github ── CI    │
-│                                                                                               │
-│  tasks ───── spawn / spawn_compute / Task::poll / AsyncQueue   (tokio · rayon · wasm futures) │
-│  core ────── App · Plugin · ECS (hecs) · Resources · Events · Stages · TickRate · Transform   │
-└───────────────────────────────────────────────────────────────────────────────────────────────┘
-
-Frame:  Startup (once) → PreUpdate (task completions, input, network inbox)
-        → FixedUpdate × N (deterministic simulation, physics) → Update → PostUpdate (transforms)
-        → Render → Last (event buffers, cleanup)
-```
-
-| crate | role |
-|---|---|
-| [`space3d`](crates/space3d) | facade: feature-gated re-exports, plugin groups, prelude, `main!` |
-| [`space3d-core`](crates/space3d-core) | App, Plugin, ECS, resources, events, stages, fixed tick, Transform |
-| [`space3d-tasks`](crates/space3d-tasks) | async runtime bridge, `Task`, `AsyncQueue` |
-| [`space3d-render`](crates/space3d-render) | wgpu renderer ([architecture](crates/space3d-render/ARCHITECTURE.md), [graphics](docs/graphics.md)) |
-| [`space3d-particles`](crates/space3d-particles) | particle effects drawn as a render node ([docs](docs/graphics/particles.md)) |
-| [`space3d-platform`](crates/space3d-platform) | winit runner for all platforms, input, action maps |
-| [`space3d-assets`](crates/space3d-assets) | asset server, loaders, hot reload, editing ops |
-| [`space3d-net`](crates/space3d-net) | HTTP/WebSocket clients and servers |
-| [`space3d-db`](crates/space3d-db) | SQLite / localStorage stores |
-| [`space3d-physics`](crates/space3d-physics) | rapier integration |
-| [`space3d-audio`](crates/space3d-audio) | kira integration |
-| [`space3d-scene`](crates/space3d-scene) | scenes, prefabs, snapshots |
-| [`space3d-level`](crates/space3d-level) | a game's `assets/scene.ron`: its components, `load_level`, `Tags` |
-| [`space3d-level-assets`](crates/space3d-level-assets) | the models and pictures a level names by path ([docs](docs/level-assets.md)) |
-| [`space3d-ui`](crates/space3d-ui) | egui integration, debug tools |
-| [`space3d-editor`](crates/space3d-editor) | scene inspector, texture and model editors |
-| [`space3d-stories`](crates/space3d-stories) | storybook |
-| [`space3d-test`](crates/space3d-test) | test harness |
-| [`space3d-github`](crates/space3d-github) | GitHub REST, update checker, crash reporter, CI templates |
-| [`space3d-cli`](crates/space3d-cli) | the `space3d` command |
-
-## Graphics
-
-![SpaceCorps look](crates/space3d-stories/tests/__screenshots__/Engine/Showcase/SpaceCorps_Look.png)
-
-The renderer draws a top-down space battle with every effect a space game needs — and nothing
-changes until a game asks: a camera without `PostProcess` renders exactly as before.
-
-```rust
-use space3d::particles::prelude::*;
-use space3d::prelude::*;
-
-ctx.world.spawn((
-    Transform::from_xyz(0.0, 400.0, 150.0).looking_at(Vec3::ZERO, Vec3::Y),
-    Camera3d::default(),
-    PostProcess::default().with_tonemapper(Tonemapper::AgXPunchy).with_exposure(0.5), // HDR + bloom
-    Skybox::new(nebula),                                   // a cubemap behind everything …
-    EnvironmentLight::new(nebula),                         // … that also lights the hulls
-));
-ctx.world.spawn((sun_transform, DirectionalLight::default(), DirectionalShadow::default()));
-let ship = space3d::assets::render::spawn_model(ctx.world, &hull, transform); // glTF maps as authored
-ctx.spawn_effect(builtin::EXPLOSION, EffectSpawn::at(p));   // one call: fireball, debris, flash, shockwave
-GraphicsQuality::recommended_for(renderer).apply(ctx.world, ctx.resources);  // Low on WebGL2
-```
-
-| feature | what you get |
-|---|---|
-| HDR, tonemapping, exposure | `PostProcess` on a camera: linear HDR scene, AgX / AgX punchy / ACES / Khronos PBR Neutral / Reinhard, manual or histogram auto exposure |
-| bloom | position-stable, energy-proportional, resolution-independent; emissive, particles and HDR skies glow |
-| post chain | color grading (white balance, lift/gamma/gain, 3D LUTs, WGSL hooks), FXAA, vignette, chromatic aberration, film grain |
-| distortion | heat haze and shockwaves from particles, `DistortionMaterial` meshes and render nodes |
-| city effects | opt-in on a `PostProcess` camera: height/distance fog with sun in-scatter, SSAO (GTAO, half-res, depth-aware blur), screen-space reflections with an IBL fallback; off on Low and in the Ldr fallback (`docs/graphics/post.md`) |
-| hardware ray tracing | opt-in `PostProcess::rt`: traced sun shadows, reflections and AO on devices with wgpu ray queries (BLAS per mesh, TLAS rebuilt only on change); SSR/SSAO/shadow map as lossless fallback; Ultra (High: reflections + AO at 1 ray); `SPACE3D_RT=0` forces off (`docs/graphics/ray-tracing.md`) |
-| materials | normal, ORM, metallic-roughness, occlusion and emissive maps; opaque, alpha-mask, alpha, premultiplied and additive blending; GGX shading |
-| glTF | every material slot straight from the file, sRGB/linear by slot, `texCoord` sets, texture transforms, MikkTSpace tangents |
-| sky and IBL | cubemaps from faces, three.js faces or panoramas (LDR/HDR); `Skybox`; diffuse + GGX-prefiltered specular baked on the GPU |
-| shadows | one directional shadow, fitted to a top-down camera, PCF 1–16 taps |
-| particles | GPU simulation (CPU on WebGL2), 100k+, sprites, ribbons, beams, flipbooks, soft particles, light flashes, sorting, LOD; 14 built-in space effects |
-| extension | render nodes (compute + draws in the frame's passes), HDR overlay stages, custom WGSL |
-| quality | `GraphicsQuality::{Low, Medium, High, Ultra}` for every knob; `recommended` per device; prewarm plans |
-| WebGL2 | every feature has a path (Ldr fallback, CPU particles, CPU culling) |
-
-The Battle reference scene (300 ships with PBR maps, 100k particles, IBL, shadows, bloom, MSAA)
-costs about **1.5 ms of GPU and 1.45 ms of CPU** per 1080p frame on an Apple M4 Max.
-Overview and how-tos: [docs/graphics.md](docs/graphics.md) · adopting it in a game:
-[docs/graphics/migration.md](docs/graphics/migration.md) · try it:
-`cargo run -p graphics_showcase --release`.
-
-## Install
-
-Prebuilt `space3d` CLI binaries are attached to every
-[GitHub Release](https://github.com/SpaceCorps/Space3d/releases) for Windows (x64, arm64),
-macOS (Apple silicon, Intel) and Linux (x64, arm64), each with a SHA-256 checksum. The install
-scripts download the latest release, refuse it if the checksum does not match, and put the
-binary on your PATH:
-
-```sh
-# macOS / Linux: installs to ~/.space3d/bin
-curl -fsSL https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.sh | sh
-```
-
-```powershell
-# Windows (PowerShell): installs to %LOCALAPPDATA%\space3d\bin and adds it to the user PATH
-irm https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.ps1 | iex
-```
-
-`SPACE3D_VERSION=v0.1.1` pins a release and `SPACE3D_INSTALL_DIR` picks the folder (both
-scripts). To verify by hand instead: download the archive and `SHA256SUMS` from the release page
-and run `sha256sum -c SHA256SUMS --ignore-missing`.
-
-Games still build with Rust (1.98+); `space3d doctor` lists the toolchain pieces each target
-needs. **Build from source** instead of a prebuilt binary:
-
-```sh
-cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli --locked
-# ... or from a checkout of this repository
-cargo install --path crates/space3d-cli --locked
-```
+*Open the [space battle](https://space3d.dev/play/graphics_showcase/) and press **1** to toggle bloom, **2** for shadows or **Q** to switch quality presets. [Read the Rust source](src/examples/graphics_showcase).*
 
 ## Quickstart
 
-```sh
-space3d doctor                           # lists what is missing, with the fix for each
+Install [Rust](https://rustup.rs/) 1.98 or newer. On Linux, install the [native development libraries](src/docs/platforms.md#desktop) first.
+Use a [prebuilt CLI](https://github.com/SpaceCorps/Space3d/releases/latest) or build it from source with Cargo.
 
-space3d new my_game --template 3d        # basic | 3d | multiplayer
+```sh
+cargo install --locked --git https://github.com/SpaceCorps/Space3d space3d-cli
+space3d new my_game
 cd my_game
-space3d run                              # desktop
-space3d serve                            # web: builds wasm, serves http://localhost:8080
-space3d test                             # input-simulation + screenshot tests
-space3d stories                          # storybook viewer
-space3d editor                           # editor with the game scene loaded
-space3d doctor                           # what is missing for web / Android / iOS, and how to fix it
+space3d run
 ```
 
-`space3d new` depends on Space3d via git by default; `--space3d-path ../Space3d` uses a local
-checkout. The generated project contains the game library (`build` + `GamePlugin`), the
-desktop/web entry point, a storybook binary, tests, `web/index.html`, a `mobile/` crate for
-Android and iOS, and a GitHub Actions workflow. See [docs/getting-started.md](docs/getting-started.md).
+Move the cube with **WASD** or the **arrow keys**. Close the window, change `PLAYER_SPEED`
+in [`src/lib.rs`](src/crates/space3d-cli/templates/basic/src/lib.rs) from `3.0` to `6.0`, then run
+`space3d run` again. The cube now moves twice as fast.
 
-Other commands: `space3d build --target desktop|web|android|ios [--release]`,
-`space3d publish --tag v1.0.0 [--dry-run]`, `space3d ci init --targets desktop,web,android,ios`,
-`space3d editor`, `space3d bench`. Every command takes `--dry-run` to print what it would run.
+| In your game directory | What happens |
+| --- | --- |
+| `space3d editor` | Edit the objects, lights and camera in `assets/scene.ron`. |
+| `space3d test` | Run gameplay tests and generate a screenshot comparison report. |
+| `space3d serve --watch` | Play at [localhost:8080](http://localhost:8080) and rebuild on save. |
+| `space3d doctor` | Check your toolchain and get commands for missing platform dependencies. |
 
-## Platform support
+For a physics game, start with `space3d new arena --template 3d`. For a client and an
+authoritative server, use `space3d new party --template multiplayer`.
+The [getting started guide](src/docs/getting-started.md) walks through the generated files.
 
-| | Windows | macOS | Linux | Web | Android | iOS |
-|---|---|---|---|---|---|---|
-| graphics backend | DX12 / Vulkan | Metal | Vulkan / GLES | WebGPU / WebGL2 | Vulkan / GLES | Metal |
-| typical draw path | GPU multi-draw-count | GPU multi-draw | GPU multi-draw-count | GPU indirect / CPU | GPU / CPU | GPU multi-draw |
-| entry point (`main!`) | `fn main` | `fn main` | `fn main` | `#[wasm_bindgen(start)]` | `android_main` | `start_app()` |
-| build | `space3d build` | `space3d build` | `space3d build` | `space3d build -t web` | `space3d build -t android` | `space3d build -t ios` |
-| input | keyboard, mouse | keyboard, mouse | keyboard, mouse | keyboard, mouse, touch | touch | touch |
-| audio | ✓ | ✓ | ✓ | ✓ (after a user gesture) | ✓ | ✓ |
-| database | SQLite | SQLite | SQLite | localStorage (KV/saves) | SQLite | SQLite |
-| HTTP / WebSocket client | ✓ | ✓ | ✓ | ✓ (fetch / WebSocket) | ✓ | ✓ |
-| HTTP / WebSocket server | ✓ | ✓ | ✓ | — | ✓ | ✓ |
-| hot reload | ✓ | ✓ | ✓ | — | — | — |
+## Playable Rust examples
 
-Details and per-platform setup: [docs/platforms.md](docs/platforms.md).
+Each demo runs in the browser. To run one locally, clone this repository and use its package name
+from the repository root, for example `cargo run --locked -p hello_cube`.
 
-## Testing and screenshots
+| Play in the browser | Try this | Source |
+| --- | --- | --- |
+| [Hello cube](https://space3d.dev/play/hello_cube/) | Press **Space** to pause the rotation. Follow the camera, light and mesh setup in one file. | [`hello_cube`](src/examples/hello_cube/src/lib.rs) |
+| [City at dusk](https://space3d.dev/play/city_demo/) | Press **F** to fly through the procedural city. Look for reflections on the wet streets. | [`city_demo`](src/examples/city_demo) |
+| [Physics playground](https://space3d.dev/play/physics_playground/) | Click to drop a rigid body, then press **R** to make it rain. | [`physics_playground`](src/examples/physics_playground) |
+| [GPU instancing](https://space3d.dev/play/instancing_million/) | Watch the moving band of cubes and compare the instance count with the bytes uploaded per frame. | [`instancing_million`](src/examples/instancing_million) |
+| [Save game](https://space3d.dev/play/save_game/) | Collect coins, save with **F5**, then restore with **F9**. | [`save_game`](src/examples/save_game) |
 
-Games test themselves with the same harness the engine uses:
+[Browse all examples](src/examples) · [Renderer performance and measurements](src/docs/performance.md)
+
+## How Space3d works
+
+- **Game logic** runs in systems that operate on a [hecs entity component system](src/crates/space3d-core). Put simulation in `Stage::FixedUpdate` (60 Hz by default) and frame-dependent work in `Stage::Update`. Plugins group related systems and resources.
+- **3D rendering** uses [wgpu](src/docs/graphics.md) for physically based materials, shadows, HDR, GPU instancing and [particles](src/docs/graphics/particles.md). Import glTF models, tune lighting in the [scene editor](src/docs/editor.md) and add custom render passes with [render nodes](src/docs/graphics/frame.md).
+- **Game assets and simulation** include [asynchronous asset loading](src/crates/space3d-assets), [Rapier physics](src/crates/space3d-physics), [spatial audio](src/crates/space3d-audio) and [visual scripting](src/docs/visual-scripting.md). The editor and game share the same scene file.
+- **Multiplayer** clients send input to a [dedicated Rust game server](src/docs/server.md). The [arena example](src/examples/multiplayer_arena) shows how to share simulation code, predict movement on the client and reconcile it with server snapshots.
+
+### Test gameplay without a GPU
+
+At 60 ticks per second, holding **Right** for 30 ticks should move the player half a second's
+worth of distance. The [starter game's input tests](src/crates/space3d-cli/templates/basic/tests/input.rs)
+check that rule without opening a window. Run them with `cargo test --test input` inside `my_game`.
 
 ```rust
+use my_game::{GamePlugin, PLAYER_SPEED};
 use space3d::prelude::*;
 use space3d::test::prelude::*;
 
 #[test]
-fn holding_right_moves_the_player() {
-    let mut app = TestApp::headless(320, 240);   // no window; renderer only if a GPU exists
-    app.add_plugin(my_game::GamePlugin);
-    app.hold_key(KeyCode::ArrowRight, 30);        // exactly 30 fixed ticks
-    assert!(app.translation(app.find_by_name("player").unwrap()).x > 1.0);
-    assert_screenshot!(&mut app, "moved_right");  // golden image in tests/__screenshots__/
+fn move_right_for_half_a_second() {
+    let mut app = TestApp::no_render();
+    app.add_plugin(GamePlugin);
+    app.step(); // Spawn the player.
+
+    let player = app.find_by_name("player").unwrap();
+    let start = app.translation(player);
+    app.hold_key(KeyCode::ArrowRight, 30);
+
+    let distance = app.translation(player).x - start.x;
+    assert!((distance - PLAYER_SPEED * 0.5).abs() < 1e-3);
 }
 ```
 
-* The first run writes the golden PNG; later runs compare (tolerances, SSIM, per-backend
-  variants) and write `*.actual.png` / `*.diff.png` on failure.
-* `space3d test` sets `SPACE3D_TEST_REPORT` and prints a summary with links into an HTML report
-  (expected / actual / diff side by side); `space3d test --update-snapshots` re-blesses.
-* Without a GPU adapter, screenshot tests skip instead of failing (`SPACE3D_REQUIRE_GPU=1`
-  makes them fail); CI uses a software Vulkan driver (lavapipe) so they run there too.
-* Determinism (`assert_deterministic`), frame budgets and allocation counts are assertions too.
+For visual tests, [save a reference screenshot](src/docs/testing.md) and inspect the expected,
+actual and difference images when a frame changes. Screenshot tests skip when no GPU adapter
+is available. Use [Storybook](src/docs/storybook.md) to isolate a scene or material and render a gallery of variations.
 
-More: [docs/testing.md](docs/testing.md).
+## Platform support
 
-## Storybook
+| Target | Graphics | Release build |
+| --- | --- | --- |
+| Windows, macOS, Linux | DirectX 12, Metal, Vulkan or OpenGL ES, depending on the OS | `space3d build --release` |
+| WebAssembly | WebGPU with a lower-detail WebGL2 fallback | `space3d build --target web --release` |
+| Android | Vulkan or OpenGL ES | `space3d build --target android --release` |
+| iOS | Metal | `space3d build --target ios --release` |
 
-A *story* is an isolated, parameterized scene — a prop, a material, a level chunk, a UI panel —
-with knobs (floats, colors, choices, …). The same story is browsed interactively, rendered into a
-static gallery, and checked as a golden screenshot test:
+See the [platform setup guide](src/docs/platforms.md) for the WebAssembly toolchain, Android SDK and NDK,
+and Xcode on macOS. The [web build guide](src/docs/web-size.md) covers compression and hosting.
 
-```sh
-space3d stories                                   # viewer
-space3d stories --headless --out target/stories   # PNGs + index.html gallery
-```
+**Can I write a game in C#?** The [C# SDK preview](src/dotnet/README.md) exposes a subset of the
+engine on desktop and in the browser. Its API can change. Rust projects do not require .NET.
 
-```rust
-space3d::stories::storybook_tests!(my_game::stories::storybook); // one golden per story
-```
+## Repository layout
 
-More: [docs/storybook.md](docs/storybook.md).
+Run Cargo from the repository root. The [workspace manifest](Cargo.toml) and [toolchain pin](rust-toolchain.toml)
+apply to the whole project.
 
-## Performance notes
+| Directory | Contents |
+| --- | --- |
+| [`src/crates/`](src/crates) | [Engine API](src/crates/space3d), [renderer](src/crates/space3d-render), [editor](src/crates/space3d-editor), [CLI](src/crates/space3d-cli) and supporting Rust crates |
+| [`src/examples/`](src/examples) | Playable demos, sample games and servers |
+| [`src/dotnet/`](src/dotnet) | C# SDK, templates, tools and tests |
+| [`src/docs/`](src/docs) · [`src/site/`](src/site) · [`src/daily/`](src/daily) | Engine guides, [space3d.dev](https://space3d.dev/) and the example publishing schedule |
+| [`src/integrations/`](src/integrations) · [`src/scripts/`](src/scripts) | Developer integrations, build scripts and benchmarks |
+| [`src/third_party/`](src/third_party) | Vendored dependencies and patches |
 
-Numbers from the renderer design ([ARCHITECTURE.md](crates/space3d-render/ARCHITECTURE.md)) and
-the [`instancing_million`](examples/instancing_million) example:
-
-* **1,000,000 cubes, one draw.** An explicit `InstanceBuffer<InstancePacked>` stores each instance
-  in **32 bytes** (position, uniform scale, snorm16 quaternion, unorm8 color, layer) — 2.5×
-  smaller than matrix + color — so a million instances are ~31 MiB of vertex data, culled on
-  the GPU by a compute pass (64 instances per workgroup, compacted in-workgroup) and drawn with
-  (multi-)indirect draws.
-* **Upload only what changed.** User buffers track dirty ranges (merged within 16 instances,
-  at most 64 ranges; >50 % dirty → one full copy). The example rewrites a 16,384-instance band
-  per frame and uploads **512 KiB** instead of 31 MiB; `--static` uploads **0 bytes** after the
-  first frame.
-* **Measured** (`cargo run -p instancing_million --release`, Apple M4 Max, Metal,
-  `GpuMultiDraw`): 1,000,000 cubes = 12 M triangles in **1 indirect draw call**, holding the
-  display's 120 Hz vsync while uploading 512 KiB per frame (0 KiB with `--static`).
-* **Static scenes cost nothing.** Renderer-owned buffers keep a CPU shadow and upload only
-  differing byte ranges: an unchanged scene with a still camera uploads **0 bytes** per frame;
-  moving one ECS entity uploads one **64-byte** matrix.
-* **No per-frame staging allocations.** All uploads go through a 4 MiB-chunk staging belt
-  recycled after the GPU is done; copies ≥ 1 MiB are split across rayon workers.
-* **Automatic batching.** Entities with equal mesh + material are sorted into one instanced draw,
-  so 1,000 identical-looking entities are one draw call even with separate `Material` values.
-* **One mesh arena.** All meshes share one vertex and one index buffer (36-byte vertices), so a
-  GPU multi-draw covers many meshes without rebinding.
-
-`RenderStats` (draw calls, instances, triangles, bytes uploaded, draw path, …) is a resource, and
-the debug overlay (F3) shows it live. More: [docs/performance.md](docs/performance.md).
-
-**Web download size.** `space3d build --target web --release` builds with a size-tuned profile,
-runs `wasm-opt` and writes `.br`/`.gz` copies, which `space3d serve` sends with
-`Content-Encoding`. The `basic` template's wasm went from 16.1 MB to 9.5 MB uncompressed
-(3.0 MB as brotli). Measurements and hosting notes: [docs/web-size.md](docs/web-size.md).
-
-## Examples
-
-| example | shows |
-|---|---|
-| [`hello_cube`](examples/hello_cube) | window, lit rotating cube |
-| [`instancing_million`](examples/instancing_million) | 1M instances, dirty-range uploads, stats overlay |
-| [`physics_playground`](examples/physics_playground) | rapier bodies, click/space to drop, raycasts |
-| [`multiplayer_chat`](examples/multiplayer_chat) | WebSocket server + clients in one binary |
-| [`save_game`](examples/save_game) | SQLite save slots + key/value settings |
-| [`async_loading`](examples/async_loading) | assets over HTTP + compute-pool meshes while the frame keeps ticking |
-| [`web_demo`](examples/web_demo) | a browser-first scene built with `space3d::main!` |
-| [`graphics_showcase`](examples/graphics_showcase) | the Battle reference scene with every graphics feature, quality tiers, egui HUD, headless PNG, web |
-| [`pbr_showcase`](examples/pbr_showcase) | a glTF ship with PBR maps, skybox + IBL, a shadow-casting sun, every blend mode |
-| [`post_processing`](examples/post_processing) | every post effect toggled with keys |
-| [`particles`](examples/particles), [`particles_stress`](examples/particles_stress) | the particle library in a small battle; 100k+ particles |
-| [`jungle_shooter`](examples/jungle_shooter) | a first-person shooter in a dense jungle city: instanced vegetation, wind, volumetric light shafts, the post stack, headless pictures |
-
-```sh
-cargo run -p hello_cube
-cargo run -p instancing_million --release
-SPACE3D_EXIT_AFTER_FRAMES=120 cargo run -p physics_playground   # smoke test: quit after 120 frames
-SPACE3D_HEADLESS=1 SPACE3D_EXIT_AFTER_FRAMES=60 cargo run -p hello_cube   # no window at all
-SPACE3D_HEADLESS=1 cargo run -p graphics_showcase --release   # writes graphics_showcase.png
-```
-
-## Games in C# (preview)
-
-Games can also be written in C#. They run on the same engine, built once in release mode, so a changed line is on the
-page after a C# compile and without a Rust build. Take C# for small games, alone or (within limits) together; take Rust
-for large online games, very many things or the best speed. It is a preview: the browser and the desktop, a part of the
-engine, and names may still change.
-Start at [dotnet/README.md](dotnet/README.md); the measurements are in [dotnet/docs/PROOF.md](dotnet/docs/PROOF.md).
-Nobody who writes a game in Rust needs .NET.
-
-## Dependency policy: latest stable only
-
-Every dependency is pinned to its newest **stable** release (no alpha/beta/rc) in
-`[workspace.dependencies]` of the root `Cargo.toml`; crates use `foo.workspace = true`. Before
-adding a crate, check `cargo search --limit 1 <crate>`. (Example: winit stays on 0.30.x because
-0.31 is still a beta.) One crate is patched: egui's `epaint`, vendored in `third_party/` with
-the kinsoku patch; an egui bump needs `python3 scripts/update-epaint.py`
-([third_party/README.md](third_party/README.md)).
+**Updating a local checkout?** Change path dependencies from `crates/space3d` to `src/crates/space3d`
+and the `epaint` patch from `third_party/epaint` to `src/third_party/epaint`. When creating a game
+with `--space3d-path`, pass the repository root to the updated CLI.
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md). In short: everything is a `Plugin`; never block the frame; the
-simulation lives in `FixedUpdate`; runtime crates must build for `wasm32-unknown-unknown`; GPU
-tests skip without an adapter; and
+Read the [contributor guide and crate map](AGENTS.md). To try a change locally, run the cube example
+and the workspace checks from the root.
 
 ```sh
-cargo fmt --all
+cargo run --locked -p hello_cube
+cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-## Related projects
-
-- [SpaceCorps 2027](https://github.com/SpaceCorps/play): the space MMO built on Space3d
-- [Space3d-Molecular](https://github.com/SpaceCorps/Space3d-Molecular): molecular dynamics with a live Space3d viewer
-- [open-apple-models](https://github.com/SpaceCorps/open-apple-models): tool calling and game AI for Apple's on-device Foundation Models
-- [rux](https://github.com/SpaceCorps/rux): one tool for Rust toolchains, builds and disk use
-
-Built by [SpaceCorps](https://spacecorps.tech). More projects: [github.com/SpaceCorps](https://github.com/SpaceCorps).
+Built by [SpaceCorps](https://spacecorps.tech) for [SpaceCorps 2027](https://play.spacecorps.tech/).
+See also [Space3d Molecular](https://github.com/SpaceCorps/Space3d-Molecular), a molecular dynamics viewer built on the engine.
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for the
-copyright line and the third-party code kept in this repository.
+Space3d is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for copyright and third-party notices.
 
-This covers the whole history: earlier revisions and other branches, some of which still carry
-the proprietary licence text from before the source was published, are offered under the
-Apache License 2.0 as well.
+The Apache License 2.0 also covers all earlier revisions and other branches, including those that
+still carry the proprietary license text from before the source was published.
 
 Unless you say otherwise, any contribution you submit for inclusion in Space3d is licensed
 under the same terms, without additional conditions.
