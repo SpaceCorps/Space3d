@@ -59,13 +59,25 @@ impl TokenBucket {
     pub fn take(&mut self, now: Duration, n: f64) -> bool {
         let dt = now.saturating_sub(self.last).as_secs_f64();
         self.last = now.max(self.last);
-        self.tokens = (self.tokens + dt * self.rate).min(self.burst);
+        // Only time that passed caps at the burst: see `refill_waited`.
+        if dt > 0.0 {
+            self.tokens = (self.tokens + dt * self.rate).min(self.burst);
+        }
         if self.tokens >= n {
             self.tokens -= n;
             true
         } else {
             false
         }
+    }
+
+    /// Refill at `now` when what is taken next may have waited `waited` for a late tick: the
+    /// refill of that time goes on top of the burst, until time passes again.
+    fn refill_waited(&mut self, now: Duration, waited: Duration) {
+        let dt = now.saturating_sub(self.last).as_secs_f64();
+        self.last = now.max(self.last);
+        let cap = self.burst + waited.as_secs_f64() * self.rate;
+        self.tokens = (self.tokens + dt * self.rate).min(cap);
     }
 
     /// Tokens currently available (without refilling).
@@ -98,6 +110,17 @@ pub struct LinkLimiter {
 }
 
 impl LinkLimiter {
+    /// Let through what a late tick finds queued (see [`TokenBucket::refill_waited`]).
+    fn refill_waited(&mut self, now: Duration, waited: Duration) {
+        let kinds = self.per_kind.values_mut();
+        for bucket in [&mut self.packets, &mut self.bytes, &mut self.messages]
+            .into_iter()
+            .chain(kinds)
+        {
+            bucket.refill_waited(now, waited);
+        }
+    }
+
     /// Limiter for `limits` at a room ticking at `tick_hz`, starting at `now`.
     ///
     /// Packets: `input_packets_per_sec` (never below 1.5 × the tick rate) plus 30/s of headroom
@@ -195,6 +218,13 @@ pub(crate) fn server_receive(ctx: &mut SystemCtx) {
     let resources = &mut *ctx.resources;
     resources.scope::<NetServer, _>(|res, server| {
         server.slots.tick_hz = hz;
+        server.stall.observe(now, server.tick, hz);
+        let waited = server.stall.waited();
+        if !waited.is_zero() {
+            for slot in server.slots.iter_mut() {
+                slot.limits.refill_waited(now, waited);
+            }
+        }
         let mut inbound = Vec::new();
         if let Some(inbox) = res.get::<NetInbox>() {
             while inbound.len() < server.config.max_inbound_per_tick {
@@ -204,6 +234,7 @@ pub(crate) fn server_receive(ctx: &mut SystemCtx) {
                 }
             }
         }
+        server.stall.read(inbound.len() == server.config.max_inbound_per_tick);
         res.scope::<ReplicationRegistry, _>(|res, registry| {
             for msg in inbound {
                 match msg {
@@ -557,10 +588,16 @@ fn handle_packet(
         match block.channel {
             ChannelId::Time => match crate::wire::postcard_exact::<TimeMsg>(block.payload) {
                 Ok(TimeMsg::Ping(p)) => {
-                    if let Some(slot) = server.slots.get_mut(client)
-                        && slot.pongs.len() < 16
-                    {
-                        slot.pongs.push((p.id, p.t_us, now));
+                    let waited = !server.stall.waited().is_zero();
+                    if let Some(slot) = server.slots.get_mut(client) {
+                        // Of the pings that waited for a late tick only the newest is worth
+                        // answering: the others measure the wait, not the path.
+                        if waited {
+                            slot.pongs.clear();
+                        }
+                        if slot.pongs.len() < 16 {
+                            slot.pongs.push((p.id, p.t_us, now));
+                        }
                     }
                 }
                 Ok(TimeMsg::Pong(_)) => {}
@@ -650,11 +687,13 @@ fn receive_inputs(
     if win.newest_tick.0 > limit {
         server.stats.inputs_invalid += 1;
         // An honest client can overshoot after a clock disturbance: drop the inputs but report
-        // the slack so its pacer pulls back. Only absurd ticks count as a violation.
+        // the slack so its pacer pulls back. Only absurd ticks count as a violation — and the
+        // ticks the room lost lately are not the client's: it predicted on through the stall.
         if let Some(slot) = server.slots.get_mut(client) {
-            slot.inputs.observe_slack(win.newest_tick.since(next) as f32);
+            slot.inputs.observe_rejected_slack(win.newest_tick.since(next) as f32);
         }
-        if win.newest_tick.0 > tick.0.saturating_add(max_ahead.saturating_mul(4)) {
+        let ahead = max_ahead.saturating_mul(4).saturating_add(server.stall.behind());
+        if win.newest_tick.0 > tick.0.saturating_add(ahead) {
             strike(server, client, now, "input too far ahead");
         }
         return;
@@ -729,6 +768,7 @@ fn receive_message(
         return;
     }
     let tick = server.tick;
+    let waited = server.stall.waited();
     let (player, allowed) = {
         let Some(slot) = server.slots.get_mut(client) else {
             return;
@@ -736,11 +776,13 @@ fn receive_message(
         let mut allowed = slot.limits.messages.take(now, 1.0);
         if allowed && entry.config.rate_per_sec > 0 {
             let bucket = slot.limits.per_kind.entry(kind).or_insert_with(|| {
-                TokenBucket::new(
+                let mut bucket = TokenBucket::new(
                     f64::from(entry.config.rate_per_sec),
                     f64::from(entry.config.burst.max(1)),
                 )
-                .starting_at(now)
+                .starting_at(now.saturating_sub(waited));
+                bucket.refill_waited(now, waited);
+                bucket
             });
             allowed = bucket.take(now, 1.0);
         }
