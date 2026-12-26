@@ -1,5 +1,5 @@
-// node tools/pack.mjs web|native|player <system>|server <system>|sums: puts what tools/bundle.sh built into
-// artifacts/bundle. Run that one.
+// node tools/pack.mjs web|native|player <system>|server <system>|android [abi...]|sums: puts what tools/bundle.sh
+// built into artifacts/bundle. Run that one.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -40,6 +40,13 @@ function write(name, bytes) {
   console.log(`${name}: ${bytes.length} bytes, ${Object.keys(files).length} files, sha256 ${sha256(bytes)}`);
 }
 
+/** `template/`: what a new game starts from, in the web part and in the Android part. */
+function template() {
+  const folder = path.join(root, "templates/basic");
+  const own = filesIn(folder).filter((name) => !/(^|\/)(bin|obj|space3d)\//.test(name));
+  add("template/", folder, own, (file) => (file.endsWith(".wav") ? readFileSync(file) : text(file)));
+}
+
 /** `<kind>/<system>/`: a self-contained .NET program of artifacts/<made>, as tools/player.mjs makes them. */
 function program(kind, made, name, more = () => {}) {
   const system = process.argv[3];
@@ -70,9 +77,7 @@ const parts = {
     // The page and its games say which library they are made for, and one is not played by the other.
     files["page/bundle.json"] = Buffer.from(`${JSON.stringify({ id: bundleId() })}\n`);
     files["game.props"] = Buffer.from(files["game.props"].toString("utf8").replace("@BUNDLE@", bundleId()));
-    const template = path.join(root, "templates/basic");
-    const own = filesIn(template).filter((name) => !/(^|\/)(bin|obj|space3d)\//.test(name));
-    add("template/", template, own, (file) => (file.endsWith(".wav") ? readFileSync(file) : text(file)));
+    template();
     add("", path.join(root, ".."), ["LICENSE", "NOTICE"], text);
     const packages = ask(dotnet, "nuget", "locals", "global-packages", "--list").replace(/^global-packages: /, "");
     const runtime = path.join(packages, "microsoft.netcore.app.runtime.mono.browser-wasm");
@@ -94,6 +99,24 @@ const parts = {
   player() {
     program("player", "player", "Space3d.Player");
   },
+  android() {
+    // What an Android app of a game is made from (tools/bundle/android.props), and the template, so that it is enough
+    // alone. Both processors in a release; with `node tools/pack.mjs android x86_64` only those named, for a try.
+    const abis = process.argv.length > 3 ? process.argv.slice(3) : ["arm64-v8a", "x86_64"];
+    for (const abi of abis)
+      add(`android/lib/${abi}/`, path.join(artifacts, "android", abi), ["libspace3d_dotnet_native.so"]);
+    const built = path.join(artifacts, "dotnet/bin/Space3d.Hosting/release");
+    add("android/", built, ["Space3d.dll", "Space3d.xml", "Space3d.Hosting.dll"]);
+    add("android/", path.join(root, "tools/bundle"), ["MainActivity.cs"], text);
+    add("android/", path.join(root, ".."), ["LICENSE", "NOTICE"], text);
+    add("", path.join(root, "tools/bundle"), ["android.props"], text);
+    template();
+    // The web part's bundle id, where it is known: android.props then refuses that of another release beside it.
+    const id = process.env.SPACE3D_BUNDLE_ID || (existsSync(references) ? bundleId() : undefined);
+    const made = { rustc: ask("rustc", "--version"), node: process.version };
+    files["android/bundle.json"] = describe({ ...(id && { id }), system: "android", built: made });
+    write("space3d-dotnet-android.zip", zip(files));
+  },
   server() {
     program("server", "gameserver", "Space3d.Server", (system) => {
       // The Docker image of a game's server is made from the files for Linux, with a folder for its data.
@@ -111,5 +134,5 @@ const parts = {
   },
 };
 const wanted = parts[process.argv[2]];
-if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|player <system>|server <system>|sums, after tools/bundle.sh built the parts");
+if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|player <system>|server <system>|android [abi...]|sums, after tools/bundle.sh built the parts");
 wanted();
