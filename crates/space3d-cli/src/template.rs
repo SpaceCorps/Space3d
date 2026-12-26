@@ -171,6 +171,14 @@ impl TemplateVars {
         v.insert("extra_dependencies", extra_dependencies.to_owned());
         v.insert("extra_bins", extra_bins.to_owned());
         v.insert("controls", controls.to_owned());
+        // The README's row for the level file, in the templates that have one.
+        let level_row = match template {
+            TemplateKind::Basic | TemplateKind::ThreeD => {
+                "| `assets/scene.ron` | the level: entities, lights and camera (`space3d editor` edits it) |\n"
+            }
+            TemplateKind::Multiplayer => "",
+        };
+        v.insert("level_row", level_row.to_owned());
         Self(v)
     }
 
@@ -658,6 +666,12 @@ mod tests {
                     "{kind:?}: missing {required} in {paths:?}"
                 );
             }
+            // The games with a level keep it in a scene file; the multiplayer one spawns in code.
+            assert_eq!(
+                paths.iter().any(|p| p == "assets/scene.ron"),
+                kind != TemplateKind::Multiplayer,
+                "{kind:?}: {paths:?}"
+            );
             for f in &files {
                 if let Ok(text) = std::str::from_utf8(&f.contents) {
                     for (i, _) in text.match_indices("{{") {

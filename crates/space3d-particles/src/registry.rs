@@ -1,7 +1,7 @@
 //! Effect registry: [`EffectHandle`]s, the [`ParticleEffects`] resource and the [`builtin`]
 //! library.
 
-use crate::effect::ParticleEffect;
+use crate::{EffectError, ParticleEffect};
 
 /// Handle to an effect in [`ParticleEffects`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -25,26 +25,6 @@ impl EffectHandle {
     pub(crate) const fn reserved(index: u32) -> Self {
         Self { index, generation: 0 }
     }
-}
-
-/// Why an effect was rejected.
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
-#[non_exhaustive]
-pub enum EffectError {
-    /// Malformed RON.
-    #[error("RON: {0}")]
-    Parse(String),
-    /// A layer breaks a limit.
-    #[error("layer {layer:?}: {reason}")]
-    Invalid {
-        /// Layer (or effect) name.
-        layer: String,
-        /// What is wrong.
-        reason: String,
-    },
-    /// The handle is stale or was never issued.
-    #[error("unknown effect handle")]
-    UnknownHandle,
 }
 
 struct Slot {
@@ -247,7 +227,7 @@ impl ParticleEffects {
 /// embedded; [`SOURCES`](builtin::SOURCES)) authored for HDR + bloom, scale 1 ≈ a 40-unit hull.
 pub mod builtin {
     use super::EffectHandle;
-    use crate::effect::ParticleEffect;
+    use crate::ParticleEffect;
 
     /// `"space3d/explosion"`.
     pub const EXPLOSION: EffectHandle = EffectHandle::reserved(0);
@@ -469,7 +449,10 @@ mod tests {
     fn builtins_parse_and_round_trip() {
         assert_eq!(builtin::SOURCES.len(), builtin::ALL.len());
         for (h, (name, src)) in builtin::ALL.into_iter().zip(builtin::SOURCES) {
-            let e = ParticleEffect::from_ron(src).unwrap_or_else(|err| panic!("{name}: {err}"));
+            // A tool can pass its parsed data or validation error directly to the runtime.
+            let parsed: Result<crate::ParticleEffect, crate::EffectError> =
+                space3d_particle_data::ParticleEffect::from_ron(src);
+            let e = parsed.unwrap_or_else(|err| panic!("{name}: {err}"));
             assert_eq!(&e.name, name);
             assert!(
                 !e.layers.is_empty() || !e.beams.is_empty() || !e.ribbons.is_empty(),

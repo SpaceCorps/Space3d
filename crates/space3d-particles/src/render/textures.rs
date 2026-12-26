@@ -105,14 +105,6 @@ fn texel(kind: BuiltinTexture, frame: u32, frames: u32, x: f32, y: f32) -> ([f32
     let r = (x * x + y * y).sqrt();
     let p = frame as f32 / (frames.max(2) - 1) as f32;
     match kind {
-        BuiltinTexture::SoftDot => {
-            let a = if r < 1.0 {
-                (-r * r * 4.0).exp() * (1.0 - r * r)
-            } else {
-                0.0
-            };
-            ([1.0; 3], a)
-        }
         BuiltinTexture::Sparkle => {
             // A four-point star with a softer diagonal cross and a round core.
             let (ax, ay) = (x.abs(), y.abs());
@@ -163,6 +155,15 @@ fn texel(kind: BuiltinTexture, frame: u32, frames: u32, x: f32, y: f32) -> ([f32
             let shade = (0.62 + 0.5 * (n - 0.5) + lit * 2.2).clamp(0.3, 1.0);
             ([shade, shade, shade * 1.02], density * (1.0 - 0.6 * p))
         }
+        _ => {
+            // SoftDot
+            let a = if r < 1.0 {
+                (-r * r * 4.0).exp() * (1.0 - r * r)
+            } else {
+                0.0
+            };
+            ([1.0; 3], a)
+        }
     }
 }
 
@@ -174,7 +175,7 @@ pub(crate) fn builtin_data(kind: BuiltinTexture) -> &'static Generated {
         BuiltinTexture::Fireball16 => 0,
         BuiltinTexture::Smoke16 => 1,
         BuiltinTexture::Sparkle => 2,
-        BuiltinTexture::SoftDot => 3,
+        _ => 3, // SoftDot
     };
     CACHE[i].get_or_init(|| generate(kind))
 }
@@ -264,6 +265,7 @@ pub(crate) struct GpuBuiltin {
 pub(crate) fn create_builtin(device: &wgpu::Device, queue: &wgpu::Queue, kind: BuiltinTexture) -> GpuBuiltin {
     let g = builtin_data(kind);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("space3d particles built-in texture"),
         size: wgpu::Extent3d {
             width: g.size,

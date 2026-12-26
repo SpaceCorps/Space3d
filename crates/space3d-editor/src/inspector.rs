@@ -4,8 +4,7 @@
 //! every other component registered in the scene `ComponentRegistry`. All edits are undoable.
 
 use crate::components::{
-    ANTI_ALIASING, HDR_MODES, MeshSource, SHADOW_FILTERS, TONEMAPPERS, can_remove, component_values, ensure_stable_id,
-    names, remove_component, set_component_value,
+    MeshSource, can_remove, component_values, ensure_stable_id, names, remove_component, set_component_value,
 };
 use crate::history::{EditCommand, EditorHistory};
 use crate::widgets::{
@@ -14,6 +13,8 @@ use crate::widgets::{
 use space3d_core::glam::{EulerRot, Quat, Vec3, Vec4};
 use space3d_core::hecs::{Component, Entity, World};
 use space3d_core::{Name, Parent, Transform};
+use space3d_level::Tags;
+use space3d_level::choices::{ANTI_ALIASING, HDR_MODES, SHADOW_FILTERS, TONEMAPPERS};
 use space3d_render::{
     Camera3d, CameraFrame, DirectionalLight, DirectionalShadow, EnvironmentLight, Material, Mesh3d, PointLight,
     PostProcess, Projection, RenderAssets, RenderTarget, Skybox, Visibility,
@@ -52,7 +53,7 @@ const TYPED: [&str; 12] = [
 ];
 
 /// Not offered in "Add component".
-const HIDDEN: [&str; 3] = ["StableId", "GlobalTransform", "Mesh3d"];
+const HIDDEN: [&str; 4] = ["StableId", "GlobalTransform", "Mesh3d", names::RUNTIME_ONLY];
 
 /// Did an edit gesture end (drag released, text field left, click)?
 fn gesture_ended(r: &egui::Response) -> bool {
@@ -349,6 +350,30 @@ pub fn inspector_ui(
                     )
                 });
             }
+            Projection::Asymmetric {
+                left,
+                right,
+                up,
+                down,
+                near,
+                far,
+            } => {
+                ui.label(format!(
+                    "Asymmetric (XR eye): L {:.1}° R {:.1}° U {:.1}° D {:.1}°",
+                    left.to_degrees(),
+                    right.to_degrees(),
+                    up.to_degrees(),
+                    down.to_degrees()
+                ));
+                r |= property(ui, "Near / far", |ui| {
+                    pair(
+                        ui,
+                        egui::DragValue::new(near).speed(0.01).range(0.0001..=100.0),
+                        egui::DragValue::new(far).speed(1.0).range(0.01..=1e6),
+                        0,
+                    )
+                });
+            }
             Projection::Orthographic { height, near, far } => {
                 r |= property(ui, "Height", |ui| {
                     fill_drag(ui, egui::DragValue::new(height).speed(0.1).range(0.01..=1e5))
@@ -464,6 +489,9 @@ pub fn inspector_ui(
         r |= property(ui, "Temperature", |ui| {
             fill_slider(ui, egui::Slider::new(&mut p.color_grading.temperature, -1.0..=1.0))
         });
+        r |= property(ui, "Display gamma", |ui| {
+            fill_slider(ui, egui::Slider::new(&mut p.display_gamma, 0.5..=2.0))
+        });
         r |= property(ui, "Dither", |ui| ui.checkbox(&mut p.dither, ""));
         if p.color_grading.lut.is_some() {
             property(ui, "LUT", |ui| {
@@ -571,6 +599,7 @@ pub fn inspector_ui(
             MeshSource::Data(m) => property(ui, "Data", |ui| {
                 ui.label(format!("{} verts · {} tris", m.vertex_count(), m.triangle_count()))
             }),
+            MeshSource::File { path } => property(ui, "File", |ui| ui.label(path.as_str())),
         };
         property(ui, "Kind", |ui| ui.label(kind));
         Some(r)
@@ -716,6 +745,7 @@ fn insert_default(world: &mut World, e: Entity, name: &str) -> bool {
         names::CAMERA_FRAME => world.insert_one(e, CameraFrame::default()),
         names::POST_PROCESS => world.insert_one(e, PostProcess::default()),
         names::DIRECTIONAL_SHADOW => world.insert_one(e, DirectionalShadow::default()),
+        names::TAGS => world.insert_one(e, Tags::default()),
         _ => return false,
     };
     r.is_ok()
@@ -733,6 +763,8 @@ fn add_component_ui(
     let present = component_values(world, registry, e).unwrap_or_default();
     let options: Vec<String> = registry
         .names()
+        // Only what a scene file can hold: not what is registered for Play and Stop alone.
+        .filter(|n| registry.is_serializable(n))
         .filter(|n| !HIDDEN.contains(n) && !present.contains_key(*n) && *n != space3d_scene::PARENT)
         .map(str::to_owned)
         .collect();

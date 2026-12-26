@@ -1,0 +1,11 @@
+[package]
+name = "space3d-render-math"
+description = "Space3d Frustum culling, bounding volumes and camera unprojection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true

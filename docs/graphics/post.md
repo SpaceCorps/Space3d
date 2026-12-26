@@ -1,4 +1,4 @@
-# Post-processing: bloom, auto exposure, color grading, FXAA, lens effects, distortion
+# Post-processing: bloom, auto exposure, color grading, FXAA, lens effects, distortion, city effects
 
 Post effects run in a camera's post group after its scene is drawn, in exposed HDR units, and
 end in the one composite pass that writes the display target (see [`frame.md`](frame.md) for
@@ -9,7 +9,8 @@ This page covers bloom (milestone PO1, with the M1.1 position-stable prefilter),
 (PO2), the display-space effects FXAA, vignette, chromatic aberration and film grain (PO3), color
 grading with 3D LUTs and WGSL hooks (PO4), screen-space distortion — heat haze, shockwaves —
 (PO5) and the hardening of the whole chain: GPU timings, pass and memory counts, allocations,
-resizes, device loss and the performance gate (PO6). `examples/post_processing` shows every
+resizes, device loss and the performance gate (PO6). The city effects (height/distance fog,
+SSAO, SSR: opt-in, before bloom) are in "City effects". `examples/post_processing` shows every
 effect on a top-down space scene, toggled with keys.
 
 ```rust
@@ -30,7 +31,8 @@ metering → bloom chain] → composite: the distortion offset → scene (+ chro
 distortion split taps) → exposure (manual, or 2^(E + compensation)) → bloom (at the same
 offset) → vignette → white balance × saturation, contrast → `post_hdr_hook` → tonemapper →
 lift/gamma/gain, LUT → `post_ldr_hook` → **last pass**: grain → dither → output encoding. The
-last pass is the composite, or the FXAA pass when FXAA is on.
+last pass is the composite, or the FXAA pass when FXAA is on (the composite then dithers the
+8-bit intermediate it writes: "FXAA").
 
 ## Bloom
 
@@ -138,6 +140,33 @@ against 0.20 ms at 4K — the prefilter loads 9 scene pixels per texel where M1 
 taps, which matters where the scene texture is large. A compute prefilter (each pixel loaded
 once through workgroup memory) is the follow-up with the compute chain (see "Cost"). The
 composite's B-spline lookup takes 4 bilinear taps of level 0 instead of 1.
+
+### The low tiers' cheap filters (`Bloom::fast`)
+
+On an integrated GPU those two exact filters are a visible share of the frame: at 1080p on an
+AMD Radeon iGPU (Vulkan) the 9-load prefilter is about 0.6 ms of the chain's 1.65 ms and the
+B-spline lookup 0.15 to 0.35 ms of the composite's 1.9 ms. `Bloom::fast` (off by default;
+`PostProcess::with_quality` sets it for Low and Medium and clears it for High and Ultra) trades
+them:
+
+* the prefilter takes 4 bilinear taps half a pixel around scene pixel 2i (the same
+  [1 2 1] / 4 tent per axis) and applies exposure, threshold and firefly limit once, to their
+  mean. A source of 1–2 px is averaged with its dark neighbours before the threshold: it glows
+  less, and by an amount that depends on where it sits on the pixel grid (measured in
+  `the_fast_prefilter_keeps_large_sources_and_dims_small_ones`: a 32 px source keeps its glow,
+  smaller ones lose part of it, none gains). At the rect's edge the taps repeat the edge pixels;
+* the composite reads level 0 with one bilinear tap: at 720p and 1440p (2.67×) texels weigh up
+  to 3 % apart, so a small moving glow can pulse by that much; at 1080p level 0 is exactly half
+  size and the difference is smallest.
+
+Measured on that iGPU at Medium, 1080p (interleaved pairs against the build before): the
+chain 1.65 → 1.05 ms, the composite 1.88 → 1.55 ms in an empty scene and 1.92 → 1.77 ms in a
+busy one. On a discrete GPU both passes are under 0.1 ms either way.
+
+(Tried and dropped in the same pass: FXAA reading its luma from the LDR intermediate's alpha,
+with the centre and its four neighbours from two `textureGather` calls. On the same iGPU the
+FXAA pass went from 1.83 to 2.11 ms in an empty scene and from 1.93 to 2.33 ms in a busy one,
+two pairs each: gathers are no cheaper than bilinear fetches there.)
 
 ### Resolution independence
 
@@ -330,6 +359,89 @@ with other apps holding the shared GPU at 50–60 % device utilization, runs mea
 and one of two invocations passed; on a quieter GPU the review measured 0.13–0.16 ms. It is not
 part of `cargo test --workspace` or CI (hosted runners have software or paravirtual GPUs).
 
+## HDR display output
+
+The scene above is HDR either way; a normal window shows it tonemapped into 0..1. The
+`HdrOutput` resource presents it on an HDR monitor instead:
+
+```rust
+app.insert_resource(HdrOutput { mode: HdrOutputMode::Auto, ..Default::default() });
+```
+
+| `mode` | the window is in HDR when |
+|---|---|
+| `Off` (default) | never |
+| `Auto` | the surface offers an extended-range color space **and** the display says it shows HDR (Windows: "Use HDR" on for that monitor). Follows the window between displays. |
+| `On` | the surface offers it. On a display that shows SDR the picture is the SDR one. |
+
+**What it looks like.** 1.0 is *SDR white* (the UI, a sheet of paper). Below scene white the
+picture is the SDR one; highlights go on up to the display's peak (`Tonemapper::apply_hdr`):
+
+* the Neutral curves roll off at the peak instead of at 1;
+* AgX, ACES and Reinhard keep their SDR look and scale what is brighter than scene white up
+  toward the peak;
+* without a post camera (Direct mode) colors pass through and clip at the peak.
+
+LDR grading (lift/gamma/gain, LUT, the LDR hook), display gamma and grain work on the color
+brought down to SDR white and are scaled back up, so they act on a highlight's hue and not on
+its brightness. `AfterTonemap` overlays (egui) draw into a transparent sRGB layer of their own,
+so they look and blend as in SDR; under a translucent overlay the scene comes down to SDR white
+as far as the overlay covers it. That layer starts
+transparent and goes over the frame by its alpha, so an overlay of your own has to write alpha
+as coverage (premultiplied, as egui does): with a color-only write mask its pixels only add light
+over an HDR frame.
+
+**Brightness.** `paper_white_nits` and `peak_nits` override what the system reports (Windows:
+the "SDR content brightness" slider and the display's peak). `None` without a report: 203 and
+1000 nits. macOS and browsers deal in multiples of SDR white only (`HDR_IN_NITS` and
+`HdrStatus::in_nits` say which: there the two numbers change nothing but their ratio, so a
+settings screen has no brightness sliders to offer).
+
+* `paper_white_nits` is held to 80..=500 (the paper white of a settings slider: 203 is ITU-R
+  BT.2408's reference white).
+* `peak_nits` asked for is held to at most 10 000. Left to the display (`None`) the peak is what
+  it reports, **held to 400..=2000** (`AUTO_PEAK_RANGE_NITS`): a 270 is an SDR panel's number and a
+  4000 or 10 000 a reference monitor's. `HdrStatus::auto_peak_nits` is that number, for a slider
+  that shows it while "Auto" is on, whether or not HDR is active; `display_max_nits` and
+  `display_sdr_white_nits` are the raw reports.
+* Both can change at any time (the resource is read every frame): the picture follows in the
+  next frame, with no restart.
+
+**Calibration patches.** A settings screen that lets the player set the two numbers can show
+what they do. The interface is drawn at paper white (it is an sRGB layer), so it cannot show a
+highlight; `HdrCalibration` asks the renderer for flat patches of light **over everything else**
+instead, through the same last pass as the picture:
+
+```rust
+app.insert_resource(HdrCalibration {
+    patches: vec![HdrPatch { rect: [x0, y0, x1, y1] /* window pixels, y down */, nits: 600.0 }],
+});
+```
+
+A patch shows its nits at the output's paper white and stops at the peak, so a ladder of patches
+shows where the peak is: the ones above it look alike. The renderer takes the patches at the start
+of a frame and clears the resource, so the screen sets them every frame it is open and nothing
+stays when it closes. Only a window in HDR draws them; with the output `Off` they are dropped, and
+the SDR window is exactly what it was. At most 16 patches (`MAX_CALIBRATION_PATCHES`).
+
+**Where it works.** The surface is `Rgba16Float` in linear scRGB (DirectX 12, Vulkan with
+`VK_EXT_swapchain_colorspace`, Metal) or extended sRGB (browsers that offer it). OpenGL and
+WebGL2 are SDR. HDR10 (PQ) output is not implemented.
+
+**For settings screens** `Renderer::hdr_status()` reports `supported`, `display_hdr`, `active`,
+`headroom`, the nits in use, `in_nits`, the display's reports and `auto_peak_nits`. `Renderer::surface_format()` is the overlay layer's format while
+HDR is active, so overlays built from `OverlayTarget::format` need nothing new.
+
+**Captures.** `capture()` stays SDR. `capture_display_hdr_blocking()` returns the frame as an HDR
+window presents it, overlays and calibration patches included, as linear floats with SDR white at
+1.0 (headless renderers take the headroom from the two nit values). `capture_display_nits_blocking()`
+returns the same frame in **nits**, as a window that deals in nits (Windows' scRGB: surface value
+times 80) would emit it: white is the paper white, nothing is above the peak. The tests of
+`tests/it/hdr_output.rs` assert pixels with it at several paper whites.
+
+**Cost** while active: one `Rgba16Float` window-size target and one 8-bit layer (12 bytes per
+pixel) and a fullscreen pass. Off costs nothing.
+
 ## Auto exposure
 
 ```rust
@@ -410,7 +522,7 @@ luminance to middle grey (0.18) and is clamped to `min_ev..=max_ev`:
   pair). No percentile window (it needs a histogram): the plain weighted log-average.
 
 Accuracy against an exact reimplementation of the rule (every pixel, no bins,
-`reference_ev` in `tests/common/post.rs`) on the test scene: the compute path within 0.01 EV
+`reference_ev` in `tests/common/post/mod.rs`) on the test scene: the compute path within 0.01 EV
 (spec: ±0.1), the render-pass path within 0.2 EV of the windowed rule (spec: ±0.5) and 0.002 EV
 of the unwindowed one it computes. E is `R32Float` where renderable, else `R16Float` (about
 0.004 EV of precision near ±8 EV).
@@ -499,6 +611,54 @@ fn post_ldr_hook(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
 PostProcess::default().with_color_grading(ColorGrading { shader: Some(hook), ..Default::default() });
 ```
 
+### Display gamma: a brightness setting for players
+
+```rust
+PostProcess::default().with_display_gamma(1.2) // shadows and midtones brighter; 1.0 = off
+```
+
+`PostProcess::display_gamma` raises the sRGB-encoded display color to `1 / display_gamma` as the
+last step of the grading (after lift/gamma/gain, the LUT and `post_ldr_hook`; before FXAA and the
+finish, so the anti-aliasing and the dither see the picture that is shown). Black and white stay
+where they are; 0.5 encoded becomes 0.561 at 1.2 and 0.420 at 0.8. It is the control to give a
+player as "Brightness":
+
+* **Not exposure.** Exposure is applied before the bloom threshold and the tonemapper, so it
+  changes how much of the scene blooms and where highlights roll off. The display gamma is
+  applied to what the tonemapper produced: the glow, the highlights and the grading are the same
+  at every setting.
+* **Free at 1.** It is a uniform bit (`S3D_POST_DISPLAY_GAMMA`) and one float in the group's
+  parameters: at 1 (the default) the bit is not set and the composite takes the path it took
+  before the field existed (`display_gamma_is_off_at_one`; `display_gamma_matches_formula` only
+  shows that setting 1 explicitly equals the default). That the picture did not change was
+  checked once across commits: four composites without FXAA (the default, no effects, bloom
+  without dither, graded; a dark ramp, a mid quad and a blooming quad at 256 × 128, DX12)
+  rendered on the commit before the field and on the one with it are the same bytes. With FXAA
+  the default picture differs on purpose (the intermediate's dither, above). Dragging a slider
+  builds no pipeline. Moved, it costs one sRGB encode, a `pow`
+  and a decode per pixel in the composite. One pair of runs on an AMD Radeon integrated GPU at
+  1920 × 1080 (SpaceCorps, Medium, a busy PC): composite 2.21 ms at 1 against 2.61 ms at 1.3,
+  composite + FXAA 3.54 against 4.13 ms, the whole GPU frame 7.51 against 7.98 ms. So roughly
+  0.4 to 0.6 ms of post time there, n = 1: the other pair (frame p50 24 ms, another program on
+  the GPU) pointed the other way (4.21 + 3.12 at 1, 3.71 + 2.33 at 1.3), and the FXAA pass does
+  nothing different at 1.3, so part of the 0.6 is spread. Measure again on a quiet PC before
+  quoting it; not measured on a discrete GPU. It is not fused with the finish's own encode: with FXAA the two are in
+  different passes.
+* **The scene only.** It belongs to a camera's post settings: UI drawn after post (egui, overlays
+  after the tonemapper) is not touched, and a camera without it (a preview in a UI panel) keeps
+  the UI's brightness. In Direct mode (no post) there is nothing to apply it, as with every other
+  post effect; the Ldr fallback applies it.
+* **Calibration UI.** `apply_display_gamma(encoded, gamma)` is the CPU mirror: paint a few dark
+  patches (codes 4, 8, 16 on black) with it beside the slider and ask for the darkest to be barely
+  visible. They are 1, 2, 5 at 0.7 and 16, 25, 40 at 1.5 (`display_gamma_golden_values`).
+
+Values outside `DISPLAY_GAMMA_RANGE` (0.25 to 4) are clamped, NaN and infinities count as 1.
+The step works on display colors in 0 to 1 and clamps to that range first, as the LDR grading
+does: on a float output with `Tonemapper::None`, values above 1 pass through at 1 and are
+clipped at any other setting (no test covers that combination). A
+lifted gamma shows what 8 bits hold in the shadows (an 8-bit sky texture's own steps become two
+or three codes apart at 1.5); the dither covers the composite's rounding, not the source's.
+
 ## FXAA
 
 `PostProcess::with_fxaa(FxaaQuality)` (or `anti_aliasing: AntiAliasing::Fxaa(q)`): FXAA 3.11
@@ -522,6 +682,33 @@ targets with a transparent clear keep their alpha: FXAA filters premultiplied co
 together, and grain and dither are weighted by alpha. `PostProcess::with_quality` sets the
 FXAA quality to the tier's (Low, Medium, High) when FXAA is on; the Low tier (WebGL2) uses FXAA
 Low instead of MSAA (spec §4.4). Cost: one pass, and `L` (8.3 MB at 1080p).
+
+**`L` is dithered.** `L` has 8 bits, so the composite dithers what it writes there (triangular,
+±1 LSB in the encoded space, `PostProcess::dither`, with its own hash of the frame's seeds:
+`post_dither_intermediate`). Until 2026-11 it did not: the composite rounded a smooth dark
+gradient into bands, and the last pass's dither only added noise to values that were whole codes
+already, so every tier with FXAA (Low and Medium, and the higher ones without 4× MSAA) showed
+the bands the tiers without it do not. Where FXAA finds no edge it copies the pixel of `L`, and
+the FXAA pass leaves that pixel as it is (no second dither: it would add nothing but noise, σ 0.5
+to 0.7 codes); where it blends, the pixel is fractional again and is dithered as before, and so
+is everything under film grain and in a transparent group. ±1/255 of noise is far under FXAA's
+edge thresholds (the lowest is 1/8 of the local maximum, with a floor of 0.03 in √luma), so it
+finds the same edges. `fxaa_intermediate_is_dithered`: a ramp over 8 dark codes across 256 px in
+16-px column blocks, each within 0.023 codes of the ramp with the dither (up to 0.19 without),
+and a flat field between two codes has σ 0.498 codes with FXAA against 0.499 without (one dither
+either way). Pure black keeps the sparkle any ±1 LSB dither gives it (one pixel in eight at code
+1), as much as without FXAA.
+
+Cost, measured in SpaceCorps on an AMD Radeon integrated GPU (Vulkan, Medium tier: FXAA Medium,
+1920 × 1080, an empty sector, per-pass GPU timestamps, two interleaved pairs on a PC whose CPU
+was at 100 % from other builds): the composite 1.59 and 1.92 ms before, 2.24 and 2.20 after (it
+now encodes, hashes twice and decodes for every pixel); the FXAA pass 1.85 and 1.87 ms before,
+1.36 and 1.33 after (it no longer does that for the pixels it copies, which is most of them).
+Together 3.44 and 3.79 ms before, 3.60 and 3.53 after: the difference is inside the spread of
+the two runs of one build. In that game's own picture the fix cannot be seen: its skies carry
+star dust and grain of several codes everywhere, so no 8-px block of a dark sector is smooth
+enough to band (a 4×-amplified before/after pair of its darkest sector shows no difference). It
+shows on smooth dark content: a fog, a vignette over black, a UI-less fade.
 
 ## Vignette
 
@@ -721,6 +908,138 @@ allocates nothing in the steady state.
   occluder's outline moves by at most about a pixel; its interior is exact.
 * No refraction of the scene color itself (a scene-color copy is deferred, spec D4).
 
+## City effects: fog, SSAO, SSR
+
+Three opt-in effects for photographic scenes (a city street, an interior): height/distance fog,
+screen-space ambient occlusion and screen-space reflections. They are fields of the camera's
+`PostProcess` (`fog`, `ssao`, `ssr`), disabled by default; a camera that enables none renders
+pixel-identical to before and records no extra pass, texture or draw (tested:
+`disabled_effects_are_pixel_identical_and_record_nothing`). The public surface is listed in
+[`city-effects-api.md`](city-effects-api.md); `cargo run -p space3d-render --example
+city_effects -- out_dir` renders a wet-street scene with each effect off and on.
+
+```rust
+use space3d::render::{Fog, Ssao, Ssr};
+
+PostProcess::default()
+    .with_ssr(Ssr::on())                    // reflections in wet asphalt and glass
+    .with_ssao(Ssao::on().with_radius(1.5)) // contact shadows in creases
+    .with_fog(Fog::city_haze());            // haze with a sun lobe, thinner with height
+```
+
+### Where they run
+
+All three work on the linear HDR scene colour of the post group, **before bloom and exposure**,
+in the order SSR, SSAO, fog (fog last, so distance hides what the other two did). They are one
+extra stage of the post chain: the frame hands the settings camera's single-sample scene depth
+(a multisampled depth is resolved for it, as for the SceneRead and Distortion passes) and its
+`View` uniform to the effect passes, which write a pooled copy `S'` of the scene colour that
+bloom, auto exposure and the composite then read instead of `S`.
+
+| Condition | Result |
+|---|---|
+| `FrameMode::Hdr`, depth available | the effects run |
+| `HdrMode::Ldr` / no float render targets (WebGL2) | all three disabled, warned once; the image equals the one without them |
+| Direct mode (no post) | not applicable: effects need a `PostProcess` camera |
+| GL, multisampled scene | no sampleable multisampled depth: disabled (`GraphicsCaps::msaa_depth_resolve`) |
+| SSR without read-only depth attachments (GL) | SSR alone is disabled; fog and SSAO still run |
+| capture replay that does not re-render the scene | the replayed image has no effects (depth is not kept) |
+
+### Fog
+
+`Fog` integrates the density `density * exp(-height_falloff * (y - base_height))` analytically
+along the view ray (Y up), `opacity = min(1 - exp(-tau), max_opacity)`, and mixes the pixel
+toward the fog colour. The colour is `color` plus a sun lobe `sun_color * sun_intensity *
+pow(max(dot(view_dir, -sun_dir), 0), sun_exponent)`; the sun is the first directional light of
+the view unless `sun_direction` is set. Sky pixels (depth at the far plane) take
+`sky_amount * exp(-sky_falloff * max(view_dir.y, 0))`, so the haze meets the horizon.
+`Fog::opacity` is the CPU mirror of the shader (tested against the rendered pixels).
+
+* Cost: one full-screen pass over the group's rect (no extra textures except the pooled `S'`).
+* Sky fog multiplies the sky radiance; with bloom on, keep `Bloom::threshold` above the fogged
+  sky or the horizon blooms.
+
+### SSAO
+
+Ground-truth ambient occlusion (Jimenez et al., 2016, in XeGTAO's formulation): per pixel
+`slices` directions, `steps` samples per side of each, a horizon angle search in view space and
+the analytic cosine-weighted visibility integral, from the depth alone (view-space normals are
+reconstructed from the closer depth neighbour on each axis). Interleaved gradient noise rotates
+the slices and jitters the steps; a separable depth-aware blur (distance of the neighbour's
+surface point from this pixel's tangent plane, so slanted ground blurs along itself) removes it.
+Samples on the surface's own plane (within `bias` of its tangent) never occlude: depth
+quantization would otherwise darken flat ground at grazing angles.
+
+* The AO texture is `R8Unorm` at half resolution (`half_res`), pooled; two blur passes.
+* The result multiplies the *finished* HDR colour by `mix(1, ao^power, intensity)`. A forward
+  renderer has no ambient or diffuse-IBL buffer to scale instead, so direct light is darkened in
+  creases as well; keep `intensity` moderate on strongly lit scenes, or lower `radius`.
+* Perspective cameras only (the horizon search assumes `V = normalize(-P)`).
+
+### SSR
+
+A linear ray march of the reflected ray in view space, stepped in screen space (perspective-correct
+depth by interpolating `1/w`), a thickness test (`thickness + 3 % of the ray depth`), a 5-step
+binary refinement, a per-pixel jitter hiding the step banding. The hit takes the scene colour
+(`S`, before this frame's effects) at the hit pixel. The reflection weight is
+`F0 * A + B` from the existing BRDF table (the forward shader's split-sum terms) times a
+roughness fade (`max_roughness`, from 60 % of it down to 0) times an edge fade (`edge_fade`) times
+a fade over the last 40 % of the ray. On a hit the forward pass's cubemap specular is *replaced*:
+`colour += weight * (hit - env_specular(reflect, roughness))`, so misses, rough surfaces and
+the screen edge keep the IBL reflection the forward shader already produced.
+
+**G-buffer-lite.** SSR needs a normal, a roughness and a reflectivity per pixel, which the forward
+pass does not store. For a camera with `ssr.enabled` the frame records one extra pass after the
+scene pass (`RenderStats::render_passes + 1`): the view's opaque draws again with
+`PassKind::GBuffer` (`fs_gbuffer` of the forward template: the same material evaluation, no
+lighting), depth-tested `LessEqual` read-only against the single-sample scene depth, into a
+per-camera `Rgba8Unorm` target (octahedral world normal, roughness, F0 as the max channel of
+`mix(0.04, base, metallic)`; `0` = no reflection: unlit and cleared pixels). Custom-shader
+materials take part with their material parameters (their fragment hook is not run). Costs
+4 bytes per scene pixel while enabled, and the opaque draw calls again.
+
+Round 2 additions: `Ssr::{roughness_blur, stretch, hdr_boost, denoise}` (hit radiance averaged over
+an ellipse stretched vertically for glare streaks on wet ground, a depth-aware reflection blur, no
+history), hits on back-facing surfaces rejected, `Skybox::with_ground` (sky below the horizon
+replaced by a color so a ground plane meets the sky), `MeshData::{cuboid_tiled, plane_tiled}` and
+`Material::with_tiling` (real-world texture tiling through the existing KHR_texture_transform), see
+`city-effects-api.md`. SSR GPU scopes: `gbuffer`, `post.ssr`, `post.ssr_blur`; SSAO `post.ssao`,
+`post.ssao_blur`; `post.screenfx` is the apply pass.
+
+Limitations (v1): blended (glass-as-alpha) materials are not in the G-buffer, so use an opaque
+smooth, dark, metallic material for glass; reflections only show what is on screen (the rest
+falls back to the cubemap); the reflection tint is the F0 maximum (metals reflect untinted);
+a pixel's own G-buffer entry is the front-most opaque surface of the settings camera.
+
+### Quality tiers
+
+`GraphicsQuality::post(base)` caps what was authored (lossless: the authored look comes back on
+a higher tier) and turns the expensive ones off:
+
+| Tier | Fog | SSAO | SSR |
+|---|---|---|---|
+| Low | kept, sun lobe off | off | off |
+| Medium | as authored | 1 slice x 4 steps, half res, blur 2 | off |
+| High | as authored | up to 2 x 6 | up to 32 steps |
+| Ultra | as authored | up to 3 x 8 | as authored (up to 128 steps) |
+
+### Cost
+
+Passes added per post group (`RenderStats::screen_fx_passes`): fog alone 1 (apply), SSAO 3 (AO +
+two blurs) + apply, SSR 1 (apply) plus the G-buffer pass counted in `render_passes`. Several
+effects share the one apply pass: all three on a 960x540 headless frame record 16 render passes
+against 12 without (`city_effects` example). Memory: the pooled `S'` (one scene texture), two
+`R8` AO textures (a quarter of the pixels each at half resolution), the camera's `Rgba8` G-buffer.
+
+### Tests
+
+Unit: parameter packing and the plan (`post/screenfx.rs`), the fog's CPU mirror
+(`post/city.rs`), tier caps (`quality.rs`). GPU (`tests/city_effects.rs`, skipped without an
+adapter): disabled effects are pixel-identical and record nothing; fog opacity against the CPU
+mirror at two distances and its height falloff; the same fog through a resolved MSAA depth;
+SSAO darkens a floor-wall crease and leaves open floor within 3 %; SSR puts a red box into a
+glossy floor and changes nothing above the horizon; all three off in the Ldr fallback.
+
 ## Hardening (PO6)
 
 ### GPU timings
@@ -808,6 +1127,29 @@ overlays get them, `AfterTonemap` overlays (egui, 249c874-era overlays) and disp
 `after_tonemap_overlays_untouched_by_grain_ca_vignette`). The passthrough group (render scale
 without post) never applies them.
 
+## The transfer function
+
+sRGB is written down three times: on the CPU (`linear_to_srgb`, `srgb_to_linear`), in WGSL
+(`s3d_linear_to_srgb`, `s3d_srgb_to_linear` in `OUTPUT_WGSL`, which the forward tail, the
+overlays and the composite share) and in the GPU's own encoding of an sRGB-format target.
+`tests/transfer.rs` holds them together: the constants and well-known greys (0.0031308 ↔ 0.04045,
+0.18 → 118, 0.5 → 188, every code a round trip), the WGSL pair against the CPU pair over 256
+entries within 1 LSB, and one grey ramp through every way a pass writes its output
+(`OutputEncoding::Linear` into an sRGB target, `ManualSrgb` into an 8-bit target without one,
+`Linear` into a float target encoded on the CPU): the same bytes. The composite's three output
+kinds (`S3D_POST_OUT`) end in those same writes.
+
+Which of them a display gets is decided once, from what the surface reports
+(`surface_formats` in renderer.rs), the same on every platform: an sRGB surface format where
+there is one (the GPU encodes, the UI and overlays blend in linear light); else an sRGB view of
+the surface where the device has `SURFACE_VIEW_FORMATS` (browser WebGPU); else the shader
+encodes and blending happens on encoded values. Read from wgpu-hal 30 (not run on a device):
+Metal lists `Bgra8UnormSrgb` (iOS and macOS take the first path); Vulkan lists what the driver
+does, which on Android includes an sRGB format in practice; GLES lists `Rgba8UnormSrgb` when
+EGL is 1.5 or has `EGL_KHR_gl_colorspace` (WebGL2 always lists it), and only then: an Android
+device on GLES with an older EGL takes the third path, where translucent UI and additive
+overlays blend in gamma space and so look slightly different from every other device.
+
 ## Determinism
 
 Distortion meshes are extracted in a fixed order (texture, mesh, entity) and scroll by render
@@ -824,6 +1166,9 @@ still a pure function of that frame.
 
 ## Tests and stories
 
+* `tests/transfer.rs`: `srgb_golden_values`, `every_output_kind_writes_the_same_bytes`,
+  `wgsl_transfer_functions_match_the_cpu` ("The transfer function").
+
 * `tests/post.rs` (and `tests/gl_post.rs` on GL/ANGLE): bloom — `bloom_only_above_threshold`,
   `bloom_is_in_exposed_units`, `energy_conserving_preserves_mean`,
   `bloom_does_not_bleed_across_viewports`, `hdr_scene_overlays_feed_bloom`,
@@ -834,8 +1179,9 @@ still a pure function of that frame.
   `instant_converges_frame_1`, `render_to_image_is_idempotent_with_ae_and_grain`,
   `auto_exposure_feeds_bloom`, `auto_exposure_per_post_group`,
   `auto_exposure_history_and_steady_state` (both paths); grading — `grading_matches_formulas`,
-  `lut_identity_is_neutral`, `lut_changes_colors`, `invalid_grading_hook_falls_back`; FXAA and
-  lens effects — `fxaa_softens_edges`, `film_grain_is_seeded`, `grain_after_fxaa`,
+  `lut_identity_is_neutral`, `lut_changes_colors`, `invalid_grading_hook_falls_back`,
+  `display_gamma_matches_formula`; FXAA and
+  lens effects — `fxaa_softens_edges`, `fxaa_intermediate_is_dithered`, `film_grain_is_seeded`, `grain_after_fxaa`,
   `after_tonemap_overlays_untouched_by_grain_ca_vignette`, `vignette_darkens_corners`,
   `chromatic_aberration_splits_toward_corners`, `lens_effects_do_not_bleed_across_viewports`,
   `fxaa_ldr_fallback_and_steady_state`, `transparent_rt_lens_effects_keep_alpha`;

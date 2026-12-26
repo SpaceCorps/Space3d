@@ -32,6 +32,15 @@ where
     }
 }
 
+/// Whether `path` names a file beside a game's page, as scenes name their models and pictures:
+/// nothing above the page, and no address of something else.
+pub(crate) fn is_beside_the_page(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with(['/', '\\'])
+        && !path.contains(':')
+        && !space3d_assets::AssetPath::new(path).escapes_root()
+}
+
 /// Write a file in the background (web: download it). Resolves to a status message.
 pub fn write_file(path: String, bytes: Vec<u8>) -> Task<Result<String, String>> {
     write_file_with(path, move || Ok(bytes))

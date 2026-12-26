@@ -21,7 +21,7 @@ here is additive to the API games already use ([`graphics/api.md`](graphics/api.
 |---|---|
 | this page | overview, the frame, a how-to per feature, WebGL2, budgets, quality presets, showcase |
 | [`graphics/migration.md`](graphics/migration.md) | adopting every feature in SpaceCorps2027, step by step, with code |
-| [`graphics/frame.md`](graphics/frame.md) | frame modes, HDR, tonemapping, render scale, several cameras, render nodes, overlay stages, depth views, GPU timings |
+| [`graphics/frame.md`](graphics/frame.md) | frame modes, HDR, tonemapping, render scale, dynamic resolution, levels of detail, several cameras, render nodes, overlay stages, depth views, GPU timings and CPU spans |
 | [`graphics/materials.md`](graphics/materials.md) | material maps, blend modes, glTF import, tangents, cubemaps, skybox, image-based lighting, the directional shadow, prewarm |
 | [`graphics/post.md`](graphics/post.md) | bloom, auto exposure, color grading and LUTs, FXAA, vignette, chromatic aberration, film grain, distortion |
 | [`graphics/particles.md`](graphics/particles.md) | emitters, effects, sprites, ribbons, beams, flipbooks, light flashes, the built-in library, budgets, LOD |
@@ -121,6 +121,11 @@ in frame.md, "Choose the look explicitly"). Clear colors pass through exposure
 and the tonemapper like everything else. `FrameSettings::post = false` turns post off globally.
 ([frame.md](graphics/frame.md))
 
+**Show highlights on an HDR monitor.** `app.insert_resource(HdrOutput { mode: HdrOutputMode::Auto,
+..Default::default() })`: where the graphics API offers an extended-range window and the display
+shows HDR, what is brighter than white in the scene is shown brighter than the UI's white, up to
+the display's peak. Off by default. ([post.md](graphics/post.md#hdr-display-output))
+
 **Make things glow.** Bloom is on in `PostProcess::default()` (`Bloom::glow()`: threshold 1, a
 soft knee): anything brighter than 1 after exposure glows — emissive above 1, additive
 particles, stars in an HDR sky. `Bloom::natural()` is a photographic veil. Emissive maps ×
@@ -191,12 +196,26 @@ bloom and tonemapping (below). ([frame.md](graphics/frame.md#render-nodes-drawin
 **Render at a lower resolution.** `FrameSettings::render_scale` (or `CameraFrame::render_scale`
 per camera): the scene renders smaller and the composite upscales; egui stays sharp.
 
+**Hold the frame rate.** `DynamicResolution::on(60.0)` (a resource, off by default) multiplies
+`FrameSettings::render_scale` by a step of 1, 0.85, 0.72, 0.6 or 0.5, chosen from the frame time
+alone: down while frames are over budget and a lower resolution makes them faster, up again
+when there is room. ([frame.md](graphics/frame.md#dynamic-resolution))
+
+**Draw small models with fewer triangles.** `lod::simplify_to(&mesh, &extras, 0.25)` makes a
+coarser mesh; `MeshLod::new(radius, &[full, mid, low])` on the entity lets the renderer set its
+`Mesh3d` each frame from its size on screen (`LodSettings`). Shadow maps draw the same level. For
+thin parts (fins, plates) that clustering holes, `lod::simplify_edges(&mesh, &extras,
+&EdgeCollapse::to_ratio(&mesh, 0.3))` collapses edges by quadric error and keeps the outline.
+([frame.md](graphics/frame.md#levels-of-detail))
+
 **Preview a ship in the UI.** A render target (`add_render_target_with(w, h,
 RenderTargetDesc::default().with_samples(4))`), a camera with a transparent clear and
 `PostProcess` targeting it: the composite keeps alpha, egui shows it (`UiTextures`).
 
 **Measure.** `FrameSettings::gpu_timing` fills `GpuTimings` (per-pass GPU ms, labels in
 frame.md); `RenderStats` counts draws, passes, targets bytes; `ParticleStats` the particles.
+The frame's CPU parts are trace spans named `render.*`, which the F4 profiler lists beside the
+systems ([frame.md](graphics/frame.md#cpu-spans)).
 
 **Build pipelines on the loading screen.** WebGL2 links a program in 50–150 ms: render one frame
 of the loading scene, then `renderer.prewarm(&quality.prewarm_request(&materials))`.
@@ -238,6 +257,10 @@ compute, and `ParticleSettings::for_quality_on` gives the particles Low's CPU bu
 the tier. Test any path on any GPU with `FrameSettings::downlevel` (`DownlevelOverride::webgl2()`
 forces all three limits); `Engine/Showcase/WebGL2 *` are the showcase under it. On this Mac, ANGLE
 runs the GL backend (`--features angle`, `WGPU_BACKEND=gl`; see the spec §5.0).
+
+Windows' software adapter (WARP: a PC without a graphics card, CI runners) offers compute shaders, but its
+driver crashes the program in the engine's. The renderer takes the paths without compute there: CPU culling and
+CPU particles.
 
 ## Budgets
 
@@ -322,7 +345,7 @@ renderer.prewarm(&q.prewarm_request(&materials));
 
 Every area has its own stories (`Engine/Frame/*`, `Engine/Materials/*`, `Engine/Environment/*`,
 `Engine/Lights/*`, `Engine/Post/*`, `Engine/Particles/*`) and goldens; the whole book runs as one
-golden test (`cargo test -p space3d-stories --test storybook`), on Metal and on ANGLE (GL
+golden test (`cargo test -p space3d-stories --test it -- storybook::`), on Metal and on ANGLE (GL
 variants `*.gl.png` where drivers differ).
 
 ![Battle](../crates/space3d-stories/tests/__screenshots__/Engine/Showcase/Battle.png)

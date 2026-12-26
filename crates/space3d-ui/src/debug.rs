@@ -247,6 +247,7 @@ fn grid_row(ui: &mut egui::Ui, pairs: [(&str, Value); 2]) {
         let byte_range = egui::text::ByteIndex(start)..egui::text::ByteIndex(job.text.len());
         job.sections.push(egui::text::LayoutSection {
             leading_space: 0.0,
+            wrap_indent: 0.0,
             byte_range,
             format: egui::TextFormat::simple(font.clone(), color),
         });
@@ -316,7 +317,7 @@ pub(crate) fn debug_overlay_system(sys: &mut SystemCtx, hint: &str) {
     let edge = crate::tool::EDGE;
     let dock = crate::tool::dock_rect(resources, &ctx);
 
-    egui::Area::new(egui::Id::new(OVERLAY_ID))
+    egui::Area::new(egui::Id::unique(OVERLAY_ID))
         .fixed_pos(dock.left_top() + egui::vec2(edge, edge))
         .order(egui::Order::Foreground)
         .interactable(false)

@@ -1,0 +1,49 @@
+//! Run the engine's `ServerMain` with a C# game.
+
+use crate::CsGame;
+use crate::abi::Callbacks;
+use space3d_server::{GameDefinition, NoGame, ServerError, ServerMain};
+
+/// The built-in settings of `Space3d.Server`, under `--config` and `SPACE3D__SECTION__KEY`.
+pub const DEFAULTS: &str = include_str!("defaults.toml");
+
+pub(crate) fn run(game: Option<Callbacks>, args: &[u8]) -> u8 {
+    let mut list = vec!["Space3d.Server".to_owned()];
+    if !args.is_empty() {
+        let args = args.strip_suffix(&[0]).unwrap_or(args);
+        list.extend(args.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()));
+    }
+    match game {
+        // SAFETY: promised to `s3ds_run`.
+        Some(callbacks) => match unsafe { CsGame::new(callbacks) } {
+            Ok(game) => serve(ServerMain::from_args(game, list, Some(DEFAULTS))),
+            Err(error) => {
+                eprintln!("Space3d.Server: {error}");
+                2
+            }
+        },
+        None if only_asks(&list) => serve(ServerMain::from_args(NoGame, list, Some(DEFAULTS))),
+        None => {
+            eprintln!("Space3d.Server: there is no game");
+            2
+        }
+    }
+}
+
+/// Whether these arguments ask something and start no server, so that no game is needed.
+fn only_asks(args: &[String]) -> bool {
+    args.get(1).is_some_and(|a| a == "healthcheck")
+        || args
+            .iter()
+            .any(|a| matches!(a.as_str(), "--print-default-config" | "--help" | "-h"))
+}
+
+fn serve<G: GameDefinition>(main: Result<ServerMain<G>, ServerError>) -> u8 {
+    match main {
+        Ok(main) => main.run_status(),
+        Err(error) => {
+            eprintln!("{error}");
+            2
+        }
+    }
+}

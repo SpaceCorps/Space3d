@@ -1,0 +1,13 @@
+[package]
+name = "space3d-scene-loss"
+description = "Space3d editors: what of a scene file would be lost when it is loaded and written again"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-scene.workspace = true
+serde.workspace = true

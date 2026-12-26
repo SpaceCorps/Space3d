@@ -16,10 +16,29 @@ space3d-ui.workspace = true
 egui.workspace = true
 space3d-assets.workspace = true
 space3d-scene.workspace = true
+space3d-level.workspace = true
+space3d-level-assets.workspace = true
+space3d-component-values.workspace = true
+space3d-scene-ids.workspace = true
+space3d-scene-loss.workspace = true
+space3d-scene-outline.workspace = true
+space3d-placement.workspace = true
+space3d-view-fit.workspace = true
+space3d-ground-grid.workspace = true
+space3d-selection-outline.workspace = true
+space3d-box-select.workspace = true
+space3d-axis-widget.workspace = true
+space3d-view-icons.workspace = true
+space3d-view-guides.workspace = true
+space3d-editor-protocol.workspace = true
+space3d-editor-reports.workspace = true
+space3d-host-bridge.workspace = true
+space3d-graph.workspace = true
 # The storybook viewer lists the engine's UI stories too.
 space3d-stories = { workspace = true, features = ["ui"] }
 serde.workspace = true
 serde_json.workspace = true
+ron.workspace = true
 tracing.workspace = true
 web-time.workspace = true
 
@@ -28,8 +47,9 @@ pollster.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
+console_error_panic_hook.workspace = true
 js-sys.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Node", "Element", "HtmlElement", "HtmlAnchorElement", "HtmlCanvasElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url"] }
+web-sys = { workspace = true, features = ["Window", "Document", "Node", "Element", "EventTarget", "HtmlElement", "HtmlAnchorElement", "HtmlCanvasElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url"] }
 
 [dev-dependencies]
 tempfile.workspace = true

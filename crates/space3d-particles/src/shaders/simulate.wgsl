@@ -48,13 +48,24 @@ struct S3dpTick {
 @group(0) @binding(4) var<uniform> tick: S3dpTick;
 
 // `cpu::pre_age`: closed-form motion under gravity and drag for `t` seconds.
+// Below `drag * t` of S3DP_PRE_AGE_SERIES `(t - k) / drag` is a series: the difference cancels in
+// f32 (see the Rust function).
+const S3DP_PRE_AGE_SERIES: f32 = 0.05;
 fn s3dp_pre_age(x: vec3<f32>, v: vec3<f32>, g: vec3<f32>, drag: f32, t: f32) -> mat2x3<f32> {
-    if (drag > 1e-6) {
-        let e = exp(-drag * t);
-        let k = (1.0 - e) / drag;
-        return mat2x3<f32>(x + v * k + g * ((t - k) / drag), v * e + g * k);
+    let u = drag * t;
+    let e = exp(-u);
+    var k: f32;
+    var c: f32;
+    if (u < S3DP_PRE_AGE_SERIES) {
+        let kp = fma(u, fma(u, fma(u, -1.0 / 24.0, 1.0 / 6.0), -0.5), 1.0);
+        let cp = fma(u, fma(u, fma(u, -1.0 / 120.0, 1.0 / 24.0), -1.0 / 6.0), 0.5);
+        k = t * kp;
+        c = t * t * cp;
+    } else {
+        k = (1.0 - e) / drag;
+        c = (t - k) / drag;
     }
-    return mat2x3<f32>(x + v * t + g * (0.5 * t * t), v + g * t);
+    return mat2x3<f32>(x + v * k + g * c, v * e + g * k);
 }
 
 fn s3dp_hash3(x: i32, y: i32, z: i32, seed: u32) -> f32 {
@@ -103,6 +114,22 @@ fn s3dp_attract(center: vec3<f32>, x: vec3<f32>, strength: f32, radius: f32, fal
     return d * (strength * k / dist);
 }
 
+// `cpu::curl_noise`: the curl of the three value noises, by central differences 0.1 apart.
+fn s3dp_curl_diff(p: vec3<f32>, d: vec3<f32>, seed: u32) -> f32 {
+    return s3dp_value_noise(p + d, seed) - s3dp_value_noise(p - d, seed);
+}
+
+fn s3dp_curl_noise(p: vec3<f32>) -> vec3<f32> {
+    let dx = vec3<f32>(0.1, 0.0, 0.0);
+    let dy = vec3<f32>(0.0, 0.1, 0.0);
+    let dz = vec3<f32>(0.0, 0.0, 0.1);
+    return vec3<f32>(
+        s3dp_curl_diff(p, dy, 0x7feb352du) - s3dp_curl_diff(p, dz, 0x9e3779b9u),
+        s3dp_curl_diff(p, dz, 0x1f123bb5u) - s3dp_curl_diff(p, dx, 0x7feb352du),
+        s3dp_curl_diff(p, dx, 0x9e3779b9u) - s3dp_curl_diff(p, dy, 0x1f123bb5u),
+    ) * (0.5 / 0.1);
+}
+
 // `cpu::forces`: the layer's forces and the world attractors at `x`.
 fn s3dp_forces(e: u32, flags: u32, x: vec3<f32>, row: S3dpXform, time: f32) -> vec3<f32> {
     var a = vec3<f32>(0.0);
@@ -134,7 +161,7 @@ fn s3dp_forces(e: u32, flags: u32, x: vec3<f32>, row: S3dpXform, time: f32) -> v
                 let out = rp / d;
                 a += cross(ax, out) * p.w - out * bitcast<f32>(q.x);
             }
-        } else {
+        } else if (q.w == 2u) {
             // Turbulence: strength, frequency, scroll speed.
             let s = x * p.y + vec3<f32>(time * p.z);
             a += vec3<f32>(
@@ -142,6 +169,9 @@ fn s3dp_forces(e: u32, flags: u32, x: vec3<f32>, row: S3dpXform, time: f32) -> v
                 s3dp_value_noise(s, 0x9e3779b9u),
                 s3dp_value_noise(s, 0x7feb352du),
             ) * (2.0 * p.x) - vec3<f32>(p.x);
+        } else {
+            // Curl noise: strength, frequency, scroll speed.
+            a += s3dp_curl_noise(x * p.y + vec3<f32>(time * p.z)) * p.x;
         }
     }
     let mask = s3dp_word(e, 1u).w;

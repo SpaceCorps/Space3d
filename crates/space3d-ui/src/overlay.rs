@@ -25,14 +25,47 @@ struct MirrorTexture {
 
 struct NativeTexture {
     source: wgpu::TextureView,
+    present: bool,
     /// Non-sRGB copy of an sRGB source (`None` when the source can be bound directly).
     copy: Option<wgpu::TextureView>,
     generation: u64,
 }
 
+/// Only vertex and index bytes are resident. Scissors, clears and textures
+/// still come from the current frame. Callbacks always need preparation.
+fn same_geometry(old: &[egui::ClippedPrimitive], new: &[egui::ClippedPrimitive]) -> bool {
+    use egui::epaint::Primitive;
+    // Reject changing overlays before walking large static meshes. These
+    // probes only reject. A hit still requires byte equality of every mesh.
+    if old.len() != new.len()
+        || !old.iter().zip(new).all(|(a, b)| match (&a.primitive, &b.primitive) {
+            (Primitive::Mesh(a), Primitive::Mesh(b)) => {
+                a.vertices.len() == b.vertices.len()
+                    && a.indices.len() == b.indices.len()
+                    && a.vertices.first() == b.vertices.first()
+                    && a.vertices.last() == b.vertices.last()
+                    && a.indices.last() == b.indices.last()
+            }
+            (Primitive::Clear(_), Primitive::Clear(_)) => true,
+            _ => false,
+        })
+    {
+        return false;
+    }
+    old.iter().zip(new).all(|(a, b)| match (&a.primitive, &b.primitive) {
+        (Primitive::Mesh(a), Primitive::Mesh(b)) => {
+            bytemuck::cast_slice::<_, u8>(&a.vertices) == bytemuck::cast_slice::<_, u8>(&b.vertices)
+                && a.indices == b.indices
+        }
+        (Primitive::Clear(_), Primitive::Clear(_)) => true,
+        _ => false,
+    })
+}
+
 struct FormatRenderer {
     format: wgpu::TextureFormat,
     renderer: egui_wgpu::Renderer,
+    uploaded: Option<([u32; 2], u32)>,
     synced: HashMap<egui::TextureId, u64>,
     bound: HashMap<egui::TextureId, u64>,
 }
@@ -73,7 +106,7 @@ impl EguiOverlay {
         primitives: Vec<egui::ClippedPrimitive>,
         pixels_per_point: f32,
         mut delta: egui::TexturesDelta,
-        natives: Vec<(egui::TextureId, wgpu::TextureView)>,
+        natives: impl IntoIterator<Item = (egui::TextureId, wgpu::TextureView)>,
     ) {
         // egui frees textures *after* painting the frame that freed them.
         for id in self.pending_free.drain(..) {
@@ -85,31 +118,34 @@ impl EguiOverlay {
             }
         }
         self.pending_free.extend(std::mem::take(&mut delta.free));
+        if !same_geometry(&self.primitives, &primitives) {
+            for r in &mut self.renderers {
+                r.uploaded = None;
+            }
+        }
         self.primitives = primitives;
         self.pixels_per_point = pixels_per_point;
 
         // Native textures: keep entries whose source is unchanged.
-        let mut next = HashMap::with_capacity(natives.len());
         for (id, view) in natives {
-            match self.natives.remove(&id) {
-                Some(n) if n.source == view => {
-                    next.insert(id, n);
-                }
-                _ => {
-                    let generation = self.next_version;
-                    self.next_version += 1;
-                    next.insert(
-                        id,
-                        NativeTexture {
-                            source: view,
-                            copy: None,
-                            generation,
-                        },
-                    );
-                }
+            if let Some(n) = self.natives.get_mut(&id)
+                && n.source == view
+            {
+                n.present = true;
+                continue;
             }
+            self.natives.insert(
+                id,
+                NativeTexture {
+                    source: view,
+                    present: true,
+                    copy: None,
+                    generation: self.next_version,
+                },
+            );
+            self.next_version += 1;
         }
-        self.natives = next;
+        self.natives.retain(|_, n| std::mem::take(&mut n.present));
     }
 
     fn apply_delta(&mut self, id: egui::TextureId, d: egui::epaint::ImageDelta) {
@@ -133,17 +169,17 @@ impl EguiOverlay {
                     return;
                 };
                 let dst = Arc::make_mut(&mut t.image);
-                let [w, h] = image.size;
-                let dst_w = dst.size[0];
+                let [w, h] = image.resolution();
+                let dst_w = dst.resolution()[0];
                 for row in 0..h {
                     let dy = y + row;
-                    if dy >= dst.size[1] || x >= dst_w {
+                    if dy >= dst.resolution()[1] || x >= dst_w {
                         continue;
                     }
                     let n = w.min(dst_w - x);
                     let s = row * w;
                     let di = dy * dst_w + x;
-                    dst.pixels[di..di + n].copy_from_slice(&image.pixels[s..s + n]);
+                    dst.pixels_mut()[di..di + n].copy_from_slice(&image.pixels()[s..s + n]);
                 }
                 t.options = d.options;
                 t.version = version;
@@ -168,6 +204,7 @@ impl EguiOverlay {
         self.renderers.push(FormatRenderer {
             format,
             renderer,
+            uploaded: None,
             synced: HashMap::new(),
             bound: HashMap::new(),
         });
@@ -179,13 +216,14 @@ impl EguiOverlay {
         for n in self.natives.values_mut() {
             let src = n.source.texture();
             let format = src.format();
-            if !format.is_srgb() {
+            if !format.has_srgb_suffix() {
                 continue;
             }
             let size = src.size();
             let stale = n.copy.as_ref().is_none_or(|c| c.texture().size() != size);
             if stale {
                 let copy = device.create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("space3d_ui native texture copy"),
                     size,
                     mip_level_count: 1,
@@ -221,17 +259,14 @@ impl RenderOverlay for EguiOverlay {
         let r = &mut self.renderers[i];
 
         // Managed textures: upload what changed since this renderer last saw it.
-        let stale: Vec<egui::TextureId> = r
-            .synced
-            .keys()
-            .filter(|id| !self.textures.contains_key(id))
-            .copied()
-            .collect();
-        for id in stale {
-            r.renderer.free_texture(&id);
-            r.synced.remove(&id);
-            r.bound.remove(&id);
-        }
+        r.synced.retain(|id, _| {
+            if self.textures.contains_key(id) {
+                return true;
+            }
+            r.renderer.free_texture(id);
+            r.bound.remove(id);
+            false
+        });
         for (id, t) in &self.textures {
             if r.synced.get(id) != Some(&t.version) {
                 let delta = egui::epaint::ImageDelta::full(egui::ImageData::Color(t.image.clone()), t.options);
@@ -255,10 +290,19 @@ impl RenderOverlay for EguiOverlay {
             size_in_pixels: [target.size.0, target.size.1],
             pixels_per_point: self.pixels_per_point,
         };
-        // No paint callbacks are used, so the returned command buffers are always empty.
+        let key = (screen.size_in_pixels, screen.pixels_per_point.to_bits());
+        if r.uploaded == Some(key) {
+            return;
+        }
+        // Callbacks must run on each prepare, even for repeated captures.
+        let cacheable = !self
+            .primitives
+            .iter()
+            .any(|p| matches!(p.primitive, egui::epaint::Primitive::Callback(_)));
         let _ = r
             .renderer
             .update_buffers(device, queue, encoder, &self.primitives, &screen);
+        r.uploaded = cacheable.then_some(key);
     }
 
     fn render(&self, pass: &mut wgpu::RenderPass<'static>, target: &OverlayTarget) {
@@ -279,6 +323,32 @@ impl RenderOverlay for EguiOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geometry_checks_each_mesh_and_all_vertex_bytes() {
+        use egui::epaint::{Mesh, Primitive, Vertex};
+        let mut mesh = Mesh::default();
+        mesh.vertices.resize(3, Vertex::default());
+        mesh.indices.extend([0, 1, 2]);
+        let item = egui::ClippedPrimitive {
+            clip_rect: egui::Rect::EVERYTHING,
+            primitive: Primitive::Mesh(mesh),
+        };
+        let old = [item.clone(), item];
+        let mut new = old.clone();
+        new[0].clip_rect = egui::Rect::NOTHING;
+        assert!(same_geometry(&old, &new));
+        assert!(!same_geometry(&old, &new[..1]));
+        if let Primitive::Mesh(m) = &mut new[1].primitive {
+            m.indices.swap(0, 1);
+        }
+        assert!(!same_geometry(&old, &new));
+        if let Primitive::Mesh(m) = &mut new[1].primitive {
+            m.indices.swap(0, 1);
+            m.vertices[2].pos.x = -0.0;
+        }
+        assert!(!same_geometry(&old, &new));
+    }
 
     fn delta(size: [usize; 2], c: egui::Color32, pos: Option<[usize; 2]>) -> egui::epaint::ImageDelta {
         let image = egui::ColorImage::filled(size, c);
@@ -309,9 +379,9 @@ mod tests {
         o.set_frame(Vec::new(), 1.0, d, Vec::new());
         let t = &o.textures[&id];
         assert!(t.version > v1);
-        assert_eq!(t.image.pixels[2 * 4 + 1], egui::Color32::WHITE);
-        assert_eq!(t.image.pixels[2 * 4 + 3], egui::Color32::BLACK);
-        assert_eq!(t.image.pixels[4 + 1], egui::Color32::BLACK);
+        assert_eq!(t.image.pixels()[2 * 4 + 1], egui::Color32::WHITE);
+        assert_eq!(t.image.pixels()[2 * 4 + 3], egui::Color32::BLACK);
+        assert_eq!(t.image.pixels()[4 + 1], egui::Color32::BLACK);
         // Freed only after the next frame.
         o.set_frame(Vec::new(), 1.0, Default::default(), Vec::new());
         assert!(o.textures.is_empty());

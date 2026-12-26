@@ -1,0 +1,1236 @@
+(
+    entities: [
+        (
+            id: "00000000-0000-0000-0000-000000000001",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.07323897,
+                        0.09462964,
+                        0.13286833,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.85,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "arena",
+                "Tags": [
+                    "solid",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        16.0,
+                        1.0,
+                        16.0,
+                    ],
+                    "translation": [
+                        0.0,
+                        -0.5,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000002",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.033104762,
+                        0.26327342,
+                        1.0,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.7,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.25,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Sphere": {
+                        "radius": 0.5,
+                        "sectors": 32,
+                        "stacks": 20,
+                    },
+                },
+                "Name": "ball",
+                "Tags": [
+                    "ball",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "translation": [
+                        0.0,
+                        0.5,
+                        5.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000003",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.36408406,
+                        0.17064494,
+                        0.041435573,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 0",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        -1.0,
+                        0.5,
+                        -2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000004",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.42003334,
+                        0.1959942,
+                        0.04696421,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 1",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        -1.0,
+                        0.5,
+                        -1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000005",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.48070115,
+                        0.22341406,
+                        0.05290081,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 2",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        -1.0,
+                        0.5,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000006",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.5461946,
+                        0.25295013,
+                        0.059253525,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 3",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        0.0,
+                        0.5,
+                        -2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000007",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.36408406,
+                        0.17064494,
+                        0.041435573,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 4",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        0.0,
+                        0.5,
+                        -1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000008",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.42003334,
+                        0.1959942,
+                        0.04696421,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 5",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        0.0,
+                        0.5,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000009",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.48070115,
+                        0.22341406,
+                        0.05290081,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 6",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        1.0,
+                        0.5,
+                        -2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-00000000000a",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.5461946,
+                        0.25295013,
+                        0.059253525,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 7",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        1.0,
+                        0.5,
+                        -1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-00000000000b",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.36408406,
+                        0.17064494,
+                        0.041435573,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 8",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        1.0,
+                        0.5,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-00000000000c",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.42003334,
+                        0.1959942,
+                        0.04696421,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 9",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        -1.0,
+                        1.5,
+                        -2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-00000000000d",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.48070115,
+                        0.22341406,
+                        0.05290081,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 10",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        -1.0,
+                        1.5,
+                        -1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-00000000000e",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.5461946,
+                        0.25295013,
+                        0.059253525,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 11",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        -1.0,
+                        1.5,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-00000000000f",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.36408406,
+                        0.17064494,
+                        0.041435573,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 12",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        0.0,
+                        1.5,
+                        -2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000010",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.42003334,
+                        0.1959942,
+                        0.04696421,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 13",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        0.0,
+                        1.5,
+                        -1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000011",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.48070115,
+                        0.22341406,
+                        0.05290081,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 14",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        0.0,
+                        1.5,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000012",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.5461946,
+                        0.25295013,
+                        0.059253525,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 15",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        1.0,
+                        1.5,
+                        -2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000013",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.36408406,
+                        0.17064494,
+                        0.041435573,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 16",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        1.0,
+                        1.5,
+                        -1.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000014",
+            components: {
+                "Material": {
+                    "alpha_blend": false,
+                    "alpha_cutoff": 0.5,
+                    "base_color": [
+                        0.42003334,
+                        0.1959942,
+                        0.04696421,
+                        1.0,
+                    ],
+                    "blend": "Opaque",
+                    "double_sided": false,
+                    "emissive": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                    "metallic": 0.0,
+                    "normal_scale": 1.0,
+                    "occlusion_strength": 1.0,
+                    "render_order": 0,
+                    "roughness": 0.7,
+                    "shadows": "Auto",
+                    "unlit": false,
+                },
+                "MeshSource": {
+                    "Cube": {
+                        "size": 1.0,
+                    },
+                },
+                "Name": "crate 17",
+                "Tags": [
+                    "crate",
+                ],
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        0.95,
+                        0.95,
+                        0.95,
+                    ],
+                    "translation": [
+                        1.0,
+                        1.5,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000015",
+            components: {
+                "DirectionalLight": {
+                    "color": [
+                        1.0,
+                        0.96,
+                        0.9,
+                    ],
+                    "intensity": 2.6,
+                },
+                "Name": "sun",
+                "Transform": {
+                    "rotation": [
+                        -0.46831396,
+                        0.4094242,
+                        0.25956193,
+                        0.73870265,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "translation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000016",
+            components: {
+                "Name": "lamp",
+                "PointLight": {
+                    "color": [
+                        1.0,
+                        0.6,
+                        0.3,
+                    ],
+                    "intensity": 8.0,
+                    "range": 10.0,
+                },
+                "Transform": {
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "translation": [
+                        0.0,
+                        3.0,
+                        -2.0,
+                    ],
+                },
+            },
+        ),
+        (
+            id: "00000000-0000-0000-0000-000000000017",
+            components: {
+                "Camera3d": {
+                    "active": true,
+                    "clear_color": [
+                        0.05,
+                        0.06,
+                        0.1,
+                        1.0,
+                    ],
+                    "order": 0,
+                    "projection": {
+                        "Perspective": {
+                            "far": 1000.0,
+                            "fov_y_degrees": 60.0,
+                            "near": 0.1,
+                        },
+                    },
+                    "viewport": (),
+                },
+                "Name": "camera",
+                "Tags": [
+                    "follow",
+                ],
+                "Transform": {
+                    "rotation": [
+                        -0.2897842,
+                        0.0,
+                        0.0,
+                        0.9570921,
+                    ],
+                    "scale": [
+                        1.0,
+                        1.0,
+                        1.0,
+                    ],
+                    "translation": [
+                        0.0,
+                        6.5,
+                        14.0,
+                    ],
+                },
+            },
+        ),
+    ],
+)

@@ -26,7 +26,8 @@ space3d build --release            # binary + assets/ in dist/desktop/
 
 Linux needs `libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev` (audio, input,
 keyboard, Wayland). Graphics: DX12/Vulkan (Windows), Metal (macOS), Vulkan with GLES fallback
-(Linux).
+(Linux). Typing Chinese, Japanese or Korean into a text field goes through the OS input method:
+see [Input methods (IME)](#input-methods-ime).
 
 ## Web
 
@@ -40,14 +41,17 @@ space3d build --target web --release   # dist/web/
 
 What `space3d build --target web` does:
 
-1. `cargo build --target wasm32-unknown-unknown --bin <game>`.
+1. `cargo build --target wasm32-unknown-unknown --bin <game>`. With `--release` it adds a
+   size-tuned profile (`opt-level = "s"`, fat LTO, `strip`; `--keep-profile` keeps yours).
 2. Reads the `wasm-bindgen` version from `Cargo.lock` and checks the installed
    `wasm-bindgen` CLI. They must match exactly; if not it prints
    `cargo install wasm-bindgen-cli --version <x.y.z> --locked` (or installs it with
    `--install-tools`).
 3. `wasm-bindgen --target web --no-typescript --out-name <game> --out-dir dist/web …`.
-4. Release builds: `wasm-opt -Oz` when binaryen is installed.
+4. Release builds: `wasm-opt -Oz` when binaryen is installed (`--install-tools` downloads it).
 5. Copies `web/` (your `index.html`, icons, …) and `assets/` into `dist/web`.
+6. Release builds: writes `.br` and `.gz` copies next to the files; `space3d serve` sends them
+   with `Content-Encoding`. Sizes and hosting notes: [web-size.md](web-size.md).
 
 The page loads the bundle with `import init from "./<game>.js"; init();`. Set
 `WindowPlugin::canvas_id` to render into an existing `<canvas id="…">` (the templates use
@@ -77,14 +81,15 @@ program when a pipeline is first built (50–150 ms): prewarm on loading screens
 
 ## Android
 
-One-time setup:
+One-time setup (the exact commands for a Windows PC without Android Studio are in
+SpaceCorps2027's `docs/MOBILE.md`):
 
 ```sh
-# Android Studio → SDK Manager → SDK Tools → NDK (Side by side)
+# SDK: platform-tools, a platform, build-tools, the NDK (sdkmanager or Android Studio)
 export ANDROID_HOME="$HOME/Library/Android/sdk"        # Linux: $HOME/Android/Sdk
 export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/<version>"
 cargo install cargo-apk --locked
-rustup target add aarch64-linux-android
+# rust-toolchain.toml already lists aarch64-linux-android (phones) and x86_64-linux-android (PC emulators)
 ```
 
 Build and install:
@@ -95,13 +100,147 @@ adb install -r dist/android/<game>.apk
 adb logcat -s RustStdoutStderr
 ```
 
+The engine's own proof is `examples/hello_cube_mobile` (first run on a device: 2026-11-12, the
+Android 16 x86_64 emulator, cargo-apk 0.10.0, NDK 30):
+
+```sh
+cargo apk build -p hello_cube_mobile --lib --target x86_64-linux-android
+adb install -r target/debug/apk/hello_cube.apk
+adb shell am start -n org.spacecorps.space3d.hellocube/android.app.NativeActivity
+```
+
 Packaging metadata (application id, SDK levels, orientation, permissions, bundled `assets/`)
-lives in `[package.metadata.android]` of `mobile/Cargo.toml`. Rendering uses Vulkan (GLES
-fallback); touch input arrives as multi-touch `Touch`es and `Binding::TouchRegion` maps screen
-areas to actions. When the app is backgrounded the surface is dropped and recreated on resume —
-meshes and textures survive.
+lives in `[package.metadata.android]` of `mobile/Cargo.toml`; add `strip = "strip"` there, or a
+debug build's library carries hundreds of MB of debug info into the APK. What the engine does
+on Android:
+
+- **Entry**: `space3d::main!` generates `android_main` (NativeActivity; no Java code).
+  `space3d::platform::android_app()` is the activity's handle from the game's `build` on, and
+  `space3d::platform::mobile::data_dir()` the folder the app may write in.
+- **Assets**: the default asset source is `AndroidAssetSource`, the APK's `assets/` read through
+  the activity's asset manager (they are zip entries, not files). Hot reload is off.
+- **Rendering**: Vulkan (GLES fallback). wgpu's debug flags are off even in a debug build: the
+  emulator's Vulkan driver crashes when objects are named (set `WGPU_DEBUG=1` to ask for them).
+- **Lifecycle**: in the background the surface is dropped and the loop sleeps (no frames, no
+  systems); on resume the surface is recreated, meshes and textures survive. What must stop at
+  once hangs on `space3d_core::BackgroundHooks` (no frame runs to read an event):
+  `AudioPlugin` pauses everything that plays there and resumes it on return.
+- **The activity's end**: when the activity is destroyed (Back, the task swiped away, a
+  re-creation `configChanges` does not cover) the runner leaves the loop and
+  `android_main_entry` ends the process with `_exit`. winit 0.30 only logs `onDestroy`, whose
+  Java side waits for `android_main` to return: without this the process stayed and the next
+  start hung (seen on the emulator; `platform/src/android.rs` asks `Activity.isDestroyed()`
+  through JNI while the app is in the background). A game that exits by itself finishes the
+  activity first (`Activity.finish()`), then the same happens. List every change the game
+  handles itself in the manifest's `configChanges` (the example's `Cargo.toml` has the list),
+  or a split screen, a keyboard plugged in or a new system language restarts the process.
+- **Input**: multi-touch `Touch`es, `Binding::TouchRegion`; `WindowPlugin::touch_as_mouse` makes
+  fingers the mouse too, for controls and a UI written for one (`platform::touch_pointer`): a
+  tap is a left click whose press comes a frame after the pointer (so a UI knows whose click it
+  is), a drag a left drag, a long press (0.5 s, still) a right click, a two-finger pinch the
+  wheel, and the pointer leaves when the finger lifts. The lift after a long press is no left
+  click. Going to the background or losing the focus forgets every finger
+  (`TouchPointer::reset`, `Input::clear_touches`). While a `space3d-ui` text field
+  has the focus (`TextInput::wanted`) the on-screen keyboard is up; it is asked for again a
+  few frames after every tap (a lift within the slop; a finger that scrolled or dragged does
+  not bring it back, and each finger has its own slot, so a second finger does not lose the
+  first one's tap) and after a resume, because nothing tells the app that the player put it
+  away.
+  Two fingers are also a gesture, `Input::gesture()`: this frame's zoom (the ratio of the
+  fingers' distance), turn (radians, clockwise on the screen positive) and pan (pixels), with
+  the point between the fingers. The machine is the resource `touch_pointer::TouchMouse`
+  (`InputPlugin` adds it, off; `touch_as_mouse` turns it on): the window runner sends every
+  finger through `TouchMouse::touch`, and a test or a scripted run calls the same, so it works
+  without a window. Its per-frame step is a `PreUpdate` system at `TouchMouse::ORDER`. Two
+  options in `TouchMouse::pointer.config`: `press_on_move` holds the left press back until
+  the finger leaves the slop (the press lands where the finger went down) or lifts (a tap),
+  so a still finger presses nothing and a long press is the right click alone, for a game
+  that steers by holding the button; `pinch_wheel = false` leaves two fingers to the gesture.
+- **Typing is ASCII only.** A NativeActivity has no `InputConnection`, and winit 0.30's
+  Android backend sends no `Ime` events: text arrives only as key events, which is what a
+  keyboard sends for Latin letters, digits and punctuation. Cyrillic, CJK, swipe typing and
+  autocorrect text do not arrive (read in winit's and android-activity's source; only ASCII
+  was typed on the emulator). The way out is GameActivity (winit's `android-game-activity`,
+  which has GameTextInput) and a Gradle build, or a Java activity with an `InputConnection`.
+- **HTTPS**: `space3d_net::http_client_builder()` checks certificates against the compiled-in
+  Mozilla roots (reqwest's platform verifier needs a Java class a NativeActivity app has not).
+
+- **`SafeArea`** (resource): what the status bar, the navigation bar and a cutout cover of the
+  window; `UiPlugin::inside_safe_area` lays the UI out inside it. Read from Java through JNI
+  (`getRootWindowInsets().getInsets(systemBars | displayCutout)`, Android 11 on; the system
+  window insets before), again when the window's size changes and every 30 frames. Seen on
+  the emulator (Pixel 7 profile, landscape, 2400 x 1080): left 136 (the camera cutout), top 74
+  (the status bar), bottom 63 (the gesture bar). Only when Java gives no answer: the
+  activity's content rectangle, and for an edge-to-edge window 24 dp at the bottom.
+
+- **`KeyboardInset`** (resource): how many pixels of the window's bottom the on-screen
+  keyboard covers (`bottom`), measured from Java (`getRootWindowInsets().getInsets(ime())`,
+  Android 11 on) every few frames while a text field wants text, and 0 when none does. A
+  NativeActivity's window is not resized for the keyboard, so the game moves what is being
+  typed in above that line itself. iOS and the desktop do not report it (always 0).
+
+Not done: the engine does not move the view when the keyboard covers a text field (it only
+measures the keyboard, `KeyboardInset`, and only on Android), stopping the audio stream
+in the background (the sounds are paused, the stream stays open), compressed textures (ASTC),
+and `space3d build --target android` still builds arm64 only.
 
 ## iOS
+
+**What was built and run (2026-11-12, Mac mini, Xcode 27.2, iPhone 18 Pro Simulator on iOS
+27.2):** `hello_cube_mobile` as a program bundled by `scripts/ios-bundle.sh`, no Xcode project.
+It draws the cube on Metal (`adapter=Apple iOS simulator GPU`), loads `assets/proof.png` from
+the bundle, and comes back from the background in the same process. `cargo build` for
+`aarch64-apple-ios` (a device) was not run for this example; nothing ran on a device. The
+XcodeGen route further down was **not** run (xcodegen is not installed on the Mac).
+
+```sh
+rustup target add aarch64-apple-ios-sim aarch64-apple-ios   # rust-toolchain.toml lists them
+# The mobile library built as a program: a Rust `main` runs the app (`space3d::main!` makes
+# one), and cargo links the frameworks itself.
+cargo rustc -p hello_cube_mobile --lib --crate-type bin --target aarch64-apple-ios-sim
+scripts/ios-bundle.sh target/aarch64-apple-ios-sim/debug/hello_cube_mobile HelloCube   org.spacecorps.space3d.hellocube target/ios examples/hello_cube_mobile/assets
+SIM="iPhone 18 Pro"                                         # a device name or UDID
+xcrun simctl boot "$SIM"; xcrun simctl bootstatus "$SIM"
+xcrun simctl install "$SIM" target/ios/HelloCube.app
+xcrun simctl launch --stdout=/tmp/hello.log --stderr=/tmp/hello.log "$SIM" org.spacecorps.space3d.hellocube
+xcrun simctl io "$SIM" screenshot hello.png
+```
+
+What iOS needed from the engine (all in `space3d-platform` unless said):
+
+- **Scenes.** An app linked with the iOS 27 SDK that has not adopted the scene life cycle is
+  stopped at launch (a trap in `UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption`;
+  winit 0.30 has no scenes). `src/ios.rs` registers a scene delegate class,
+  `Space3dSceneDelegate`, and puts winit's window into the scene when it connects; the app's
+  `Info.plist` must name that class in `UIApplicationSceneManifest` (the bundle script and the
+  template's `project.yml` do).
+- **The window is the screen.** `WindowPlugin`'s width and height are not passed to winit on
+  iOS (they made a 1280 x 720 point window, a third of it off screen), and the renderer and
+  `Input` take `outer_size` (winit's `inner_size` is the safe area only).
+- **The loop waits.** `ControlFlow::Wait` on iOS: a redraw request becomes `drawRect` at the
+  display's pace. With `Poll` the main run loop span hundreds of thousands of times a second.
+- **Log.** winit's iOS loop logs a warning and an info line of its own in every frame;
+  `LogPlugin`'s default filter silences that target on iOS (a game with its own filter adds
+  `winit::platform_impl::ios=error`).
+- **Assets** (`space3d-assets`): a relative root is the bundle's folder. **Files:**
+  `mobile::data_dir()` is `Library/Application Support` in the app's container.
+- **`SafeArea`** (resource): the view's `safeAreaInsets` in pixels; `UiPlugin::inside_safe_area`
+  lays the UI out inside it (off by default). **Not right in landscape in the Simulator:**
+  UIKit answers the portrait insets (62 points top, 34 bottom) for a landscape scene, so the
+  runner turns such insets (`SafeArea::turned_for_landscape`: the top's at both sides, two
+  thirds of the bottom's). A guess until a device shows what UIKit answers there.
+- **`UiPlugin::short_side_points`**: a UI scale from the screen's short side, for a UI made for
+  a laptop's window.
+
+The on-screen keyboard's Return arrives from winit as the text "
+" of an unidentified key;
+the runner makes it the Enter key, pressed and released (unit test in `runner.rs`; not tried
+in the Simulator).
+
+Not done or not seen: touches and the on-screen keyboard (the code paths are winit's; `simctl`
+cannot tap), rotation, audio, a device, signing, `space3d build --target ios`.
+
+### The Xcode route (`space3d build --target ios`; not run)
 
 One-time setup (macOS only):
 
@@ -263,6 +402,156 @@ Limitations:
   key `0x5E`); the runner reports it as `KeyCode::IntlRo` with its OS label.
 * A table set with `set_os_layout` lasts until the next OS check unless pinned (see above).
 
+## Input methods (IME)
+
+A player who types Chinese, Japanese or Korean does it through an input method (IME): the keys go
+to the IME, which shows what is being composed (the *preedit*: `nihao`) and a list of candidates,
+and sends the finished text (the *commit*: 你好) when one is picked. winit gives a window an input
+method only when the app asks for it (`Window::set_ime_allowed`); without it Windows takes the IME
+out of the window (the language bar's mode switch does nothing, pinyin keys arrive as Latin
+letters), macOS and X11 bypass the IME, and Wayland never enables text input. The runner used to
+ask on phones only, so a game with a text field could not be typed Chinese into on a desktop.
+
+**What is on where**
+
+| | input method | how |
+|---|---|---|
+| Windows | yes | `ImmAssociateContextEx` (winit); `Enabled`, `Preedit`, `Commit`, `Disabled` from `WM_IME_*`; the IME's keys still arrive, with the logical key `Process` |
+| macOS | yes | `interpretKeyEvents` while allowed. winit sends a commit only for text that was **composed** (pinyin, kana, dead keys: there is marked text); a key with no composition (plain Latin letters) still arrives as a key event with its text, so `Input::text()` has those and `ime_events()` the composed ones. Switching the input source (the layout) while the IME is on sends a `Disabled` |
+| Linux (X11) | yes | XIM/ibus (winit); an allowed input context loses dead keys during a composition; the candidate list gets the caret's position only (winit ignores the size on X11: the XIM spot is the caret's top-left, where the list opens is not verified) |
+| Linux (Wayland) | yes | text-input-v3 (winit); an empty `Preedit` may come with no composition: it is ignored |
+| Web | **no** | winit's web backend has no IME and sends no `Ime` event. A game with a touch keyboard (a hidden `<input>`) makes egui's IME events itself; the engine adds none, so the page's text is entered once. A desktop browser with a mouse has no IME path at all |
+| Android | **no** | a NativeActivity has no `InputConnection`: the on-screen keyboard's text arrives as key events (ASCII). See [Android](#android) |
+| iOS | as before | the on-screen keyboard arrives as key events with text; nothing changed |
+
+Linux has no CJK font bundled either: the game ships one or loads the system's
+([UI: fonts](ui.md#fonts-for-chinese-japanese-and-korean)).
+
+**What the engine does** (`WindowPlugin::ime`, on by default; desktops only):
+
+1. **The IME is on only while a text field has the focus.** `space3d-ui` sets
+   `TextInput::wanted` from egui (`text_edit_focused()`); the runner calls
+   `set_ime_allowed(wanted)` after the frame when that changes (never twice for the same state).
+   Outside a text field the IME is off, so flight keys and hotkeys stay raw even when the
+   player's IME is in Chinese mode. A **password field never gets one** (`TextInput::password`,
+   from egui's `IMEOutput::purpose`): the IME goes off when it takes the focus. (winit's
+   `set_ime_purpose` does nothing on Windows and X11, so "off" is the only way to keep a
+   password out of an IME.) The IME follows the focus **one frame later**: what `TextInput`
+   says is what the pass drew, and a pass in which the focus moves (`request_focus` after both
+   fields were drawn, the sign-in form's Enter) still reports the field the focus left; a
+   composition cannot start in 16 ms.
+2. **The composition is forwarded.** The runner puts winit's `Ime` events in
+   `Input::ime_events()` (`ImeEvent::{Enabled, Preedit { text, cursor }, Commit, Disabled}`; a
+   frame's worth, in order, cleared in `end_frame`). The preedit's cursor is in **characters**:
+   winit counts bytes (你好 is 6 bytes, 2 characters) and `ImeEvent::from_winit` converts, clamped
+   to the text. `space3d-ui` turns them into egui's `Event::Ime`, **before** the frame's key
+   events: a preedit with text starts or updates the composition (egui writes it into the bound
+   `String`, underlined, until it ends); an empty preedit, a commit or a `Disabled` ends it. egui
+   0.36 ignores its (deprecated) `Enabled` and `Disabled`, so the translator sends an empty
+   preedit for a `Disabled` that finds a composition, which takes the preedit text out of the
+   field **while that field still has the focus**: a `TextEdit` takes no event of an input method
+   without it. A field that loses the focus in the middle of a composition (a click on the flight
+   view, the chat closing) keeps the letters as plain text, and the IME is off after it; a game
+   that wants them gone drops them itself when its field loses the focus (egui's `Event::Ime`
+   tells it a composition was going on). A commit is **not also `Input::text()`**: egui would
+   enter it twice.
+3. **The candidate list opens at the caret.** `space3d-ui` reads the focused field's
+   `PlatformOutput::ime` at the end of the pass (the caret's rectangle, `IMEOutput::cursor_rect`,
+   in points) and sets `TextInput::caret` in physical pixels (points times the pass's pixels
+   per point; `ImeArea`). The runner calls `Window::set_ime_cursor_area` when it changes, and
+   once more when a composition starts or the IME comes back on (an IME may reset its windows
+   when its mode or language changes). **While a composition is going on the area is not
+   followed:** egui puts the caret at the *end* of the preedit, so it moves right with every
+   letter, and a candidate list that followed it would slide along the pinyin. The window keeps
+   the area from before the composition (the caret where the preedit starts) and is told the new
+   caret when the composition ends. The caret's rectangle and not the field's, because X11
+   and Wayland take a position and a cursor rectangle; the field's (`IMEOutput::rect`) is a
+   one-line change.
+4. **Keys the IME processed are not the app's.** On Windows the IME sees a key first and winit
+   still reports it, with the logical key `Process` (`VK_PROCESSKEY`): the Esc that cancels a
+   composition, the Enter that commits the letters, the Backspace that deletes one of them, the
+   arrows and Space that pick a candidate. The runner drops those presses (and the release of a
+   key it never saw go down; the release of a held key goes through, or the key would stay
+   held), so Esc does not close a chat and Backspace does not delete the text before the
+   composition. These keys come from the OS's input method; the runner drops them whenever the
+   support is enabled (not only while the IME is on), so a key the IME processed just as it
+   went off is no ghost key press either.
+
+5. **A click into the field ends a composition at the OS.** egui counts the preedit as plain text
+   from the moment the player clicks into the field (its caret moves, `Memory::request_focus`
+   interrupts the composition): the letters stay in the field, as they do anywhere. The OS
+   composition would go on, and its next preedit would be written beside the old one. So
+   `space3d-ui` passes egui's `IMEOutput::should_interrupt_composition` on (`TextInput::interrupt`)
+   and the runner, **while a composition is going on**, turns the IME off and on again
+   (`set_ime_allowed(false)`, `true`) and tells the UI with a `Disabled`. Only the first pass of a
+   run of them counts. Requesting the same focus again does not raise this flag in egui 0.38.
+   A request with no composition going on does nothing. What the IME does
+   with the letters it was composing when its context goes away (drops them, or commits them) is
+   its own: see "Not done".
+
+The order of events differs by platform. Windows: `Enabled`, `Preedit("n")`, `Preedit("ni")`...,
+then `Preedit("")`, `Commit("你好")`, `Disabled`. macOS: an empty `Preedit` before each `Commit`.
+Wayland: empty `Preedit`s with no composition. Rely only on this: a `Preedit` with text starts or
+updates a composition; an empty one, a `Commit` or a `Disabled` ends it; a `Commit` needs no
+`Preedit` before it.
+
+**The kill switch.** `SPACE3D_NO_IME=1` (also `true`, `yes`, `on`) in the environment, or
+`WindowPlugin { ime: false, .. }`, leaves the window as it was before: no IME on a desktop, no
+`ImeEvent`, and a commit (there is none then) would be typed text. The engine has no setting
+for a player: set the variable for the process (a launcher, a shortcut), or have the game read
+a setting or a command-line flag into `WindowPlugin::ime` where it builds the plugin. Phones and the web never
+change: the on-screen keyboard path (`TextInput::wanted` -> `set_ime_allowed`, the key events
+with text, the page's hidden input) is the code it was.
+
+**Not done.**
+
+* Android has no input method for the app (see above): the way out is GameActivity or a Java
+  activity with an `InputConnection`.
+* The desktop web with a mouse has no IME path. A game's hidden `<input>` is shown after a touch
+  only.
+* Linux has no bundled CJK font; the game loads one.
+* What an input method does with the letters it was composing when the engine ends the
+  composition (a click into the field) has not been seen on a real one: they may be dropped, or
+  committed once more, which would put them in the field a second time.
+* egui's `ImeEvent::DeleteSurrounding` (Wayland's surrounding-text deletion) is not produced:
+  winit 0.30 has no such event.
+* A `space3d-ui` that is disabled (`EguiContext::set_enabled(false)`) reads no `Input`, and
+  `TextInput::wanted` keeps what the last pass said: a focused field then leaves the IME on.
+
+**Manual test (a real IME; headless tests cannot show it).** Windows 10 or 11, display language
+and keyboard Chinese (Simplified) with Microsoft Pinyin:
+
+1. Start the game, log in, fly.
+2. Press Enter to open the chat. Switch to the Pinyin IME with Win+Space. Shift toggles Chinese
+   and English mode: the toggle must work now (the indicator in the taskbar changes).
+3. Type `nihao`: the pinyin is shown underlined inside the field and the candidate list opens
+   right under the field (not at the screen's corner). Space or a number picks a candidate,
+   Enter sends, the line shows the glyphs.
+4. Type `nihao` again and press Backspace: it removes pinyin letters, not earlier chat text.
+   Press Esc: the composition is gone and the chat is still open.
+5. Leave the chat and fly with the IME still in Chinese mode: WASD, Q, E and Space work as
+   before (the IME is off outside a text field). The sign-in password field takes plain Latin
+   letters (no candidate list).
+6. Repeat 3 in windowed mode and in borderless fullscreen (the candidate window must be
+   visible), and on a display scaled to 150 %.
+7. With `SPACE3D_NO_IME=1` the chat takes no Chinese, as before.
+8. Type `nihao` and click into the chat line (not on the end of the text): the letters stay as
+   text, the candidate list is gone, and the next `nihao` starts a new composition at the click
+   (no second run of pinyin beside the first, and nothing committed twice).
+
+On a Mac (Pinyin, Kotoeri) and on Linux (ibus or fcitx5, X11 and Wayland) do step 3; on X11 dead
+keys do not work while a field has the focus, and note where the candidate list opens: winit
+passes X11 the caret's top-left only (the XIM spot, conventionally the baseline), so a list that
+covers the chat line wants the caret's height added to `y` on X11 (one line in
+`apply_window_state`, `set_ime_cursor_area`). None of this has been seen with a real IME yet.
+
+The same test without a game: `cargo run -p space3d-ui --example ime_field` opens a window with a
+chat line, a password line, a "W held" line and the list of what the input method sent. With
+`RUST_LOG=ime=debug` the runner logs each `set_ime_allowed` it makes (on at the chat, off at the
+password and outside the fields, once each). `-- --frames 150` runs it scripted in the background
+(no focus stolen) and prints what `TextInput` said with the chat, the password field and nothing
+focused: that shows the runner switching the real window's IME, but composes nothing.
+
 ## Mouse buttons, focus and the UI
 
 `Input` holds the mouse buttons (`mouse_pressed`, per-frame edges `mouse_just_pressed` /
@@ -418,6 +707,75 @@ MouseButtonCause::OsReconciled)` is what the OS check does. Injected presses
 (`inject_mouse_button_down`) are never subject to the OS check; only the runner's own window
 events are (crate-internal `Input::os_mouse_button`).
 
+## Content under the title bar
+
+`WindowPlugin::content_under_title_bar` (default `false`) lets the app's picture fill the whole
+window, the title bar's strip included. The window buttons sit on top of the picture.
+
+```rust
+app.add_plugin(WindowPlugin {
+    title: "My game".into(),
+    content_under_title_bar: true,
+    ..WindowPlugin::default()
+});
+```
+
+| platform | what changes | the window buttons |
+|---|---|---|
+| Windows | the client area begins at the window's top; the sizing frame at the left, right and bottom stays the system's | `space3d-ui` draws them at the top right; the system still knows where they are, so Windows 11 shows Snap Layouts over maximise |
+| macOS | full-size content view under a transparent title bar without a title | the system's traffic lights, at the top left |
+| Linux, web, Android, iOS | nothing | as without the option |
+
+In fullscreen (winit's, or an app's own that takes `WS_CAPTION` off) there is no title bar, and
+`TitleBar::active` is `false`.
+
+**What the app has to do.** The `TitleBar` resource says what the strip is, in physical pixels of
+the window's picture:
+
+* `active`, `height`: whether the picture is under the title bar now, and how high the strip is;
+* `controls`, `left_inset()`, `right_inset(width)`: what the window buttons cover. Put nothing
+  there that the player must see or click.
+
+The rest of the strip drags the window, and a double click maximises it. A click reaches the app
+instead where the app claims it:
+
+* `space3d-ui` claims every egui widget in the strip that senses a click or a drag, floating
+  windows included. A backdrop that covers the whole screen is not claimed, so the strip still
+  drags behind a modal sheet. There is nothing to call.
+* An app with hit areas of its own calls `TitleBar::claim(rect)` every frame it wants them.
+* `TitleBar::keep_strip()` keeps the whole strip for one frame: for a game that needs every
+  click while the pointer steers. The window buttons still work.
+
+The platform asks about the last frame's rectangles, so a new widget takes clicks from the frame
+after it first appears. The window buttons beat every claim: a window must always close.
+
+**Windows.** The window keeps the styles of a decorated window and gets a window procedure in
+front of winit's (`space3d_platform::title_bar`):
+
+* dragging, Aero Snap, double click, the system menu, Win+arrows and the minimise and maximise
+  animations stay the system's;
+* it resizes from every edge; at the top, from a band 8 logical pixels high (none while
+  maximised, so the corner of the screen closes the window);
+* a maximised window is not cut off, and it leaves 2 pixels free at an edge with an auto-hide
+  taskbar;
+* a window that cannot be resized has a dimmed maximise button;
+* the asked window size is the picture's size, at creation and after a move to a monitor with
+  another scale (winit alone would add a title bar's height).
+
+`space3d-ui` paints the buttons above everything it draws, and its docked tools stay below the
+strip. Set `TitleBar::draw_buttons` to `false` to draw your own from `TitleBar::buttons` (each
+says where it is and whether it is enabled, hovered or pressed). An app without `space3d-ui` must
+draw them: the system draws none.
+
+**macOS.** A press in the strip that nothing claims drags the window, and a second one within half
+a second maximises or restores it. (It does not read the "double-click a window's title bar to"
+setting of System Settings.)
+
+**Tests and pictures** need no window: insert `TitleBar::simulated_windows(width, scale,
+maximized)` or `TitleBar::simulated_macos(scale)`, step the app, and read `claims()`
+(`crates/space3d-ui/tests/title_bar.rs`). The Windows window procedure has tests on real windows
+that are never shown (`crates/space3d-platform/src/title_bar/windows/tests.rs`).
+
 ## The mouse cursor and the window icon
 
 The pointer shape over the window is the `WindowCursor` resource (inserted by `WindowPlugin`).
@@ -436,6 +794,62 @@ mode.
 (`WindowIcon { rgba, width, height }` or `WindowIcon::from_image`); on Windows it is also the
 taskbar icon, which Windows 11 otherwise shows blank for an exe without an embedded icon. macOS
 ignores it (the Dock shows the app bundle's icon); the web and mobile use their own manifests.
+
+## Gamepads
+
+Xbox, PlayStation and other USB or Bluetooth controllers (not HOTAS flight sticks). A game
+reads them from `Input` (`space3d_platform::gamepad` has the whole story in its module docs):
+
+```rust
+let input = ctx.resources.expect::<Input>();
+for change in input.gamepad_changes() { /* GamepadChange::Connected(id) / Disconnected(id), this frame */ }
+if input.any_gamepad_just_pressed(GamepadButton::South) { /* A / Cross on any pad */ }
+let stick = input.any_gamepad_stick(GamepadAxis::LeftStickX, GamepadAxis::LeftStickY); // the pad pushed furthest, whole; x right, y UP
+let lt = input.any_gamepad_axis(GamepadAxis::LeftTrigger); // one axis: 0..1 (a stick's: -1..1)
+let name = input.gamepad(id).map(|p| p.name());            // "Xbox 360 Controller"; may be empty
+```
+
+Buttons are named by their place (`South` = A / Cross, `East` = B / Circle, `West` = X / Square,
+`North` = Y / Triangle, `LeftShoulder`, `LeftTrigger`, `LeftThumb`, `Start`, `Select`, `Mode`,
+the d-pad). A trigger is an axis 0..1 and a button (down from 0.5, up again below 0.4). Sticks
+have a radial dead zone of 0.15 taken out and the rest stretched to 0..1 (`gamepad::dead_zone`).
+`Binding::GamepadButton` / `Binding::GamepadAxis` bind actions. Tests and scripts inject:
+`Input::inject_gamepad_connected_named`, `inject_gamepad_button`, `inject_gamepad_axis`,
+`inject_gamepad_disconnected` (and `space3d-test`'s `InputEvent::Gamepad*`).
+
+| Platform | Backend | What works | Notes |
+|---|---|---|---|
+| Windows | `gilrs` 0.11 (Windows.Gaming.Input) | everything, hot plug: as built and unit-tested; **not yet seen with a pad, real or virtual** (below) | Windows gives pad input to the **focused** window only. |
+| macOS | `gilrs` (IOKit) | compiles in the dependency graph; **not built or run on a Mac yet** | IOKit gives pad input to every process: the runner holds it back while the window has no focus (below). |
+| Linux | `gilrs` (evdev) | **not built or run on Linux yet** | evdev gives pad input to every process, as IOKit. Needs `libudev` at run time and `libudev-dev` + `pkg-config` to build (the game's build images must have them). |
+| Android | winit key events (`runner.rs`, `gamepad::AndroidPads`), `InputDevice` over JNI (`android::gamepads`) | **The left stick and the face buttons**: A B X Y, L1 R1, L3 R3, Start, Select, Mode, and the left stick once a button was pressed. L2 R2 only where the pad sends them as keys too (PlayStation pads are said to; Xbox pads send axes only). **Not**: the d-pad of an Xbox or PlayStation pad (a hat axis), the right stick, analog triggers. Unplug: seen within a second. | winit 0.30 has no gamepad events and marks every motion event handled, so Android's own stick-to-d-pad fallback never runs. A stick arrives as a "touch" move from a device no finger went down on, at (`AXIS_X`, `AXIS_Y`); from a device already known as a pad **by a button** it is the left stick, from any other it is dropped (a sensor with axes is no controller), and none reaches the fingers. A d-pad works only on a pad that sends arrow keys. The rest needs winit patched (third_party). winit has no device-removed event and hides the device number, so the runner asks `InputDevice.getDeviceIds()` once a second: when a listed gamepad is gone, **every** pad known is disconnected with what it held (one still there is a pad again from its next button), and a pad has the OS's name only while Android lists exactly one. Compiles for both Android targets; **not run on a device** (the JNI calls included). |
+| iOS | none | nothing | `GCController` through objc2: not done. |
+| Web | none | nothing | gilrs has a `navigator.getGamepads` backend; the dependency is desktop-only for now. |
+
+**Focus.** Only the focused window obeys a pad, on every desktop OS: a focus loss releases every
+pad button and rests the axes (`Input::release_all`), and while the window has no focus, or the
+run is a background one, the runner takes only a pad's coming and going from gilrs
+(`Pads::apply_unfocused`; a stick's raw place is still remembered, so its first move after the
+focus is back is right). Without this a pad used in another game or a browser would fly the ship
+of a window in the background on Linux and macOS.
+
+**The backend's cost and its switch.** gilrs's Windows backend is a thread that asks the OS for
+the controllers every 8 ms for the whole run, pad or no pad (Linux and macOS start a thread each
+too). It is **not started in a background run** (`background_mode()`: tests, smoke runs, headless
+QA clients; a scripted pad through `Input::inject_gamepad_*` still works there), and
+`SPACE3D_GAMEPAD=off` (or `0`, `false`, `no`) leaves it unstarted in any run. Its cost in a
+focused game was not measured.
+
+`cargo run -p space3d-platform --example virtual_pad` (Windows) checks the real backend
+without a pad: it plugs a virtual Xbox 360 pad in through the ViGEmBus driver, drives every
+button, both sticks and the triggers, pulls it out mid-hold and plugs it in again, and compares
+each step with `Input` (exit code 0 / 1; 2 without the driver or the focus). `--log-only`
+prints what any real pad does.
+
+On the build PC (2026-11-15) the example exited 2: the `ViGEmBus` driver service runs, but there is
+no ViGEm bus device for the client to open (`BusNotFound`), and no pad was connected (`--log-only`:
+"no pad"). So the gilrs path has compiled and its mapping is unit-tested, and a real or virtual pad
+has not driven it yet.
 
 ## CI and releases
 

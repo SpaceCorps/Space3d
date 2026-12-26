@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Time to first frame of a Space3d web build. Copy into a `space3d build --target web`
+     output next to the game's .js and open `ttff.html?bin=<name>` (served, not file://).
+     Records, against navigation start (performance.now()): the moment the wasm module has been
+     instantiated (`init()` resolved: download + compile + start) and the first GPU submit
+     (WebGPU `GPUQueue.submit`, or a WebGL2 draw call when the browser has no WebGPU).
+     Results land in `window.__ttff` and in the page title (docs/web-size.md). -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ttff…</title>
+  <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas#space3d{display:block;width:100vw!important;height:100vh!important}</style>
+</head>
+<body>
+  <canvas id="space3d" tabindex="0"></canvas>
+  <script type="module">
+    const r = (window.__ttff = { transfer: {} });
+    const mark = (k) => { if (r[k] === undefined) { r[k] = Math.round(performance.now()); show(); } };
+    const show = () => { document.title = `init=${r.init ?? "-"} first_frame=${r.first_frame ?? "-"}`; };
+    if (globalThis.GPUQueue) {
+      const submit = GPUQueue.prototype.submit;
+      GPUQueue.prototype.submit = function (...a) { mark("first_frame"); r.api = "webgpu"; return submit.apply(this, a); };
+    }
+    for (const ctx of [globalThis.WebGL2RenderingContext]) {
+      if (!ctx) continue;
+      for (const f of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
+        const orig = ctx.prototype[f];
+        ctx.prototype[f] = function (...a) { mark("first_frame"); r.api ??= "webgl2"; return orig.apply(this, a); };
+      }
+    }
+    const bin = new URLSearchParams(location.search).get("bin");
+    const { default: init } = await import(`./${bin}.js`);
+    try { await init(); } catch (e) { r.error = String(e); }
+    mark("init");
+    for (const e of performance.getEntriesByType("resource")) {
+      r.transfer[e.name.split("/").pop()] = { bytes: e.transferSize, encoded: e.encodedBodySize, ms: Math.round(e.duration) };
+    }
+  </script>
+</body>
+</html>

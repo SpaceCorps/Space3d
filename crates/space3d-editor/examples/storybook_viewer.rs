@@ -133,6 +133,8 @@ fn demo_storybook() -> Storybook {
         .tag("ui")
         .size(360, 240),
     );
+    // Editor UI pieces.
+    book.add(space3d_editor::asset_browser_story());
     book
 }
 

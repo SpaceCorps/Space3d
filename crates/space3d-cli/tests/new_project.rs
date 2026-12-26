@@ -59,6 +59,7 @@ fn new_writes_a_complete_project() {
         "src/stories.rs",
         "src/bin/stories.rs",
         "src/bin/editor.rs",
+        "assets/scene.ron",
         "tests/input.rs",
         "tests/screenshots.rs",
         "web/index.html",

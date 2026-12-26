@@ -64,19 +64,19 @@ pub(crate) fn entry_words(e: &Entry, out: &mut [Word]) {
     let n_forces = s.forces.iter().take_while(|f| f.is_some()).count() as u32;
     fl |= n_forces << 16;
     let (shape, params) = match s.shape {
-        EmitShape::Point => (0, [0.0; 4]),
         EmitShape::Sphere { radius, inner } => (1, [radius, inner, 0.0, 0.0]),
         EmitShape::Cone { angle, radius } => (2, [angle, radius, 0.0, 0.0]),
         EmitShape::Ring { radius, width, arc } => (3, [radius, width, arc, 0.0]),
         EmitShape::Box { half_extents: h } => (4, [h.x, h.y, h.z, 0.0]),
         EmitShape::Line { length } => (5, [length, 0.0, 0.0, 0.0]),
+        _ => (0, [0.0; 4]), // Point, matching the CPU simulation.
     };
     let (direction, fixed) = match s.direction {
-        EmitDirection::Shape => (0, Vec3::ZERO),
         EmitDirection::Fixed(d) => (1, d),
         EmitDirection::Random => (2, Vec3::ZERO),
         EmitDirection::Inward => (3, Vec3::ZERO),
         EmitDirection::Tangent => (4, Vec3::ZERO),
+        _ => (0, Vec3::ZERO), // Use the direction of the shape.
     };
     out[0] = [e.base, e.capacity, e.seed, e.instance];
     out[1] = [fl, shape, direction, s.world_forces];
@@ -101,7 +101,12 @@ pub(crate) fn entry_words(e: &Entry, out: &mut [Word]) {
                 frequency,
                 speed,
             }) => (f([*strength, *frequency, *speed, 0.0]), [0, 0, 0, 2]),
-            None => ([0; 4], [0; 4]),
+            Some(Force::Curl {
+                strength,
+                frequency,
+                speed,
+            }) => (f([*strength, *frequency, *speed, 0.0]), [0, 0, 0, 3]),
+            _ => ([0; 4], [0; 4]),
         };
         out[9 + 2 * i] = a;
         out[10 + 2 * i] = b;

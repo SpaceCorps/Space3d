@@ -842,7 +842,7 @@ pub(crate) fn console_system(sys: &mut SystemCtx) {
         );
         // The window is as tall as its contents: the log and what is around it. The log gets
         // the whole lines that fit in the window's height less what the rest reserves.
-        if let Some(rect) = ctx.memory(|m| m.area_rect(egui::Id::new(CONSOLE_ID)))
+        if let Some(rect) = ctx.memory(|m| m.area_rect(egui::Id::unique(CONSOLE_ID)))
             && c.fit.line > 0.0
         {
             c.fit.around = rect.height() - c.fit.log;
@@ -918,7 +918,9 @@ mod tests {
                 app.insert_resource(crate::ToolDockArea(area));
                 app.step_ticks(3);
                 let ctx = app.resources.expect::<crate::EguiContext>().ctx().clone();
-                let drawn = ctx.memory(|m| m.area_rect(egui::Id::new(CONSOLE_ID))).expect("shown");
+                let drawn = ctx
+                    .memory(|m| m.area_rect(egui::Id::unique(CONSOLE_ID)))
+                    .expect("shown");
                 let asked = window_rect(area).height();
                 let predicted = app.resources.expect::<Console>().drawn_height(asked);
                 let label = format!(

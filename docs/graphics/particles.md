@@ -15,6 +15,12 @@ beams, textures and flipbooks, light flashes, 14 built-ins, the `.pfx.ron` asset
 back-to-front sorting, quality presets and LOD calibrated with the Battle scene, HDR calibration
 against `Bloom::glow()`) are in.
 
+## Editing effect definitions
+
+The `space3d-particle-data` crate owns the RON format, validation, curves and layer definitions.
+Run `cargo test -p space3d-particle-data --lib` to check them independently of the simulation,
+asset loader and render passes. The runtime and facade keep the same imports shown below.
+
 ## Quick start
 
 ```rust
@@ -191,7 +197,7 @@ nothing (its emitters finish, warned) — `tests/assets.rs`. A `SpriteTexture::P
 |---|---|
 | emission | `spawn: Spawn { rate, rate_per_distance, max_rate_scale, bursts: [Burst { time, count, cycles (0 = forever), interval }] }`, `start` (delay after the effect starts), `capacity` (override the ring size) |
 | where | `shape`: `Point`, `Sphere { radius, inner }`, `Cone { angle, radius }` (around −Z), `Ring { radius, width, arc }` (XZ), `Box { half_extents }`, `Line { length }` (X); `offset`; `flatten` + `flatten_axis` (squash toward a plane: top-down effects) |
-| motion | `direction`: `Shape`, `Fixed(v)`, `Random`, `Inward`, `Tangent`; `spread` (cone half-angle); `speed`; `speed_scale_exponent`; `inherit_velocity`; `drag` (1/s, exact exponential); `gravity`; `forces` (≤ 4: `Attractor`, `Vortex`, `Turbulence`); `world_forces` (mask of `ParticleAttractor` entities, ≤ 8 per tick); `space`: `World` (stay where emitted) or `Local` (move with the emitter) |
+| motion | `direction`: `Shape`, `Fixed(v)`, `Random`, `Inward`, `Tangent`; `spread` (cone half-angle); `speed`; `speed_scale_exponent`; `inherit_velocity`; `drag` (1/s, exact exponential); `gravity`; `forces` (≤ 4: `Attractor`, `Vortex`, `Turbulence`, `Curl`: curl noise, a divergence-free flow that swirls the particles in eddies without gathering them into clumps, for smoke, plasma and dust); `world_forces` (mask of `ParticleAttractor` entities, ≤ 8 per tick); `space`: `World` (stay where emitted) or `Local` (move with the emitter) |
 | life | `lifetime`, `particle_delay` (appear later, staggered bursts) |
 | look | `size` + `size_over_life`, `aspect`, `rotation` + `angular_velocity`, `random_mirror`, `color_over_life` (linear HDR gradient), `start_color` (random between two), `alpha_over_life`, `coverage` + `coverage_over_life` (premultiplied), `intensity`, `flicker`, `tinted` |
 | quality | `lod` (quality and distance LOD may reduce counts; bursts keep ≥ 1), `min_quality` (a detail layer left out of instances whose quality × LOD level is below it; default 0), `priority` (the layer's budget priority; default the effect's) |
@@ -791,7 +797,7 @@ paravirtual GPUs) cannot measure Dev-machine budgets. Run it alone on an idle De
 
 ```sh
 cargo test -p space3d-particles --lib gpu_100k_within_budget -- --ignored --nocapture
-cargo test -p space3d-particles --test battle battle_gpu_cost -- --ignored --nocapture
+cargo test -p space3d-particles --test it battle_gpu_cost -- --ignored --nocapture
 ```
 
 

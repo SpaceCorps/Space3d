@@ -1,0 +1,10 @@
+[package]
+name = "xr_web"
+description = "Space3d example: WebXR in the browser: click to enter immersive-vr; head and controller poses, mono mirror into the headset"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+space3d = { workspace = true, features = ["webxr"] }
