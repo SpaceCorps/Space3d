@@ -296,8 +296,12 @@ try {
     console.log("each player, and the room for them, loaded in a second run what was saved in the first");
   }
 
-  // Cutting the connection is no fault of the page; anything else that it logs as an error is.
+  // Cutting the connection is no fault of the page; anything else that it logs as an error is, but for one line: on its
+  // first visit the page asks for "settings" before anything is saved there, the server says so with a 404, and Chrome
+  // logs every 404 by itself.
   const wrong = chrome?.lines.filter((line) => /^(error|EXCEPTION)|%cERROR|panicked/.test(line) && !/favicon|WebSocket/.test(line)) ?? [];
+  const unsaved = wrong.findIndex((line) => /^error: Failed to load resource: .* 404 /.test(line) && line.endsWith(` ${address(between.port)}/v1/me/data/settings`));
+  if (unsaved >= 0) wrong.splice(unsaved, 1);
   if (wrong.length) throw new Error(`the page logged errors:\n${wrong.join("\n")}`);
 
   // Signed in players are in a room of quick play, with an account kept in their folder.
