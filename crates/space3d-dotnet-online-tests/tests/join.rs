@@ -730,6 +730,55 @@ fn what_cannot_be_read_says_why() {
     assert_eq!(answers[2], failed(3, &format!("cannot reach {nobody}")));
 }
 
+#[test]
+fn a_reason_from_a_server_is_cut_to_what_an_answer_holds() {
+    // Longer than the 64 KiB that an answer to C# has room for.
+    let body = format!(r#"{{"code":"broken","message":"{}"}}"#, "é".repeat(50_000));
+    let server = Fake::start(move |_| Answer::json(400, body.clone()));
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.data(wire::NET_LOAD, &server.url, "", folder.path(), 1, &["settings"]);
+    assert_eq!(player.answers(1), [failed(1, &"é".repeat(512))]);
+}
+
+#[test]
+fn new_names_take_no_room_from_loads_and_saves() {
+    let server = server(free_port(), Db::open_in_memory());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    // All in one tick, as of `Net.Name` set again and again while a load is under way.
+    player.data(wire::NET_LOAD, url, "", folder.path(), 1, &["settings"]);
+    for n in 1..=100 {
+        player.data(wire::NET_NAME, url, &format!("Name{n}"), folder.path(), 0, &[]);
+    }
+    player.data(wire::NET_LOAD, url, "", folder.path(), 2, &["settings"]);
+    assert_eq!(player.answers(2), [done(1), done(2)]);
+    assert_eq!(player.game().name, "Name100");
+}
+
+/// Two sign-ins at once on a new device would each make a secret, so one waits for the session of the other.
+#[test]
+fn a_load_and_a_sign_in_into_a_room_sign_in_once_between_them() {
+    for load_first in [false, true] {
+        // A server that takes requests and never answers them.
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        silent.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", silent.local_addr().unwrap());
+        let folder = tempfile::tempdir().unwrap();
+        let mut player = Player::new(protocol(false));
+        for load in [load_first, !load_first] {
+            if load {
+                player.data(wire::NET_LOAD, &url, "", folder.path(), 1, &["settings"]);
+            } else {
+                player.sign_in(&url, "", folder.path(), "play");
+            }
+            run_for(&mut [&mut player], Duration::from_millis(700));
+        }
+        let requests: Vec<_> = std::iter::from_fn(|| silent.accept().ok()).collect();
+        assert_eq!(requests.len(), 1, "the load first: {load_first}");
+    }
+}
+
 /// Fault 5 of the design: what could not be read must not look like nothing saved, or a room would write its defaults
 /// over the player's progress.
 #[test]

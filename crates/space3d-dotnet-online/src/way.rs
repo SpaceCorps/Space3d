@@ -174,8 +174,10 @@ impl Way {
     pub fn advance(&mut self, link: &ConnectionState) -> Option<Assignment> {
         let now = Instant::now();
         let mut join = None;
+        // A load or a save signs in to the same account: that goes first, so that one secret is made for this device.
+        let taken = self.key().is_some_and(|key| self.saves.signs_in(&key));
         self.step = match std::mem::replace(&mut self.step, Step::Out) {
-            Step::Start(at) if now >= at => {
+            Step::Start(at) if now >= at && !taken => {
                 self.started = Some(now);
                 self.until = now + FIRST_JOIN;
                 self.sign_in(now)
@@ -205,7 +207,7 @@ impl Way {
                 },
                 Some(Err(trouble)) => self.after(trouble, now),
             },
-            Step::Waiting(at) if now >= at => match self.account {
+            Step::Waiting(at) if now >= at && (self.account.is_some() || !taken) => match self.account {
                 Some(_) => self.ask(now),
                 None => self.sign_in(now),
             },
@@ -267,9 +269,13 @@ impl Way {
     /// One step of what is asked of the saved data.
     pub fn advance_saves(&mut self) {
         let key = self.key();
-        let signing_in = key
-            .as_ref()
-            .filter(|_| matches!(self.step, Step::Start(_) | Step::SigningIn(_)));
+        // Whether the way into a room signs in now, or as soon as it can.
+        let due = match self.step {
+            Step::Start(_) | Step::SigningIn(_) => true,
+            Step::Waiting(at) => self.account.is_none() && Instant::now() >= at,
+            _ => false,
+        };
+        let signing_in = key.as_ref().filter(|_| due);
         let renamed = self.saves.advance(&mut self.signer, self.build.as_ref(), signing_in);
         // A room asked for from now on knows the player by the new name.
         if let Some((of, account)) = renamed

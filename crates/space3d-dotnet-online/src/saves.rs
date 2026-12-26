@@ -1,6 +1,7 @@
 //! The player's saved data and name, with a room or without one: one load, save or new name after another, each
 //! signing in first when need be. A call that fails is answered with why; nothing is tried again.
 
+use crate::requests::MOST_WHY;
 use crate::signer::Signer;
 use crate::way::Build;
 use crate::{Account, Address, Trouble};
@@ -60,7 +61,10 @@ impl Answer {
         let (outcome, text) = match outcome {
             Ok(Some(value)) => (wire::DATA_VALUE, value),
             Ok(None) => (wire::DATA_DONE, String::new()),
-            Err(why) => (wire::DATA_FAILED, why),
+            Err(mut why) => {
+                why.truncate(why.floor_char_boundary(MOST_WHY));
+                (wire::DATA_FAILED, why)
+            }
         };
         Self { id, outcome, text }
     }
@@ -82,6 +86,8 @@ struct Busy {
     id: u32,
     key: Key,
     rename: bool,
+    /// The call signs in first: this device's secret is read, and made when there is none.
+    signs_in: bool,
     task: Task<Done>,
 }
 
@@ -96,14 +102,29 @@ pub(crate) struct Saves {
 }
 
 impl Saves {
-    /// Do `what` once its turn comes. A rename takes no answer, and its `id` is 0.
+    /// Do `what` once its turn comes. A rename takes no answer, and its `id` is 0. Only the last name of an account
+    /// counts: it takes the place of the one that still waits, and takes no room from loads and saves.
     pub fn ask(&mut self, id: u32, who: Who, what: What) {
-        if id != 0 && self.waiting.len() >= MOST_WAITING {
+        if matches!(what, What::Rename) {
+            let same =
+                |other: &Who| (&other.url, &other.profile, &other.folder) == (&who.url, &who.profile, &who.folder);
+            let waits = self.waiting.iter().position(|(id, other, _)| *id == 0 && same(other));
+            if let Some(at) = waits {
+                self.waiting[at].1 = who;
+                return;
+            }
+        } else if self.waiting.iter().filter(|(id, ..)| *id != 0).count() >= MOST_WAITING {
             let why = "too many loads and saves wait their turn";
             self.answers.push_back(Answer::new(id, Err(why.into())));
             return;
         }
         self.waiting.push_back((id, who, what));
+    }
+
+    /// Whether a call signs in to the account of `key` just now. The way into a room waits for that: on a new
+    /// device, two sign-ins at once would each make a secret, and only one of the two would be kept.
+    pub fn signs_in(&self, key: &Key) -> bool {
+        self.busy.as_ref().is_some_and(|busy| busy.signs_in && busy.key == *key)
     }
 
     /// A sign-in of the way into a room.
@@ -199,6 +220,7 @@ impl Saves {
             id,
             key,
             rename: matches!(what, What::Rename),
+            signs_in: matches!(signed, Signed::SigningIn(_)),
             task: spawn(run(signed, who.name, what)),
         });
         true

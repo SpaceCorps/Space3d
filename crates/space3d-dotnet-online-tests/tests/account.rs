@@ -12,6 +12,7 @@ use space3d_replication::api::SessionTokens;
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::game::{GameDefinition, RoomSpec};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 /// A game without anything to play: only accounts are asked for.
 struct NothingToPlay;
@@ -296,6 +297,46 @@ fn a_token_that_is_refused_is_refreshed_and_the_call_sent_again() {
 const PROFILE: &str =
     r#"{"player_id":"0000000000000001","display_name":"x","kind":"guest","rating":1000.0,"created_ms":0}"#;
 const REFUSED: &str = r#"{"code":"unauthorized","message":"no"}"#;
+
+/// How often `server` was asked for new tokens.
+fn refreshes(server: &Fake) -> usize {
+    server.asked().iter().filter(|path| *path == "/v1/auth/refresh").count()
+}
+
+/// Answers a refresh late, so that the calls made at once all find the old token still there.
+#[test]
+fn calls_at_once_ask_once_for_a_token_that_runs_out() {
+    let server = Fake::start(|path| match path {
+        "/v1/me" => Answer::json(200, PROFILE),
+        "/v1/auth/refresh" => {
+            std::thread::sleep(Duration::from_millis(300));
+            Answer::json(200, tokens("hal", i64::MAX))
+        }
+        _ => Answer::json(200, tokens("hal", 0)),
+    });
+    let api = guest(&server.url);
+    at_once(&api);
+    assert_eq!(refreshes(&server), 1, "{:?}", server.asked());
+}
+
+/// All four calls are refused before the first new token is there.
+#[test]
+fn calls_at_once_ask_once_for_a_token_that_is_refused() {
+    let asked = AtomicUsize::new(0);
+    let server = Fake::start(move |path| match path {
+        "/v1/me" if asked.fetch_add(1, Ordering::SeqCst) < 4 => Answer::json(401, REFUSED),
+        "/v1/me" => Answer::json(200, PROFILE),
+        "/v1/auth/refresh" => {
+            std::thread::sleep(Duration::from_millis(300));
+            // Another token than the refused one, as a server gives.
+            Answer::json(200, tokens("ida", i64::MAX).replace(r#""a","access"#, r#""b","access"#))
+        }
+        _ => Answer::json(200, tokens("ida", i64::MAX)),
+    });
+    let api = guest(&server.url);
+    at_once(&api);
+    assert_eq!(refreshes(&server), 1, "{:?}", server.asked());
+}
 
 #[test]
 fn a_clock_that_is_wrong_does_not_refresh_before_every_call() {

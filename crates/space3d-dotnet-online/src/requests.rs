@@ -10,8 +10,8 @@ use space3d_dotnet_wire as wire;
 use space3d_replication::ReplicationRegistry;
 use space3d_replication::client::NetClient;
 
-/// The longest reason that C# is told.
-const MOST_WHY: usize = 1024;
+/// The longest reason that C# is told. A server's text can be in it, and an answer has room for 64 KiB.
+pub(crate) const MOST_WHY: usize = 1024;
 
 pub(crate) struct Requests;
 
