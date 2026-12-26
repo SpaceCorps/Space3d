@@ -26,41 +26,41 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
    (`SPACE3D_HEADLESS=1`, `RenderPlugin::headless`) whenever a window isn't needed.
 8. `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
    must pass.
-9. **Patched crates live in `third_party/`** (`[patch.crates-io]`, not workspace members):
+9. **Patched crates live in `src/third_party/`** (`[patch.crates-io]`, not workspace members):
    `epaint` carries kinsoku line breaking for Chinese and Japanese and three UAX #14 rules for all
    scripts (no break before U+00A0, none after an ASCII opening bracket, none next to a word
    joiner U+2060). After an egui bump run
-   `python3 scripts/update-epaint.py`; after editing `third_party/epaint`, `--refresh` the patch
-   (`third_party/README.md`).
-10. **Games in C# (`dotnet/`, a preview) and their crates change together.** Whoever changes
+   `python3 src/scripts/update-epaint.py`; after editing `src/third_party/epaint`, `--refresh` the patch
+   (`src/third_party/README.md`).
+10. **Games in C# (`src/dotnet/`, a preview) and their crates change together.** Whoever changes
    `space3d-dotnet-wire` runs `cargo run -p space3d-dotnet-gen` and commits the made files; whoever
-   changes what a bridge crate does looks at `dotnet/src` in the same commit. Only
-   `.github/workflows/dotnet*.yml` needs .NET, nothing else here does. See `dotnet/README.md`.
+   changes what a bridge crate does looks at `src/dotnet/src` in the same commit. Only
+   `.github/workflows/dotnet*.yml` needs .NET, nothing else here does. See `src/dotnet/README.md`.
 
 ## Crate map
 | crate | role |
 |---|---|
 | `space3d-core` | App, Plugin, ECS (hecs), Resources, Events, Stage schedule, fixed tickrate, Transform |
 | `space3d-tasks` | async runtime bridge (tokio native / wasm-bindgen-futures web), `Task`, `AsyncQueue` |
-| `space3d-render` | wgpu renderer: meshes, materials, cameras, lights, instancing, HDR frame modes + tonemapping, post (bloom, FXAA, vignette, CA, grain), RenderNode extension API, overlay stages, headless capture; see docs/graphics/ |
+| `space3d-render` | wgpu renderer: meshes, materials, cameras, lights, instancing, HDR frame modes + tonemapping, post (bloom, FXAA, vignette, CA, grain), RenderNode extension API, overlay stages, headless capture; see src/docs/graphics/ |
 | `space3d-particle-data` | Particle definitions, curve sampling, RON parsing and validation |
-| `space3d-particles` | GPU/CPU particle system: emitters, effect prefabs (RON), curves, flipbooks, soft particles, bridges; see docs/graphics/particles.md |
+| `space3d-particles` | GPU/CPU particle system: emitters, effect prefabs (RON), curves, flipbooks, soft particles, bridges; see src/docs/graphics/particles.md |
 | `space3d-assets` | asset server, handles, image/glTF/OBJ loading, hot reload, texture & mesh editing ops |
 | `space3d-net` | HTTP client/server, WebSocket client/server, native + web |
 | `space3d-replication` | multiplayer netcode shared by client + server (wasm-clean): transports, protocol, delta snapshots, interest, prediction/reconciliation, interpolation, test harness |
 | `space3d-server-ops` | Native process lifecycle, clocks, health probes and metrics |
-| `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see docs/server.md |
+| `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see src/docs/server.md |
 | `space3d-db` | SQLite (rusqlite, native), KV + save slots + migrations, web fallback |
 | `space3d-github` | GitHub REST: releases, issues (crash reports), CI templates |
 | `space3d-audio` | kira-based audio, spatial emitters |
 | `space3d-physics` | rigid bodies, colliders, raycasts |
 | `space3d-scene` | scene/prefab serialization (RON), save/load |
 | `space3d-level` | what a game needs to load `assets/scene.ron`: render component reprs, `MeshSource`, `Tags`, `RuntimeOnly`, `load_level` (re-exported as `space3d::level`) |
-| `space3d-level-assets` | shows the models and pictures that a level names by path (re-exported as `space3d::level_assets`); see docs/level-assets.md |
-| `space3d-graph` | visual scripting: node graphs (RON) on entities, deterministic fixed-tick interpreter with a step budget, node library, `graph_node!`; see docs/visual-scripting.md |
+| `space3d-level-assets` | shows the models and pictures that a level names by path (re-exported as `space3d::level_assets`); see src/docs/level-assets.md |
+| `space3d-graph` | visual scripting: node graphs (RON) on entities, deterministic fixed-tick interpreter with a step budget, node library, `graph_node!`; see src/docs/visual-scripting.md |
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
 | `space3d-ui` | egui integration, debug overlay, profiler |
-| `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see docs/editor.md |
+| `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see src/docs/editor.md |
 | `space3d-editor-protocol` | the JSON messages between a framed editor and its page (Studio) |
 | `space3d-host-bridge` | web only: the parent page's messages in, JSON posts out |
 | `space3d-editor-reports` | what a framed editor tells its page, and when |
@@ -94,7 +94,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-dotnet-window` | games in C#: a window around the bridge, for the desktop player |
 | `space3d-dotnet-bridge-tests`, `space3d-dotnet-growth-tests` | tests of these; what stays in memory when things come and go |
 | `space3d-dotnet-schema` | multiplayer games in C#: the protocol that C# describes, registered by server and client |
-| `space3d-dotnet-server` | multiplayer games in C#: the engine's dedicated server around C# rooms, loaded by `dotnet/src/Space3d.Server` |
+| `space3d-dotnet-server` | multiplayer games in C#: the engine's dedicated server around C# rooms, loaded by `src/dotnet/src/Space3d.Server` |
 | `space3d-dotnet-server-tests` | tests of these two, and the server in memory that the C# tests drive |
 | `space3d-dotnet-client` | multiplayer games in C#: the engine's replication client behind the C# `Net`, for the desktop player and the page |
 | `space3d-dotnet-client-tests` | tests of it, against the server in memory |
