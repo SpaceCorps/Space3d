@@ -1,22 +1,22 @@
 name: C# games on iOS
-# The engine (crates/space3d-dotnet-native) as a static library for iPhones and for the simulator, in one XCFramework,
-# and Gem Hunt's app (dotnet/src/Space3d.iOS), which links it into its program. The app runs on a simulator, where C#
-# has to say in the log that it ticks and a picture has to show the game. It is built for iPhones too, without a
-# signature, which shows only that it compiles and links: no Apple account and no certificate is used.
+# The engine (src/crates/space3d-dotnet-native) as a static library for iPhones and for the simulator, in one
+# XCFramework, and Gem Hunt's app (src/dotnet/src/Space3d.iOS), which links it into its program. The app runs on a
+# simulator, where C# has to say in the log that it ticks and a picture has to show the game. It is built for iPhones
+# too, without a signature, which shows only that it compiles and links: no Apple account and no certificate is used.
 on:
   push:
     # The second branch is the spike's, for now: GitHub offers workflow_dispatch only for a file that is on main, so
     # until then its pushes start this. Take it out with the pull request, which starts it by itself.
     branches: [main, feat/csharp-ios-spike]
-    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
-            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Hosting.iOS/**",
-            "dotnet/src/Space3d.iOS/**", "dotnet/templates/basic/**", "dotnet/tools/build-engine.sh",
-            "dotnet/tools/try-ios.mjs", "dotnet/tools/parts.mjs", "dotnet/Directory.Build.props", "dotnet/global.json"]
+    paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
+            "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**",
+            "src/dotnet/src/Space3d.iOS/**", "src/dotnet/templates/basic/**", "src/dotnet/tools/build-engine.sh",
+            "src/dotnet/tools/try-ios.mjs", "src/dotnet/tools/parts.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   pull_request:
-    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
-            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Hosting.iOS/**",
-            "dotnet/src/Space3d.iOS/**", "dotnet/templates/basic/**", "dotnet/tools/build-engine.sh",
-            "dotnet/tools/try-ios.mjs", "dotnet/tools/parts.mjs", "dotnet/Directory.Build.props", "dotnet/global.json"]
+    paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
+            "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**",
+            "src/dotnet/src/Space3d.iOS/**", "src/dotnet/templates/basic/**", "src/dotnet/tools/build-engine.sh",
+            "src/dotnet/tools/try-ios.mjs", "src/dotnet/tools/parts.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   workflow_dispatch:
 
 permissions:
@@ -47,19 +47,19 @@ jobs:
       - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ". -> dotnet/artifacts/cargo"
+          workspaces: ". -> src/dotnet/artifacts/cargo"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Xcode
         run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" && xcodebuild -version
       - name: Build the library
-        run: bash dotnet/tools/build-engine.sh ios
+        run: bash src/dotnet/tools/build-engine.sh ios
       - name: Its functions, and what it needs from the app
         run: |
           # Every function of the source but Android's, in both libraries.
-          functions=$(grep -rhoE --exclude=android.rs 'extern "C" fn s3d_[a-z0-9_]+' crates/space3d-dotnet-native/src | awk '{print $NF}')
+          functions=$(grep -rhoE --exclude=android.rs 'extern "C" fn s3d_[a-z0-9_]+' src/crates/space3d-dotnet-native/src | awk '{print $NF}')
           grep -qx s3d_window <<< "$functions" || { echo "::error::the source was not searched rightly"; exit 1; }
           missing=0
-          for library in dotnet/artifacts/ios/space3d_dotnet_native.xcframework/*/libspace3d_dotnet_native.a; do
+          for library in src/dotnet/artifacts/ios/space3d_dotnet_native.xcframework/*/libspace3d_dotnet_native.a; do
             defined=$(xcrun nm -gjU "$library" 2>/dev/null || true)
             for name in $functions; do
               grep -qx "_$name" <<< "$defined" || { echo "::error::$library lacks $name"; missing=1; }
@@ -69,11 +69,11 @@ jobs:
 
           # What rustc says each library needs from iOS, the app must link: a missing framework of Objective-C
           # classes would be missed by the linker, and end the app where it looks for a class.
-          project=dotnet/src/Space3d.iOS/Space3d.iOS.csproj
+          project=src/dotnet/src/Space3d.iOS/Space3d.iOS.csproj
           frameworks=" $(sed -n 's|.*<Frameworks>\(.*\)</Frameworks>.*|\1|p' "$project") "
           flags=" $(sed -n 's|.*<LinkerFlags>\(.*\)</LinkerFlags>.*|\1|p' "$project") "
           for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-            needs=$(sed -n 's/.*native-static-libs: //p' "dotnet/artifacts/ios/$target.log" | tail -n 1)
+            needs=$(sed -n 's/.*native-static-libs: //p' "src/dotnet/artifacts/ios/$target.log" | tail -n 1)
             [ -n "$needs" ] || { echo "::error::no native-static-libs for $target"; exit 1; }
             echo "$target needs: $needs"
             framework=
@@ -94,7 +94,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: space3d-dotnet-native-ios
-          path: dotnet/artifacts/ios
+          path: src/dotnet/artifacts/ios
           if-no-files-found: error
           retention-days: 7
 
@@ -113,26 +113,26 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: space3d-dotnet-native-ios
-          path: dotnet/artifacts/ios
+          path: src/dotnet/artifacts/ios
       - uses: actions/setup-dotnet@v6
-        with: { global-json-file: dotnet/global.json }
+        with: { global-json-file: src/dotnet/global.json }
       - uses: actions/setup-node@v7
         with: { node-version: 26 }
       - name: Xcode
         run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" && xcodebuild -version
       - name: The .NET workload for iOS
-        working-directory: dotnet
+        working-directory: src/dotnet
         run: dotnet workload install ios --version 11.0.101.2
       - name: The app for the simulator
-        working-directory: dotnet
+        working-directory: src/dotnet
         run: dotnet build src/Space3d.iOS -c Release -p:RuntimeIdentifier=iossimulator-arm64 -p:Space3dIosVersion="$XCODE"
       - name: Play it on a simulator
         timeout-minutes: 45
         run: |
-          node dotnet/tools/try-ios.mjs "$(find dotnet/artifacts/dotnet/bin/Space3d.iOS -type d -name '*.app' -path '*iossimulator*' | sed -n 1p)"
+          node src/dotnet/tools/try-ios.mjs "$(find src/dotnet/artifacts/dotnet/bin/Space3d.iOS -type d -name '*.app' -path '*iossimulator*' | sed -n 1p)"
       - name: The app for iPhones, unsigned
         if: ${{ !cancelled() }}
-        working-directory: dotnet
+        working-directory: src/dotnet
         run: >-
           dotnet build src/Space3d.iOS -c Release -p:RuntimeIdentifier=ios-arm64 -p:Space3dIosVersion="$XCODE"
           -p:EnableCodeSigning=false
@@ -141,9 +141,9 @@ jobs:
         run: |
           # .NET looks these up by name in the running program ("__Internal"): the linker must keep them, and the
           # build of an iPhone app, which strips its program, too.
-          imports=$(grep -oE ' s3d_[a-z0-9_]+\(' dotnet/src/Space3d.Hosting/Native.cs | tr -d ' (')
+          imports=$(grep -oE ' s3d_[a-z0-9_]+\(' src/dotnet/src/Space3d.Hosting/Native.cs | tr -d ' (')
           grep -qx s3d_window <<< "$imports" || { echo "::error::Native.cs was not searched rightly"; exit 1; }
-          built() { find dotnet/artifacts/dotnet/bin/Space3d.iOS -type d -name '*.app' -path "$1" | sed -n 1p; }
+          built() { find src/dotnet/artifacts/dotnet/bin/Space3d.iOS -type d -name '*.app' -path "$1" | sed -n 1p; }
           simulator=$(built '*iossimulator*')
           iphone=$(built '*ios-arm64*')
           missing=0
@@ -163,6 +163,6 @@ jobs:
         if: always()
         with:
           name: space3d-ios-pictures
-          path: dotnet/artifacts/pictures
+          path: src/dotnet/artifacts/pictures
           if-no-files-found: ignore
           retention-days: 7
