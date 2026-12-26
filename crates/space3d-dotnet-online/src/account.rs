@@ -7,8 +7,6 @@ use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServic
 use space3d_tasks::{Task, spawn};
 use std::time::Duration;
 
-/// A session whose access token ends within this is replaced before a call.
-const SOON_MS: i64 = 60_000;
 pub(crate) const TOO_MANY: &str = "too many tries, wait a moment";
 
 /// Why the way into a room failed, and whether asking again may help.
@@ -89,7 +87,7 @@ impl Account {
         self.api.session().map_or(0, |session| session.profile.player_id.0)
     }
 
-    /// A seat in a room of `mode`, and the ticket for it. Signs in again when the session ends soon or is refused.
+    /// A seat in a room of `mode`, and the ticket for it.
     pub fn quick_play(&self, mode: &str) -> Task<Result<Assignment, Trouble>> {
         let (mut account, mode) = (self.clone(), mode.to_owned());
         spawn(async move {
@@ -97,25 +95,27 @@ impl Account {
                 mode: mode.clone(),
                 ..Default::default()
             };
-            if !account.signed_in() {
-                account.log_in(None).await?;
-            }
-            let mut answer = answered(account.api.quick_play(&request)).await;
-            if answer.as_ref().is_err_and(|err| err.status() == Some(401)) {
-                account.log_in(None).await?;
-                answer = answered(account.api.quick_play(&request)).await;
-            }
+            let answer = account.ask(|api| api.quick_play(&request)).await?;
             answer.map_err(|err| account.trouble(&err, &mode))
         })
     }
 
-    fn signed_in(&self) -> bool {
-        let now = web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as i64);
-        self.api
-            .session()
-            .is_some_and(|session| session.access_expires_ms.saturating_sub(now) > SOON_MS)
+    /// A call of the service as this player. The client renews a session that runs out; one that is gone, or that
+    /// the service no longer takes, is signed in anew with the device's secret.
+    async fn ask<T>(
+        &mut self,
+        call: impl Fn(&PlayerServiceClient) -> Task<Result<T, OnlineError>>,
+    ) -> Result<Result<T, OnlineError>, Trouble> {
+        if !self.api.is_logged_in() {
+            self.log_in(None).await?;
+        }
+        let mut answer = answered(call(&self.api)).await;
+        let refused = |err: &OnlineError| matches!(err, OnlineError::NotLoggedIn) || err.status() == Some(401);
+        if answer.as_ref().is_err_and(refused) {
+            self.log_in(None).await?;
+            answer = answered(call(&self.api)).await;
+        }
+        Ok(answer)
     }
 
     async fn log_in(&mut self, name: Option<&str>) -> Result<(), Trouble> {

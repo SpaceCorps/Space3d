@@ -1,4 +1,5 @@
-//! Who the player is: addresses, names, this device's secrets and profiles, and the guest account at a real server.
+//! Who the player is: addresses, names, this device's secrets and profiles, the guest account at a real server, and
+//! the session's tokens.
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
@@ -7,8 +8,10 @@ use common::{Answer, Fake, Server, free_port};
 use space3d_core::App;
 use space3d_db::Db;
 use space3d_dotnet_online::{Account, Address, Device, Trouble, clean_name, sign_in};
-use space3d_replication::services::{DeviceCredentials, OnlineError};
+use space3d_replication::api::SessionTokens;
+use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::game::{GameDefinition, RoomSpec};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A game without anything to play: only accounts are asked for.
 struct NothingToPlay;
@@ -242,4 +245,130 @@ fn a_name_keeps_only_what_a_server_takes() {
     assert_eq!(clean_name("  bob\u{0} "), "bob");
     assert_eq!(clean_name("\t\n "), "");
     assert_eq!(clean_name(&format!("{} x", "a".repeat(31))), "a".repeat(31));
+}
+
+/// Logged in as a new guest at `url`.
+fn guest(url: &str) -> PlayerServiceClient {
+    let api = PlayerServiceClient::new(&space3d_net::Http::new(), url);
+    let tokens = api.login_guest(&DeviceCredentials::generate(), None);
+    tokens.block().unwrap().unwrap();
+    api
+}
+
+/// Change the tokens that the client holds.
+fn tamper(api: &PlayerServiceClient, change: impl FnOnce(&mut SessionTokens)) {
+    let mut tokens = api.session().unwrap();
+    change(&mut tokens);
+    api.set_session(Some(tokens));
+}
+
+/// Several calls at once, and all of them answered.
+fn at_once(api: &PlayerServiceClient) {
+    let calls: Vec<_> = (0..4).map(|_| api.me()).collect();
+    for call in calls {
+        call.block().unwrap().unwrap();
+    }
+}
+
+#[test]
+fn calls_at_once_on_a_token_that_runs_out_refresh_it_once() {
+    let server = server();
+    let api = guest(&server.url);
+    tamper(&api, |tokens| tokens.access_expires_ms = 0);
+    let before = api.session().unwrap().refresh_token;
+    // Two refreshes with one token would end the session.
+    at_once(&api);
+    assert_ne!(api.session().unwrap().refresh_token, before);
+    api.refresh().block().unwrap().unwrap();
+}
+
+#[test]
+fn a_token_that_is_refused_is_refreshed_and_the_call_sent_again() {
+    let server = server();
+    let api = guest(&server.url);
+    // As after a server that made new keys, or with a clock that is far behind: the token looks good here.
+    tamper(&api, |tokens| tokens.access_token = "no token".into());
+    at_once(&api);
+    api.refresh().block().unwrap().unwrap();
+}
+
+/// What a server answers for the player's profile.
+const PROFILE: &str =
+    r#"{"player_id":"0000000000000001","display_name":"x","kind":"guest","rating":1000.0,"created_ms":0}"#;
+const REFUSED: &str = r#"{"code":"unauthorized","message":"no"}"#;
+
+#[test]
+fn a_clock_that_is_wrong_does_not_refresh_before_every_call() {
+    // Every token that this server gives has run out by the clock here.
+    let server = Fake::start(|path| match path {
+        "/v1/me" => Answer::json(200, PROFILE),
+        _ => Answer::json(200, tokens("carol", 0)),
+    });
+    let api = guest(&server.url);
+    for _ in 0..3 {
+        api.me().block().unwrap().unwrap();
+    }
+    let asked = ["/v1/auth/guest", "/v1/auth/refresh", "/v1/me", "/v1/me", "/v1/me"];
+    assert_eq!(server.asked(), asked);
+}
+
+#[test]
+fn a_refresh_ahead_that_does_not_come_through_costs_nothing() {
+    let server = Fake::start(|path| match path {
+        "/v1/me" => Answer::json(200, PROFILE),
+        "/v1/auth/refresh" => Answer::json(429, r#"{"code":"rate_limited","message":"wait"}"#),
+        _ => Answer::json(200, tokens("dave", 0)),
+    });
+    let api = guest(&server.url);
+    api.me().block().unwrap().unwrap();
+    assert!(api.is_logged_in());
+    assert_eq!(server.asked(), ["/v1/auth/guest", "/v1/auth/refresh", "/v1/me"]);
+}
+
+#[test]
+fn a_session_that_the_server_has_ended_is_gone() {
+    let server = Fake::start(|path| match path {
+        "/v1/auth/guest" => Answer::json(200, tokens("erin", i64::MAX)),
+        _ => Answer::json(401, REFUSED),
+    });
+    let api = guest(&server.url);
+    assert_eq!(api.me().block().unwrap().unwrap_err().status(), Some(401));
+    assert!(!api.is_logged_in());
+    assert_eq!(api.me().block(), Some(Err(OnlineError::NotLoggedIn)));
+    assert_eq!(server.asked(), ["/v1/auth/guest", "/v1/me", "/v1/auth/refresh"]);
+}
+
+#[test]
+fn a_call_that_is_refused_twice_is_not_sent_a_third_time() {
+    let server = Fake::start(|path| match path {
+        "/v1/me" => Answer::json(401, REFUSED),
+        _ => Answer::json(200, tokens("finn", i64::MAX)),
+    });
+    let api = guest(&server.url);
+    assert_eq!(api.me().block().unwrap().unwrap_err().status(), Some(401));
+    let asked = ["/v1/auth/guest", "/v1/me", "/v1/auth/refresh", "/v1/me"];
+    assert_eq!(server.asked(), asked);
+}
+
+#[test]
+fn a_sign_in_whose_session_is_gone_signs_in_again() {
+    let asked = AtomicUsize::new(0);
+    let server = Fake::start(move |path| match path {
+        "/v1/play/quick" if asked.fetch_add(1, Ordering::SeqCst) == 0 => Answer::json(401, REFUSED),
+        "/v1/play/quick" => Answer::json(429, r#"{"code":"no_capacity","message":"full"}"#),
+        "/v1/auth/refresh" => Answer::json(401, REFUSED),
+        _ => Answer::json(200, tokens("gina", i64::MAX)),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let account = sign_in_at(&server.url, &mut Device::open(path(&folder)), "", "gina").unwrap();
+    let answer = account.quick_play("play").block().expect("an answer");
+    assert!(matches!(answer, Err(Trouble::Later { .. })), "{answer:?}");
+    let twice = [
+        "/v1/auth/guest",
+        "/v1/play/quick",
+        "/v1/auth/refresh",
+        "/v1/auth/guest",
+        "/v1/play/quick",
+    ];
+    assert_eq!(server.asked(), twice);
 }
