@@ -121,6 +121,11 @@ The APK is in `artifacts/dotnet/bin/Space3d.Android/release/`. `ANDROID_HOME=<th
 plays it on a running x86_64 emulator and checks the pictures; start that with `-gpu lavapipe`, for with SwiftShader
 (emulator 37.2) only one of the first frames reaches the screen. No phone has run it yet.
 
+Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it
+does nothing yet (C# sees `Escape`). What the game throws is shown over the picture and in `adb logcat -s space3d`. A
+Release build can leave the game's own file and line out of that trace, for the JIT inlines code that runs often into
+the engine; a Debug build names them, and so does `-p:TieredPGO=false`, at a cost in speed.
+
 ## Multiplayer
 
 A multiplayer game is written once, in one set of C# files: what server and players share, the rules of a room as a

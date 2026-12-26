@@ -1,9 +1,11 @@
 // node tools/try-android.mjs <apk>
 // Gem Hunt's Android app (src/Space3d.Android) on the emulator that adb sees (ANDROID_SERIAL picks one): installed
 // and started, until C# says in the log that it ticks; a picture; a finger dragging to the right; a second picture,
-// in which the ball must have rolled towards the right. Pictures and the log go to artifacts/pictures. It changes
-// settings of the device, so it takes no phone. Start the emulator with `-gpu lavapipe`: with SwiftShader (emulator
-// 37.2) only one of the first frames reaches the screen.
+// in which the ball must have rolled towards the right. Then the app must live through being left and started again,
+// bold text switched on, the screen off and on and the phone turned round; and a second activity must bring the game
+// up again, in a new process. Pictures and the log go to artifacts/pictures. It changes settings of the device, so it
+// takes no phone. Start the emulator with `-gpu lavapipe`: with SwiftShader (emulator 37.2) only one of the first
+// frames reaches the screen.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -17,6 +19,7 @@ if (!apk) {
   process.exit(1);
 }
 const app = "org.spacecorps.space3d.gemhunt";
+const activity = `${app}/org.spacecorps.space3d.MainActivity`;
 const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
 const adb = sdk ? path.join(sdk, "platform-tools", "adb") : "adb";
 const pictures = path.join(artifacts, "pictures");
@@ -25,9 +28,12 @@ mkdirSync(pictures, { recursive: true });
 const options = { maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 180_000 };
 const run = (...args) => execFileSync(adb, args, { ...options, encoding: "utf8" });
 const shell = (...args) => run("shell", ...args);
-/** What the app's own tag said, and what ended it, if something did. */
-const log = () => run("logcat", "-d", "-v", "brief", "-s", "space3d:V", "AndroidRuntime:E", "DEBUG:F", "DOTNET:V");
-const alive = () => spawnSync(adb, ["shell", "pidof", app], options).status === 0;
+/** What the app's own tag said, and what ended it, if something did; with `more`, such as only one process. */
+const log = (...more) => run("logcat", "-d", "-v", "brief", ...more, "-s", "space3d:V", "AndroidRuntime:E", "DEBUG:F", "DOTNET:V");
+/** The app's process, or "" when it has none. */
+const pid = () => spawnSync(adb, ["shell", "pidof", app], { ...options, encoding: "utf8" }).stdout.trim();
+/** The last tick that C# said, 0 before the first one. */
+const ticks = (...more) => Number([...log(...more).matchAll(/C# tick (\d+)/g)].at(-1)?.[1] ?? 0);
 
 function fail(why) {
   console.error(`${why}\n--- the log ---\n${log()}`);
@@ -111,11 +117,12 @@ shell("wm", "density", "210");
 closeDialogs();
 run("install", "-r", apk);
 run("logcat", "-c");
-shell("am", "start", "-W", "-n", `${app}/org.spacecorps.space3d.MainActivity`);
+shell("am", "start", "-W", "-n", activity);
 await until("tick of C# in the log", 180, () => {
-  if (!alive()) fail("the app ended");
-  return /C# tick \d+/.test(log());
+  if (!pid()) fail("the app ended");
+  return ticks() > 0;
 });
+const first = pid();
 let before;
 // The first ticks come before the first frames are on the screen.
 await until("picture of the game", 120, () => {
@@ -133,20 +140,75 @@ const rolledEnough = (shot) => shows(shot) && rolled(shot) > width * 0.05;
 // a finger left too long would push the ball over the wall.
 const from = Math.round(width * 0.25), to = from + Math.round(height * 0.03);
 const finger = (what, x) => shell("input", "motionevent", what, `${x}`, `${Math.round(height * 0.75)}`);
-finger("DOWN", from);
-finger("MOVE", to);
-await until("roll of the ball under the finger", 90, () => rolledEnough(picture("android-rolling")));
+const drag = () => (finger("DOWN", from), finger("MOVE", to));
+drag();
+let since = Date.now();
+await until("roll of the ball under the finger", 120, () => {
+  if (rolledEnough(picture("android-rolling"))) return true;
+  // The finger is lost when a system that is still busy with its own start drops an event, or takes the window's
+  // focus for a while: then it comes down again.
+  if (Date.now() - since > 30_000) (finger("UP", to), closeDialogs(), drag(), (since = Date.now()));
+  return false;
+});
 finger("UP", to);
 // The ball rolls to a stop, and the camera follows it.
 await sleep(5000);
 const after = picture("android-after");
-const said = log();
-writeFileSync(path.join(pictures, "android.log"), said);
-if (!alive()) fail("the app ended");
-if (/the game stopped|Exception/.test(said)) fail("the game did not play on");
-console.log(said.trim());
 if (!rolledEnough(after)) fail("the second picture does not show the ball rolled to the right of the gate");
 console.log(`the drag rolled the ball ${rolled(after).toFixed(0)} pixels to the right of the gate`);
+
+/** The same process as before goes on with the game. */
+async function livesThrough(what) {
+  await sleep(3000);
+  const from = ticks();
+  await until(`tick of C# after ${what}`, 120, () => {
+    if (pid() !== first) fail(`the app did not live through ${what}`);
+    return ticks() > from + 60;
+  });
+  console.log(`the game went on after ${what}`);
+}
+// Left, and started again as from its icon: with another intent than the first start, which would make a second
+// activity if the manifest let it, and that one's thread ends the process.
+shell("input", "keyevent", "KEYCODE_HOME");
+await sleep(3000);
+shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", activity);
+await livesThrough("Home and a start from the launcher");
+await until("picture of the game after the return", 60, () => shows(picture("android-back")));
+// A change of the device's settings that the manifest does not name makes a new activity, which ends the process.
+shell("settings", "put", "secure", "font_weight_adjustment", "300");
+await livesThrough("bold text");
+shell("settings", "delete", "secure", "font_weight_adjustment");
+shell("input", "keyevent", "KEYCODE_SLEEP");
+await sleep(3000);
+shell("input", "keyevent", "KEYCODE_WAKEUP");
+shell("wm", "dismiss-keyguard");
+await livesThrough("the screen off and on");
+// Turned to the other landscape: still the right way up, with the ball nearer than the gate.
+shell("settings", "put", "system", "accelerometer_rotation", "0");
+shell("settings", "put", "system", "user_rotation", "3");
+await until("turn of the screen", 60, () => /mCurrentRotation=ROTATION_270/.test(shell("dumpsys", "window", "displays")));
+await livesThrough("the phone turned round");
+await until("picture of the game the right way up", 60, () => {
+  const shot = picture("android-turned");
+  return shows(shot) && shot.ball.y > shot.gate.y;
+});
+shell("settings", "delete", "system", "user_rotation");
+shell("settings", "delete", "system", "accelerometer_rotation");
+
+// A start that clears the task makes a second activity while the first is still there, as does Back with the icon
+// tapped at once: a process can run one game, so it ends, and Android starts the new activity in a new process.
+shell("am", "start", "-W", "-f", "0x10008000", "-n", activity);
+let second;
+await until("tick of C# in a new process", 180, () => {
+  second = pid();
+  return second !== "" && second !== first && ticks(`--pid=${second}`) > 0;
+});
+console.log("a second activity started the game again, in a new process");
+
+writeFileSync(path.join(pictures, "android.log"), log());
+const said = log(`--pid=${first}`) + log(`--pid=${second}`);
+if (/the game stopped|Exception/.test(said)) fail("the game did not play on");
+console.log(said.trim());
 shell("wm", "size", "reset");
 shell("wm", "density", "reset");
 run("uninstall", app);

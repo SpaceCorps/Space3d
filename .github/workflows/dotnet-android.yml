@@ -8,11 +8,13 @@ on:
     branches: [main]
     paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
             "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Android/**", "dotnet/templates/basic/**",
-            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/Directory.Build.props", "dotnet/global.json"]
+            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/tools/parts.mjs",
+            "dotnet/Directory.Build.props", "dotnet/global.json"]
   pull_request:
     paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
             "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Android/**", "dotnet/templates/basic/**",
-            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/Directory.Build.props", "dotnet/global.json"]
+            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/tools/parts.mjs",
+            "dotnet/Directory.Build.props", "dotnet/global.json"]
   workflow_dispatch:
 
 permissions:
@@ -118,7 +120,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with: { global-json-file: dotnet/global.json }
       - uses: actions/setup-node@v7
-        with: { node-version: 24 }
+        with: { node-version: 26 }
       - name: The .NET workload for Android, and the platform it builds for
         working-directory: dotnet
         run: |
@@ -130,6 +132,14 @@ jobs:
         run: >-
           dotnet build src/Space3d.Android -c Release
           -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
+      # The emulator below runs x86_64 only, so it would not miss the engine for phones.
+      - name: The engine for phones and for emulators is in the APK
+        working-directory: dotnet
+        run: |
+          apk=artifacts/dotnet/bin/Space3d.Android/release/org.spacecorps.space3d.gemhunt-Signed.apk
+          for abi in arm64-v8a x86_64; do
+            unzip -l "$apk" "lib/$abi/libspace3d_dotnet_native.so" || { echo "::error::no engine for $abi"; exit 1; }
+          done
       - name: Hardware acceleration for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -139,7 +149,7 @@ jobs:
       - name: Play it on an emulator
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
-          api-level: 36
+          api-level: "37.0" # Android 17, which the app targets
           target: google_apis
           arch: x86_64
           profile: pixel_6
