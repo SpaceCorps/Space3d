@@ -9,16 +9,20 @@
     <TargetFramework>net11.0-android</TargetFramework>
     <OutputType>Exe</OutputType>
     <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+    <!-- Phones (arm64) and the emulators of a PC (x64). -->
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <ApplicationId>org.spacecorps.space3d.gemhunt</ApplicationId>
     <ApplicationTitle>Gem Hunt</ApplicationTitle>
     <ApplicationVersion>1</ApplicationVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <AndroidManifest>AndroidManifest.xml</AndroidManifest>
     <!-- Not under Space3d or Game: Android's build makes a namespace of this name, which would hide those. -->
     <RootNamespace>Space3dApp</RootNamespace>
     <!-- The game's code is written as for a game's project (tools/bundle/game.props). -->
     <ImplicitUsings>disable</ImplicitUsings>
     <NoWarn>$(NoWarn);CS8618</NoWarn>
+    <!-- So that the trace of what the game throws names the file and the line, as on a desktop. -->
+    <DebugType>embedded</DebugType>
     <Space3dGameFolder>$(MSBuildThisFileDirectory)../../templates/basic/</Space3dGameFolder>
     <Space3dLibraries>$(MSBuildThisFileDirectory)../../artifacts/android/</Space3dLibraries>
   </PropertyGroup>
@@ -28,24 +32,20 @@
     <TrimmerRootAssembly Include="Space3d" />
     <Using Include="System;System.Collections.Generic;System.Linq;System.Numerics;Space3d" />
     <Compile Include="$(Space3dGameFolder)src/**/*.cs" LinkBase="game" />
-    <!-- The game's files under the names that the engine knows them by. -->
-    <Space3dAsset Include="$(Space3dGameFolder)assets/**">
-      <InGame>assets/%(RecursiveDir)%(Filename)%(Extension)</InGame>
-    </Space3dAsset>
-    <!-- In a folder of their own: a link that starts with `assets/` loses that on Linux and keeps it on Windows. -->
-    <AndroidAsset Include="@(Space3dAsset)">
-      <Link>game/%(InGame)</Link>
-    </AndroidAsset>
     <AndroidNativeLibrary Include="$(Space3dLibraries)*/libspace3d_dotnet_native.so" />
   </ItemGroup>
 
-  <!-- Which files there are, for MainActivity to read. -->
-  <Target Name="Space3dFileList" BeforeTargets="_ComputeAndroidAssetsPaths">
-    <WriteLinesToFile File="$(IntermediateOutputPath)space3d-files.txt" Lines="@(Space3dAsset->'%(InGame)')"
-                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  <!--
+    The game's files, packed into one asset that MainActivity unpacks. As assets of their own, a name that starts with
+    a dot would be left out of the APK, and on Windows one outside ASCII would fail the build.
+  -->
+  <Target Name="Space3dPackGame" BeforeTargets="_ComputeAndroidAssetsPaths">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <ZipDirectory SourceDirectory="$(Space3dGameFolder)assets" DestinationFile="$(IntermediateOutputPath)space3d-game.zip"
+                  Overwrite="true" />
     <ItemGroup>
-      <AndroidAsset Include="$(IntermediateOutputPath)space3d-files.txt" Link="space3d-files.txt" />
-      <FileWrites Include="$(IntermediateOutputPath)space3d-files.txt" />
+      <AndroidAsset Include="$(IntermediateOutputPath)space3d-game.zip" Link="space3d-game.zip" />
+      <FileWrites Include="$(IntermediateOutputPath)space3d-game.zip" />
     </ItemGroup>
   </Target>
 

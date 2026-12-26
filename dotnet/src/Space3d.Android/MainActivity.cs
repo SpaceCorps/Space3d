@@ -1,35 +1,24 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Android.App;
-using Android.Content.PM;
 using Android.Content.Res;
 using Android.OS;
 using Space3d.Hosting;
 // The game's API has a Log too.
 using AndroidLog = Android.Util.Log;
 
-[assembly: Application(AppCategory = ApplicationCategories.Game)] // or a large screen ignores landscape
-[assembly: UsesPermission(Android.Manifest.Permission.Internet)] // only a debug build gets it by itself
-
 namespace Space3dApp;
 
 /// <summary>
 /// The app's one activity. Android owns it; the engine's library, which NativeActivity loads and starts a thread in,
 /// owns the window, the input and the loop; C# owns the rules and is called on that thread.
+/// AndroidManifest.xml says how Android starts it, and names that library for NativeActivity.
 /// </summary>
-[Activity(
-    Name = "org.spacecorps.space3d.MainActivity",
-    MainLauncher = true,
-    ScreenOrientation = ScreenOrientation.Landscape,
-    // A change that is not named here makes a new activity, which ends the process.
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize
-        | ConfigChanges.ScreenLayout | ConfigChanges.KeyboardHidden | ConfigChanges.Keyboard | ConfigChanges.Navigation
-        | ConfigChanges.Touchscreen | ConfigChanges.Density | ConfigChanges.UiMode | ConfigChanges.Locale
-        | ConfigChanges.LayoutDirection | ConfigChanges.FontScale)]
-[MetaData("android.app.lib_name", Value = GameHost.Library)]
+[Activity(Name = "org.spacecorps.space3d.MainActivity")]
 public sealed unsafe partial class MainActivity : NativeActivity
 {
     const string Tag = "space3d";
@@ -76,22 +65,32 @@ public sealed unsafe partial class MainActivity : NativeActivity
                 if (ticks > 0 && (logged == 0 || ticks >= logged + 60)) AndroidLog.Info(Tag, $"C# tick {logged = ticks}");
             },
         };
-        host.Use(new LoadedGame { Title = "Gem Hunt", Code = typeof(GemHunt).Assembly, Files = Files(app.Assets!) });
+        try
+        {
+            host.Use(new LoadedGame { Title = "Gem Hunt", Code = typeof(GemHunt).Assembly, Files = Files(app.Assets!) });
+        }
+        catch (Exception failed)
+        {
+            // Said over the picture, as the desktop player does: a window that just closes tells nothing.
+            AndroidLog.Error(Tag, failed.ToString());
+            host.Refuse($"The game cannot be loaded: {failed.Message}");
+        }
         AndroidLog.Info(Tag, $"the game is over: {host.Run()}");
     }
 
-    /// <summary>The game's files, as the build listed them.</summary>
+    /// <summary>The game's files, which the build packed into one zip of its assets folder.</summary>
     static List<(string Path, byte[] Bytes)> Files(AssetManager assets)
     {
-        using var list = new StreamReader(assets.Open("space3d-files.txt"));
+        using var packed = new MemoryStream();
+        using (var from = assets.Open("space3d-game.zip")) from.CopyTo(packed);
+        using var zip = new ZipArchive(packed);
         List<(string, byte[])> files = [];
-        while (list.ReadLine() is { } line)
+        foreach (var entry in zip.Entries)
         {
-            var path = line.Replace('\\', '/');
-            using var from = assets.Open($"game/{path}");
-            using var bytes = new MemoryStream();
-            from.CopyTo(bytes);
-            files.Add((path, bytes.ToArray()));
+            if (entry.FullName.EndsWith('/')) continue; // an empty folder
+            var bytes = new byte[entry.Length];
+            using (var one = entry.Open()) one.ReadExactly(bytes);
+            files.Add(($"assets/{entry.FullName}", bytes));
         }
         return files;
     }
