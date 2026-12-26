@@ -4,6 +4,8 @@
 // Only the frame driver creates these records. Keep them non-exhaustive for
 // users while giving the backend named fields for initialization. The Init
 // types stay internal to the engine and are not re-exported by the facade.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! frame_record {
     (
         $(#[$attr:meta])*

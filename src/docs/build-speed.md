@@ -200,7 +200,13 @@ on the frame driver.
 | `space3d-render-resources` | GPU assets and textures, cubemap uploads, device capabilities, render-node contracts, output and ray tracing |
 | `space3d-render-extract` | Instance uploads, ECS sorting and batching, material caching |
 | `space3d-render-post` | Bloom, exposure, grading, distortion, FXAA, screen effects and pooled textures |
+| `space3d-render-presentation` | HDR output policy and calibration, presentation shader, overlay registration and ordering |
 | `space3d-render-lighting` | Lighting, shadows, skybox and environment bindings |
+
+Run `cargo test --locked --profile iterate -p space3d-render-presentation --lib`
+to check HDR settings, shader validation and overlay ordering without building the frame driver.
+For headless GPU coverage, run `cargo test --locked --profile iterate -p space3d-render --test hdr_output`
+and `cargo test --locked --profile iterate -p space3d-render --test it -- overlay:: overlay_stages:: capture_hdr::`.
 
 For example, after a shader change run
 `cargo test --locked --profile iterate -p space3d-render-pipeline --lib`.
