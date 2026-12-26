@@ -44,6 +44,12 @@ impl OutboxSender {
         self.tx.try_send(msg).map_err(|_| OutboxFull)
     }
 
+    /// Whether nothing takes from the queue any more, so that a failed push never succeeds (the outbox is gone, or
+    /// this is a [`Self::detached`] sender).
+    pub(crate) fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+
     /// A sender whose messages go nowhere (tests / rooms built without a server).
     pub fn detached() -> Self {
         let (tx, _rx) = async_channel::bounded(1);

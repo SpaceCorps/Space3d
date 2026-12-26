@@ -12,7 +12,9 @@ use space3d_server::clock::ManualUnixClock;
 use space3d_server::game::RoomSpec;
 use space3d_server::gs::checkpoint::{Checkpoint, CheckpointStore, MemoryCheckpoints, StoreError};
 use space3d_server::gs::fleet::FleetUp;
-use space3d_server::gs::room::{RoomBuild, build_room_app, run_tick, run_tick_guarded, stop_hosted};
+use space3d_server::gs::room::{
+    RoomBuild, RoomControl, RoomRuntime, build_room_app, run_tick, run_tick_guarded, stop_hosted,
+};
 use space3d_server::gs::rooms::{RoomCommand, RoomEnv, RoomPhase, RoomStatus};
 use space3d_server::gs::shard::{CrashGuard, recover_crashed};
 use space3d_server::testing::{TestCluster, TestClusterConfig};
@@ -661,4 +663,18 @@ fn a_crash_while_frozen_and_shutting_down_still_stores_exactly_the_freeze_captur
     let cp = r.store.stored().expect("freeze capture stored");
     assert_eq!(cp.epoch, 1, "a capture of the rebuilt room replaced the freeze capture");
     assert_eq!(restored_health(&r.env, cp), frozen_at, "exactly the freeze capture");
+}
+
+/// A checkpoint that the room asks for in the tick it closes in would be stored after the delete, and bring back the
+/// room that was closed.
+#[test]
+fn a_room_takes_no_checkpoint_in_the_tick_it_closes() {
+    let mut r = Room::new();
+    let control = r.app.resources.expect_mut::<RoomControl>();
+    control.request_checkpoint();
+    control.close("done");
+    r.tick(17);
+    assert!(r.closed());
+    let room = r.app.resources.expect::<RoomRuntime>();
+    assert!(!room.uploading() && room.last_checkpoint().is_none());
 }
