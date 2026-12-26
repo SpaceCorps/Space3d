@@ -29,6 +29,17 @@ public class ServerTests
                     if (say.Text == "worse") throw new Unspeakable();
                     if (say.Text == "quiet") throw new Silent();
                     if (say.Text == "spin") while (true) { }
+                    if (say.Text.StartsWith("save "))
+                    {
+                        Save(player, "progress", say.Text[5..]);
+                        return;
+                    }
+                    if (say.Text.StartsWith("load "))
+                    {
+                        void Answer(string text) => Send(player, new Said { Player = player.Id, Text = text });
+                        Load(player, say.Text[5..], value => Answer(value ?? "nothing"), () => Answer("not read"));
+                        return;
+                    }
                     var who = runners[player.Id];
                     // At whom they aim instead.
                     if (say.Text == "aim") who = TryGetInput<Walk>(who, out var walk) ? walk.Aim : NetEntity.None;
@@ -176,6 +187,29 @@ public class ServerTests
             Assert.Equal($"player{room}", mine.Name);
             Assert.True(mine.Pose.Position.X > 20, $"{mine.Pose.Position}");
         }, TaskCreationOptions.LongRunning)));
+    }
+
+    [Fact]
+    public void What_a_room_saves_for_a_player_it_loads_again()
+    {
+        using var server = NetSession.Server(Compile(Code));
+        var alice = server.Join("alice");
+        server.Until(() => alice.Connected && alice.Things.Count == 1, "in");
+        string Ask(string words)
+        {
+            var before = alice.Heard.Count;
+            alice.Send("Say", ("Text", words));
+            server.Until(() => alice.Heard.Count > before, $"answered: {words}");
+            var message = alice.Heard[^1].Message;
+            return (string)message.GetType().GetField("Text")!.GetValue(message)!;
+        }
+
+        Assert.Equal("nothing", Ask("load progress"));
+        alice.Send("Say", ("Text", "save level 3"));
+        server.Step(30);
+        Assert.Equal("level 3", Ask("load progress"));
+        // The test server cannot read this key: that is not the same as nothing saved.
+        Assert.Equal("not read", Ask("load broken"));
     }
 
     [Fact]

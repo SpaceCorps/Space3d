@@ -11,12 +11,18 @@ namespace Space3d;
 /// Each player's thing moves by the game's <see cref="MovementAttribute"/> function and their
 /// <see cref="NetInputAttribute"/>, at once on their own screen.
 /// </para>
-/// <para>The methods below work only inside Start, Joined, Left, Tick and the handlers of <see cref="On{T}"/>.</para>
+/// <para>
+/// The methods below work only inside Start, Joined, Left, Tick, the handlers of <see cref="On{T}"/> and the answers
+/// of <see cref="Load"/>.
+/// </para>
 /// </summary>
 public abstract class NetRoom
 {
     readonly List<NetPlayer> players = [];
     readonly Dictionary<Type, System.Action<NetPlayer, object>> handlers = [];
+    /// <summary>The loads that wait for their answer, by their number.</summary>
+    readonly Dictionary<uint, (ulong Player, System.Action<string?> Loaded, System.Action? Failed)> loads = [];
+    uint requests;
     RoomHost? host;
     NetProtocol? protocol;
     Random32 random = new(1);
@@ -157,6 +163,39 @@ public abstract class NetRoom
             throw new InvalidOperationException($"{typeof(T).Name} was not sent.");
     }
 
+    // ---- saved data ------------------------------------------------------------------------
+
+    /// <summary>
+    /// Read what is saved for a player under <paramref name="key"/> (1 to 64 of <c>A-Z a-z 0-9 _ . -</c>), by this
+    /// room or by the player's own <see cref="Net.Save"/>. <paramref name="loaded"/> gets it in a later tick, null
+    /// when nothing is saved; <paramref name="failed"/> is called instead when it cannot be read, which says nothing
+    /// of what is saved. Neither is called for a player who has left, and none is asked for one.
+    /// </summary>
+    public void Load(NetPlayer player, string key, System.Action<string?> loaded, System.Action? failed = null)
+    {
+        ArgumentNullException.ThrowIfNull(loaded);
+        SavedData.CheckKey(key);
+        var server = Host;
+        if (players.FindIndex(one => one.Id == player.Id) < 0) return;
+        var request = ++requests;
+        if (!server.Load(player.Id, key, request))
+            throw new InvalidOperationException($"\"{key}\" was not loaded.");
+        loads[request] = (player.Id, loaded, failed);
+    }
+
+    /// <summary>
+    /// Keep <paramref name="value"/>, text of at most 16 KiB, for a player under <paramref name="key"/>; in
+    /// <see cref="Left"/> too. It goes to the server's player service after this tick, so a <see cref="Load"/> right
+    /// after may still give what was there before: keep your own copy in the room.
+    /// </summary>
+    public void Save(NetPlayer player, string key, string value)
+    {
+        SavedData.CheckKey(key);
+        SavedData.CheckValue(value);
+        if (!Host.Save(player.Id, key, value))
+            throw new InvalidOperationException($"\"{key}\" was not saved.");
+    }
+
     // ---- what the server calls -------------------------------------------------------------
 
     internal void Attach(RoomHost by, NetProtocol of, ulong id, ulong seed, double tickHz)
@@ -187,6 +226,17 @@ public abstract class NetRoom
         var player = players[at];
         players.RemoveAt(at);
         Left(player);
+        foreach (var (request, load) in loads)
+            if (load.Player == id) loads.Remove(request);
+    }
+
+    /// <summary>The answer of a load: its value, null when nothing is saved, or that it could not be read.</summary>
+    internal void RunLoaded(uint request, string? value, bool failed)
+    {
+        if (!loads.Remove(request, out var load) || players.FindIndex(one => one.Id == load.Player) < 0) return;
+        if (!failed) load.Loaded(value);
+        else if (load.Failed != null) load.Failed();
+        else Log.Warn($"Saved data of player {load.Player} could not be read.");
     }
 
     internal void RunMessage(ulong from, NetMessageType kind, ReadOnlySpan<byte> bytes)
@@ -202,7 +252,7 @@ public abstract class NetRoom
     }
 
     RoomHost Host => host is { Running: true } ? host : throw new InvalidOperationException(
-        "A room can be changed only inside its Start, Joined, Left, Tick and message handlers, on their thread.");
+        "A room can be changed only inside its Start, Joined, Left, Tick, message handlers and answers of Load, on their thread.");
 
     NetProtocol Protocol => protocol ?? throw new InvalidOperationException("The room is not on a server.");
 
@@ -231,4 +281,6 @@ internal abstract class RoomHost
     public abstract bool Input(ulong thing, Span<byte> to);
     public abstract bool Send(int message, ulong to, ulong except, ReadOnlySpan<byte> bytes);
     public abstract bool Kick(ulong player, string reason);
+    public abstract bool Load(ulong player, string key, uint request);
+    public abstract bool Save(ulong player, string key, string value);
 }

@@ -51,6 +51,7 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
         Left = &Left,
         Message = &Message,
         Tick = &Tick,
+        Loaded = &Loaded,
         Movement = &Movement,
     };
 
@@ -105,6 +106,15 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     static uint Tick(nint room, nint ctx, uint tick, byte* error, uint errorRoom) =>
         Of(room).Call(ctx, tick, static (hosted, t) => hosted.Room.RunTick(t), error, errorRoom);
+
+    /// <summary>The answer of a load; <paramref name="found"/>: 0 a value, 1 nothing saved, 2 not read.</summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    static uint Loaded(nint room, nint ctx, ulong player, uint request, uint found, byte* value, uint length, byte* error, uint errorRoom)
+    {
+        var got = (request, value: found == 0 ? Encoding.UTF8.GetString(value, (int)length) : null, failed: found == 2);
+        return Of(room).Call(ctx, got,
+            static (hosted, a) => hosted.Room.RunLoaded(a.request, a.value, a.failed), error, errorRoom);
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     static uint Movement(nint context, uint movement, byte* input, uint inputLength, Pose* pose, byte* state, uint stateLength, float dt, byte* error, uint errorRoom)
@@ -207,6 +217,20 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
         {
             var why = Encoding.UTF8.GetBytes(reason);
             fixed (byte* p = why) return Native.s3ds_kick(context, player, p, (uint)why.Length) != 0;
+        }
+
+        public override bool Load(ulong player, string key, uint request)
+        {
+            var bytes = Encoding.UTF8.GetBytes(key);
+            fixed (byte* k = bytes) return Native.s3ds_load(context, player, k, (uint)bytes.Length, request) != 0;
+        }
+
+        public override bool Save(ulong player, string key, string value)
+        {
+            var name = Encoding.UTF8.GetBytes(key);
+            var text = Encoding.UTF8.GetBytes(value);
+            fixed (byte* k = name, v = text)
+                return Native.s3ds_save(context, player, k, (uint)name.Length, v, (uint)text.Length) != 0;
         }
     }
 }

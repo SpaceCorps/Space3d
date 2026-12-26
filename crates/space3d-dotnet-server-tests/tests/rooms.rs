@@ -5,12 +5,14 @@ use space3d_core::{App, Entity, EventReader, Events};
 use space3d_dotnet_schema::{CsInput, Look, MessageSlot, MovementHost, Pose, Protocol, StateSlot, install};
 use space3d_dotnet_server::CsGame;
 use space3d_dotnet_server::abi::{self, Callbacks, RoomInfo};
+use space3d_replication::api::PlayerDataEntry;
 use space3d_replication::client::{ConnectionState, FailReason, Mispredicted, NetClient};
 use space3d_replication::harness::{ClientHandle, ClientSpec, HarnessConfig, NetHarness};
 use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
 use space3d_replication::server::{PlayerJoined, PlayerLeft};
-use space3d_replication::{AppReplicationExt, ControlledBy, FromServer, NetId, Simulated};
+use space3d_replication::{AppReplicationExt, ControlledBy, FromServer, NetId, PlayerId, Simulated};
 use space3d_server::game::GameDefinition;
+use space3d_server::gs::room::{PlayerDataLoaded, RoomControl, RoomRequest};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -81,10 +83,30 @@ fn description(changed: bool, aim: bool) -> Vec<u8> {
     w.0
 }
 
-/// The C# room of these tests: each player has a runner; what a player says, everyone hears.
+/// The C# room of these tests: each player has a runner; what a player says, everyone hears. `load <key>` and
+/// `save <key> <value>` ask for the player's saved data.
 #[derive(Default)]
 struct Room {
     runners: Vec<(u64, u64)>,
+    requests: u32,
+}
+
+/// Tell everyone `words` in the name of `player`. 1 if it was sent.
+unsafe fn tell_all(ctx: *mut c_void, player: u64, words: &str) -> u32 {
+    let said = [&player.to_le_bytes()[..], &text(words), &0u64.to_le_bytes()].concat();
+    // SAFETY: the context is that of the call that runs.
+    unsafe { abi::s3ds_send(ctx, SAID, 0, 0, said.as_ptr(), said.len() as u32) }
+}
+
+unsafe fn load(ctx: *mut c_void, player: u64, key: &str, request: u32) -> u32 {
+    // SAFETY: the context is that of the call that runs.
+    unsafe { abi::s3ds_load(ctx, player, key.as_ptr(), key.len() as u32, request) }
+}
+
+unsafe fn save(ctx: *mut c_void, player: u64, key: &str, value: &str) -> u32 {
+    let (key_len, value_len) = (key.len() as u32, value.len() as u32);
+    // SAFETY: the context is that of the call that runs.
+    unsafe { abi::s3ds_save(ctx, player, key.as_ptr(), key_len, value.as_ptr(), value_len) }
 }
 
 /// An error of C#: the text of the exception.
@@ -150,9 +172,31 @@ unsafe extern "C" fn joined(
     0
 }
 
-unsafe extern "C" fn left(room: *mut c_void, _: *mut c_void, player: u64, _: *mut u8, _: u32) -> u32 {
-    // SAFETY: made by `room_new`.
-    unsafe { (*room.cast::<Room>()).runners.retain(|(p, _)| *p != player) };
+unsafe extern "C" fn left(room: *mut c_void, ctx: *mut c_void, player: u64, _: *mut u8, _: u32) -> u32 {
+    // SAFETY: made by `room_new`; the context is that of this call.
+    unsafe {
+        (*room.cast::<Room>()).runners.retain(|(p, _)| *p != player);
+        save(ctx, player, "last", "left");
+    }
+    0
+}
+
+unsafe extern "C" fn loaded(
+    _: *mut c_void,
+    ctx: *mut c_void,
+    player: u64,
+    request: u32,
+    found: u32,
+    value: *const u8,
+    len: u32,
+    _: *mut u8,
+    _: u32,
+) -> u32 {
+    // SAFETY: the server gives the value with its length, and the context of this call.
+    unsafe {
+        let value = String::from_utf8_lossy(std::slice::from_raw_parts(value, len as usize));
+        tell_all(ctx, player, &format!("{request} {found} {value}"));
+    }
     0
 }
 
@@ -174,6 +218,31 @@ unsafe extern "C" fn message(
         }
         if &bytes[2..] == b"crash" {
             return throw(error, error_room, "System.InvalidOperationException: boom");
+        }
+        let words = String::from_utf8_lossy(&bytes[2..]);
+        if let Some(asked) = words.strip_prefix("load ") {
+            let room = &mut *room.cast::<Room>();
+            room.requests += 1;
+            if load(ctx, player, asked, room.requests) == 0 {
+                tell_all(ctx, player, "refused");
+            }
+            return 0;
+        }
+        if let Some((key, value)) = words.strip_prefix("save ").and_then(|w| w.split_once(' ')) {
+            if save(ctx, player, key, value) == 0 {
+                tell_all(ctx, player, "refused");
+            }
+            return 0;
+        }
+        // The longest value, and one byte more.
+        if &bytes[2..] == b"big" {
+            let most = "a".repeat(16 * 1024);
+            let taken = [
+                save(ctx, player, "big", &most),
+                save(ctx, player, "big", &format!("{most}a")),
+            ];
+            tell_all(ctx, player, &format!("big {} {}", taken[0], taken[1]));
+            return 0;
         }
         if &bytes[2..] == b"name" {
             let (look, name) = ("models/sign.glb", "\u{20ac}".repeat(60));
@@ -274,6 +343,7 @@ fn game_of(protocol: Vec<u8>) -> CsGame {
         left,
         message,
         tick,
+        loaded,
         movement,
     };
     // SAFETY: the protocol lives during the call, and the functions are those above.
@@ -353,7 +423,27 @@ fn steps(app: &App, e: Entity) -> u32 {
 /// The newest `Said` a client has heard: who said what about which of its entities.
 fn heard(app: &App) -> Option<(u64, String, u64)> {
     let events = app.resources.get::<Events<FromServer<MessageSlot<0>>>>()?;
-    let bytes = &EventReader::default().read(events).last()?.message.0;
+    said(&EventReader::default().read(events).last()?.message.0)
+}
+
+/// Step `ticks` ticks and give the words that the client hears meanwhile.
+fn listen(h: &mut NetHarness, c: ClientHandle, reader: &mut EventReader, ticks: u32) -> Vec<String> {
+    let mut words = Vec::new();
+    for _ in 0..ticks {
+        h.step();
+        if let Some(events) = h.client(c).resources.get::<Events<FromServer<MessageSlot<0>>>>() {
+            words.extend(
+                reader
+                    .read(events)
+                    .filter_map(|got| said(&got.message.0).map(|(_, text, _)| text)),
+            );
+        }
+    }
+    words
+}
+
+/// The parts of a `Said`.
+fn said(bytes: &[u8]) -> Option<(u64, String, u64)> {
     let player = u64::from_le_bytes(bytes[..8].try_into().ok()?);
     let n = usize::from(u16::from_le_bytes([bytes[8], bytes[9]]));
     let text = String::from_utf8(bytes[10..10 + n].to_vec()).ok()?;
@@ -608,4 +698,137 @@ fn the_limit_of_messages_is_one_for_all_kinds_together() {
 #[test]
 fn rooms_are_of_the_mode_play() {
     assert_eq!(game().modes(), ["play"]);
+}
+
+/// What the room asked of the engine since the last look.
+fn asked(h: &mut NetHarness) -> Vec<(PlayerId, String)> {
+    let control = h.server_mut().resources.expect_mut::<RoomControl>();
+    let requests = control.take().into_iter().map(|request| match request {
+        RoomRequest::LoadPlayerData { player, keys } => (player, format!("load {}", keys.join(" "))),
+        RoomRequest::WritePlayerData { player, key, value } => (player, format!("save {key} {value}")),
+        other => panic!("{other:?}"),
+    });
+    requests.collect()
+}
+
+/// Answer a load of `key`, as the engine does.
+fn answer(h: &mut NetHarness, player: PlayerId, key: &str, value: Option<serde_json::Value>, failed: bool) {
+    let entry = value.map(|value| PlayerDataEntry {
+        key: key.into(),
+        value,
+        version: 1,
+    });
+    let loaded = PlayerDataLoaded {
+        player,
+        keys: vec![key.into()],
+        entries: entry.into_iter().collect(),
+        failed,
+    };
+    let events = h.server_mut().resources.expect_mut::<Events<PlayerDataLoaded>>();
+    events.send(loaded);
+}
+
+/// Say each of `words` and give what comes back within a second.
+fn exchange(h: &mut NetHarness, c: ClientHandle, reader: &mut EventReader, words: &[&str]) -> Vec<String> {
+    for words in words {
+        say(h, c, text(words));
+    }
+    listen(h, c, reader, 60)
+}
+
+#[test]
+fn a_room_loads_one_key_of_a_player_at_a_time_and_is_told_what_is_there() {
+    let game = game();
+    let mut h = server(&game);
+    let alice = join(&mut h, game.schema(), "alice");
+    joined_up(&mut h, &[alice]);
+    let player = h.player(alice);
+    let mut reader = EventReader::default();
+    let words = ["load settings", "load progress", "load nothing", "load settings"];
+    assert_eq!(exchange(&mut h, alice, &mut reader, &words), [] as [&str; 0]);
+    // One at a time: the engine's answer names the key, not the request.
+    assert_eq!(asked(&mut h), [(player, "load settings".to_owned())]);
+    let answers = [
+        ("settings", Some("dark".into()), false, "1 0 dark"),
+        (
+            "progress",
+            Some(serde_json::json!({ "level": 3 })),
+            false,
+            "2 0 {\"level\":3}",
+        ),
+        ("nothing", None, false, "3 1 "),
+        // Not read: that is not the same as nothing saved.
+        ("settings", None, true, "4 2 "),
+    ];
+    for (key, value, failed, told) in answers {
+        // An answer for another key is not this load's.
+        answer(&mut h, player, "other", None, false);
+        answer(&mut h, player, key, value, failed);
+        assert_eq!(listen(&mut h, alice, &mut reader, 60), [told]);
+        asked(&mut h);
+    }
+}
+
+#[test]
+fn a_load_that_nothing_answers_fails_after_a_while() {
+    let game = game();
+    let mut h = server(&game);
+    let alice = join(&mut h, game.schema(), "alice");
+    joined_up(&mut h, &[alice]);
+    let mut reader = EventReader::default();
+    say(&mut h, alice, text("load settings"));
+    assert_eq!(listen(&mut h, alice, &mut reader, 14 * 60), [] as [&str; 0]);
+    assert_eq!(listen(&mut h, alice, &mut reader, 3 * 60), ["1 2 "]);
+}
+
+#[test]
+fn a_player_who_left_is_told_nothing_and_their_answer_is_no_later_ones() {
+    let game = game();
+    let mut h = server(&game);
+    let alice = join(&mut h, game.schema(), "alice");
+    let bob = join(&mut h, game.schema(), "bob");
+    joined_up(&mut h, &[alice, bob]);
+    let player = h.player(alice);
+    say(&mut h, alice, text("load settings"));
+    h.step_ticks(30);
+    assert_eq!(asked(&mut h), [(player, "load settings".to_owned())]);
+    h.client_mut(alice).resources.expect_mut::<NetClient>().disconnect();
+    let mut reader = EventReader::default();
+    assert_eq!(listen(&mut h, bob, &mut reader, 30), [] as [&str; 0]);
+    // What `left` saved for her is written all the same.
+    assert_eq!(asked(&mut h), [(player, "save last \"left\"".to_owned())]);
+
+    // She is back before the answer of before came: that one is not the answer of her new load.
+    let again = join(&mut h, game.schema(), "alice");
+    joined_up(&mut h, &[again, bob]);
+    assert_eq!(h.player(again), player);
+    say(&mut h, again, text("load settings"));
+    assert_eq!(listen(&mut h, bob, &mut reader, 30), [] as [&str; 0]);
+    assert_eq!(asked(&mut h), [], "it waits");
+    answer(&mut h, player, "settings", Some("old".into()), false);
+    assert_eq!(listen(&mut h, bob, &mut reader, 30), [] as [&str; 0]);
+    assert_eq!(asked(&mut h), [(player, "load settings".to_owned())]);
+    answer(&mut h, player, "settings", Some("new".into()), false);
+    assert_eq!(listen(&mut h, bob, &mut reader, 30), ["2 0 new"]);
+}
+
+#[test]
+fn a_room_saves_what_it_is_told_and_refuses_what_is_no_key_or_too_long() {
+    let game = game();
+    let mut h = server(&game);
+    let alice = join(&mut h, game.schema(), "alice");
+    joined_up(&mut h, &[alice]);
+    let player = h.player(alice);
+    let mut reader = EventReader::default();
+    assert_eq!(
+        exchange(&mut h, alice, &mut reader, &["save progress level 3"]),
+        [] as [&str; 0]
+    );
+    assert_eq!(asked(&mut h), [(player, "save progress \"level 3\"".to_owned())]);
+    let words = ["save bad/key x", "load bad/key", "load "];
+    assert_eq!(exchange(&mut h, alice, &mut reader, &words), ["refused"; 3]);
+    assert_eq!(asked(&mut h), []);
+    assert_eq!(exchange(&mut h, alice, &mut reader, &["big"]), ["big 1 0"]);
+    let most = "a".repeat(16 * 1024);
+    assert_eq!(asked(&mut h), [(player, format!("save big \"{most}\""))]);
 }
