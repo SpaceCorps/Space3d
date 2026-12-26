@@ -19,6 +19,7 @@ bind = "127.0.0.1:7777"   # one listener with the game
 db_path = "data/players.db"
 # So that any saved value of 16 KiB fits in a request, however JSON escapes it.
 max_body_bytes = "128KiB"
+max_client_value_bytes = "16KiB"   # what a player's program may save under one key
 # Web pages on another origin that may sign in: here those of `tools/serve.mjs` (dotnet/).
 cors_origins = ["http://localhost:4780", "http://127.0.0.1:4780"]
 

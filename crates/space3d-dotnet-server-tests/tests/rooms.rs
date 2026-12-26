@@ -825,8 +825,8 @@ fn a_room_saves_what_it_is_told_and_refuses_what_is_no_key_or_too_long() {
         [] as [&str; 0]
     );
     assert_eq!(asked(&mut h), [(player, "save progress \"level 3\"".to_owned())]);
-    let words = ["save bad/key x", "load bad/key", "load "];
-    assert_eq!(exchange(&mut h, alice, &mut reader, &words), ["refused"; 3]);
+    let words = ["save bad/key x", "load bad/key", "load ", "save . x", "load .."];
+    assert_eq!(exchange(&mut h, alice, &mut reader, &words), ["refused"; 5]);
     assert_eq!(asked(&mut h), []);
     assert_eq!(exchange(&mut h, alice, &mut reader, &["big"]), ["big 1 0"]);
     let most = "a".repeat(16 * 1024);

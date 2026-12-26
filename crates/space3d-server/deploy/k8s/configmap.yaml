@@ -69,6 +69,7 @@ data:
     password_auth = false
     client_writable_keys = ["settings"]
     max_body_bytes = "64KiB"
+    max_client_value_bytes = 0
     cors_origins = []
     http_rps_per_ip = 20
     login_attempts_per_min = 5
