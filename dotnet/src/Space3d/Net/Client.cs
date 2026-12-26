@@ -219,8 +219,12 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     {
         var address = (engine.Server ?? url ?? engine.GameServer ?? Local).Trim();
         var wanted = engine.PlayerName ?? called;
-        // Net.Name counts over the name given here, until another one is given.
-        if (wanted != null && wanted != given) (renamed, given) = (null, wanted);
+        // Net.Name counts over the name given here, set before the first Connect too, until another name is given.
+        if (wanted != null && wanted != given)
+        {
+            if (given != null) renamed = null;
+            given = wanted;
+        }
         var again = asked == (address, wanted);
         // The same again while on the way, or there, changes nothing.
         if (Status != NetStatus.Offline && again) return;

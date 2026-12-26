@@ -201,15 +201,29 @@ program reads it and writes some keys of its own; a room reads and writes all of
 // The player's program, in a room or not: it signs in by itself.
 Net.Load("settings", saved => volume = float.TryParse(saved, out var read) ? read : 1);   // null: nothing is saved
 Net.Save("settings", "0.5", failed: why => Log.Warn(why));
-
-// A room, for one of its players.
-Load(player, "progress", saved => level = int.TryParse(saved, out var read) ? read : 1,
-    failed: () => Kick(player, "your progress cannot be read"));
-Save(player, "progress", $"{level}");
 ```
 
-- **Keys and values.** A key is 1 to 64 of `A-Z a-z 0-9 _ . -`, a value a text of at most 16 KiB, in a format of your
-  own. What something else kept as other JSON comes back as that JSON. The last save wins.
+A room keeps what counts for its players, and saves it only once it has read what was saved:
+
+```csharp
+// In a NetRoom.
+readonly Dictionary<ulong, int> levels = [];
+
+public override void Joined(NetPlayer player) =>
+    Load(player, "progress", saved => levels[player.Id] = int.TryParse(saved, out var read) ? read : 1,
+        failed: () => Kick(player, "your progress cannot be read"));
+
+void LevelUp(NetPlayer player)
+{
+    if (!levels.ContainsKey(player.Id)) return;   // their level has not come yet
+    Save(player, "progress", $"{++levels[player.Id]}");
+}
+
+public override void Left(NetPlayer player) => levels.Remove(player.Id);
+```
+
+- **Keys and values.** A key is 1 to 64 of `A-Z a-z 0-9 _ . -` (but not `.` or `..`), a value a text of at most 16 KiB,
+  in a format of your own. What something else kept as other JSON comes back as that JSON. The last save wins.
 - **Answers** come in a later tick, on the game thread. What cannot be read calls `failed` (with why, on the player's
   side; without a `failed`, a warning is logged) and never `loaded` with null, which means that nothing is saved: do
   not save defaults over progress that could not be read.
@@ -217,8 +231,9 @@ Save(player, "progress", $"{level}");
   (`player_service.client_writable_keys`, as shipped `settings`); for another, `failed` says "only the server writes
   this key". What counts, such as progress or an inventory, the room keeps, so a changed program cannot write it.
 - **In a room.** A player's loads are answered one after another, and fail after 15 seconds; a player who has left is
-  told nothing, but what is saved in `Left` is kept. A save goes out after the tick: a load right after it can still
-  give the old value, so keep what matters in a field of the room as well.
+  told nothing, but what is saved in `Left` is kept. `Left` runs for everyone when the server stops, too, though not
+  when it is killed or crashes, so save what must not get lost as it happens. A save goes out after the tick: a load
+  right after it can still give the old value, so keep what matters in a field of the room as well.
 - **The address** of `Net.Load` and `Net.Save` is that of the last `Net.Connect`, else the one that it would take. A
   `ws://` address has no accounts: there they fail, and what a room saves belongs to whoever takes that name.
 

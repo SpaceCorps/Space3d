@@ -13,6 +13,8 @@ public class SavedDataTests
     [InlineData("a key")]
     [InlineData("a/key")]
     [InlineData("clé")]
+    [InlineData(".")]
+    [InlineData("..")]
     public void Not_a_key(string key) => Assert.Throws<ArgumentException>(() => SavedData.CheckKey(key));
 
     [Fact]

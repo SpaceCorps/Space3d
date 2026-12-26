@@ -35,7 +35,10 @@ public abstract class NetRoom
     /// <summary>A player came. Give them a thing to control, if the game has one for each.</summary>
     public virtual void Joined(NetPlayer player) { }
 
-    /// <summary>A player left. The things they control are removed after this.</summary>
+    /// <summary>
+    /// A player left, also when the room closes or the server stops (not when it is killed or crashes). The things
+    /// they control are removed after this.
+    /// </summary>
     public virtual void Left(NetPlayer player) { }
 
     /// <summary>Once per tick, after the movement of everyone.</summary>

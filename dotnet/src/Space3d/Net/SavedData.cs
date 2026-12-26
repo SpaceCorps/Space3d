@@ -13,7 +13,9 @@ internal static class SavedData
         ArgumentNullException.ThrowIfNull(key);
         var good = key.Length is >= 1 and <= 64;
         foreach (var c in key) good &= char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-';
-        if (!good) throw new ArgumentException($"\"{key}\" is not a key: 1 to 64 of A-Z a-z 0-9 _ . - are.");
+        // In the address of a request, "." and ".." are not names: they would never reach the server.
+        good &= key is not ("." or "..");
+        if (!good) throw new ArgumentException($"\"{key}\" is not a key: 1 to 64 of A-Z a-z 0-9 _ . - are, but not . or ..");
     }
 
     public static void CheckValue(string value)

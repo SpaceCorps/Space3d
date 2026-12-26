@@ -61,7 +61,11 @@ public class ServerTests
                 Set(thing, new Purse { Coins = 7 });
             }
 
-            public override void Left(NetPlayer player) => runners.Remove(player.Id);
+            public override void Left(NetPlayer player)
+            {
+                Log.Info($"gone: {player.Name}");
+                runners.Remove(player.Id);
+            }
         }
 
         // Exceptions that do not say what happened: asking them for it throws, or gives nothing.
@@ -336,7 +340,11 @@ public class ServerTests
             var drained = await http.PostAsync($"http://127.0.0.1:{admin}/admin/v1/drain", null);
             Assert.True(drained.IsSuccessStatusCode, $"{drained.StatusCode}");
             Assert.True(server.WaitForExit(TimeSpan.FromSeconds(30)), $"The server did not end:\n{said}");
+            server.WaitForExit();   // and for the last lines it said
             Assert.True(server.ExitCode == 0, $"Exit code {server.ExitCode}:\n{said}");
+            // The room heard of each player who was still there as the server stopped.
+            Assert.Contains("gone: carol", said.ToString());
+            Assert.Contains("gone: dan", said.ToString());
         }
         finally
         {
