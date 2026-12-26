@@ -189,6 +189,37 @@ internal sealed unsafe class Engine
 
     public void NetSignOut() => End(Command(Op.NetSignOut, 0));
 
+    public void NetLoad(in NetWho who, uint request, string key)
+    {
+        var words = For(Op.NetLoad, who, 4 + Room(key));
+        words.UInt(request);
+        words.Text(key);
+        End(words);
+    }
+
+    public void NetSave(in NetWho who, uint request, string key, string value)
+    {
+        var words = For(Op.NetSave, who, 4 + Room(key) + Room(value));
+        words.UInt(request);
+        words.Text(key);
+        words.Text(value);
+        End(words);
+    }
+
+    /// <summary>The account's name becomes that of <paramref name="who"/>.</summary>
+    public void NetName(in NetWho who) => End(For(Op.NetName, who, 0));
+
+    /// <summary>Begin a command about the account <paramref name="who"/> says, with <paramref name="more"/> bytes after it.</summary>
+    Words For(uint op, in NetWho who, int more)
+    {
+        var words = Command(op, Room(who.Url) + Room(who.Name) + Room(who.Profile) + Room(who.Folder) + more);
+        words.Text(who.Url);
+        words.Text(who.Name);
+        words.Text(who.Profile);
+        words.Text(who.Folder);
+        return words;
+    }
+
     public void NetSend(int message, ReadOnlySpan<byte> bytes)
     {
         var words = Command(Op.NetSend, 4 + 8 + bytes.Length);
@@ -242,6 +273,14 @@ internal sealed unsafe class Engine
         return length;
     }
 
+    /// <summary>The next answer of a load or a save, copied to <paramref name="to"/>; its length.</summary>
+    public int NetData(byte[] to)
+    {
+        var length = Ask(Op.NetData, 0);
+        new ReadOnlySpan<byte>(region + Wire.CallAt, length).CopyTo(to);
+        return length;
+    }
+
     /// <summary>A replicated struct of a thing, packed. False when it has none.</summary>
     public bool NetState(uint id, int state, Span<byte> to)
     {
@@ -274,6 +313,12 @@ internal sealed unsafe class Engine
         return new Reader(all);
     }
 }
+
+/// <summary>
+/// Which account a command is about: the one at this server for this profile (empty: the one that no other running
+/// copy holds), kept in this folder, under this name (empty: the account's own).
+/// </summary>
+internal readonly record struct NetWho(string Url, string Name, string Profile, string Folder);
 
 /// <summary>Writes one command.</summary>
 internal unsafe ref struct Words(byte* start, uint op)

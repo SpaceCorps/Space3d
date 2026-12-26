@@ -8,9 +8,10 @@
 //! epoch, [`restored_epoch`]; a crash rebuild continues its placement, [`rebuilt_epoch`]).
 //!
 //! `RoomPlugin` systems: PreUpdate `room::commands` (apply [`RoomCommand`]s: kick, broadcast,
-//! close, drain, shutdown, checkpoint, joinable, inspect, player data); Last `room::ops`
-//! (forward [`RoomControl`] requests to the outbox, presence to the fleet link, 1 Hz
-//! [`RoomStatus`] + metric deltas, checkpoint cadence, empty-room TTL, close/shutdown).
+//! close, drain, shutdown, checkpoint, joinable, inspect, player data); at the end of Last, after
+//! the game's systems, `room::ops` (forward [`RoomControl`] requests to the outbox, presence to
+//! the fleet link, 1 Hz [`RoomStatus`] + metric deltas, checkpoint cadence, empty-room TTL,
+//! close/shutdown).
 //!
 //! Checkpoint capture needs the whole `App` (`full_state::capture(&App)`), so it runs right
 //! after the tick in [`after_tick`] (called by the shard and by `TestCluster` through
@@ -382,7 +383,9 @@ pub enum RoomRequest {
 }
 
 impl RoomControl {
-    /// Report the match result.
+    /// Report the match result. It is not taken once the room has sent its players away to close (an admin or the game
+    /// closed it, or a stop without checkpoints): their `PlayerLeft` is not their own doing, and a rule such as "who
+    /// leaves forfeits" would report a match that nobody lost.
     pub fn end_match(&mut self, result: MatchResult) {
         self.pending.push(RoomRequest::EndMatch(result));
     }
@@ -434,8 +437,13 @@ impl RoomControl {
 pub struct PlayerDataLoaded {
     /// Player.
     pub player: PlayerId,
+    /// The keys that were asked for.
+    pub keys: Vec<String>,
     /// Entries (missing keys are absent).
     pub entries: Vec<space3d_replication::api::PlayerDataEntry>,
+    /// The fetch did not work (the store, the link to the player service, or no answer in time): `entries` is
+    /// empty and says nothing about what is saved.
+    pub failed: bool,
 }
 
 /// Drain handoff of a persistent room.
@@ -671,6 +679,11 @@ pub struct RoomRuntime {
     op_counter: u64,
     phase: RoomPhase,
     closing: Option<Closing>,
+    /// A closing room sent its players away a tick before it closes.
+    emptied: bool,
+    /// The first request that found no room in the outbox and all asked after it, in order: they go before anything
+    /// asked later, and before the room closes.
+    unsent: Vec<RoomRequest>,
     want_checkpoint: bool,
     last_checkpoint: Option<Checkpoint>,
     upload: Option<Upload>,
@@ -733,6 +746,8 @@ impl RoomRuntime {
             op_counter: 0,
             phase: RoomPhase::Waiting,
             closing: None,
+            emptied: false,
+            unsent: Vec::new(),
             want_checkpoint: false,
             last_checkpoint: None,
             upload: None,
@@ -945,7 +960,9 @@ impl space3d_core::Plugin for RoomPlugin {
     fn build(&self, app: &mut App) {
         app.add_event::<PlayerDataLoaded>();
         app.add_system_named(Stage::PreUpdate, "room::commands", room_commands);
-        app.add_system_named(Stage::Last, "room::ops", room_ops);
+        // After the game's systems of the stage, so that what they ask for goes out in the same tick: the room's last
+        // one has no next.
+        app.add_system_ordered(Stage::Last, i32::MAX, "room::ops", room_ops);
     }
 }
 

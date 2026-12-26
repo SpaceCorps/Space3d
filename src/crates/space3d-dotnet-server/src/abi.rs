@@ -10,7 +10,12 @@ use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The version of this interface. C# refuses another one.
-pub const ABI: u32 = 1;
+pub const ABI: u32 = 2;
+
+/// What [`LoadedFn`] is told: the value is there, nothing is saved, or it could not be read.
+pub const LOADED_VALUE: u32 = 0;
+pub const LOADED_NOTHING: u32 = 1;
+pub const LOADED_FAILED: u32 = 2;
 
 /// What a new room is made from.
 #[repr(C)]
@@ -57,6 +62,20 @@ pub type MessageFn = unsafe extern "C" fn(
     error_room: u32,
 ) -> u32;
 
+/// The answer of `s3ds_load`, by its `request`: `found` is [`LOADED_VALUE`] (`value` is the text),
+/// [`LOADED_NOTHING`] or [`LOADED_FAILED`].
+pub type LoadedFn = unsafe extern "C" fn(
+    room: *mut c_void,
+    ctx: *mut c_void,
+    player: u64,
+    request: u32,
+    found: u32,
+    value: *const u8,
+    len: u32,
+    error: *mut u8,
+    error_room: u32,
+) -> u32;
+
 /// What the C# program gives: the protocol of its game and functions into it. The protocol is only read by
 /// [`crate::CsGame::new`]; the functions and `context` have to be valid for as long as the server runs.
 #[repr(C)]
@@ -74,6 +93,7 @@ pub struct Callbacks {
     pub left: LeftFn,
     pub message: MessageFn,
     pub tick: RoomCallFn,
+    pub loaded: LoadedFn,
     /// Its context is [`Self::context`]: the movement is the same in every room.
     pub movement: MoveFn,
 }
@@ -278,6 +298,42 @@ pub unsafe extern "C" fn s3ds_send(
     unsafe {
         let bytes = slice(bytes, len);
         on(ctx, 0, |room| u32::from(room.send(message, to, except, bytes)))
+    }
+}
+
+/// Ask for what is saved of a player under `key`: `loaded` answers in a later tick, with `request`. 1 if it is a
+/// player and a key.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`; `key` is valid for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_load(ctx: *mut c_void, player: u64, key: *const u8, len: u32, request: u32) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        let key = slice(key, len);
+        on(ctx, 0, |room| u32::from(room.data.load(player, key, request)))
+    }
+}
+
+/// Write `value` for a player under `key`, after this tick. 1 if it is a player, a key and a text of at most 16 KiB.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`; `key` and `value` are valid for their lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_save(
+    ctx: *mut c_void,
+    player: u64,
+    key: *const u8,
+    key_len: u32,
+    value: *const u8,
+    value_len: u32,
+) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        let (key, value) = (slice(key, key_len), slice(value, value_len));
+        on(ctx, 0, |room| u32::from(room.data.save(player, key, value)))
     }
 }
 

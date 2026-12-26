@@ -4,6 +4,7 @@
 //! point `SPACE3D_SERVER_NATIVE` at it.
 //!
 //! Clients are driven one call at a time. A virtual server's client is number 0, 1, …; a real client is number 0.
+//! A virtual server keeps what its rooms save and answers their loads; the key `broken` cannot be read.
 #![cfg(not(target_arch = "wasm32"))]
 
 use space3d_core::{App, Entity, EventReader, Events, Name, Transform};
@@ -13,10 +14,13 @@ use space3d_dotnet_schema::{
 };
 use space3d_dotnet_server::CsGame;
 use space3d_dotnet_server::abi::Callbacks;
+use space3d_replication::api::PlayerDataEntry;
 use space3d_replication::client::{ClientConfig, ClientReplicationPlugin, ConnectTarget, ConnectionState, NetClient};
 use space3d_replication::harness::{ClientHandle, ClientSpec, HarnessConfig, NetHarness};
 use space3d_replication::{AppReplicationExt, FromServer, Simulated};
 use space3d_server::game::GameDefinition;
+use space3d_server::gs::room::{PlayerDataLoaded, RoomControl, RoomRequest};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -52,11 +56,45 @@ impl Heard {
     }
 }
 
+/// What the rooms saved, by player and key.
+type Saved = HashMap<(u64, String), serde_json::Value>;
+
+/// Do what the room asked the player service for.
+fn serve(server: &mut App, saved: &mut Saved) {
+    let asked = server.resources.get_mut::<RoomControl>().map(RoomControl::take);
+    for request in asked.unwrap_or_default() {
+        match request {
+            RoomRequest::WritePlayerData { player, key, value } => {
+                saved.insert((player.0, key), value);
+            }
+            RoomRequest::LoadPlayerData { player, keys } => {
+                let failed = keys.iter().any(|key| key == "broken");
+                let entries = keys.iter().filter(|_| !failed).filter_map(|key| {
+                    saved.get(&(player.0, key.clone())).map(|value| PlayerDataEntry {
+                        key: key.clone(),
+                        value: value.clone(),
+                        version: 1,
+                    })
+                });
+                let loaded = PlayerDataLoaded {
+                    player,
+                    entries: entries.collect(),
+                    keys,
+                    failed,
+                };
+                server.resources.expect_mut::<Events<PlayerDataLoaded>>().send(loaded);
+            }
+            _ => {}
+        }
+    }
+}
+
 enum Net {
     Server {
         game: CsGame,
         harness: Box<NetHarness>,
         clients: Vec<(ClientHandle, Heard)>,
+        saved: Saved,
     },
     Remote {
         app: Box<App>,
@@ -151,6 +189,7 @@ pub unsafe extern "C" fn s3dt_server(callbacks: *const Callbacks) -> *mut c_void
         game,
         harness: Box::new(harness),
         clients: Vec::new(),
+        saved: Saved::new(),
     }))
     .cast()
 }
@@ -180,7 +219,10 @@ pub unsafe extern "C" fn s3dt_join(
             protocol_of(protocol, protocol_len),
         )
     };
-    let Net::Server { game, harness, clients } = net else {
+    let Net::Server {
+        game, harness, clients, ..
+    } = net
+    else {
         return u32::MAX;
     };
     let schema = match other {
@@ -263,8 +305,14 @@ pub unsafe extern "C" fn s3dt_step(net: *mut c_void, ticks: u32, to: *mut u8, ro
 fn step(net: &mut Net, ticks: u32) {
     for _ in 0..ticks {
         match net {
-            Net::Server { harness, clients, .. } => {
+            Net::Server {
+                harness,
+                clients,
+                saved,
+                ..
+            } => {
                 harness.step();
+                serve(harness.server_mut(), saved);
                 for (client, heard) in clients {
                     heard.collect(harness.client(*client));
                 }

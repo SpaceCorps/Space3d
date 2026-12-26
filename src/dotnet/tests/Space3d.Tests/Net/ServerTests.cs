@@ -29,6 +29,17 @@ public class ServerTests
                     if (say.Text == "worse") throw new Unspeakable();
                     if (say.Text == "quiet") throw new Silent();
                     if (say.Text == "spin") while (true) { }
+                    if (say.Text.StartsWith("save "))
+                    {
+                        Save(player, "progress", say.Text[5..]);
+                        return;
+                    }
+                    if (say.Text.StartsWith("load "))
+                    {
+                        void Answer(string text) => Send(player, new Said { Player = player.Id, Text = text });
+                        Load(player, say.Text[5..], value => Answer(value ?? "nothing"), () => Answer("not read"));
+                        return;
+                    }
                     var who = runners[player.Id];
                     // At whom they aim instead.
                     if (say.Text == "aim") who = TryGetInput<Walk>(who, out var walk) ? walk.Aim : NetEntity.None;
@@ -50,7 +61,11 @@ public class ServerTests
                 Set(thing, new Purse { Coins = 7 });
             }
 
-            public override void Left(NetPlayer player) => runners.Remove(player.Id);
+            public override void Left(NetPlayer player)
+            {
+                Log.Info($"gone: {player.Name}");
+                runners.Remove(player.Id);
+            }
         }
 
         // Exceptions that do not say what happened: asking them for it throws, or gives nothing.
@@ -179,6 +194,29 @@ public class ServerTests
     }
 
     [Fact]
+    public void What_a_room_saves_for_a_player_it_loads_again()
+    {
+        using var server = NetSession.Server(Compile(Code));
+        var alice = server.Join("alice");
+        server.Until(() => alice.Connected && alice.Things.Count == 1, "in");
+        string Ask(string words)
+        {
+            var before = alice.Heard.Count;
+            alice.Send("Say", ("Text", words));
+            server.Until(() => alice.Heard.Count > before, $"answered: {words}");
+            var message = alice.Heard[^1].Message;
+            return (string)message.GetType().GetField("Text")!.GetValue(message)!;
+        }
+
+        Assert.Equal("nothing", Ask("load progress"));
+        alice.Send("Say", ("Text", "save level 3"));
+        server.Step(30);
+        Assert.Equal("level 3", Ask("load progress"));
+        // The test server cannot read this key: that is not the same as nothing saved.
+        Assert.Equal("not read", Ask("load broken"));
+    }
+
+    [Fact]
     public void A_client_of_another_build_is_refused_and_told_why()
     {
         using var server = NetSession.Server(Compile(Code));
@@ -302,7 +340,11 @@ public class ServerTests
             var drained = await http.PostAsync($"http://127.0.0.1:{admin}/admin/v1/drain", null);
             Assert.True(drained.IsSuccessStatusCode, $"{drained.StatusCode}");
             Assert.True(server.WaitForExit(TimeSpan.FromSeconds(30)), $"The server did not end:\n{said}");
+            server.WaitForExit();   // and for the last lines it said
             Assert.True(server.ExitCode == 0, $"Exit code {server.ExitCode}:\n{said}");
+            // The room heard of each player who was still there as the server stopped.
+            Assert.Contains("gone: carol", said.ToString());
+            Assert.Contains("gone: dan", said.ToString());
         }
         finally
         {

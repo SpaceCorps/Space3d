@@ -250,6 +250,10 @@ pub struct PlayerServiceConfig {
     /// HTTP body cap.
     #[serde(with = "serde_bytes_size")]
     pub max_body_bytes: u64,
+    /// The largest value a client may write (`PUT /v1/me/data/{key}`): the bytes of a string, of
+    /// other values those of their JSON. 0 = only the body cap.
+    #[serde(with = "serde_bytes_size")]
+    pub max_client_value_bytes: u64,
     /// CORS allowlist for browser clients (empty = same-origin only).
     pub cors_origins: Vec<String>,
     /// Requests per second per IP (burst 2×).
@@ -272,6 +276,7 @@ impl Default for PlayerServiceConfig {
             password_auth: false,
             client_writable_keys: vec!["settings".into()],
             max_body_bytes: 64 * 1024,
+            max_client_value_bytes: 0,
             cors_origins: Vec::new(),
             http_rps_per_ip: 20,
             login_attempts_per_min: 5,

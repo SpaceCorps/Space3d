@@ -5556,6 +5556,7 @@ dependencies = [
 name = "space3d-dotnet-server"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "space3d-core",
  "space3d-dotnet-schema",
  "space3d-replication",
@@ -5568,6 +5569,7 @@ dependencies = [
 name = "space3d-dotnet-server-tests"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "space3d-core",
  "space3d-dotnet-schema",
  "space3d-dotnet-server",

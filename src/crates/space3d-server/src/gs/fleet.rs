@@ -273,6 +273,9 @@ pub enum FleetDown {
         player: PlayerId,
         /// Entries.
         entries: Vec<PlayerDataEntry>,
+        /// The store could not be read: `entries` says nothing.
+        #[serde(default)]
+        failed: bool,
     },
 }
 

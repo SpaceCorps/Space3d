@@ -521,7 +521,7 @@ Rules for sim systems:
 | `Hello{Resume(token)}` within the window, epoch matches, secret `ct_eq` | same slot and entities; epoch + 1; fresh token in `Welcome{resumed: true}`; next snapshot `FULL_RESET` (the client reuses entities for `NetId`s it already maps, so nothing pops); `PlayerResumed`. A resume from a link that has closed again by the time the room reads it (the client stopped waiting for a room that stalled) is not answered: the rotated secret would be lost with it, and the next try refused |
 | window expires | `PlayerLeft{Timeout}`: the game despawns the pawn or hands it to AI |
 | same `PlayerId` joins with a fresh ticket | old link closed with `Superseded`; slot rebound |
-| `ControlMsg::Leave` / kick / room close | `PlayerLeft{Left / Kicked / RoomClosed}` |
+| `ControlMsg::Leave` / kick / room close | `PlayerLeft{Left / Kicked / RoomClosed}`; a room that nothing restores closes one tick after its players left, so that the game hears it and what it saves then is sent (not on a forced stop or a crash); a match result reported then is not taken, and no room closes before the outbox has taken what it asked for |
 
 **Resume tokens** are room-issued, single-use, and **process-local** by design. After a server loss, a failed resume (`ResumeExpired` or a connect error) makes the client call `POST /v1/sessions/rejoin`. That returns a ticket for the restored room. The client stops resuming once the resume window (`Welcome::resume_window_s`, whole seconds rounded up, counted from the loss) is over — its last attempt starts just before it ends — and fails with `FailReason::Unreachable`: a slot kept no longer cannot be resumed, and a lost server's resume state died with it. (It used to retry for its whole reconnect schedule, 10 attempts over ~56 s, although every attempt was refused at once.)
 
@@ -723,8 +723,8 @@ Render
  7 replication::server_send        send ticks: per client flow control → interest → priority/budget →
                                    Data packet(s) → LinkTx::send (rayon above 32 clients)
 Last
- 8 room::ops                       RoomControl → outbox; 1 Hz RoomStatus; checkpoint cadence; empty TTL
- 9 events swap (core)
+ 8 events swap (core), game Last systems
+ 9 room::ops                       RoomControl → outbox; 1 Hz RoomStatus; checkpoint cadence; empty TTL
 ```
 
 ### 10.2 Client (variable frame rate)
@@ -809,7 +809,7 @@ Game plugins go **after** `ServerReplicationPlugin` and `ClientReplicationPlugin
 | accounts, profiles, player data, bans, leaderboards, match history | PS SQLite | per request / per op, transactional |
 | player data written by rooms | `RoomControl::write_player_data` → outbox → `FleetUp::PlayerDataWrite{op_id}` → PS | at-least-once, idempotent |
 | results / scores | `RoomControl::end_match` / `submit_score` → outbox | same |
-| player data read by rooms | `RoomControl::load_player_data` → `FleetUp::FetchPlayerData` → `Events<PlayerDataLoaded>` | async; the slot plays meanwhile (small data such as rating travels in the ticket) |
+| player data read by rooms | `RoomControl::load_player_data` → `FleetUp::FetchPlayerData` → `Events<PlayerDataLoaded>` | async; the slot plays meanwhile (small data such as rating travels in the ticket). A fetch that did not work (store, fleet link, `gs::FETCH_TIMEOUT`) arrives with `failed` and no entries, which is not the same as nothing saved |
 | room checkpoints (`FullState` keeps `NetId`s and the room-side markers `ControlledBy`, `Owner`, `NetTeam`, `NetPriority`, `NetRelevance`, `InterestSource`, `Simulated`) | `Checkpoint{version, room_id, epoch, saved_ms, spec, state: FullState, server_only, game_blob}` (format 2: `epoch` + `saved_ms` form a header readable without decoding the state) → `CheckpointStore` (`player-service` default, `local`, `none`) | every 10 s, on phase change, drain, request; serialization on the compute pool; ≤ 1 upload in flight per room; a room's pending upload is abandoned when it is dropped or rebuilt, and a closed room's checkpoint is deleted after its uploads in flight settle — including those its earlier incarnations started before a crash rebuild replaced them — (also when the crash-loop guard or a failed rebuild closes it: that state must not come back through a join ticket that is still valid). A delete only removes a checkpoint of the deleting copy's epoch or older (`CheckpointStore::delete(room, through_epoch)`), so a stale copy that closes normally behind a fleet partition leaves the live copy's checkpoint alone. Rooms that end any other way (orphans nobody rejoins, abandoned rooms, handed-off or shut-down rooms nobody comes back to) keep theirs until garbage collection: once a minute the PS store, and the GS's local and rescue stores, delete checkpoints captured more than `recovery_max_age` + 60 s ago (they can no longer be restored). **Every store keeps the checkpoint with the greatest `(epoch, saved_ms)` of the blob** (never the upload time) and refuses older ones, so a slow upload, a previous incarnation's upload (crash rebuild, restore elsewhere) or a draining server's late one never replaces newer state |
 
 **Failure matrix:**

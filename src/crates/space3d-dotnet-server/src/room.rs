@@ -1,5 +1,6 @@
-//! The world of one room as C# changes it during a call: things, their structs, messages.
+//! The world of one room as C# changes it during a call: things, their structs, messages, saved data.
 
+use crate::data::Data;
 use space3d_core::{Entity, Name, Transform, World};
 use space3d_dotnet_schema::{
     Look, MessageSlot, Pose, Protocol, input_of, message_slot, remove_state, set_state, state_of,
@@ -26,6 +27,7 @@ pub(crate) struct RoomCtx<'a> {
     pub(crate) server: &'a mut NetServer,
     pub(crate) protocol: &'a Protocol,
     pub(crate) outbox: &'a mut Outbox,
+    pub(crate) data: &'a mut Data,
 }
 
 impl RoomCtx<'_> {

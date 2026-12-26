@@ -57,6 +57,7 @@ guest_auth = true
 password_auth = false
 client_writable_keys = ["settings"]
 max_body_bytes = "64KiB"
+max_client_value_bytes = 0   # the largest value a client may write; 0 = only max_body_bytes
 cors_origins = []
 http_rps_per_ip = 20
 login_attempts_per_min = 5
