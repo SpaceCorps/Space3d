@@ -6,7 +6,8 @@
 // back to the same thing, and both have to get new greetings. What is waited for is what the players say, not a
 // time: they need not start together, and a busy computer only makes it longer.
 // They give only a name and join at ws://. With --accounts they sign in with guest accounts at http:// and join by
-// quick play; a ticket sends them through the proxy, so the cut takes both, and both have to come back.
+// quick play; a ticket sends them through the proxy, so the cut takes both, and both have to come back. Then both
+// play once more, and each, and the room, have to load what was saved the first time.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh; --web also tools/build-site.mjs. With --image the server is the Docker
 // image of tools/try-image.mjs, on the network of this computer (Linux); with --accounts as it is set for production.
@@ -110,7 +111,7 @@ function start(name, program, args, env) {
       done(code ?? signal);
     });
   });
-  return { name, ended, said: () => said, over: () => !running.has(child) };
+  return { name, ended, said: () => said, over: () => !running.has(child), stop: () => child.kill() };
 }
 
 /** Wait until `done`, while everything that has to run still does. */
@@ -264,6 +265,37 @@ try {
     for (const name of names) expect(one, `arena: ${name} is here`);
     if (!existsSync(one.picture)) throw new Error(`${one.name} drew no picture`);
   }
+  // What a run saved, the next one loads: each player their count of visits, and the room its count of their joins.
+  if (accounts) {
+    for (const one of players) expect(one, "arena: saved visit 1");
+    // A player who is gone keeps their place for a while, and would come back to it without joining.
+    if (chrome) await chrome.send("Page.navigate", { url: "about:blank" }, chrome.page);
+    await until("the room saw both leave", () => names.every((name) =>
+      count(server.said(), `arena: ${name} has left`) >= count(server.said(), `arena: ${name} has joined`)), 60, [server]);
+    const joins = (name) => Math.max(0, ...[...server.said().matchAll(new RegExp(`arena: ${name} has joined (\\d+) times`, "g"))].map((found) => Number(found[1])));
+    const counted = names.map(joins);
+    if (counted.includes(0)) throw new Error("the room counted no joins");
+    const again = [];
+    if (chrome) {
+      const mark = chrome.lines.length;
+      await chrome.send("Page.navigate", { url: `${pages.url}?server=${encodeURIComponent(address(between.port))}&name=alice` }, chrome.page);
+      again.push({ name: "alice", said: () => chrome.lines.slice(mark).join("\n"), over: () => false });
+    }
+    for (const name of web ? ["bob"] : names) {
+      const one = start(`${name}-again`, program, [...where[name], "--name", name], {
+        SPACE3D_HEADLESS: "640x360", SPACE3D_AUDIO: "mock", SPACE3D_DATA_DIR: path.join(out, "data"), SPACE3D_EXIT_AFTER_FRAMES: "10800",
+      });
+      started.push(one);
+      again.push(one);
+    }
+    await until("each loaded what the first run saved", () =>
+      again.every((one) => one.said().includes("arena: saved visit 2")) && names.every((name, at) => joins(name) > counted[at]),
+      180, [server, ...again]);
+    for (const one of again) one.stop?.();
+    await Promise.all(again.map((one) => one.ended));
+    console.log("each player, and the room for them, loaded in a second run what was saved in the first");
+  }
+
   // Cutting the connection is no fault of the page; anything else that it logs as an error is.
   const wrong = chrome?.lines.filter((line) => /^(error|EXCEPTION)|%cERROR|panicked/.test(line) && !/favicon|WebSocket/.test(line)) ?? [];
   if (wrong.length) throw new Error(`the page logged errors:\n${wrong.join("\n")}`);

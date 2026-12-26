@@ -434,8 +434,13 @@ impl RoomControl {
 pub struct PlayerDataLoaded {
     /// Player.
     pub player: PlayerId,
+    /// The keys that were asked for.
+    pub keys: Vec<String>,
     /// Entries (missing keys are absent).
     pub entries: Vec<space3d_replication::api::PlayerDataEntry>,
+    /// The fetch did not work (the store, the link to the player service, or no answer in time): `entries` is
+    /// empty and says nothing about what is saved.
+    pub failed: bool,
 }
 
 /// Drain handoff of a persistent room.
@@ -671,6 +676,8 @@ pub struct RoomRuntime {
     op_counter: u64,
     phase: RoomPhase,
     closing: Option<Closing>,
+    /// A closing room sent its players away a tick before it closes.
+    emptied: bool,
     want_checkpoint: bool,
     last_checkpoint: Option<Checkpoint>,
     upload: Option<Upload>,
@@ -733,6 +740,7 @@ impl RoomRuntime {
             op_counter: 0,
             phase: RoomPhase::Waiting,
             closing: None,
+            emptied: false,
             want_checkpoint: false,
             last_checkpoint: None,
             upload: None,

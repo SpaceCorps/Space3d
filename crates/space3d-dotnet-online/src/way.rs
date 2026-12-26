@@ -1,9 +1,11 @@
 //! The way into a room: sign in, quick play, join with the ticket, and again when that is worth it. One step a frame,
-//! nothing waits: the calls are tasks, and a wait is a time to look at again.
+//! nothing waits: the calls are tasks, and a wait is a time to look at again. The saved data of the player goes by the
+//! same sign-in ([`crate::saves`]).
 
 use crate::account::TOO_MANY;
-use crate::{Account, Address, Device, Trouble, sign_in};
-use space3d_net::{Http, HttpConfig};
+use crate::saves::{Key, Saves, What, Who};
+use crate::signer::Signer;
+use crate::{Account, Address, Trouble};
 use space3d_replication::api::Assignment;
 use space3d_replication::client::{ConnectionState, FailReason};
 use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
@@ -76,9 +78,9 @@ pub(crate) struct Way {
     target: Option<(Target, Address)>,
     step: Step,
     account: Option<Account>,
-    device: Option<Device>,
-    /// The client of the calls, and whether it goes to this machine.
-    http: Option<(bool, Http)>,
+    signer: Signer,
+    /// The loads and saves of the player's data, with a sign-in into a room or without one.
+    pub saves: Saves,
     /// When trying ends: the first join, or the way back.
     until: Instant,
     /// The player was in a room, and is on the way back.
@@ -98,8 +100,8 @@ impl Default for Way {
             target: None,
             step: Step::Out,
             account: None,
-            device: None,
-            http: None,
+            signer: Signer::default(),
+            saves: Saves::default(),
             until: Instant::now(),
             lost: false,
             why: String::new(),
@@ -163,7 +165,8 @@ impl Way {
             returning: self.lost,
             gave_up: matches!(self.step, Step::GaveUp),
             why: &self.why,
-            name: self.account.as_ref().map_or("", Account::name),
+            // Without a sign-in into a room, that of the loads and saves.
+            name: self.account.as_ref().map_or_else(|| self.saves.name(), Account::name),
         }
     }
 
@@ -171,8 +174,10 @@ impl Way {
     pub fn advance(&mut self, link: &ConnectionState) -> Option<Assignment> {
         let now = Instant::now();
         let mut join = None;
+        // A load or a save signs in to the same account: that goes first, so that one secret is made for this device.
+        let taken = self.key().is_some_and(|key| self.saves.signs_in(&key));
         self.step = match std::mem::replace(&mut self.step, Step::Out) {
-            Step::Start(at) if now >= at => {
+            Step::Start(at) if now >= at && !taken => {
                 self.started = Some(now);
                 self.until = now + FIRST_JOIN;
                 self.sign_in(now)
@@ -180,6 +185,9 @@ impl Way {
             Step::SigningIn(mut task) => match answer(&mut task) {
                 None => Step::SigningIn(task),
                 Some(Ok(account)) => {
+                    if let Some(key) = self.key() {
+                        self.saves.remember(key, account.clone());
+                    }
                     self.account = Some(account);
                     self.ask(now)
                 }
@@ -199,7 +207,7 @@ impl Way {
                 },
                 Some(Err(trouble)) => self.after(trouble, now),
             },
-            Step::Waiting(at) if now >= at => match self.account {
+            Step::Waiting(at) if now >= at && (self.account.is_some() || !taken) => match self.account {
                 Some(_) => self.ask(now),
                 None => self.sign_in(now),
             },
@@ -231,30 +239,51 @@ impl Way {
         let (Some((target, server)), Some(build)) = (&self.target, &self.build) else {
             return Step::Out;
         };
-        if !self.device.as_ref().is_some_and(|device| device.is_in(&target.folder)) {
-            self.device = None;
+        match self
+            .signer
+            .sign_in(build, server, &target.folder, &target.profile, &target.name)
+        {
+            Ok(task) => Step::SigningIn(task),
+            Err(trouble) => self.after(trouble, now),
         }
-        let device = self.device.get_or_insert_with(|| Device::open(&target.folder));
-        let profile = match device.profile(&build.game, server, &target.profile) {
-            Ok(profile) => profile,
-            Err(trouble) => return self.after(trouble, now),
+    }
+
+    /// The account that the sign-in asked for is of.
+    fn key(&self) -> Option<Key> {
+        let (target, server) = self.target.as_ref()?;
+        Some(Key::new(server, &target.profile, &target.folder))
+    }
+
+    /// The account of `who` is to take the name of `who`.
+    pub fn rename(&mut self, who: Who) {
+        // The sign-in into a room takes it too, when it signs in again or has yet to.
+        if let Ok(server) = Address::parse(&who.url)
+            && self.key() == Some(Key::new(&server, &who.profile, &who.folder))
+            && let Some((target, _)) = &mut self.target
+        {
+            target.name.clone_from(&who.name);
+        }
+        self.saves.ask(0, who, What::Rename);
+    }
+
+    /// One step of what is asked of the saved data.
+    pub fn advance_saves(&mut self) {
+        let key = self.key();
+        // Whether the way into a room signs in now, or as soon as it can.
+        let due = match self.step {
+            Step::Start(_) | Step::SigningIn(_) => true,
+            Step::Waiting(at) => self.account.is_none() && Instant::now() >= at,
+            _ => false,
         };
-        let secret = device.secret(&build.game, server, &profile);
-        let local = server.local();
-        // No redirect is followed: the secret goes to the address that the player gave, and nowhere else.
-        let http = match &self.http {
-            Some((direct, http)) if *direct == local => http.clone(),
-            _ => Http::for_secrets(HttpConfig::default(), local),
-        };
-        self.http = Some((local, http.clone()));
-        Step::SigningIn(sign_in(
-            &http,
-            server,
-            secret,
-            &target.name,
-            &build.game,
-            build.schema_hash,
-        ))
+        let signing_in = key.as_ref().filter(|_| due);
+        let renamed = self.saves.advance(&mut self.signer, self.build.as_ref(), signing_in);
+        // A room asked for from now on knows the player by the new name.
+        if let Some((of, account)) = renamed
+            && key == Some(of)
+            && self.account.is_some()
+        {
+            self.account = Some(account);
+        }
     }
 
     fn ask(&mut self, now: Instant) -> Step {

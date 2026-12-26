@@ -760,18 +760,27 @@ fn apply_effects(svc: &Arc<PlayerService>, hub: &FleetHub, effects: Vec<fleet::F
 /// Apply one outbox op / fetch asynchronously; the answer is queued in `fleet_out`.
 fn apply_op(svc: Arc<PlayerService>, server: String, op: FleetUp) {
     let now = svc.now_ms();
+    // A write of player data is asked of the store here and only waited for in a task, so that a server's writes are
+    // stored in the order it sent them: of two saves of one key, the later one stays. Tasks could overtake each other.
+    if let FleetUp::PlayerDataWrite {
+        op_id, player, writes, ..
+    } = op
+    {
+        let write = svc.store.apply_writes(op_id.clone(), player, writes, now);
+        space3d_tasks::runtime().spawn(async move {
+            let r = write.wait().await;
+            if let Some(msg) = ack(r.map(|r| r.map(|_| ())), op_id, "data") {
+                svc.send_fleet(&server, msg);
+            }
+        });
+        return;
+    }
     space3d_tasks::runtime().spawn(async move {
         let answer = match op {
             FleetUp::MatchResult { op_id, result, .. } => {
                 let queue_hint = result.mode.clone();
                 let r = svc.store.apply_match(op_id.clone(), result, now).wait().await;
                 ack(r.map(|r| r.map(|_| ())), op_id, &queue_hint)
-            }
-            FleetUp::PlayerDataWrite {
-                op_id, player, writes, ..
-            } => {
-                let r = svc.store.apply_writes(op_id.clone(), player, writes, now).wait().await;
-                ack(r.map(|r| r.map(|_| ())), op_id, "data")
             }
             FleetUp::SubmitScore {
                 op_id,
@@ -792,17 +801,20 @@ fn apply_op(svc: Arc<PlayerService>, server: String, op: FleetUp) {
                 player,
                 keys,
             } => {
-                let entries = svc
-                    .store
-                    .get_data(player, keys)
-                    .wait()
-                    .await
-                    .and_then(Result::ok)
-                    .unwrap_or_default();
+                let read = match svc.store.get_data(player, keys).wait().await {
+                    Some(Ok(entries)) => Some(entries),
+                    Some(Err(e)) => {
+                        tracing::warn!(%player, error = %e, "reading player data failed");
+                        None
+                    }
+                    None => None,
+                };
+                let failed = read.is_none();
                 Some(FleetDown::PlayerData {
                     request_id,
                     player,
-                    entries,
+                    entries: read.unwrap_or_default(),
+                    failed,
                 })
             }
             _ => None,

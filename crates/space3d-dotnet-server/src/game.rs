@@ -1,6 +1,7 @@
 //! The `GameDefinition` of a game in C#: its protocol, and rooms whose rules are C# objects.
 
-use crate::abi::{Callbacks, RoomInfo};
+use crate::abi::{Callbacks, LOADED_FAILED, LOADED_NOTHING, LOADED_VALUE, RoomInfo};
+use crate::data::{Answer, Data, Found};
 use crate::room::{CsThing, Outbox, RoomCtx, here};
 use space3d_core::{App, Entity, EventReader, Events, Resources, Stage, SystemCtx, TickRate};
 use space3d_dotnet_schema::{MessageSlot, MovementHost, MovementProblem, Protocol, install, message_slot};
@@ -8,6 +9,7 @@ use space3d_replication::protocol::handshake::DisconnectCode;
 use space3d_replication::server::{NetServer, PlayerJoined, PlayerLeft};
 use space3d_replication::{FromClient, PlayerId, Replicated};
 use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
+use space3d_server::gs::room::{PlayerDataLoaded, RoomControl};
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -72,13 +74,18 @@ impl GameDefinition for CsGame {
         // SAFETY: promised to `new`.
         app.insert_resource(unsafe { MovementHost::new(self.callbacks.movement, self.callbacks.context) });
         app.init_resource::<MovementProblem>();
+        // The server has these in its rooms; a harness without its plugin does not.
+        app.init_resource::<RoomControl>();
+        app.add_event::<PlayerDataLoaded>();
         let mut rules = Rules {
             messages: vec![EventReader::default(); self.schema.messages.len()],
             protocol: self.schema.clone(),
             room,
             joined: EventReader::default(),
             left: EventReader::default(),
+            loaded: EventReader::default(),
             outbox: Outbox::default(),
+            data: Data::new(info.tick_hz),
             started: false,
         };
         app.add_system_named(Stage::Update, "cs::room", move |ctx| rules.run(ctx));
@@ -134,11 +141,13 @@ impl Drop for Room {
     }
 }
 
-/// What C# is told in a tick, in this order: who came, what they sent, who left.
+/// What C# is told in a tick, in this order: who came, what they sent, who left, and the loads that are answered
+/// (none of a player who left before).
 enum Call {
     Joined(u64, String),
     Message(u64, usize, Vec<u8>),
     Left(u64),
+    Loaded(Answer),
 }
 
 /// The system of a room that calls C#, after the simulation of the tick.
@@ -149,7 +158,9 @@ struct Rules {
     left: EventReader,
     /// By message.
     messages: Vec<EventReader>,
+    loaded: EventReader,
     outbox: Outbox,
+    data: Data,
     started: bool,
 }
 
@@ -182,10 +193,15 @@ impl Rules {
             server: &mut server,
             protocol: &self.protocol,
             outbox: &mut self.outbox,
+            data: &mut self.data,
         };
         let result = tell(&self.room, &mut cx, tick, &mut self.started, calls);
         cx.outbox.flush(cx.world, cx.server, cx.protocol);
         ctx.resources.insert(server);
+        // The engine takes these at the end of the tick.
+        if let Some(control) = ctx.resources.get_mut::<RoomControl>() {
+            self.data.send(control, tick);
+        }
         if let Err(error) = result {
             fail(&error);
         }
@@ -220,6 +236,11 @@ impl Rules {
                 }
             }
         }
+        let now = resources.get::<NetServer>().map_or(0, |server| server.tick().0);
+        let loaded: Vec<&PlayerDataLoaded> = resources
+            .get::<Events<PlayerDataLoaded>>()
+            .map_or_else(Vec::new, |events| self.loaded.read(events).collect());
+        calls.extend(self.data.answers(loaded, now).into_iter().map(Call::Loaded));
         calls
     }
 }
@@ -238,6 +259,7 @@ fn tell(room: &Room, cx: &mut RoomCtx<'_>, tick: u32, started: &mut bool, calls:
         named("Start", call(|e, n| unsafe { (c.start)(handle, cx, tick, e, n) }))?;
     }
     let mut thrown_out = Vec::new();
+    let mut left = Vec::new();
     for next in calls {
         match next {
             Call::Joined(player, name) => {
@@ -282,6 +304,34 @@ fn tell(room: &Room, cx: &mut RoomCtx<'_>, tick: u32, started: &mut bool, calls:
                 let pointer = pointer(cx);
                 named("Left", call(|e, n| unsafe { (c.left)(handle, pointer, player, e, n) }))?;
                 cx.despawn_owned(player);
+                // After Left, so that what it asked for is forgotten too.
+                cx.data.forget(player);
+                left.push(player);
+            }
+            Call::Loaded(Answer { player, request, found }) => {
+                if left.contains(&player) {
+                    continue;
+                }
+                let (found, value) = match &found {
+                    Found::Value(value) => (LOADED_VALUE, value.as_str()),
+                    Found::Nothing => (LOADED_NOTHING, ""),
+                    Found::Failed => (LOADED_FAILED, ""),
+                };
+                let cx = pointer(cx);
+                let result = call(|e, n| unsafe {
+                    (c.loaded)(
+                        handle,
+                        cx,
+                        player,
+                        request,
+                        found,
+                        value.as_ptr(),
+                        value.len() as u32,
+                        e,
+                        n,
+                    )
+                });
+                named("the answer of a load", result)?;
             }
         }
     }

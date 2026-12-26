@@ -123,7 +123,9 @@ fn guest_sessions_refresh_rotation_reuse_detection_and_logout() {
     assert_eq!((e.status(), e.code()), (Some(401), Some("refresh_reused")));
     let e = err(alice.me());
     assert_eq!(e.status(), Some(401), "access tokens of a revoked family die too");
-    assert!(err(alice.refresh()).status() == Some(401));
+    assert!(!alice.is_logged_in(), "the call asked for new tokens, and was refused");
+    alice.set_session(Some(rotated));
+    assert_eq!(err(alice.refresh()).status(), Some(401));
     assert!(!alice.is_logged_in(), "a rejected refresh ends the client session");
 
     // Logout revokes the refresh token.
@@ -252,6 +254,26 @@ fn player_data_rules_versions_and_errors() {
     assert_eq!(status, 413, "body limit");
     let status = ok(ps.client().status());
     assert_eq!(status.protocol, space3d_replication::PROTOCOL_VERSION);
+}
+
+#[test]
+fn a_value_that_a_client_writes_has_a_limit_of_its_own() {
+    let edit = |config: &mut ServerConfig| config.player_service.max_client_value_bytes = 100;
+    let ps = Ps::start(edit, space3d_db::Db::open_in_memory());
+    let alice = ps.client();
+    ok(alice.login_guest(&DeviceCredentials::generate(), None));
+    let put = |value: serde_json::Value| PutPlayerDataRequest {
+        value,
+        expected_version: None,
+    };
+    // Of a string its bytes, of another value those of its JSON.
+    ok(alice.put_data("settings", &put("é".repeat(50).into())));
+    let long = err(alice.put_data("settings", &put("é".repeat(51).into())));
+    assert_eq!((long.status(), long.code()), (Some(413), Some("too_large")));
+    let list = err(alice.put_data("settings", &put(serde_json::json!(vec![1; 50]))));
+    assert_eq!(list.status(), Some(413));
+    let kept = ok(alice.get_data("settings"));
+    assert_eq!(kept.value, serde_json::Value::from("é".repeat(50)));
 }
 
 #[test]

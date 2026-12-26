@@ -107,8 +107,12 @@ pub enum RoomCommand {
     PlayerData {
         /// Player.
         player: PlayerId,
+        /// The keys that were asked for.
+        keys: Vec<String>,
         /// Entries.
         entries: Vec<PlayerDataEntry>,
+        /// The fetch did not work.
+        failed: bool,
     },
 }
 

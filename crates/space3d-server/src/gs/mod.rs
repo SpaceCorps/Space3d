@@ -78,10 +78,11 @@ pub struct GameServerRuntime {
 struct Fetch {
     room: RoomId,
     player: space3d_replication::PlayerId,
+    keys: Vec<String>,
     sent_ms: i64,
 }
 
-/// A player-data fetch unanswered for this long is answered empty (the link may have dropped
+/// A player-data fetch unanswered for this long is answered as failed (the link may have dropped
 /// after the request went out), so the game never waits forever for `PlayerDataLoaded`.
 pub const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -200,8 +201,8 @@ impl GsState {
             .collect();
         for id in expired {
             if let Some(f) = self.fetches.remove(&id) {
-                tracing::warn!(room = %f.room, player = %f.player, "player data fetch timed out; answering empty");
-                self.answer_fetch(f.room, f.player, Vec::new());
+                tracing::warn!(room = %f.room, player = %f.player, "player data fetch timed out");
+                self.answer_fetch(f.room, f.player, f.keys, Vec::new(), true);
             }
         }
     }
@@ -210,10 +211,17 @@ impl GsState {
         &self,
         room: RoomId,
         player: space3d_replication::PlayerId,
+        keys: Vec<String>,
         entries: Vec<space3d_replication::api::PlayerDataEntry>,
+        failed: bool,
     ) {
         if let Some(h) = self.rt.rooms.get(room) {
-            let _ = h.command(RoomCommand::PlayerData { player, entries });
+            let _ = h.command(RoomCommand::PlayerData {
+                player,
+                keys,
+                entries,
+                failed,
+            });
         }
     }
 
@@ -299,9 +307,10 @@ impl GsState {
                     request_id,
                     player,
                     entries,
+                    failed,
                 } => {
                     if let Some(f) = self.fetches.remove(&request_id) {
-                        self.answer_fetch(f.room, player, entries);
+                        self.answer_fetch(f.room, player, f.keys, entries, failed);
                     }
                 }
             }
@@ -317,7 +326,7 @@ impl GsState {
                     let sent = self.rt.fleet.send(FleetUp::FetchPlayerData {
                         request_id: id,
                         player,
-                        keys,
+                        keys: keys.clone(),
                     });
                     if sent.is_ok() {
                         self.fetches.insert(
@@ -325,12 +334,13 @@ impl GsState {
                             Fetch {
                                 room,
                                 player,
+                                keys,
                                 sent_ms: self.rt.unix.now_ms(),
                             },
                         );
                     } else {
-                        // Player service unreachable: answer empty so the game can proceed.
-                        self.answer_fetch(room, player, Vec::new());
+                        // Player service unreachable: answer so the game can proceed.
+                        self.answer_fetch(room, player, keys, Vec::new(), true);
                     }
                 }
                 FleetUp::RoomMoving { room_id } => {
@@ -348,11 +358,11 @@ impl GsState {
             }
         }
         if self.fetches.len() > 10_000 {
-            // Bounded; the oldest are answered empty.
+            // Bounded; the oldest are answered as failed.
             let keep = self.fetches.split_off(&(self.next_request - 5_000));
             let dropped = std::mem::replace(&mut self.fetches, keep);
             for f in dropped.into_values() {
-                self.answer_fetch(f.room, f.player, Vec::new());
+                self.answer_fetch(f.room, f.player, f.keys, Vec::new(), true);
             }
         }
     }

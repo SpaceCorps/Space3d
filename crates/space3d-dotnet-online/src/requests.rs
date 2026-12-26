@@ -1,6 +1,8 @@
-//! What C# asks: sign in, sign out, and where the sign-in stands. `Net` of the C# library makes these.
+//! What C# asks: sign in, sign out, where the sign-in stands, and the player's saved data and name. `Net` of the C#
+//! library makes these.
 
 use crate::Address;
+use crate::saves::{Saves, What, Who};
 use crate::way::{Build, Target, Way};
 use space3d_core::SystemCtx;
 use space3d_dotnet_host::{Bridge, Extension, Reader, Writer};
@@ -8,14 +10,15 @@ use space3d_dotnet_wire as wire;
 use space3d_replication::ReplicationRegistry;
 use space3d_replication::client::NetClient;
 
-/// The longest reason that C# is told.
-const MOST_WHY: usize = 1024;
+/// The longest reason that C# is told. A server's text can be in it, and an answer has room for 64 KiB.
+pub(crate) const MOST_WHY: usize = 1024;
 
 pub(crate) struct Requests;
 
 impl Extension for Requests {
     fn begin(&mut self, ctx: &mut SystemCtx) {
         sign_out(ctx);
+        forget(ctx);
     }
 
     fn command(&mut self, ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
@@ -32,6 +35,21 @@ impl Extension for Requests {
                 start(ctx, target);
             }
             wire::NET_SIGN_OUT => sign_out(ctx),
+            wire::NET_LOAD | wire::NET_SAVE => {
+                let who = who(&mut words)?;
+                let id = words.u32()?;
+                let key = words.text()?.to_owned();
+                let what = if op == wire::NET_SAVE {
+                    What::Save(key, words.text()?.to_owned())
+                } else {
+                    What::Load(key)
+                };
+                ctx.resources.get_mut::<Way>()?.saves.ask(id, who, what);
+            }
+            wire::NET_NAME => {
+                let who = who(&mut words)?;
+                ctx.resources.get_mut::<Way>()?.rename(who);
+            }
             _ => return None,
         }
         Some(())
@@ -44,7 +62,42 @@ impl Extension for Requests {
         _request: Reader,
         reply: &mut Writer,
     ) -> Option<Result<(), String>> {
-        (op == wire::NET_ACCOUNT).then(|| account(ctx, reply).ok_or_else(|| "there is no sign-in".into()))
+        let done = match op {
+            wire::NET_ACCOUNT => account(ctx, reply),
+            wire::NET_DATA => data(ctx, reply),
+            _ => return None,
+        };
+        Some(done.ok_or_else(|| "there is no sign-in".into()))
+    }
+}
+
+/// Whose account a command is about.
+fn who(words: &mut Reader) -> Option<Who> {
+    let mut text = || Some(words.text()?.to_owned());
+    Some(Who {
+        url: text()?,
+        name: text()?,
+        profile: text()?,
+        folder: text()?,
+    })
+}
+
+/// The next answer of a load or a save.
+fn data(ctx: &mut SystemCtx, reply: &mut Writer) -> Option<()> {
+    let answer = ctx.resources.get_mut::<Way>()?.saves.answer();
+    reply.u32(answer.is_some().into());
+    if let Some(answer) = answer {
+        reply.u32(answer.id);
+        reply.u32(answer.outcome);
+        reply.text(&answer.text);
+    }
+    Some(())
+}
+
+/// Drop the loads and saves of a game that is over.
+fn forget(ctx: &mut SystemCtx) {
+    if let Some(way) = ctx.resources.get_mut::<Way>() {
+        way.saves = Saves::default();
     }
 }
 
@@ -102,10 +155,15 @@ fn account(ctx: &mut SystemCtx, reply: &mut Writer) -> Option<()> {
 pub(crate) fn drive(ctx: &mut SystemCtx) {
     if !ctx.resources.get::<Bridge>().is_some_and(Bridge::is_playing) {
         sign_out(ctx);
+        forget(ctx);
         return;
     }
     // A `ws://` room is the client's alone.
-    if !ctx.resources.get::<Way>().is_some_and(Way::is_asked) {
+    if !ctx
+        .resources
+        .get::<Way>()
+        .is_some_and(|way| way.is_asked() || way.saves.is_busy())
+    {
         return;
     }
     let Some(client) = ctx.resources.get::<NetClient>() else {
@@ -121,7 +179,9 @@ pub(crate) fn drive(ctx: &mut SystemCtx) {
     let Some(way) = ctx.resources.get_mut::<Way>() else {
         return;
     };
-    if let Some(assignment) = way.advance(&link) {
+    let assignment = way.advance(&link);
+    way.advance_saves();
+    if let Some(assignment) = assignment {
         space3d_dotnet_client::join(ctx, &assignment.server_url, &assignment.join_ticket);
     }
 }
