@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Gem Hunt (templates/basic) as an Android app, and the proof that .NET and NativeActivity load one copy of the
+    engine's library: C# hands it a function, and the engine's thread, which NativeActivity starts, calls it.
+    It needs the .NET workload `android`, so nothing else builds it, and Space3d.Hosting stays a net11.0 library.
+    The engine's library comes from `bash tools/build-engine.sh android`.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <ApplicationId>org.spacecorps.space3d.gemhunt</ApplicationId>
+    <ApplicationTitle>Gem Hunt</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <!-- Not under Space3d or Game: Android's build makes a namespace of this name, which would hide those. -->
+    <RootNamespace>Space3dApp</RootNamespace>
+    <!-- The game's code is written as for a game's project (tools/bundle/game.props). -->
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS8618</NoWarn>
+    <Space3dGameFolder>$(MSBuildThisFileDirectory)../../templates/basic/</Space3dGameFolder>
+    <Space3dLibraries>$(MSBuildThisFileDirectory)../../artifacts/android/</Space3dLibraries>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Space3d.Hosting/Space3d.Hosting.csproj" />
+    <!-- Classes of a game are found by name, so the library that does it stays whole. -->
+    <TrimmerRootAssembly Include="Space3d" />
+    <Using Include="System;System.Collections.Generic;System.Linq;System.Numerics;Space3d" />
+    <Compile Include="$(Space3dGameFolder)src/**/*.cs" LinkBase="game" />
+    <!-- The game's files under the names that the engine knows them by. -->
+    <Space3dAsset Include="$(Space3dGameFolder)assets/**">
+      <InGame>assets/%(RecursiveDir)%(Filename)%(Extension)</InGame>
+    </Space3dAsset>
+    <AndroidAsset Include="@(Space3dAsset)">
+      <Link>%(InGame)</Link>
+    </AndroidAsset>
+    <AndroidNativeLibrary Include="$(Space3dLibraries)*/libspace3d_dotnet_native.so" />
+  </ItemGroup>
+
+  <!-- Which files there are, for MainActivity to read. -->
+  <Target Name="Space3dFileList" BeforeTargets="_ComputeAndroidAssetsPaths">
+    <WriteLinesToFile File="$(IntermediateOutputPath)space3d-files.txt" Lines="@(Space3dAsset->'%(InGame)')"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <AndroidAsset Include="$(IntermediateOutputPath)space3d-files.txt" Link="space3d-files.txt" />
+      <FileWrites Include="$(IntermediateOutputPath)space3d-files.txt" />
+    </ItemGroup>
+  </Target>
+
+  <!-- An app without the engine would build, and end on the device. -->
+  <Target Name="Space3dNeedsTheEngine" BeforeTargets="BeforeBuild">
+    <PropertyGroup>
+      <Space3dFor>;$(RuntimeIdentifier);</Space3dFor>
+      <Space3dFor Condition="'$(RuntimeIdentifier)' == ''">;$(RuntimeIdentifiers);</Space3dFor>
+    </PropertyGroup>
+    <Error Condition="$(Space3dFor.Contains(';android-arm64;')) And !Exists('$(Space3dLibraries)arm64-v8a/libspace3d_dotnet_native.so')"
+           Text="There is no engine library for arm64: run `bash tools/build-engine.sh android arm64-v8a`." />
+    <Error Condition="$(Space3dFor.Contains(';android-x64;')) And !Exists('$(Space3dLibraries)x86_64/libspace3d_dotnet_native.so')"
+           Text="There is no engine library for x86_64: run `bash tools/build-engine.sh android x86_64`." />
+  </Target>
+</Project>
