@@ -96,10 +96,15 @@ impl InputHistory {
         self.entries.get(i)
     }
 
-    fn push(&mut self, tick: Tick, bytes: Vec<u8>, value: Box<dyn std::any::Any + Send + Sync>, keep: usize) {
+    /// Forget the inputs for `tick` and later.
+    fn drop_from(&mut self, tick: Tick) {
         while self.entries.back().is_some_and(|(t, _, _)| *t >= tick) {
             self.entries.pop_back();
         }
+    }
+
+    fn push(&mut self, tick: Tick, bytes: Vec<u8>, value: Box<dyn std::any::Any + Send + Sync>, keep: usize) {
+        self.drop_from(tick);
         self.entries.push_back((tick, bytes, value));
         while self.entries.len() > keep {
             self.entries.pop_front();
@@ -225,6 +230,10 @@ pub(crate) fn history_bytes(world: &World, entity: Entity, tick: Tick, kind: u16
 /// of the new timeline its report still mostly describes the old one (0.9²⁴ ≈ 8 % left).
 pub const SLACK_SETTLE_TICKS: u32 = 24;
 
+/// Server ticks past the input that feedback waits for after which it counts anyway: inputs that
+/// all arrive late are never consumed, and only feedback can tell the client to hurry.
+const SLACK_PATIENCE_TICKS: u32 = 60;
+
 /// The `replication::client_pace` system (PreUpdate): tick pacing and prediction start.
 ///
 /// Two sources can move the predicted tick: the server's slack feedback (the pacer) and the
@@ -238,6 +247,8 @@ pub const SLACK_SETTLE_TICKS: u32 = 24;
 /// backward jumps) — and (2) the clock-based check does not undo it for a hold (8 ping
 /// intervals, at least 2 s) unless the server reports missing inputs meanwhile (then the clock
 /// is right). Other resyncs gate feedback until the server consumed an input for the new tick.
+/// No gate outlasts [`SLACK_PATIENCE_TICKS`]. A server that stalled is a case of its own, handled
+/// first: the prediction starts over where the server is now.
 pub(crate) fn client_pace(ctx: &mut SystemCtx) {
     let now = ctx.resources.init::<crate::time::NetClockHandle>().now();
     let Some(net) = ctx.resources.get_mut::<NetClient>() else {
@@ -258,6 +269,30 @@ pub(crate) fn client_pace(ctx: &mut SystemCtx) {
     let prediction = &mut net.prediction;
     prediction.nominal_hz = hz;
     let mut realigned = false;
+    // The server stalled and skipped ticks: what we predicted and sent past where it is now is
+    // for a time it has not reached. Start over from there.
+    if conn.clock.take_fell_behind()
+        && let Some(next) = prediction.next_tick
+    {
+        let reached = conn.last_input_sent.map_or(next, |s| s.next().max(next));
+        if f64::from(reached.0) - target > hard * 1.5 {
+            let to = Tick(target.round().max(1.0) as u32);
+            resync(prediction, to);
+            // Inputs from `to` on are sampled and sent anew: the server dropped those too far
+            // ahead of it, and would otherwise get nothing until we passed them again.
+            prediction.inputs.drop_from(to);
+            conn.last_input_sent = to.0.checked_sub(1).map(Tick);
+            // Its slack still describes the old timeline: wait for it to see enough of the new.
+            net.pending_slack = None;
+            prediction.feedback_after = Some(Tick(to.0.saturating_add(SLACK_SETTLE_TICKS)));
+            prediction.clock_hold_until = None;
+            conn.pacer.reset();
+            // The render clock never runs backwards: it would stand still until the server got
+            // there again.
+            net.interp.reset();
+            realigned = true;
+        }
+    }
     match prediction.next_tick {
         None => {
             prediction.next_tick = Some(Tick(target.round().max(1.0) as u32));
@@ -267,9 +302,9 @@ pub(crate) fn client_pace(ctx: &mut SystemCtx) {
         Some(next) => {
             if let Some(slack) = net.pending_slack.take() {
                 prediction.missing_since_resync |= slack == i8::MIN;
-                let fresh = prediction
-                    .feedback_after
-                    .is_none_or(|t| conn.input_ack.is_some_and(|a| a >= t));
+                let fresh = prediction.feedback_after.is_none_or(|t| {
+                    conn.input_ack.is_some_and(|a| a >= t) || net.last_snapshot_tick >= t.after(SLACK_PATIENCE_TICKS)
+                });
                 if fresh {
                     prediction.feedback_after = None;
                     match conn.pacer.on_feedback(slack, jitter_ticks) {
