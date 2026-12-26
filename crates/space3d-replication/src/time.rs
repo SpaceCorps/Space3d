@@ -173,6 +173,8 @@ pub struct ServerClock {
     raised_since: Option<Duration>,
     /// Path RTT as of the last sample.
     path: Option<Duration>,
+    /// A sample proved older ones stale since the last [`Self::take_fell_behind`].
+    fell_behind: bool,
 }
 
 impl ServerClock {
@@ -182,6 +184,9 @@ impl ServerClock {
     pub const SNAP_TICKS: f64 = 5.0;
     /// Maximum slew in ticks per second.
     pub const SLEW_TICKS_PER_SEC: f64 = 1.0;
+    /// Ticks an older sample may lie above what a newer one allows before it counts as stale:
+    /// more than the few ticks a server is behind while it catches up after a hiccup.
+    pub const STALE_TICKS: f64 = 4.0;
 
     /// For a room ticking at `tick_hz`.
     pub fn new(tick_hz: f64) -> Self {
@@ -192,6 +197,7 @@ impl ServerClock {
             last_update: Duration::ZERO,
             raised_since: None,
             path: None,
+            fell_behind: false,
         }
     }
 
@@ -206,11 +212,23 @@ impl ServerClock {
         let rtt = now
             .saturating_sub(sent)
             .saturating_sub(Duration::from_micros(u64::from(pong.hold_us)));
-        let server_now = f64::from(pong.server_tick.0)
-            + f64::from(pong.tick_frac) / 65536.0
-            + rtt.as_secs_f64() / 2.0 * self.tick_hz;
-        self.samples
-            .push((server_now - now.as_secs_f64() * self.tick_hz, rtt, now));
+        let half = rtt.as_secs_f64() / 2.0 * self.tick_hz;
+        let server_now = f64::from(pong.server_tick.0) + f64::from(pong.tick_frac) / 65536.0 + half;
+        let offset = server_now - now.as_secs_f64() * self.tick_hz;
+        // The server read its tick between our ping and its reply, so it was at most
+        // `offset + half` ahead of our clock then. An older sample that was surely further ahead
+        // proves that the server skipped ticks since (it stalled): samples ahead of this one no
+        // longer say where the server is, only what the path is like (their RTT). A network
+        // stall never does this: it only widens the newer sample's bound.
+        let hz = self.tick_hz;
+        let most = offset + half + Self::STALE_TICKS;
+        if self.samples.iter().any(|s| s.0 - s.1.as_secs_f64() / 2.0 * hz > most) {
+            for s in &mut self.samples {
+                s.0 = s.0.min(offset);
+            }
+            self.fell_behind = true;
+        }
+        self.samples.push((offset, rtt, now));
         if self.samples.len() > Self::WINDOW {
             self.samples.remove(0);
         }
@@ -301,6 +319,11 @@ impl ServerClock {
         Duration::from_secs_f64(steps[steps.len() / 2] / std::f64::consts::SQRT_2)
     }
 
+    /// Whether the server proved to have skipped ticks (it stalled) since the last call.
+    pub fn take_fell_behind(&mut self) -> bool {
+        std::mem::take(&mut self.fell_behind)
+    }
+
     /// Server tick (fractional) the server is simulating at local time `now`.
     pub fn estimate(&self, now: Duration) -> Option<f64> {
         self.offset_ticks.map(|o| o + now.as_secs_f64() * self.tick_hz)
@@ -322,6 +345,7 @@ impl ServerClock {
         self.samples.clear();
         self.raised_since = None;
         self.path = None;
+        self.fell_behind = false;
     }
 }
 

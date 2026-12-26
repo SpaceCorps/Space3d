@@ -26,6 +26,7 @@ pub mod priority;
 pub mod receive;
 pub mod send;
 pub mod slots;
+mod stall;
 
 use crate::protocol::WireLimits;
 use crate::protocol::control::Notice;
@@ -250,7 +251,8 @@ pub struct ServerNetConfig {
     pub interest: InterestPolicy,
     /// Re-evaluate interest every N send ticks (default 3).
     pub interest_every: u16,
-    /// Accept inputs for ticks up to `tick + max_input_ahead` (default 32).
+    /// Accept inputs for ticks up to `tick + max_input_ahead` (default 32). Beyond four times
+    /// that, plus the ticks the room lost to stalls lately, is a violation.
     pub max_input_ahead: u32,
     /// Wire limits enforced on inbound packets and sent in `Welcome`.
     pub limits: WireLimits,
@@ -458,6 +460,7 @@ pub struct NetServer {
     pub(crate) pending: Vec<PendingEvent>,
     pub(crate) messages: Vec<QueuedMessage>,
     pub(crate) tick_started_at: Duration,
+    stall: stall::StallWatch,
 }
 
 impl std::fmt::Debug for NetServer {
@@ -487,6 +490,7 @@ impl NetServer {
             pending: Vec::new(),
             messages: Vec::new(),
             tick_started_at: Duration::ZERO,
+            stall: Default::default(),
         }
     }
 

@@ -6198,6 +6198,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-replication-stall-tests"
+version = "0.2.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "space3d-core",
+ "space3d-replication",
+]
+
+[[package]]
 name = "space3d-rt"
 version = "0.2.0"
 dependencies = [
