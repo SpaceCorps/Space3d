@@ -48,8 +48,9 @@ fn apply_command(
             rt.closing.get_or_insert(Closing::Close(reason));
         }
         RoomCommand::Shutdown => {
-            // A superseded copy closes as such (nothing uploaded; the live copy owns the room).
-            if !matches!(rt.closing, Some(Closing::Shutdown { .. } | Closing::Superseded)) {
+            // A superseded copy closes as such (nothing uploaded; the live copy owns the room). A room that already
+            // sent its players away to close finishes that close.
+            if !rt.emptied && !matches!(rt.closing, Some(Closing::Shutdown { .. } | Closing::Superseded)) {
                 rt.closing = Some(Closing::Shutdown { waited: 0 });
                 rt.request_checkpoint();
                 if rt.env.checkpoints.enabled() {
@@ -394,6 +395,8 @@ fn close_if_requested(res: &mut space3d_core::Resources, rt: &mut RoomRuntime) {
     let Some(closing) = rt.closing.clone() else {
         return;
     };
+    // Closed by the game, an admin or a shutdown: not one that goes on as another copy.
+    let ends = matches!(closing, Closing::Close(_) | Closing::Shutdown { .. });
     // `keep_checkpoint`: the stored checkpoint stays and the player service keeps the room
     // restorable (players' rejoin restores it on another server).
     let (code, reason, keep_checkpoint) = match closing {
@@ -439,7 +442,17 @@ fn close_if_requested(res: &mut space3d_core::Resources, rt: &mut RoomRuntime) {
             true,
         ),
     };
-    res.expect_mut::<NetServer>().disconnect_all(code, &reason, false);
+    let restorable = keep_checkpoint && rt.env.checkpoints.enabled();
+    let net = res.expect_mut::<NetServer>();
+    let had_players = !net.clients().is_empty();
+    net.disconnect_all(code, &reason, false);
+    // A room that nothing restores closes a tick after its players left it, so that its game hears of each leave
+    // (`PlayerLeft`) and what it then saves is sent. Once: a game may put a bot where a player was.
+    if ends && !restorable && had_players && !rt.emptied {
+        net.set_joinable(false);
+        rt.emptied = true;
+        return;
+    }
     if !keep_checkpoint && rt.env.checkpoints.enabled() {
         // Delete after the uploads in flight settle (a later upload would resurrect the row),
         // and only this copy's checkpoint (or an older one).
@@ -449,7 +462,7 @@ fn close_if_requested(res: &mut space3d_core::Resources, rt: &mut RoomRuntime) {
     rt.uplink(FleetUp::RoomClosed {
         room_id: rt.spec.room_id,
         reason: reason.clone(),
-        restorable: keep_checkpoint && rt.env.checkpoints.enabled(),
+        restorable,
     });
     tracing::info!(room = %rt.spec.room_id, %reason, "room closed");
     rt.phase = RoomPhase::Closed;

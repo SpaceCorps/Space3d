@@ -12,4 +12,5 @@ mod e2e;
 mod handoff;
 mod hardening;
 mod player_service;
+mod room_saves;
 mod split;

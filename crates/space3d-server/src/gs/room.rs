@@ -676,6 +676,8 @@ pub struct RoomRuntime {
     op_counter: u64,
     phase: RoomPhase,
     closing: Option<Closing>,
+    /// A closing room sent its players away a tick before it closes.
+    emptied: bool,
     want_checkpoint: bool,
     last_checkpoint: Option<Checkpoint>,
     upload: Option<Upload>,
@@ -738,6 +740,7 @@ impl RoomRuntime {
             op_counter: 0,
             phase: RoomPhase::Waiting,
             closing: None,
+            emptied: false,
             want_checkpoint: false,
             last_checkpoint: None,
             upload: None,

@@ -32,7 +32,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-fn all_in_one(dir: &std::path::Path) -> ServerConfig {
+pub(crate) fn all_in_one(dir: &std::path::Path) -> ServerConfig {
     let port = free_port();
     let mut c = ServerConfig {
         role: Role::AllInOne,
@@ -54,7 +54,7 @@ fn all_in_one(dir: &std::path::Path) -> ServerConfig {
     c
 }
 
-fn client() -> App {
+pub(crate) fn client() -> App {
     let mut app = App::new().with_tickrate(60.0);
     app.add_plugin(ClientReplicationPlugin {
         config: ClientConfig {
@@ -67,7 +67,7 @@ fn client() -> App {
 }
 
 /// Step the server and clients in real time until `pred` or the deadline.
-fn pump_until(
+pub(crate) fn pump_until(
     server: &mut App,
     clients: &mut [App],
     deadline: Duration,

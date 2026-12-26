@@ -9,14 +9,15 @@
 //! match for results (`"<room_id>:match:<match_id>"`: a room restored on another server that
 //! ends the same match again is not applied twice), so retries are idempotent on the player
 //! service (`applied_ops`). Ops carry their origin (room, epoch, tick): the player service drops
-//! the ops of a stale room copy made after the point its live copy was restored from. Unacked entries are re-sent after every (re)registration of
-//! the fleet link and every [`RESEND_AFTER_MS`].
+//! the ops of a stale room copy made after the point its live copy was restored from. Entries are sent in the order
+//! they were queued (of two writes of one player-data key, the later one is to stay). Unacked entries are re-sent
+//! after every (re)registration of the fleet link and every [`RESEND_AFTER_MS`].
 
 use super::fleet::{FleetLink, FleetUp};
 use crate::clock::UnixClock;
 use space3d_db::{Db, DbError, Migration};
 use space3d_tasks::{Task, TaskState};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// Unacked entries are sent again after this long.
@@ -63,7 +64,11 @@ pub struct Outbox {
     tx: async_channel::Sender<FleetUp>,
     server_id: String,
     clock: Arc<dyn UnixClock>,
-    entries: BTreeMap<String, Entry>,
+    /// The unacked entries, in the order they were queued.
+    entries: BTreeMap<u64, Entry>,
+    /// Where each op id is in `entries`.
+    places: HashMap<String, u64>,
+    next_place: u64,
     persisting: Vec<(String, Task<Result<usize, DbError>>)>,
     last_session: u64,
     nonce: u64,
@@ -87,16 +92,18 @@ impl Outbox {
         space3d_tasks::spawn(async move {
             migrated.wait().await.ok_or(DbError::WorkerGone)??;
             let rows: Vec<(String, String)> = db
-                .query("SELECT op_id, payload FROM gs_outbox ORDER BY created_ms, op_id", ())
+                .query("SELECT op_id, payload FROM gs_outbox ORDER BY rowid", ())
                 .wait()
                 .await
                 .ok_or(DbError::WorkerGone)??;
             let mut entries = BTreeMap::new();
-            for (op_id, payload) in rows {
+            let mut places = HashMap::new();
+            for (place, (op_id, payload)) in (0..).zip(rows) {
                 match serde_json::from_str::<FleetUp>(&payload) {
                     Ok(msg) => {
+                        places.insert(op_id, place);
                         entries.insert(
-                            op_id,
+                            place,
                             Entry {
                                 msg,
                                 durable: true,
@@ -117,7 +124,9 @@ impl Outbox {
                 tx,
                 server_id,
                 clock,
+                next_place: entries.keys().next_back().map_or(0, |last| last + 1),
                 entries,
+                places,
                 persisting: Vec::new(),
                 last_session: 0,
                 nonce: u64::from_le_bytes(crate::security::random_bytes::<8>()),
@@ -141,7 +150,7 @@ impl Outbox {
             *op = format!("{}:ob:{:016x}:{}", self.server_id, self.nonce, self.counter);
         }
         let op_id = op.clone();
-        if self.entries.contains_key(&op_id) {
+        if self.places.contains_key(&op_id) {
             return;
         }
         match serde_json::to_string(&msg) {
@@ -154,14 +163,16 @@ impl Outbox {
             }
             Err(e) => tracing::error!(%op_id, error = %e, "outbox entry does not serialize"),
         }
+        self.places.insert(op_id, self.next_place);
         self.entries.insert(
-            op_id,
+            self.next_place,
             Entry {
                 msg,
                 durable: false,
                 sent_ms: None,
             },
         );
+        self.next_place += 1;
     }
 
     /// Persist newly queued messages and send everything durable and unacked over `link`
@@ -171,14 +182,14 @@ impl Outbox {
         while let Ok(msg) = self.rx.try_recv() {
             self.accept(msg, now);
         }
-        let entries = &mut self.entries;
+        let (entries, places) = (&mut self.entries, &self.places);
         self.persisting.retain_mut(|(op, task)| match task.state() {
             TaskState::Pending => true,
             TaskState::Ready | TaskState::Cancelled => {
                 if let Some(Err(e)) = task.poll() {
                     tracing::error!(op_id = %op, error = %e, "outbox persist failed; delivering from memory");
                 }
-                if let Some(e) = entries.get_mut(op) {
+                if let Some(e) = places.get(op).and_then(|place| entries.get_mut(place)) {
                     e.durable = true;
                 }
                 false
@@ -195,7 +206,11 @@ impl Outbox {
             return;
         }
         for e in self.entries.values_mut() {
-            if !e.durable || e.sent_ms.is_some_and(|t| now.saturating_sub(t) < RESEND_AFTER_MS) {
+            // One still on its way to disk holds back those after it.
+            if !e.durable {
+                break;
+            }
+            if e.sent_ms.is_some_and(|t| now.saturating_sub(t) < RESEND_AFTER_MS) {
                 continue;
             }
             if link.send(e.msg.clone()).is_err() {
@@ -207,7 +222,8 @@ impl Outbox {
 
     /// Mark an op applied (deletes it).
     pub fn ack(&mut self, op_id: &str) {
-        if self.entries.remove(op_id).is_some() {
+        if let Some(place) = self.places.remove(op_id) {
+            self.entries.remove(&place);
             // Fire and forget: the worker runs the job even if the task is dropped.
             drop(
                 self.db

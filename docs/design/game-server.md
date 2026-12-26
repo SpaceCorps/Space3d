@@ -514,7 +514,7 @@ Rules for sim systems:
 | `Hello{Resume(token)}` within the window, epoch matches, secret `ct_eq` | same slot and entities; epoch + 1; fresh token in `Welcome{resumed: true}`; next snapshot `FULL_RESET` (the client reuses entities for `NetId`s it already maps, so nothing pops); `PlayerResumed` |
 | window expires | `PlayerLeft{Timeout}`: the game despawns the pawn or hands it to AI |
 | same `PlayerId` joins with a fresh ticket | old link closed with `Superseded`; slot rebound |
-| `ControlMsg::Leave` / kick / room close | `PlayerLeft{Left / Kicked / RoomClosed}` |
+| `ControlMsg::Leave` / kick / room close | `PlayerLeft{Left / Kicked / RoomClosed}`; a room that nothing restores closes one tick after its players left, so that the game hears it and what it saves then is sent (not on a forced stop or a crash) |
 
 **Resume tokens** are room-issued, single-use, and **process-local** by design. After a server loss, a failed resume (`ResumeExpired` or a connect error) makes the client call `POST /v1/sessions/rejoin`. That returns a ticket for the restored room. The client stops resuming once the resume window (`Welcome::resume_window_s`, whole seconds rounded up, counted from the loss) is over — its last attempt starts just before it ends — and fails with `FailReason::Unreachable`: a slot kept no longer cannot be resumed, and a lost server's resume state died with it. (It used to retry for its whole reconnect schedule, 10 attempts over ~56 s, although every attempt was refused at once.)
 
