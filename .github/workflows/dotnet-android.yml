@@ -1,19 +1,23 @@
 name: C# games on Android
-# The engine library of a C# game's Android app (crates/space3d-dotnet-native), for phones (arm64) and emulators
-# (x86_64). Built with the runner's NDK and looked into: it needs only Android's own libraries, has the functions
-# that NativeActivity and C# look for, and is aligned for 16 KB pages, which Google Play asks for. Then the app
-# (dotnet/src/Space3d.Android, Gem Hunt) runs on an emulator, where a finger rolls the ball.
+# Games in C# as Android apps (dotnet/tools/bundle/android.props). The engine library (crates/space3d-dotnet-native),
+# for phones (arm64) and emulators (x86_64), is built with the runner's NDK and looked into: it needs only Android's own
+# libraries, has the functions that NativeActivity and C# look for, and is aligned for 16 KB pages, which Google Play
+# asks for. Then the Android part of the bundle is packed, and from that zip alone, without Rust, the game of its
+# template is published as an author does it. The APK is checked (dotnet/tools/check-apk.sh) and played on an emulator,
+# where a finger rolls the ball.
 on:
   push:
     branches: [main]
     paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
-            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Android/**", "dotnet/templates/basic/**",
-            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/tools/parts.mjs",
+            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/templates/basic/**", "dotnet/tools/bundle/**",
+            "dotnet/tools/build-engine.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/parts.mjs",
+            "dotnet/tools/player.mjs", "dotnet/tools/check-apk.sh", "dotnet/tools/try-android.mjs",
             "dotnet/Directory.Build.props", "dotnet/global.json"]
   pull_request:
     paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
-            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Android/**", "dotnet/templates/basic/**",
-            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/tools/parts.mjs",
+            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/templates/basic/**", "dotnet/tools/bundle/**",
+            "dotnet/tools/build-engine.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/parts.mjs",
+            "dotnet/tools/player.mjs", "dotnet/tools/check-apk.sh", "dotnet/tools/try-android.mjs",
             "dotnet/Directory.Build.props", "dotnet/global.json"]
   workflow_dispatch:
 
@@ -99,14 +103,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The app with both libraries, played on an emulator (x86_64): C# has to tick, and a finger has to roll the ball.
-  app:
+  # The Android part as a release has it (space3d-dotnet-android.zip), with the libraries of `library`.
+  bundle:
     needs: library
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     env:
       DOTNET_NOLOGO: "1"
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -120,6 +125,34 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with: { global-json-file: dotnet/global.json }
       - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Space3d.Hosting and the zip
+        working-directory: dotnet
+        run: dotnet build src/Space3d.Hosting -c Release && node tools/pack.mjs android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: space3d-dotnet-android
+          path: dotnet/artifacts/bundle/space3d-dotnet-android.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # What an author does, on a machine without Rust: the zip, .NET with its Android workload, a JDK and an Android SDK.
+  # Then the app plays on an emulator (x86_64): C# has to tick, and a finger has to roll the ball.
+  app:
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      # For the scripts that check the app; the game is made from the zip, outside the checkout.
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: space3d-dotnet-android, path: got }
+      - uses: actions/setup-dotnet@v6
+        with: { global-json-file: dotnet/global.json }
+      - uses: actions/setup-node@v7
         with: { node-version: 26 }
       - name: The .NET workload for Android, and the platform it builds for
         working-directory: dotnet
@@ -127,19 +160,27 @@ jobs:
           dotnet workload install android --version 11.0.101.2
           # The runner's SDK has its licences accepted: nothing to answer.
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" < /dev/null > /dev/null
-      - name: The app
-        working-directory: dotnet
-        run: >-
-          dotnet build src/Space3d.Android -c Release
-          -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
-      # The emulator below runs x86_64 only, so it would not miss the engine for phones.
-      - name: The engine for phones and for emulators is in the APK
-        working-directory: dotnet
+      - name: The game of the template, published from the zip alone and without Rust
         run: |
-          apk=artifacts/dotnet/bin/Space3d.Android/release/org.spacecorps.space3d.gemhunt-Signed.apk
-          for abi in arm64-v8a x86_64; do
-            unzip -l "$apk" "lib/$abi/libspace3d_dotnet_native.so" || { echo "::error::no engine for $abi"; exit 1; }
+          # The runner has Rust, which an author needs none of.
+          PATH=$(tr ':' '\n' <<< "$PATH" | grep -v -e '/\.cargo' -e '/rustup' | paste -sd: -)
+          for tool in cargo rustc rustup; do
+            if command -v "$tool"; then echo "::error::$tool is still on PATH"; exit 1; fi
           done
+          ls -l got/space3d-dotnet-android.zip
+          mkdir -p "$RUNNER_TEMP/my-game/space3d"
+          unzip -q got/space3d-dotnet-android.zip -d "$RUNNER_TEMP/my-game/space3d"
+          # So that .NET takes the SDK of the workload above; the zip brings none of this.
+          cp dotnet/global.json "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP/my-game"
+          cp -r space3d/template/. .
+          dotnet publish android -c Release \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
+      - name: The APK
+        run: |
+          mkdir -p dotnet/artifacts/apk
+          cp "$RUNNER_TEMP"/my-game/android/bin/Release/net11.0-android/publish/com.example.gemhunt-Signed.apk dotnet/artifacts/apk/
+          JAVA_HOME="$JAVA_HOME_21_X64" bash dotnet/tools/check-apk.sh dotnet/artifacts/apk/com.example.gemhunt-Signed.apk
       - name: Hardware acceleration for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -154,13 +195,13 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu lavapipe
-          script: node dotnet/tools/try-android.mjs dotnet/artifacts/dotnet/bin/Space3d.Android/release/org.spacecorps.space3d.gemhunt-Signed.apk
+          script: node dotnet/tools/try-android.mjs dotnet/artifacts/apk/com.example.gemhunt-Signed.apk
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: space3d-android-app
           path: |
             dotnet/artifacts/pictures
-            dotnet/artifacts/dotnet/bin/Space3d.Android/release/*-Signed.apk
+            dotnet/artifacts/apk
           if-no-files-found: ignore
           retention-days: 7
