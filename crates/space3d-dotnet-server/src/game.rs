@@ -1,0 +1,285 @@
+//! The `GameDefinition` of a game in C#: its protocol, and rooms whose rules are C# objects.
+
+use crate::abi::{Callbacks, RoomInfo};
+use crate::room::{CsThing, Outbox, RoomCtx, here};
+use space3d_core::{App, Entity, EventReader, Events, Resources, Stage, SystemCtx, TickRate};
+use space3d_dotnet_schema::{MessageSlot, MovementHost, MovementProblem, Protocol, install, message_slot};
+use space3d_replication::protocol::handshake::DisconnectCode;
+use space3d_replication::server::{NetServer, PlayerJoined, PlayerLeft};
+use space3d_replication::{FromClient, PlayerId, Replicated};
+use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
+use std::ffi::c_void;
+use std::sync::Arc;
+
+/// A game written in C#.
+pub struct CsGame {
+    schema: Arc<Protocol>,
+    callbacks: Callbacks,
+}
+
+// SAFETY: `new`'s caller promises that the functions and their context may be used from any thread.
+unsafe impl Send for CsGame {}
+// SAFETY: see above.
+unsafe impl Sync for CsGame {}
+
+impl CsGame {
+    /// Read the protocol and keep the functions.
+    ///
+    /// # Safety
+    ///
+    /// The protocol is valid for `protocol_len` bytes during this call. The functions and `context` are valid for as
+    /// long as the game and every room it built live, and may be called from any thread.
+    pub unsafe fn new(callbacks: Callbacks) -> Result<Self, String> {
+        if callbacks.size as usize != size_of::<Callbacks>() || callbacks.protocol.is_null() {
+            return Err("the program and the server library are not from the same build".into());
+        }
+        // SAFETY: promised by the caller.
+        let bytes = unsafe { std::slice::from_raw_parts(callbacks.protocol, callbacks.protocol_len as usize) };
+        Ok(Self {
+            schema: Protocol::parse(bytes)?,
+            callbacks,
+        })
+    }
+
+    /// The game's protocol.
+    pub fn schema(&self) -> &Arc<Protocol> {
+        &self.schema
+    }
+}
+
+impl GameDefinition for CsGame {
+    fn game_id(&self) -> &str {
+        &self.schema.game
+    }
+
+    fn protocol(&self, app: &mut App) {
+        install(&self.schema, app);
+    }
+
+    fn build_room(&self, app: &mut App, spec: &RoomSpec) {
+        let info = RoomInfo {
+            room: spec.room_id.0,
+            seed: spec.seed,
+            tick_hz: app.resources.get::<TickRate>().map_or(60.0, |r| r.hz),
+            max_players: spec.max_players.into(),
+        };
+        let room = Room::new(self.callbacks, &info).unwrap_or_else(|e| fail(&format!("no room: {e}")));
+        // SAFETY: promised to `new`.
+        app.insert_resource(unsafe { MovementHost::new(self.callbacks.movement, self.callbacks.context) });
+        app.init_resource::<MovementProblem>();
+        let mut rules = Rules {
+            messages: vec![EventReader::default(); self.schema.messages.len()],
+            protocol: self.schema.clone(),
+            room,
+            joined: EventReader::default(),
+            left: EventReader::default(),
+            outbox: Outbox::default(),
+            started: false,
+        };
+        app.add_system_named(Stage::Update, "cs::room", move |ctx| rules.run(ctx));
+    }
+
+    /// The state of a C# room is not saved, so there is nothing to restore on another server.
+    fn recovery_policy(&self, _spec: &RoomSpec) -> RecoveryPolicy {
+        RecoveryPolicy::Abandon
+    }
+}
+
+/// The engine rebuilds a room that panics.
+fn fail(message: &str) -> ! {
+    tracing::error!(error = message, "a C# room failed");
+    panic!("{message}");
+}
+
+/// Call a C# function; the error it wrote, if it says so.
+fn call(f: impl FnOnce(*mut u8, u32) -> u32) -> Result<(), String> {
+    let mut error = [0u8; 4096];
+    let n = f(error.as_mut_ptr(), error.len() as u32);
+    if n == 0 {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&error[..(n as usize).min(error.len())]).into_owned())
+}
+
+/// The C# object of one room, freed with the room's app.
+struct Room {
+    handle: *mut c_void,
+    callbacks: Callbacks,
+}
+
+// SAFETY: C# rooms may be called from any thread, and the app that owns this one calls it from one at a time.
+unsafe impl Send for Room {}
+
+impl Room {
+    fn new(callbacks: Callbacks, info: &RoomInfo) -> Result<Self, String> {
+        let mut handle = std::ptr::null_mut();
+        // SAFETY: promised to `CsGame::new`.
+        call(|error, room| unsafe { (callbacks.room_new)(callbacks.context, info, &mut handle, error, room) })?;
+        if handle.is_null() {
+            return Err("C# made no room".into());
+        }
+        Ok(Self { handle, callbacks })
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        // SAFETY: promised to `CsGame::new`; the handle came from `room_new` and is freed once.
+        unsafe { (self.callbacks.room_free)(self.handle) }
+    }
+}
+
+/// What C# is told in a tick, in this order: who came, what they sent, who left.
+enum Call {
+    Joined(u64, String),
+    Message(u64, usize, Vec<u8>),
+    Left(u64),
+}
+
+/// The system of a room that calls C#, after the simulation of the tick.
+struct Rules {
+    protocol: Arc<Protocol>,
+    room: Room,
+    joined: EventReader,
+    left: EventReader,
+    /// By message.
+    messages: Vec<EventReader>,
+    outbox: Outbox,
+    started: bool,
+}
+
+impl Rules {
+    fn run(&mut self, ctx: &mut SystemCtx) {
+        if let Some(error) = ctx.resources.get_mut::<MovementProblem>().and_then(|p| p.0.take()) {
+            fail(&format!("the movement function failed: {error}"));
+        }
+        if !self.started {
+            // A room restored after a crash has the things of before, and a new C# room that knows nothing of them.
+            let old: Vec<Entity> = ctx
+                .world
+                .query::<(Entity, &Replicated)>()
+                .without::<&CsThing>()
+                .iter()
+                .map(|(e, _)| e)
+                .collect();
+            for e in old {
+                let _ = ctx.world.despawn(e);
+            }
+        }
+        let calls = self.collect(ctx.resources);
+        // Out of the resources while C# runs, so that its calls can reach it.
+        let Some(mut server) = ctx.resources.remove::<NetServer>() else {
+            return;
+        };
+        let tick = server.tick().0;
+        let mut cx = RoomCtx {
+            world: ctx.world,
+            server: &mut server,
+            protocol: &self.protocol,
+            outbox: &mut self.outbox,
+        };
+        let result = tell(&self.room, &mut cx, tick, &mut self.started, calls);
+        cx.outbox.flush(cx.world, cx.server, cx.protocol);
+        ctx.resources.insert(server);
+        if let Err(error) = result {
+            fail(&error);
+        }
+    }
+
+    fn collect(&mut self, resources: &Resources) -> Vec<Call> {
+        let mut calls = Vec::new();
+        if let Some(events) = resources.get::<Events<PlayerJoined>>() {
+            let joined = self.joined.read(events);
+            calls.extend(joined.map(|j| Call::Joined(j.identity.player.0, j.identity.display_name.clone())));
+        }
+        for (index, reader) in self.messages.iter_mut().enumerate() {
+            message_slot!(index, I => {
+                if let Some(events) = resources.get::<Events<FromClient<MessageSlot<I>>>>() {
+                    calls.extend(reader.read(events).map(|m| Call::Message(m.player.0, index, m.message.0.clone())));
+                }
+            });
+        }
+        if let Some(events) = resources.get::<Events<PlayerLeft>>() {
+            let server = resources.get::<NetServer>();
+            for left in self.left.read(events) {
+                let player = left.player.0;
+                // Who left and came again within one tick has a slot again: the old one goes before the new one
+                // comes, or its leaving would take the new one's things.
+                let again = server.is_some_and(|server| server.client_of(left.player).is_some());
+                let joined = calls
+                    .iter()
+                    .position(|call| matches!(call, Call::Joined(id, _) if *id == player));
+                match joined {
+                    Some(at) if again => calls.insert(at, Call::Left(player)),
+                    _ => calls.push(Call::Left(player)),
+                }
+            }
+        }
+        calls
+    }
+}
+
+/// The pointer C# gets for one call.
+fn pointer(cx: &mut RoomCtx<'_>) -> *mut c_void {
+    (&raw mut *cx).cast()
+}
+
+fn tell(room: &Room, cx: &mut RoomCtx<'_>, tick: u32, started: &mut bool, calls: Vec<Call>) -> Result<(), String> {
+    let (c, handle) = (room.callbacks, room.handle);
+    let named = |what: &str, result: Result<(), String>| result.map_err(|e| format!("{what}: {e}"));
+    // SAFETY (every call below): promised to `CsGame::new`; `pointer(cx)` is used only during the call.
+    if !std::mem::replace(started, true) {
+        let cx = pointer(cx);
+        named("Start", call(|e, n| unsafe { (c.start)(handle, cx, tick, e, n) }))?;
+    }
+    let mut thrown_out = Vec::new();
+    for next in calls {
+        match next {
+            Call::Joined(player, name) => {
+                let cx = pointer(cx);
+                let result =
+                    call(|e, n| unsafe { (c.joined)(handle, cx, player, name.as_ptr(), name.len() as u32, e, n) });
+                named("Joined", result)?;
+            }
+            Call::Message(player, index, mut bytes) => {
+                let protocol = cx.protocol;
+                let Some(message) = protocol.messages.get(index) else {
+                    continue;
+                };
+                if thrown_out.contains(&player) {
+                    continue;
+                }
+                if let Err(why) = message.layout.check(&bytes) {
+                    tracing::warn!(player, message = %message.name, why, "a client sent what is not a message");
+                    cx.server
+                        .kick(PlayerId(player), DisconnectCode::ProtocolViolation, why, false);
+                    thrown_out.push(player);
+                    continue;
+                }
+                let server = &*cx.server;
+                message.layout.map_entities(&mut bytes, |id| here(server, id));
+                let cx = pointer(cx);
+                let result = call(|e, n| unsafe {
+                    (c.message)(
+                        handle,
+                        cx,
+                        player,
+                        index as u32,
+                        bytes.as_ptr(),
+                        bytes.len() as u32,
+                        e,
+                        n,
+                    )
+                });
+                named("a message handler", result)?;
+            }
+            Call::Left(player) => {
+                let pointer = pointer(cx);
+                named("Left", call(|e, n| unsafe { (c.left)(handle, pointer, player, e, n) }))?;
+                cx.despawn_owned(player);
+            }
+        }
+    }
+    let cx = pointer(cx);
+    named("Tick", call(|e, n| unsafe { (c.tick)(handle, cx, tick, e, n) }))
+}

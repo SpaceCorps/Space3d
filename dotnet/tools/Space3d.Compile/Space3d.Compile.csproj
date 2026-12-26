@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Compiles games: text in, a dll and messages out. No MSBuild, no project file, no code of the game runs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RollForward>Major</RollForward>
+    <TieredPGO>false</TieredPGO>
+    <!-- The compiler that is in the SDK: the same one, and compiled ahead of time, so it starts faster. -->
+    <Roslyn>$(NetCoreSdkRoot)Roslyn/bincore/</Roslyn>
+    <Roslyn Condition="'$(NetCoreSdkRoot)' == ''">$(MSBuildToolsPath)/Roslyn/bincore/</Roslyn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(Roslyn)Microsoft.CodeAnalysis.dll" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(Roslyn)Microsoft.CodeAnalysis.CSharp.dll" />
+  </ItemGroup>
+</Project>

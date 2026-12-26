@@ -1,0 +1,11 @@
+[package]
+name = "space3d-render-settings"
+description = "Space3d Frame and screen-space effect settings, dynamic resolution and statistics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true

@@ -1,0 +1,13 @@
+# cargo-nextest settings (docs/build-speed.md). `cargo nextest run --workspace` runs every test
+# in its own process; `cargo test --workspace --doc` runs the doctests, which nextest does not.
+[profile.default]
+# A test that hangs (a GPU driver that never answers) is reported after 60 s and killed after
+# 10 minutes instead of holding the whole run.
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The nightly GPU tests on a software rasterizer (.github/workflows/gpu-tests.yml): three full-scene
+# tests take 6 to 10 minutes there, and lavapipe crashes about one test in 6000. A retried test is
+# listed as FLAKY; a real failure fails twice.
+[profile.software-gpu]
+slow-timeout = { period = "60s", terminate-after = 20 }
+retries = 1

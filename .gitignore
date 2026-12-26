@@ -6,3 +6,4 @@ target/
 *.sqlite3
 tests/__screenshots__/**/*.actual.png
 tests/__screenshots__/**/*.diff.png
+editor_layout.json

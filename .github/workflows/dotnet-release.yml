@@ -1,0 +1,163 @@
+name: C# bundle for a release
+# Adds what C# games need instead of a Rust build (dotnet/tools/bundle.sh) to a published release of the
+# engine. A workflow of its own: when it fails, the release stays as it is, and it can be run again.
+on:
+  # release.yml publishes with GITHUB_TOKEN, and GitHub starts no `release` workflow for that: so this
+  # one follows the Release workflow. `release` is for one that a person publishes by hand.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of a published release (e.g. v0.3.0)
+        required: true
+  # Rehearsal: edits to these files build everything on a PR and upload nothing.
+  pull_request:
+    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/build-engine.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/player.mjs", "dotnet/tools/gameserver.mjs", "dotnet/tools/bundle/**", "dotnet/src/Space3d.Player/**", "dotnet/src/Space3d.Server/**", "crates/space3d-dotnet-server/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet-release-${{ inputs.tag || github.event.release.tag_name || github.event.workflow_run.head_branch || github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  which:
+    # Release also runs for pull requests, as a rehearsal: only a pushed tag makes a release.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      ref: ${{ steps.tag.outputs.ref }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name || github.event.workflow_run.head_branch }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Release can fail before it publishes: then there is nothing to add to, and this fails too.
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName
+          { echo "tag=$TAG"; echo "ref=refs/tags/$TAG"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: which
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, part: web }
+          # In Debian 12, so that the library also loads on systems with an older glibc than the runner's.
+          - { os: ubuntu-latest, part: native, container: "rust:1-bookworm" }
+          - { os: windows-latest, part: native }
+          - { os: macos-latest, part: native }
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 60
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: ./.github/actions/dotnet-tools
+        with: { web: "${{ matrix.part == 'web' }}", cache: "false" }
+      - run: bash dotnet/tools/bundle.sh ${{ matrix.part }}
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-${{ matrix.part }}-${{ runner.os }}
+          path: |
+            dotnet/artifacts/bundle/*.zst
+            dotnet/artifacts/bundle/*.zip
+      # The server's library of the same system, built where the players' one is.
+      - name: The engine library of the server
+        if: matrix.part == 'native'
+        run: bash dotnet/tools/build-engine.sh server
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        if: matrix.part == 'native'
+        with:
+          name: server-library-${{ runner.os }}
+          path: dotnet/artifacts/server
+
+  # The desktop player and the server of each system, with the engine libraries of `build`, for the bundle of
+  # the web part.
+  player:
+    needs: [which, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, system: linux-x64, library: libspace3d_dotnet_native.so, server: libspace3d_dotnet_server.so }
+          - { os: windows-latest, system: win-x64, library: space3d_dotnet_native.dll, server: space3d_dotnet_server.dll }
+          - { os: macos-latest, system: osx-arm64, library: libspace3d_dotnet_native.dylib, server: libspace3d_dotnet_server.dylib }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-dotnet@v6
+        with: { global-json-file: dotnet/global.json }
+      - uses: actions/download-artifact@v8
+        with: { name: bundle-web-Linux, path: got }
+      - uses: actions/download-artifact@v8
+        with: { name: "bundle-native-${{ runner.os }}", path: got }
+      - uses: actions/download-artifact@v8
+        with: { name: "server-library-${{ runner.os }}", path: got/server }
+      - name: The player and the server, and their zips
+        shell: bash
+        run: |
+          # The Windows runners have no `unzip`; their own tar.exe reads zip files.
+          zip="got/space3d-dotnet-${{ matrix.system }}.zip"
+          if [ "$RUNNER_OS" = Windows ]; then
+            /c/Windows/System32/tar.exe -xf "$zip" -C got "native/${{ matrix.library }}"
+          else
+            unzip -q "$zip" "native/${{ matrix.library }}" -d got
+          fi
+          export SPACE3D_NATIVE="got/native/${{ matrix.library }}"
+          # The id that the games of this bundle carry is the web part's: each system would compute another one.
+          # Node unpacks zstd, which not every tar here does.
+          node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
+          SPACE3D_BUNDLE_ID=$(tar -xOf got/web.tar page/bundle.json | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+          export SPACE3D_BUNDLE_ID
+          node dotnet/tools/player.mjs ${{ matrix.system }}
+          node dotnet/tools/pack.mjs player ${{ matrix.system }}
+          SPACE3D_SERVER_NATIVE="got/server/${{ matrix.server }}" node dotnet/tools/gameserver.mjs ${{ matrix.system }}
+          node dotnet/tools/pack.mjs server ${{ matrix.system }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-player-${{ runner.os }}
+          path: dotnet/artifacts/bundle/*.zip
+
+  # Everything or nothing: a half bundle would be found by somebody.
+  upload:
+    needs: [which, build, player]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v8
+        with: { path: dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
+      - run: node dotnet/tools/pack.mjs sums
+      - name: Add the files to the release
+        if: needs.which.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.which.outputs.tag }}
+        run: gh release upload "$TAG" dotnet/artifacts/bundle/space3d-dotnet-* --clobber

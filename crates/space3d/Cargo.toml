@@ -12,9 +12,11 @@ keywords = ["gamedev", "engine", "3d", "wgpu", "ecs"]
 categories = ["game-engines", "graphics", "wasm"]
 
 [features]
-default = ["render", "platform", "assets", "audio", "physics", "scene", "net", "db", "ui"]
-## wgpu renderer (meshes, materials, lights, instancing, headless capture).
-render = ["dep:space3d-render"]
+default = ["render", "platform", "assets", "audio", "physics", "scene", "level", "level-assets", "net", "db", "ui"]
+## Native Vulkan DLSS Super Resolution (requires NVIDIA and Vulkan SDKs).
+dlss = ["render", "space3d-render/dlss"]
+## wgpu renderer (meshes, materials, lights, instancing, headless capture, post, render nodes).
+render = ["dep:space3d-render", "space3d-assets?/render"]
 ## winit window + input runner (desktop, web, Android, iOS). Implies `render`.
 platform = ["render", "dep:space3d-platform"]
 ## Asset server, image/glTF/OBJ loaders, hot reload, texture & mesh editing.
@@ -25,20 +27,45 @@ audio = ["dep:space3d-audio"]
 physics = ["dep:space3d-physics"]
 ## Scene/prefab serialization (RON/JSON) and world snapshots.
 scene = ["dep:space3d-scene"]
+## Levels: `space3d::level`, which loads a game's `assets/scene.ron` (the file the editor edits).
+## Implies `render` and `scene`.
+level = ["render", "scene", "dep:space3d-level"]
+## `space3d::level_assets`: loads and shows the models and pictures a level names by path. Implies
+## `level` and `assets`.
+level-assets = ["level", "assets", "dep:space3d-level-assets"]
 ## HTTP + WebSocket clients (and native servers).
 net = ["dep:space3d-net"]
 ## SQLite (native) / localStorage (web): KV, save slots, leaderboards.
 db = ["dep:space3d-db"]
 ## egui integration, debug overlay, profiler. Implies `platform`.
 ui = ["platform", "dep:space3d-ui"]
-## Scene inspector, texture editor, model editor. Implies `ui`.
-editor = ["ui", "dep:space3d-editor"]
+## Scene inspector, texture editor, model editor. Implies `ui` and `level`.
+editor = ["ui", "level", "dep:space3d-editor"]
 ## GitHub releases / update checker / crash reporter.
 github = ["dep:space3d-github"]
-## Storybook: stories, knobs, viewer, batch screenshots.
-stories = ["dep:space3d-stories"]
+## Storybook: stories, knobs, viewer, batch screenshots. The engine storybook always holds the
+## UI stories (`Engine/UI/*`), so this pulls in `space3d-ui` / egui, even without `ui`.
+## Deliberately not a weak `space3d-stories?/ui` on `ui`: Cargo writes every package a weak
+## dependency feature could reach into downstream lockfiles, so games with `ui` but without
+## `stories` would list the whole storybook tree (physics, rapier, test harness) unbuilt.
+stories = ["dep:space3d-stories", "space3d-stories/ui"]
 ## Test harness: headless apps, input simulation, golden screenshots.
 test = ["dep:space3d-test"]
+## Particle effects (sprites, ribbons, beams) drawn by a render node: `space3d::particles`
+## (its own prelude; not in `space3d::prelude` or `DefaultPlugins`). Always with its `.pfx.ron`
+## loader and texture paths (active once the app has an `AssetServer`), so this builds
+## `space3d-assets` even without `assets`: a weak `space3d-particles?/assets` on `assets` would
+## list the particles tree (space3d-render, wgpu: 77 packages) in the lockfiles of games with
+## `assets` but without `render` (`tests/feature_policy.rs`).
+particles = ["render", "dep:space3d-particles", "space3d-particles/assets"]
+## XR: stereo eye cameras, head and controller tracking, session state (`space3d::xr`, its own
+## prelude; not in `DefaultPlugins`). With the simulated backend only; add `openxr` (desktop)
+## or `webxr` (web) for real headsets. Not in the default features.
+xr = ["platform", "dep:space3d-xr"]
+## Desktop OpenXR backend of `xr` (Khronos loader loaded at run time, wgpu Vulkan interop).
+openxr = ["xr", "space3d-xr/openxr"]
+## WebXR backend of `xr` (immersive-vr poses, mono mirror into the XR layer).
+webxr = ["xr", "space3d-xr/webxr"]
 
 [dependencies]
 space3d-core.workspace = true
@@ -50,6 +77,8 @@ space3d-assets = { workspace = true, optional = true }
 space3d-audio = { workspace = true, optional = true }
 space3d-physics = { workspace = true, optional = true }
 space3d-scene = { workspace = true, optional = true }
+space3d-level = { workspace = true, optional = true }
+space3d-level-assets = { workspace = true, optional = true }
 space3d-net = { workspace = true, optional = true }
 space3d-db = { workspace = true, optional = true }
 space3d-ui = { workspace = true, optional = true }
@@ -57,6 +86,8 @@ space3d-editor = { workspace = true, optional = true }
 space3d-github = { workspace = true, optional = true }
 space3d-stories = { workspace = true, optional = true }
 space3d-test = { workspace = true, optional = true }
+space3d-particles = { workspace = true, optional = true }
+space3d-xr = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tracing-subscriber.workspace = true
@@ -65,6 +96,7 @@ tracing-subscriber.workspace = true
 wasm-bindgen.workspace = true
 console_error_panic_hook.workspace = true
 tracing-wasm.workspace = true
+tracing-subscriber.workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

@@ -57,6 +57,39 @@ app.play(&script);
 Because simulation runs on fixed ticks, the same script always gives the same result —
 `assert_deterministic` runs two apps in lockstep and compares world fingerprints every tick.
 
+Keyboard layouts: `tap_key`/`inject_key_*` press physical keys only. To test what a player on
+another layout sees (UI shortcuts, typed text, key labels), inject the logical key too — the
+same `KeyEvent` the window runner records ([Keyboard layouts](platforms.md#keyboard-layouts)):
+
+```rust
+let input = app.input();                           // &mut space3d_platform::Input
+// AZERTY: the key labelled Z sits in QWERTY's W position.
+input.inject_key_tap_logical(KeyCode::KeyW, LogicalKey::Character("z".into()));
+input.inject_key_event(KeyEvent::press(KeyCode::Digit2, LogicalKey::Character("é".into()))
+    .with_logical_key(LogicalKey::Character("2".into())));   // with Shift held
+assert_eq!(input.key_cap(KeyCode::KeyW), "Z");     // learned from the event
+```
+
+Mouse buttons: `Input::mouse_button_events()` lists the frame's presses and releases in order.
+A focus loss is `WindowState::focused = false` plus `Input::release_all()` (what the window
+runner does); its releases are cancels, like a release only the OS saw
+(`Input::release_mouse_button(b, MouseButtonCause::OsReconciled)`): the UI registers no click
+and no drop for them ([Mouse buttons, focus and the UI](platforms.md#mouse-buttons-focus-and-the-ui)).
+A release the runner's OS check makes never touches a press a test injected: only presses of
+the window's own events are checked against the OS, and only while the window has the focus
+outside background mode, so a developer's physical button cannot release a scripted press.
+The recorder (`InputRecorderPlugin`) records a cancelled release as `InputEvent::MouseCancel
+{ button, cause }` (script builder `mouse_cancel`; `MouseUp` stays a device release) and replays
+it through `Input::release_mouse_button`, so a replay's UI sees the same cancel. A touch the
+system cancelled (`TouchPhase::Cancelled`, `Input::just_cancelled_touches`) is recorded as
+cancelled too and is no tap. `InputEvent` is `#[non_exhaustive]`: a `match` on it needs a
+wildcard arm (scripts written before load as they did).
+
+Tests on libtest threads never read the developer's own layout on macOS (Text Input Sources
+are main-thread only), so learned labels keep them deterministic. The OS tables themselves are
+tested on the main thread by `crates/space3d-platform/tests/os_layout.rs`, a custom harness
+(`harness = false`); it skips on macOS without a GUI login session.
+
 ## Golden screenshots
 
 ```rust
@@ -79,7 +112,9 @@ fn title_screen() {
   `SPACE3D_UPDATE_SNAPSHOTS=1`).
 * GPUs differ slightly: `CompareOptions` has per-channel tolerance, allowed differing-pixel
   fraction and SSIM; `SPACE3D_SNAPSHOT_VARIANT=backend|os|os-backend` stores per-platform goldens
-  when a backend renders visibly differently.
+  when a backend renders visibly differently. On a software rasterizer (lavapipe, WARP) the
+  storybook tests compare scenes with 16 levels, 0.5 % of pixels and SSIM ≥ 0.99; stories tagged
+  `ui` stay at the default.
 
 ### Environment switches
 
@@ -123,6 +158,20 @@ RenderBudget::new()
 
 `space3d_test::install_counting_allocator!();` (once per test binary) +
 `assert_max_allocations(n, || app.step())` catch per-frame allocations.
+
+### Headless frame timing
+
+The headless runner (no window) paces frames in real time against deadlines: frame *n* is
+due at `start + n × step`, so an OS sleep that overshoots (4–5 ms is common on macOS) shortens
+the next sleep instead of adding to every frame. Frame-to-frame `Time::delta` is therefore
+*pacing* (≈ the fixed step), not cost. To measure what a frame costs:
+
+* read `Time::update_duration` — the CPU time of the previous `App::update` (all stages,
+  excluding any sleep or vsync wait);
+* or run unpaced: `SPACE3D_HEADLESS_UNPACED=1` (or insert `HeadlessPacing::Unpaced` before
+  `App::run`). Frames then run back to back and each advances time by exactly one fixed step,
+  which is deterministic and shows throughput directly (e.g. 600 frames of a 60 Hz game in
+  well under a second).
 
 ## CI
 

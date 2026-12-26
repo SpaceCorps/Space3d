@@ -1,0 +1,25 @@
+[package]
+name = "space3d-graph"
+description = "Space3d visual scripting: node graphs (RON), deterministic fixed-tick interpreter, node library and registration API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Bridges to engine crates (each adds that crate as a dependency).
+physics = ["dep:space3d-physics"]
+platform = ["dep:space3d-platform"]
+audio = ["dep:space3d-audio"]
+
+[dependencies]
+space3d-core.workspace = true
+space3d-scene.workspace = true
+serde.workspace = true
+ron.workspace = true
+tracing.workspace = true
+space3d-physics = { workspace = true, optional = true }
+space3d-platform = { workspace = true, optional = true }
+space3d-audio = { workspace = true, optional = true }

@@ -1,27 +1,70 @@
 # space3d-render architecture
 
-A wgpu 30 forward renderer designed around two ideas: **everything is instanced** and **the CPU
+A wgpu 31 forward renderer designed around two ideas: **everything is instanced** and **the CPU
 touches as few bytes as possible per frame**. It runs windowed (surface provided by
 `space3d-platform`) and headless (offscreen target + readback for tests, storybook and CI).
 
+## Rendering crates
+
+Applications can keep importing from `space3d_render`. Internally the renderer
+depends on the following workspace crates. Build or test each with
+`cargo test --profile iterate -p <package> --lib` before rebuilding the renderer.
+
+| Package | Responsibility |
+|---|---|
+| `space3d-render-math` | Frustum tests, bounds and camera unprojection |
+| `space3d-instance-layout` | Instance attributes, validation and packed formats using wgpu-types |
+| `space3d-mesh-lod` | Vertex clustering and edge collapse |
+| `space3d-render-settings` | Frame options, fog, SSAO, SSR, dynamic resolution and statistics |
+| `space3d-gpu` | Staging buffers, dirty ranges, upload tracking and GPU timing |
+| `space3d-rt` | Ray-tracing settings, GPU table layouts and ray-query shader |
+
+The renderer owns the device, frame scheduling, passes and ECS hooks.
+The optional `dlss` module resolves a primary HDR scene on Vulkan.
+See [build measurements](../../docs/build-speed.md#local-renderer-iteration).
+
+The public `space3d-render` crate re-exports `space3d-render-backend` and the
+mesh processors in `space3d-mesh-lod`. Both depend on `space3d_core::data::MeshExtras`.
+The backend owns runtime level selection, while simplifying mesh data can be
+built and tested independently. The integration tests and examples remain
+in `space3d-render`. Run backend unit tests with
+`cargo test --profile iterate -p space3d-render-backend --lib`.
+
 ## Module map
+
+Paths below are relative to `crates/space3d-render-backend/src/` unless
+they start with a package name.
 
 | module | role |
 |---|---|
-| `renderer.rs` | `Renderer`: instance/adapter/device/queue, capability detection, surfaces, offscreen target, asset upload, `capture()` |
-| `frame.rs` | per-frame extract → batch → cull → upload → encode; `RenderSettings`; material interning |
-| `instance.rs` | `InstanceData` trait, `InstanceLayout`/semantics, built-in formats, `InstanceBuffer<T>`, `InstanceBuffers`, `InstancedMesh` |
-| `gpu.rs` | `Uploader` (staging ring), `GrowBuffer`, `TrackedBuffer` (shadow-diffed uploads), parallel staging copies |
+| `renderer.rs`, `renderer/` | `Renderer` owns the device, queue and capabilities. `surface.rs` configures surfaces and attachments, `uploads.rs` schedules mesh and texture uploads, and `capture.rs` reads back SDR and HDR images. |
+| `frame/mod.rs` | `render_frame` orchestration, `FrameState`, `RenderSettings`, uploads and presentation |
+| `frame/prepare.rs`, `frame/plan.rs` | Frame facts, ray tracing scene updates and prewarming. The plan groups cameras and targets and assigns viewports, frame modes, post groups and view roles. |
+| `frame/views.rs`, `frame/compute.rs` | Lights, `GpuView` writes, draw commands and CPU culling. Compute prepares and dispatches GPU culling and draw compaction. |
+| `frame/passes.rs`, `frame/passes/view.rs` | Group scheduling, composites, display views and capture replay. The per-view passes encode render nodes, depth resolve, SceneRead, distortion and HDR overlays. |
+| `frame/draws.rs`, `frame/nodes.rs` | Material bind groups, `encode_draws`, node scheduling, `prepare` and `prepare_view`, pass targets, depth-read modes and scene-input bind groups |
+| `frame/depth.rs`, `frame/targets.rs` | Shadow map passes, group-0 bindings, intermediate scene textures, resolved depths and render-target feedback copies |
+| `frame/tests.rs`, `frame/tests/` | Shared fixtures and focused tests of frame behavior |
+| `space3d-instance-layout`, `instance.rs` | `InstanceData` trait, `InstanceLayout`/semantics, built-in formats, `InstanceBuffer<T>`, `InstanceBuffers`, `InstancedMesh` |
+| `space3d-gpu/src/gpu.rs` | `Uploader` (staging ring), `GrowBuffer`, `TrackedBuffer` (shadow-diffed uploads), parallel staging copies |
 | `arena.rs` | mesh arena: shared vertex/index buffers, first-fit range allocator, GPU-side growth |
-| `assets.rs` | `RenderAssets`: handle allocation without a GPU, pending uploads, textures/render targets |
-| `texture.rs` | `write_texture` uploads (block-aware pitch), GPU mip generation, sampler cache |
-| `pipeline.rs` | GPU uniform layouts, WGSL generation per instance layout (+ custom shader hooks), pipeline cache |
+| `space3d-render-resources/src/assets.rs` | `RenderAssets`: handle allocation without a GPU, pending uploads, textures/render targets |
+| `space3d-render-resources/src/texture.rs` | `write_texture` uploads (block-aware pitch), GPU mip generation, sampler cache |
+| `pipeline/` | `mod.rs` (pipeline cache, `PipelineKey`, the view layout, culling/blit/clear pipelines, culling uniforms), `view.rs` (`GpuView`, lights), `forward.rs` (forward shader composition, `GpuMaterial`, material layouts, forward pipelines, custom-shader validation), `depth.rs` (depth-only pipelines of depth views), `instance.rs` (instance attributes, generated `InstanceInput` WGSL) |
 | `shader.rs` | `CustomShader`: user WGSL hooks spliced into the forward shader |
+| `space3d-render-settings/src/settings.rs`, `space3d-render-resources/src/caps.rs`, `space3d-render-resources/src/output.rs`, `space3d-render-resources/src/node.rs`, `space3d-gpu/src/timing.rs`, `quality.rs` | graphics API (frame): `FrameSettings`/`CameraFrame`, `GraphicsCaps`, `OutputEncoding`/`Tonemapper`/`OUTPUT_WGSL`, the render-node API, `GpuTimings` and the `GpuTimer` recording them, `GraphicsQuality` (see `docs/graphics/api.md`) |
+| `testing.rs` | doc-hidden hooks of the crate's own integration tests (depth views injected without the lighting) |
+| `material.rs` | material API of the materials area: `BlendMode`, `ShadowMode`, `MapMask`, `TextureTransform`, `MeshExtras` (details: `docs/graphics/materials.md`) |
+| `space3d-render-resources/src/` | `cubemap.rs` uploads cubemaps and converts panoramas to faces. `rt.rs` owns the ray tracing scene. |
+| `space3d-render-lighting/src/` | `Lighting` frame contract, `skybox.rs` (built-in skybox node), `shadow.rs` (directional shadow fit and map). Public settings live in `space3d-render-data`, environment baking in `space3d-ibl/src/baker.rs` and device tests in the backend's `lighting_tests.rs`. |
+| `space3d-render-extract/src/` | `ExtractState` owns the batch order, material table (`materials.rs`), reusable matrix storage and instance buffers. It emits sorted sources for the backend's camera and shadow views. |
+| `space3d-render-post/src/` | the post area behind the `PostState` frame contract: `api.rs` (`PostProcess`, `Bloom`, `AutoExposure`, `ColorGrading`, `ColorLut`, `Distortion`…, `DISTORTION_WGSL`), `lib.rs` (frame state), `plan.rs` and `encode.rs` (per-group planning and encoding), `pool.rs` (transient textures), `screenfx.rs` and `screenfx/encode.rs` (screen effects), `chain.rs`, `bloom.rs`, `exposure.rs` + `readback.rs` (auto exposure and its non-blocking readback), `grading.rs`, `lut.rs`, `fxaa.rs`, `distortion_mesh.rs` (the built-in `space3d/distortion-meshes` node) (`docs/graphics/post.md`) |
 | `readback.rs` | non-blocking readback of GPU-culled visible counts for `RenderStats` |
-| `culling.rs` | `Frustum`, `Aabb`, `Sphere` (CPU side; mirrored in `shaders/cull.wgsl`) |
-| `dirty.rs` | `DirtyRanges`: sorted, coalescing range set |
-| `stats.rs` | `RenderStats`, `DrawPath` |
-| `shaders/` | `forward.wgsl` (template), `cull.wgsl`, `compact.wgsl`, `blit.wgsl`, `clear.wgsl` (viewport clears) |
+| `space3d-render-math/src/culling.rs` | `Frustum`, `Aabb`, `Sphere` (CPU side; mirrored in `shaders/cull.wgsl`) |
+| `space3d-render-math/src/unproject.rs` | camera unprojection without the camera's position, in `f64`: `inverse_proj_rot` (`GpuView::inv_proj_rot`, what `sky.wgsl` unprojects with: the sky depends on the camera's rotation only, `docs/graphics/frame.md` "The sky does not depend on the camera's position"), `unproject_ray` (editor picking); the shadow fit's frustum corners use it too. The `f32` inverse of `proj * view` carries the camera position and is off by pixels far from the origin: never rebuild a direction or ray from it |
+| `space3d-gpu/src/dirty.rs` | `DirtyRanges`: sorted, coalescing range set |
+| `space3d-render-settings/src/stats.rs` | `RenderStats`, `DrawPath` |
+| `shaders/` | `forward.wgsl` (template), `depth.wgsl` (depth-only template), `cull.wgsl`, `compact.wgsl`, `blit.wgsl`, `clear.wgsl` (viewport clears); `common/` (`view`, `output`, `scene`, `fullscreen`, `hash`: the WGSL modules nodes and overlays compose), `frame/depth_resolve.wgsl` (minimum of a multisampled depth's samples); materials area: `sky.wgsl`, `ibl_bake{,_compute,_fragment}.wgsl`, `brdf_lut.bin` (64² split-sum table); `space3d-render-post/src/shaders/`: `composite.wgsl` (scene texture → display target: exposure, bloom, distortion apply, grading, tonemap), `{bloom,exposure,exposure_common,exposure_dl,fxaa,screenfx,distortion_mesh}.wgsl` |
 
 ## Frame data flow
 
@@ -30,8 +73,9 @@ touches as few bytes as possible per frame**. It runs windowed (surface provided
  ───────────────────────────────────────────────────────────────────────────────────────────
  RenderAssets.pending ──► upload_assets_into ──► mesh arena (staging ring)
                                               └► textures (write_texture + GPU mip blit)
+ Lighting::prepare (cubemaps, IBL bakes; the materials area)
 
- World ──┬─ lights (DirectionalLight ≤4, PointLight ≤16) ─────────────► GpuView (per camera)
+ World ──┬─ lights (DirectionalLight ≤4, PointLight: 16 nearest per view) ─► GpuView (per camera)
          ├─ cameras (Camera3d + GlobalTransform, sorted by order) ─────► views + frustums
          ├─ ECS: (GlobalTransform, Mesh3d, Material, Visibility?) — archetype columns
          │      intern Material → id (cached) ; key = class|material|mesh   (serial)
@@ -43,7 +87,7 @@ touches as few bytes as possible per frame**. It runs windowed (surface provided
 
  sources sorted by (blend, class, layout, shader + texture kind, material, mesh, buffer)
 
- for each view:
+ for each view (camera views, then the lighting's depth views: shadow maps, opaque casters only):
    CpuDirect:  ECS → per-instance sphere test (one pass, rayon for large batches);
                      all visible → draw from `ecs`
                      partial → visible matrices into `cpu_visible` (diffed)
@@ -57,10 +101,17 @@ touches as few bytes as possible per frame**. It runs windowed (surface provided
  flush TrackedBuffers (only changed bytes) ─► staging ring ─► copy_buffer_to_buffer
    (CpuDirect: `ecs` uploads only ranges drawn from it; the rest stays pending)
  encoder: [uploads] → copy templates→args → clear counts
+          → [render nodes: prepare (compute), prepare_view per view]
           → compute(mark → scan → scatter [+compact]) → copy args → stats readback ring
+          → depth views: one depth-only pass each (clear 1.0, store)
           → per view: [copy own render target → feedback texture] → render pass
-                      (first pass into a target clears it; viewport: scissor [+ clear triangle])
-          → submit → present → staging recall → poll(Poll)
+                      (first pass into a target clears it; viewport: scissor [+ clear triangle];
+                       node slots around the built-in opaque and blended batches)
+                      [→ depth resolve → SceneRead pass] [→ Distortion pass]
+          → [HdrScene overlays] → post groups' composites → display views
+          → AfterTonemap overlays → [resolve completed timed frames' timestamps]
+          → submit → present → staging recall
+          → wait for the frame submitted 3 frames earlier (at most 3 in flight; native), else poll(Poll)
  next frames: read the mapped args copy (visible counts) into RenderStats
 ```
 
@@ -106,13 +157,17 @@ a `const LAYOUT: &'static InstanceLayout` listing attributes and their *semantic
 | `TextureLayer` | texture-array layer (atlas page / animation frame) |
 | `Custom(n)` | bound as `inst.customN`; read by [custom shaders](#custom-shaders) via `instance_customN(inst)`, ignored by the built-in shader |
 
-`pipeline.rs` generates the `InstanceInput` struct and accessor functions for each layout and
+`pipeline/instance.rs` generates the `InstanceInput` struct and accessor functions for each layout and
 splices them into `forward.wgsl` (`instance_model`, `instance_color`, `instance_uv_rect`,
 `instance_layer`, `instance_custom0..3` plus one per declared `Custom(n)`). `validate()`
 enforces WebGPU's rules (offset aligned to `min(4, format size)`, each semantic once) and at
 most 12 instance shader locations (16 vertex attributes, 4 used by the mesh). Pipelines are
-cached by `(layout, class, format, samples, manual_srgb, layered, custom shader + version)`
-(`layered`: the material texture is an array, see Textures). `Unorm8x4Bgra`
+cached by `PipelineKey` `(layout, class, format, samples, output encoding, texture kinds,
+custom shader + version, pass kind, frame-wide overrides)` (`kinds` bit 0: the material texture
+is an array, see Textures) and shader modules by `(layout, kinds, ext stream, pass kind, custom
+shader)`: the output encoding (`S3D_OUTPUT`, and the legacy `MANUAL_SRGB` flag custom shaders
+read) and the other `S3D_*` switches are WGSL `override` constants specialized per pipeline,
+so one module serves every output. `Unorm8x4Bgra`
 attributes are fetched as `Unorm8x4` and swizzled in the generated shader: wgpu's GL backend
 passes `GL_BGRA` as the component count, which WebGL2/GLES reject.
 Built-ins: `InstanceTransform` (64 B), `InstanceTransformColor` (80 B), `InstanceCompact`
@@ -174,7 +229,7 @@ GPU culling (`shaders/cull.wgsl`):
   (either costs wgpu an allocation per frame). The dispatch count therefore depends on the
   number of source buffers, not on buffers × views: 120 explicit buffers seen by 13 views
   take 241 dispatches (it was 3121 with a mark + scatter dispatch per view and buffer —
-  `frame::tests::culling_dispatches_scale_with_buffers_not_views`, which also checks that each
+  `frame::tests::culling::culling_dispatches_scale_with_buffers_not_views`, which also checks that each
   of its 70 viewports shows exactly its own camera's objects and clear color on every path).
 * **Order-preserving compaction** in three dispatches, so GPU paths draw visible instances in
   exactly the CPU path's order (alpha blending and equal-depth surfaces are deterministic):
@@ -202,7 +257,7 @@ GPU culling (`shaders/cull.wgsl`):
   fully culled batches.
 * Explicit buffers larger than `max_storage_buffer_binding_size`, ECS batches that end past
   it in the `ecs` buffer (bound from offset 0, so the batches before them keep GPU culling:
-  `frame::tests::ecs_batches_inside_the_storage_binding_keep_gpu_culling`), and output regions
+  `frame::tests::buffer_limits::ecs_batches_inside_the_storage_binding_keep_gpu_culling`), and output regions
   that would end past that binding in `cull_out` (which accumulates every view's regions) fall
   back to CPU culling + direct draws for that view, even on GPU paths. So do layouts whose
   position cannot be decoded (see above), which on the CPU path are culled per block only with
@@ -213,7 +268,7 @@ material, mesh)`: transparent materials (`alpha_blend`) after opaque ones (no pe
 depth sort), and within each, every pipeline is set once per view and every material once per
 pipeline, whatever the spawn order; runs of one material's meshes are contiguous, so
 multi-draw paths merge them. `RenderStats::pipeline_switches` / `material_switches` count the
-binds (`tests/instancing.rs::batches_are_ordered_by_pipeline_then_material_then_mesh`).
+binds (`tests/it/instancing.rs::batches_are_ordered_by_pipeline_then_material_then_mesh`).
 
 ## Cameras and viewports
 Cameras render in ascending `order` (ties: entity id), each in its own render pass. Cameras
@@ -248,6 +303,13 @@ attachments, so per target and frame:
   `tests/headless.rs::the_first_view_of_a_frame_clears_its_target`).
 * Depth is per camera: every pass clears the whole depth attachment and discards it, so a
   camera never tests against another's geometry.
+* Viewports are not limited to the target: a rect within wgpu's viewport limits (at most
+  `max_texture_dimension_2d` wide and high, within twice that of the origin) is drawn as is;
+  any other — a 101× zoom viewport, a far-off or non-finite one — is drawn through its part
+  within the target with the projection remapped in clip space so each pixel shows what the
+  whole viewport would (`ViewportRect::fitted`), and one entirely outside draws nothing.
+  Passing such a rect to `set_viewport` failed validation and lost the frame
+  (`frame::tests::viewports::out_of_range_viewports_draw_their_visible_part`).
 * A pass's attachments have the size its views were prepared for on every path. When the
   window's surface is lost after a frame's views were prepared (`SurfaceAcquire::Recreate`),
   the frame's primary views are drawn offscreen, like the frames until a new surface is
@@ -255,16 +317,253 @@ attachments, so per target and frame:
   captures — is sized for them first (`Renderer::surface_lost`); a scissor rect outside the
   attachment would fail validation and lose the frame's commands, uploads included. Scissor
   rects are also clamped to the attachment's own size
-  (`frame::tests::a_surface_lost_mid_frame_renders_offscreen_at_the_prepared_size`,
+  (`frame::tests::viewports::a_surface_lost_mid_frame_renders_offscreen_at_the_prepared_size`,
   `scissor_rects_stay_within_the_attachment`).
 
 This is identical on every draw path (`tests/headless.rs`: split screen with and without MSAA,
 picture-in-picture over a full-screen camera, an overlay without a clear color, the first-pass
 rule across frames in the window and in a render target, two viewports sharing a render
-target, viewports thinner than a pixel at the target's edges; `frame::tests::
-viewport_clear_writes_every_target_format` clears sRGB, linear 8/10-bit and `Rgba16Float`
+target, viewports thinner than a pixel at the target's edges; `frame::tests::viewports::viewport_clear_writes_every_target_format` clears sRGB, linear 8/10-bit and `Rgba16Float`
 targets at 1 and 4 samples; the `viewports` portability scene matches the default backend
 on GL in `tests/gl.rs`).
+
+## Frame modes, scene textures and the composite
+Cameras are grouped by render target (a *target group*); each group renders in one mode per
+frame, chosen from components and settings only (graphics spec §1.2–§1.3, `frame/plan.rs`):
+
+| mode | when | scene color | fragments write | display target `D` written by |
+|---|---|---|---|---|
+| Direct (default) | no post camera, render scale 1 | none | `Linear` (or `ManualSrgb`) into `D` | the camera passes (everything above) |
+| Hdr | a post camera (`PostProcess` enabled, `FrameSettings::post`), float targets, lead's `HdrMode` not `Ldr` | `Rgba16Float` (`Rg11b10Ufloat` for `HdrMode::Compact` on an opaque-cleared, single-sample primary target) | `Linear`, unclamped | the composite, then display views |
+| Ldr | post camera without float targets (or `HdrMode::Ldr`): *fallback*; no post camera and render scale < 1: *passthrough* | `Rgba8UnormSrgb` | fallback: `Tonemapped` (exposure × tonemapper per fragment, clears tonemapped on the CPU with `Tonemapper::apply`); passthrough: `Linear` | the composite, then display views |
+
+A group's *lead camera* (its highest-order post camera, else its first) sets its `HdrMode` and
+render scale (`CameraFrame`, else `FrameSettings::render_scale` for the primary target; clamped
+to 0.25–1; HDR render targets always render Direct at scale 1 and ignore post). Every distinct
+viewport rect with a post camera is a *post group*: its settings come from the rect's
+highest-order post camera, and the views on that rect up to it are its *scene views*, which
+render into the group's scene texture `S` (at the scaled size, with the group's samples and a
+group depth; the viewport-clear rules above apply to `S`). Every other view of the group (a
+gizmo camera after a post camera on its rect, a minimap without post) is a *display view*.
+After the group's last scene view (`passes.rs` `finish_group`), each post group is
+composited into `D` in settings-camera order — the first composite into `D` clears it, drawing
+only its rect — and then the display views draw into `D` at 1 sample with the group's display
+depth, LDR, in camera order. A passthrough group has one implicit full-target post group.
+
+`S`, its multisampled twin, the group depth and the display depth are created while planning a
+frame whose key (scene size, format, samples, display size) changed, and freed 3 frames after
+their group last rendered intermediately (`targets.rs` `GroupTextures`); `RenderStats::
+{textures_created, target_bytes, intermediate_groups, post_groups, post_passes}` report them.
+`S` persists until the next frame's plan, so `Renderer::capture_scene_hdr` reads the last frame's
+scene color (as float RGBA; `Err` in Direct mode) and a windowed capture replays an intermediate
+primary group by compositing again from `S` (no scene pass) into the offscreen target, then its
+display views, then the overlays. A windowed frame whose surface texture was unavailable
+(`Occluded`/`Timeout`: minimized or covered, and every frame of a background-mode window on
+macOS) skips every primary view, scene views included, so `S` then holds an older frame (or
+zeros): `GroupTextures::scene_frame` records the frame whose scene views `S` holds, and a replay
+(`GroupEncode::render_scene`) or `capture_scene_hdr` whose `S` is not the last frame's renders the
+scene views into it first (node draws as `CaptureReplay`, SceneRead and Distortion passes, the
+HdrScene overlays as `Capture`). `capture_scene_hdr` errs when the last frame had no primary scene
+view. The distortion buffer is sized from the post group's rect in `S` (half, or all of it), so
+it follows the render scale.
+
+The composite (`shaders/post/composite.wgsl`, `space3d-render-post/src/encode.rs` `PostState::encode_group`) is one
+full-screen triangle per post group, viewport and scissor on the group's rect in `D`. It reads
+`S` at the rect (a texel load when the rects have the same size — render scale 1 is exact —
+otherwise bilinear with every tap clamped inside the rect, so split screens never bleed),
+un-premultiplies transparent render-target groups, multiplies by the exposure (`2^stops` in
+Hdr, 1 in Ldr), applies the tonemapper (Hdr; `None` otherwise), dithers (±1 LSB triangular in
+the encoded space, seed `pcg(0x9E3779B9 ^ frame)` with `frame = Time::frame`), encodes for `D`
+(hardware sRGB, manual sRGB for 8-bit non-sRGB surfaces, linear for float) and re-premultiplies
+(alpha is always kept). Its parameters (`post/chain.rs` `GpuPost`, one 256-byte slot per post
+group) are shadow-diffed like every renderer buffer and hold nothing per-frame; the dither and
+animated-grain seeds, which change every frame, are uploaded 64 frames at a time (`SeedWindow`:
+one aligned 16-byte slot per frame and group, bound with a second dynamic offset), so a still
+scene uploads nothing in 63 of 64 frames. Pipelines are per (output format, output
+kind) (`S3D_POST_OUT` override); the input bind group per scene texture generation. Effects
+(bloom, auto exposure, FXAA, lens, grading, distortion) are the post area's slots in the same
+shader and chain.
+
+Render targets take a `RenderTargetDesc` (`RenderAssets::add_render_target_with`): `Hdr` creates
+them in `GraphicsCaps::hdr_format` (linear radiance; sampling materials read it unclamped and
+their camera's post tonemaps it), `samples > 1` gives them a multisampled color and depth
+(resolved into the texture) for Direct passes. Depth textures are sampleable (`TEXTURE_BINDING`)
+at 1 sample, and multisampled only where multisampled depth can be resolved
+(`GraphicsCaps::msaa_depth_resolve`: not on GL, where a sampled multisampled texture needs GLES
+3.1).
+
+Tests: `tests/frame_modes.rs` (modes, exactness of passthrough, tonemapper monotonicity,
+exposure linearity, Ldr-fallback parity, alpha, compact HDR, split screen, gizmo display view,
+PiP, render scale, HDR and MSAA render targets, determinism, lazy resize, steady state, WebGL2
+override parity), `tests/capture_hdr.rs`, `frame::tests::replay::{replay_path_equals_frame_output,
+occluded_window_captures_render_the_skipped_scene_views}` (a `simulate_occluded` renderer stands in
+for the window),
+`tests/alloc_frame.rs` (allocations per mode), `tests/gl.rs` (the portability scenes in Hdr and
+Ldr on ANGLE); `benches/frame.rs` (Direct vs Hdr minimal at 1080p).
+
+## Render nodes, scene depth and overlay stages
+Render nodes (`node.rs`, `frame/nodes.rs`, graphics spec §1.4–§1.8) draw into frame-owned
+passes. The renderer keeps a snapshot of the `RenderNodes` resource (re-read only when its
+generation changes, like the overlay snapshot) with one sorted slot list per scheduling list —
+Opaque, Skybox, Transparent, depth-reading Transparent, Distortion — ordered by `(order,
+registration, slot)`, and per node the slot bits of each list and of its negative-order slots.
+Each frame (`prepare_nodes`, after the views are prepared and before GPU culling): every node's
+`prepare` (with `&mut Resources`, the frame's `ViewInfo`s, the staging uploader and the encoder),
+then per camera view every node's `prepare_view` with the `PassTarget` each slot will draw with
+there. The returned masks (views × nodes, reused) are cut to the slots that can draw in the view
+(Distortion slots only in a distortion-enabled post group's settings camera) and reduced to the
+view's *work bits* (`nodes::work`); `prewarm` runs for each `(slot, PassTarget)` not seen before
+(tracked per node, kept across snapshots). Views with no node work record exactly what they did
+before nodes existed.
+
+In a view's scene pass (`passes.rs` `encode_view`): Opaque slots of negative order, the built-in
+opaque batches, the other Opaque slots, the Skybox slots, Transparent slots of negative order,
+the built-in blended batches (`ViewData::opaque_end` splits the view's draws; without node work
+between them the batches are one `encode_draws` call as before), the other non-reading
+Transparent slots, and the depth-reading ones when they draw in-pass. Node draws get the view's
+viewport and scissor, which are restored before built-in draws resume. The pass stores depth only
+when a reader of this view's depth has work: its SceneRead pass, the Distortion writers of its
+post group, or HdrScene overlays reading depth (after the last primary scene view). After the
+pass, by the depth matrix of `docs/graphics/frame.md`: a depth resolve
+(`shaders/frame/depth_resolve.wgsl`, the minimum of the samples into the group's
+`ResolvedDepth`, created at frame start by `ensure_resolved_depth`) for multisampled groups on
+read-only-depth devices, then the SceneRead pass — single sample, `Load` on the resolved color,
+the depth attached read-only (`depth_ops: None`) or not at all (GL) and bound in group 1 — or,
+for GL with MSAA or several views sharing a multisampled target (a later view would load
+multisampled content without the single-sample pass's draws), the in-pass fallback with the far
+dummy bound. Scene views of a post group's settings camera then run the Distortion pass into the
+group's persistent distortion buffer (`PostState::distortion_target`, created while preparing).
+
+Group 1 bind groups (`SceneInputs`): the far dummy (1×1 `R32Float` = 1.0) with the 0 EV
+exposure dummy, and one per depth texture read (created on first use, keyed by the view, dropped
+3 frames after the last use; their creation order gives `SceneDepthRef::generation`). Depth is
+sampled through a nearest sampler (binding 2): GLES 3.0 depth textures are incomplete unless
+filtered nearest, and `textureLoad` uses the texture's own (linear) filter state on GL.
+
+Overlays (`overlay.rs`) are split by `stage()`, read with `scene_reads()` at the start of every
+frame (`OverlayCache::sync`). HdrScene overlays run after the primary target's last scene view
+(`FrameState::hdr_scene_view`): in Direct mode right after that view into `D`; otherwise at the
+start of `finish_group`, into `S` before the composites; one pass, `prepare_scene` → `prepare` →
+`render` per overlay, the target at `OverlayTarget` size = scene size, `scale_factor ×
+render_scale`. AfterTonemap overlays run where all overlays ran before. Capture replays call
+node `draw`s with `FrameKind::CaptureReplay` (Direct groups: SceneRead passes included) and
+HdrScene overlays only for Direct primary groups (kind `Capture`); intermediate groups
+composite again from `S`, which already holds them — unless the frame skipped the scene views
+(above). Overlays build shaders on the pass's group 1 with `OverlayScene::scene_wgsl()`
+(`scene_wgsl_for(OverlayScene::depth_access())`: `SampledOnly` with depth, else `None`).
+
+`Renderer::prewarm` walks the last frame's views (and each requested extra format on primary
+views): forward pipelines for the requested materials × instance layouts, every node's `prewarm`
+for its slots' targets, and the composite pipelines of the intermediate groups' targets.
+
+Tests: `tests/nodes.rs` (order around the built-ins, masks, lifecycle, every depth row against an
+analytic plane, in-pass fallback, Distortion plumbing, renderer id, poisoning, prewarm),
+`tests/overlay_stages.rs` (incl. `hdr_scene_overlay_composes_scene_wgsl`: occlusion by
+`s3d_scene_occluded` matches the scene's coverage pixel for pixel),
+`frame::tests::replay::{prepare_once_per_frame_not_in_replay, distortion_buffer_holds_the_writers_output,
+distortion_buffer_is_sized_from_the_scene_rect, hdr_scene_overlay_not_replayed_in_hdr}`,
+`tests/alloc_frame.rs` ("nodes"), `tests/gl.rs::gl_backend_reads_scene_depth` (ANGLE).
+
+## Depth views, view bind groups and GPU timings
+The lighting (`lighting/mod.rs`, the materials area's contract, graphics spec §2.6) is called at
+fixed points of `render_frame`: `prepare` after the asset uploads (cubemap conversion, IBL
+bakes), `depth_views` once the camera views are recorded (the shadow maps it wants, fitted to
+those views), `fill_view` for each camera's `GpuView` (environment, sky and shadow fields; the
+camera uniforms are written once, after it, so a still scene still uploads nothing) and
+`view_resources` for group 0.
+
+**Group 0** (`Pipelines::view_bgl` = `FrameLayouts::view`) is the view uniform (binding 0,
+dynamic offset) and the lighting inputs (bindings 1–6: environment specular and irradiance
+cubes, BRDF LUT, their sampler, the shadow map and its comparison sampler). Bind groups are
+cached per lighting resource key and views-buffer generation (`frame/depth.rs`
+`ViewBindGroups`, dropped 3 frames after their last use): camera views bind their camera's
+resources, depth views the neutral ones (the shadow map is their attachment). Every view
+records its bind group index (`ViewData::bind_group`), so built-in draws, node draws and
+HdrScene overlays bind the right one.
+
+**Depth views** (`frame/depth.rs`) are views without color. Today the lighting requests one:
+the directional shadow (`lighting/shadow.rs`: the lowest-entity `DirectionalLight` with a
+`DirectionalShadow`, fitted per `ShadowFit` and snapped to whole texels; casters by
+`extract::source_casts` from `ShadowMode` and the blend mode; the raster slope bias scales with
+the filter's reach). Each request of
+`Lighting::depth_views` (or of `crate::testing`) gets a `GpuView` slot after the camera views'
+(its `view_proj` the light matrix, all other fields zero), and its draws go through the camera
+views' source loop (`FrameState::record_sources`) with the request's frustum and only the
+opaque sources whose material casts (`extract::source_casts`). On GPU paths it is one more
+frustum slot: its jobs share the culling dispatches of every view reading the same source
+buffers (no extra dispatch while the frame has at most 64 views), with their own output regions
+and indirect args after the camera views' (the stats readback copies the camera views' args
+only). On `CpuDirect` its sources are CPU-culled like a camera's. After the culling compute and
+before the first camera view, each depth view is one depth-only pass (clear 1.0, store) with
+`Pipelines::depth`: `shaders/depth.wgsl` composed with the instance layout, `PassKind::Depth`
+(vertex stage only, group 0 only) or `DepthMask` (alpha-masked casters: the material's texture
+set in group 1, `fs_mask` discarding below its `alpha_cutoff`; `extract::caster_pass` picks it), depth test `Less` with writes, the
+request's depth bias, back faces culled unless double-sided; cached per (key, bias). Custom
+shaders are not applied (vertex hooks do not displace shadows). Depth views are never part of
+node phases, overlays, post or capture replays. `RenderStats::{depth_views, shadow_casters,
+shadow_draw_calls}`.
+
+**GPU timings** (`space3d-gpu/src/timing.rs`, `FrameSettings::gpu_timing`): the `GpuTimer` hands out two query
+indices per pass (pass-level `timestamp_writes`: cull, shadow, scene, depth_resolve,
+scene_read, distortion, overlays.hdr, post.*, overlays, nodes' passes through
+`PrepareContext::{compute,render}_timestamps`) from one 256-entry query set per timed frame, in
+a ring of 5. A frame's query set is resolved only after its GPU work completed
+(`Queue::on_submitted_work_done` marks it; the next frame's encoder resolves and copies it,
+mapped on that submission): Metal writes a render pass's boundary samples asynchronously, and a
+resolve in the same command buffer read the scene pass's begin and end from different frames.
+`collect` turns a mapped copy into `GpuTimings` (the resource is updated when it changes), 2–5
+frames late. With every ring entry busy a frame is not timed; timing off records nothing.
+
+Tests: `tests/depth_views.rs` (a probe node samples the map in the camera pass: caster depths on
+every path, blended materials excluded, light-frustum culling on CPU and GPU, no extra dispatch,
+the `DepthMask` pipeline, several maps, a still scene uploading nothing; also on ANGLE),
+`frame::tests::replay::depth_views_are_never_replayed_and_share_view_bind_groups`,
+`pipeline::depth::tests`, `tests/gpu_timings.rs`, `tests/alloc_frame.rs` ("depth_views",
+"timings"), `tests/footprint.rs` (ignored: process memory per mode, macOS).
+
+## Graphics areas (summary)
+
+The frame above hosts four areas built on its contracts (spec §2.6); each has its own page in
+`docs/graphics/` and an overview in [`docs/graphics.md`](../../docs/graphics.md).
+
+* **Materials and lighting** (`material.rs`, `lighting/`, `space3d-render-extract`, `frame/draws.rs`,
+  `pipeline/forward.rs`, `shaders/forward.wgsl`): `Material` carries base color, normal,
+  metallic-roughness, occlusion (ORM packing: one sample) and emissive maps, a `BlendMode`
+  (opaque, alpha mask with alpha-to-coverage under MSAA, alpha, premultiplied, additive),
+  `ShadowMode`, a UV transform and per-map UV sets; the pipeline class bits and texture kinds
+  select forward-shader variants through overrides (one module per layout × kinds × ext stream).
+  Tangents come from the mesh's ext stream (slot 2) or per-pixel frames. `LightingSettings`
+  chooses `Classic` (the legacy model, pixel-identical) or `Standard` (GGX / Smith / Schlick with
+  multiple-scattering IBL). `Lighting::prepare` uploads cubemaps (panoramas converted on the
+  GPU), bakes environments (irradiance + GGX-prefiltered specular: compute, or render passes on
+  GL, budgeted per frame there), picks the shadow light and fits its map (texel-snapped, a
+  camera-frustum or a fixed-box fit); the frame draws its depth view and binds the results in the
+  view bind group (bindings 1–6). The skybox is a built-in render node (`space3d/skybox`) in the
+  Skybox phase.
+* **Post** (`post/`): per post group, auto exposure (a compute histogram or, on WebGL2, a render
+  pass chain; 1×1 exposure texture, read back without blocking), the bloom chain (position-stable
+  prefilter at half the rect, a reference chain of `mip_count` levels, B-spline upsampling;
+  `Rg11b10Ufloat` or `Rgba16Float` from the texture pool), then one composite pass — distortion
+  apply, exposure, bloom, vignette, grading, tonemapper, LUT, grain, dither, output encoding —
+  and FXAA when on. `DistortionMaterial` meshes are the built-in node `space3d/distortion-meshes`;
+  writers draw into the post group's `DB` in the Distortion phase through `DISTORTION_WGSL`.
+* **Particles** (`crates/space3d-particles`): one render node (`space3d/particles`). Its
+  `prepare` replays the fixed ticks logged since the last frame (render-on-demand equals
+  render-every-tick): on the GPU backend `simulate`, `emit`, `mark` and `scatter` dispatches and a
+  per-view bitonic sort for `ByDistance` layers, drawn with indirect draws; on the CPU backend
+  (WebGL2) the same tick log, ring slots and RNG in Rust. Ribbons and beams are CPU-built strips
+  on every backend. Draws land in the Transparent (or SceneRead, for soft particles) and
+  Distortion slots, culled per view by each item's bounds; light flashes are `PointLight` child
+  entities.
+* **Quality** (`quality.rs`): `GraphicsQuality::{Low, Medium, High, Ultra}` sets every area's
+  performance knobs coherently (render scale, MSAA / FXAA, bloom chain, shadow map and filter,
+  IBL bake, shading model; particles through `ParticleSettings::for_quality_on`), picks a tier
+  per device (`recommended`: Low on GL, without float targets or without compute) and builds a
+  prewarm request per tier. `apply` remembers each camera's authored post settings, so switching
+  tiers is lossless.
+
+The Battle reference scene of spec §4.4 (`space3d_stories::showcase`) exercises all of it: 1.5 ms
+GPU, 1.45 ms CPU per 1080p frame on the Dev machine (`docs/performance.md`, "Phase I").
 
 ## Custom shaders
 A `CustomShader` is WGSL spliced into the built-in forward shader, registered with
@@ -283,6 +582,11 @@ hook. This is how per-instance custom data is consumed: `tests/custom_shader.rs`
 user `InstanceData` whose `Custom(0)`/`Custom(3)` attributes set each instance's color, on
 every draw path (GPU culling copies whole instances, custom bytes included).
 
+A hook cannot declare bindings, so a game hands it per-frame values with the `ShaderGlobals`
+resource: four floats of its own, read as `view.globals` (a clock for swaying foliage, say).
+The engine never reads them; without the resource they are zero. Render nodes and overlays see
+the same member through `VIEW_WGSL`. Shadow and depth passes do not run vertex hooks.
+
 Each (instance layout, sRGB mode, texture kind, shader version) gets its own module and
 pipelines, cached like the built-in ones; the material's shader is part of its identity and
 of the batch order. `update_shader` (hot reload) bumps a version that drops the old
@@ -293,15 +597,26 @@ cannot run alike on every backend: resources of its own (the forward pipeline la
 bindings for them, so their pipeline would be invalid), workgroup memory (`var<workgroup>`,
 used or not: WGSL allows it in compute shaders only, and backends disagree about it in the
 vertex and fragment stages the hooks run in — Metal accepts it, GL and browsers reject it),
-any other address space but `function`/`private`, and `override` constants without a default
-(the pipeline sets none). Its pipeline is then created inside validation and internal error
+any other address space but `function`/`private`, `override` constants without a default
+(the pipeline sets none). What WebGL2 / GLES 3.0 cannot compile is checked too. GLSL ES 3.00
+lacks `countOneBits`, `reverseBits`, `extractBits`, `insertBits`, `firstLeadingBit`,
+`firstTrailingBit`, `countTrailingZeros`, `ldexp`, `dot4I8Packed`/`dot4U8Packed`,
+`unpack4xI8`/`unpack4xU8` and `textureGather*`, and naga's GLSL backend emits them anyway. The
+forward entry points are also translated to GLSL ES 3.00 once, to catch what naga refuses there
+(`textureNumLevels`, `pack4x8unorm`, …). Such a shader is rejected only on devices that compile
+GLSL ES 3.00 (GL without compute shaders: WebGL2, GLES 3.0), where it cannot build. Everywhere
+else it builds and draws as it did before the graphics upgrade, and `Renderer::shader_warning`
+(plus one `tracing` warning) reports that it will not run on WebGL2. `CustomShader` has the
+per-backend table. Tests: `pipeline::tests::custom_shaders_using_what_webgl2_lacks_are_rejected_there_and_warned_elsewhere`,
+and `tests/custom_shader.rs::custom_shaders_using_what_webgl2_lacks_run_where_supported`, which
+also runs on ANGLE. Its pipeline is then created inside validation and internal error
 scopes, so no error reaches the uncaptured-error handler: a failure is logged once, reported
 by `Renderer::shader_error`, and the draws of that pipeline key fall back to the built-in
 shader. Native backends answer the scopes immediately. In the browser the answer
 arrives asynchronously: the pipeline is used meanwhile, the answer is polled every frame
 (`Pipelines::poll_pending`), and an invalid pipeline is then replaced by the built-in one —
 so an invalid custom pipeline costs at most the few frames until the browser answers
-(`frame::tests::custom_pipelines_rejected_asynchronously_fall_back` injects such an answer;
+(`frame::tests::meshes::custom_pipelines_rejected_asynchronously_fall_back` injects such an answer;
 `tests/custom_shader.rs::custom_shaders_declaring_their_own_bindings_fall_back`,
 `custom_shaders_using_workgroup_memory_fall_back`).
 Culling still uses the instance's position and scale (a vertex hook that moves geometry far
@@ -317,22 +632,26 @@ and reused only once the map callback reports the GPU is done with them, so it i
 frame-in-flight-aware ring: no write-after-read hazards, and no staging allocation in the
 steady state. Writes larger than a chunk are split into chunk-sized pieces (recorded in order,
 so ordering against other commands is unchanged). Every chunk is therefore interchangeable,
-and idle chunks beyond twice the busiest frame of the last 128–256 recalls are released: the
-ring follows the actual upload volume. (`wgpu::util::StagingBelt` was replaced because it never
+and idle chunks beyond what recent frames needed (twice the busiest frame, or the busiest frame
+for every frame still queued plus one) are released: the ring follows the actual upload volume.
+`render_frame` keeps at most three frames in flight (`frame::MAX_FRAMES_IN_FLIGHT`: it waits for
+the frame submitted three frames earlier, native only), so without a window to pace it — an
+unpaced `App::update` loop, a headless batch render — the queue, and the ring with it, stays
+bounded instead of following the GPU's backlog (Metal accepts 4096 command buffers). (`wgpu::util::StagingBelt` was replaced because it never
 frees a chunk and creates one of exactly the request size whenever a write is larger than every
 chunk it has, so a growing upload leaked one mapped chunk per frame. `queue.write_buffer_with`
 was rejected: it allocates a fresh staging buffer per call in wgpu-core and runs before the
 encoder's copies.) Copies ≥ 1 MiB are split across rayon workers on native
 (`copy_to_staging`, disjoint `WriteOnly` sub-slices; checked byte for byte without a GPU in
 `gpu::tests::parallel_staging_copies_are_exact` and pixel for pixel — one instance per pixel
-of a 3.2 MB buffer — in `tests/instancing.rs::parallel_staging_copies_deliver_every_instance`).
+of a 3.2 MB buffer — in `tests/it/instancing.rs::parallel_staging_copies_deliver_every_instance`).
 
 ### Change detection
 * **User buffers** — explicit dirty ranges (`DirtyRanges`: sorted, merged when adjacent or within
   16 instances; at most 64 ranges — once saturated, a new range within the set's average
   spacing of a neighbour is folded into it in O(1), otherwise the closest pair is merged).
   >50 % dirty → one full copy
-  (`tests/instancing.rs::more_than_half_dirty_uploads_the_whole_buffer`).
+  (`tests/it/instancing.rs::more_than_half_dirty_uploads_the_whole_buffer`).
 * **Renderer-owned buffers** (`TrackedBuffer`: ECS instances, per-view visible instances, view
   uniforms, materials, cull jobs/params, args templates, run meta) keep a CPU shadow; writes are
   compared with it and only differing byte ranges are uploaded. Result: an unchanged scene with a
@@ -345,7 +664,7 @@ of a 3.2 MB buffer — in `tests/instancing.rs::parallel_staging_copies_deliver_
 ### Persistent buffers and growth
 `GrowBuffer` never reallocates per frame: capacity grows 1.5× (256-byte aligned) or exactly for
 `Static` data (pushing one instance per frame for 1000 frames reallocates a `Dynamic` buffer
-at most 20 times: `tests/instancing.rs::growing_dynamic_buffers_reallocate_logarithmically`); reallocation bumps a generation so dependent bind groups are rebuilt, and tracked
+at most 20 times: `tests/it/instancing.rs::growing_dynamic_buffers_reallocate_logarithmically`); reallocation bumps a generation so dependent bind groups are rebuilt, and tracked
 buffers re-upload their shadow. wgpu zero-initializes new buffers, which the shadow diff relies on.
 
 ### Mesh arena
@@ -429,7 +748,7 @@ other materials or meshes are drawn whole whatever their sort order — and the 
 logged once; a partially visible ECS batch that no longer fits `cpu_visible` (which
 accumulates every view's) is drawn whole from `ecs`, unculled; `cull_out` and the indirect
 args (with their records) are bounded by the storage-binding checks of GPU culling
-(`frame::tests::ecs_instances_past_max_buffer_size_are_cut_not_fatal`,
+(`frame::tests::buffer_limits::ecs_instances_past_max_buffer_size_are_cut_not_fatal`,
 `partially_visible_ecs_past_max_buffer_size_is_drawn_unculled`; both run on a device created
 with those limits, so wgpu validates them). The other renderer buffers (materials, view
 uniforms, cull jobs and params, draw templates, run meta) grow with the number of distinct
@@ -454,7 +773,7 @@ out and back (no re-boxing). Large staging copies, ECS gathers and diffs, block-
 refreshes and large CPU culling batches use rayon parallel iterators, whose `join`-based jobs
 live on the stack (`scope.spawn` would box every task). `RenderStats::cpu_reallocations`
 counts scratch growth and is asserted to be 0 on steady frames
-(`tests/instancing.rs::static_buffer_and_static_scene_upload_nothing_after_first_frame`,
+(`tests/it/instancing.rs::static_buffer_and_static_scene_upload_nothing_after_first_frame`,
 `tests/alloc.rs`).
 
 **wgpu's per-frame bookkeeping does allocate**, and it is the whole remainder: command
@@ -478,6 +797,11 @@ wgpu-hal's Metal backend allocates in every compute dispatch and bind, so the GP
 count grows with the number of culling dispatches — two per source buffer (and window of 64
 views), whatever the number of views: 40 explicit buffers seen by 4 views allocate 298 times
 per frame on `GpuMultiDraw` (544 when every view had its own dispatches; `CpuDirect`: 124).
+
+`tests/alloc_frame.rs` pins the graphics frame modes the same way: Direct 76, Hdr / Ldr /
+passthrough 106 (one composite pass more), render nodes 119 (Direct plus one SceneRead pass
+and three node draws), a depth view 103 and GPU timings 100 per frame on Metal; the renderer's
+own work allocates nothing in any of them.
 
 `tests/alloc.rs` pins this: a scene with 40k moving ECS entities (two materials, one
 textured), a 100k-instance dynamic buffer rewritten every frame, an f16 buffer and a custom
@@ -503,7 +827,7 @@ copies its args (20 B per culled batch) into one of three `MAP_READ` buffers, ma
 frame's submission completes (`map_buffer_on_submit`); a later frame sums a mapped copy
 (`readback.rs`). Nothing waits for the GPU, so `instances_drawn`, `culled` and `triangles` of
 GPU-culled batches are those of an earlier frame, named by `gpu_counts_frame`: normally the
-previous one (1 frame of latency; `tests/instancing.rs::gpu_culling_stats_are_read_back`), 2–3
+previous one (1 frame of latency; `tests/it/instancing/culling.rs::gpu_culling_stats_are_read_back`), 2–3
 when the GPU runs behind, and a frame is not read back at all while all three buffers are in
 flight. Until the first copy is read (e.g. the first GPU-culling frame) those batches count as
 fully drawn and `gpu_counts_frame` is `None`; CPU-culled batches always report the current
@@ -520,13 +844,17 @@ wgpu's device-wide snatch lock for the whole GPU wait, which stalled `queue.pres
 destruction on the main thread (`capture_blocking` waits on the calling thread for its own
 submission only). Windowed renderers re-record the last frame's primary
 views into the offscreen target before copying (surface textures are not readable), at the
-size those views were prepared for. `resize`/`set_msaa_samples` reallocate the headless target
+size those views were prepared for, then run the overlays (`OverlayTargetKind::Capture`) on top
+of them — views first, as in a frame (`Renderer::encode_capture_replay`;
+`frame::tests::viewports::capture_replay_draws_overlays_after_the_views` forces the replay headless and
+checks it equals the frame). Surface overlays get the frame's view format (the sRGB view of a
+browser canvas), not the surface texture's. `resize`/`set_msaa_samples` reallocate the headless target
 lazily at the next frame, so a capture in between still returns the last rendered frame.
 `render_to_image(&mut App)` propagates transforms, renders one frame without advancing time and
 blocks for the capture (native only). Output is deterministic on one machine on every draw
 path: fixed-key hashing, stable sorts with sequence tie-breaks, order-preserving GPU compaction
 (no atomics decide positions), no time-dependent state in the renderer
-(`tests/instancing.rs::blended_instances_render_deterministically_on_every_path` renders
+(`tests/it/instancing.rs::blended_instances_render_deterministically_on_every_path` renders
 overlapping alpha-blended instances repeatedly and against CpuDirect).
 
 ## GPU errors and surfaces
@@ -615,14 +943,19 @@ the pre-`render-fixes` renderer, with one unordered dispatch per view and buffer
 instances, 2 views) are unchanged within noise (25 → 9 dispatches).
 
 ## Known limitations
-* No shadows, IBL or post-processing; lighting is metallic/roughness Blinn-Phong with Schlick
-  Fresnel, 4 directional + 16 point lights.
+* 4 directional + 16 point lights per view (with more, the 16 nearest to the view's camera, in
+  query order; with at most 16, every light in query order); one directional light casts
+  shadows (no cascades, no point or spot shadows); lights are global (every view sees them).
+* Transparent meshes and particles are two order spaces: blended meshes by `render_order`, then
+  the particle node's draws (no order-independent transparency).
 * After a `Lost` surface the platform runner attaches a new one on a later redraw (throttled
   to once per second), so the window can stay blank briefly.
 * Layer indices past a texture array's last layer sample the unused padding layer on GL for
   square arrays of 6k layers (other backends clamp to the last layer).
 * GPU-culled visible counts in `RenderStats` lag by 1–3 frames (read back without blocking).
-* Transparent instances are not depth-sorted within a batch.
+* Transparent instances are sorted back to front only with
+  `LightingSettings::transparent_sort` (`PerInstance`, up to a cap per view); by default they draw
+  in batch order.
 * ECS extraction interns materials and checks meshes serially (the matrix gather and diff are
   parallel); instance layouts whose position is not f32/f16 are not culled per instance.
 * ECS entities past `max_buffer_size / 64` are not all drawn (the largest batches are cut).

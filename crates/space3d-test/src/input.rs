@@ -22,7 +22,7 @@ use crate::keys::ALL_KEYS;
 use serde::{Deserialize, Serialize};
 use space3d_core::glam::Vec2;
 use space3d_core::{App, Plugin, Stage, Time};
-use space3d_platform::{GamepadAxis, GamepadButton, Input, KeyCode, MouseButton, TouchPhase};
+use space3d_platform::{GamepadAxis, GamepadButton, Input, KeyCode, MouseButton, MouseButtonCause, TouchPhase};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -35,6 +35,39 @@ enum MouseButtonDef {
     Back,
     Forward,
     Other(u16),
+}
+
+/// Wire form of a [`MouseButtonCause`] (a foreign `#[non_exhaustive]` enum: serde's remote
+/// derive cannot cover it). A cause this version does not know is written as the nearest one.
+#[derive(Serialize, Deserialize)]
+enum MouseButtonCauseWire {
+    Device,
+    FocusLost,
+    OsReconciled,
+}
+
+mod mouse_button_cause {
+    use super::{MouseButtonCause, MouseButtonCauseWire};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(cause: &MouseButtonCause, s: S) -> Result<S::Ok, S::Error> {
+        match cause {
+            MouseButtonCause::Device => MouseButtonCauseWire::Device,
+            MouseButtonCause::OsReconciled => MouseButtonCauseWire::OsReconciled,
+            // `FocusLost`, and any cancel added later.
+            _ if cause.is_cancel() => MouseButtonCauseWire::FocusLost,
+            _ => MouseButtonCauseWire::Device,
+        }
+        .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<MouseButtonCause, D::Error> {
+        Ok(match MouseButtonCauseWire::deserialize(d)? {
+            MouseButtonCauseWire::Device => MouseButtonCause::Device,
+            MouseButtonCauseWire::FocusLost => MouseButtonCause::FocusLost,
+            MouseButtonCauseWire::OsReconciled => MouseButtonCause::OsReconciled,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -61,6 +94,11 @@ enum GamepadButtonDef {
     DPadDown,
     DPadLeft,
     DPadRight,
+    LeftTrigger,
+    RightTrigger,
+    LeftThumb,
+    RightThumb,
+    Mode,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,7 +120,7 @@ const MOUSE_BUTTONS: [MouseButton; 5] = [
     MouseButton::Forward,
 ];
 
-const GAMEPAD_BUTTONS: [GamepadButton; 12] = [
+const GAMEPAD_BUTTONS: [GamepadButton; 17] = [
     GamepadButton::South,
     GamepadButton::East,
     GamepadButton::North,
@@ -95,6 +133,11 @@ const GAMEPAD_BUTTONS: [GamepadButton; 12] = [
     GamepadButton::DPadDown,
     GamepadButton::DPadLeft,
     GamepadButton::DPadRight,
+    GamepadButton::LeftTrigger,
+    GamepadButton::RightTrigger,
+    GamepadButton::LeftThumb,
+    GamepadButton::RightThumb,
+    GamepadButton::Mode,
 ];
 
 const GAMEPAD_AXES: [GamepadAxis; 6] = [
@@ -107,7 +150,11 @@ const GAMEPAD_AXES: [GamepadAxis; 6] = [
 ];
 
 /// One input injection. Positions are physical pixels (origin top-left).
+///
+/// `#[non_exhaustive]`: variants get added ([`InputEvent::MouseCancel`] was), so a `match` needs
+/// a wildcard arm. Scripts written before still load and play as they did.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum InputEvent {
     /// Key goes down.
     KeyDown(KeyCode),
@@ -127,6 +174,21 @@ pub enum InputEvent {
     MouseDown(#[serde(with = "MouseButtonDef")] MouseButton),
     /// Mouse button goes up.
     MouseUp(#[serde(with = "MouseButtonDef")] MouseButton),
+    /// Mouse button is released *without a release event of the device*: the window lost the
+    /// focus ([`MouseButtonCause::FocusLost`]) or the OS showed the button up
+    /// ([`MouseButtonCause::OsReconciled`]). What [`InputRecorder`] records for such a release
+    /// instead of a plain [`InputEvent::MouseUp`], and what a script plays back with
+    /// `Input::release_mouse_button`: the UI registers no click and no drop, and
+    /// `MouseButtonEvent::cancelled()` is `true`. With [`MouseButtonCause::Device`] it is a plain
+    /// release.
+    MouseCancel {
+        /// The button.
+        #[serde(with = "MouseButtonDef")]
+        button: MouseButton,
+        /// Why it was released.
+        #[serde(with = "mouse_button_cause")]
+        cause: MouseButtonCause,
+    },
     /// Scroll in lines.
     Wheel(Vec2),
     /// Touch event for one finger.
@@ -182,6 +244,7 @@ impl InputEvent {
             InputEvent::MouseLeft => input.inject_mouse_left(),
             InputEvent::MouseDown(b) => input.inject_mouse_button_down(*b),
             InputEvent::MouseUp(b) => input.inject_mouse_button_up(*b),
+            InputEvent::MouseCancel { button, cause } => input.release_mouse_button(*button, *cause),
             InputEvent::Wheel(d) => input.inject_wheel(*d),
             InputEvent::Touch { id, phase, position } => input.inject_touch(*id, *phase, *position),
             InputEvent::GamepadConnected(id) => input.inject_gamepad_connected(*id),
@@ -329,6 +392,12 @@ impl InputScript {
     /// Mouse button up at `tick`.
     pub fn mouse_up(self, tick: u64, button: MouseButton) -> Self {
         self.at(tick, InputEvent::MouseUp(button))
+    }
+
+    /// Mouse button released as a cancel at `tick` ([`InputEvent::MouseCancel`]): no click, no
+    /// drop.
+    pub fn mouse_cancel(self, tick: u64, button: MouseButton, cause: MouseButtonCause) -> Self {
+        self.at(tick, InputEvent::MouseCancel { button, cause })
     }
 
     /// Move to `position` and press at `tick`, release at `tick + 1`.
@@ -601,6 +670,7 @@ impl InputRecorder {
             .chain(self.mouse.iter().copied())
             .filter(|b| input.mouse_pressed(*b))
             .collect();
+        let mouse_from = out.len();
         diff_buttons(
             &self.mouse,
             &mouse,
@@ -611,6 +681,7 @@ impl InputRecorder {
             InputEvent::MouseUp,
             |b| vec![InputEvent::MouseDown(b), InputEvent::MouseUp(b)],
         );
+        cancel_releases(&mut out[mouse_from..], input);
         self.mouse = mouse;
         if input.wheel_delta() != Vec2::ZERO {
             out.push(InputEvent::Wheel(input.wheel_delta()));
@@ -651,9 +722,15 @@ impl InputRecorder {
             }
         }
         for t in input.just_ended_touches() {
+            // A touch the system cancelled is no tap: it replays as cancelled.
+            let cancelled = input.just_cancelled_touches().iter().any(|c| c.id == t.id);
             out.push(InputEvent::Touch {
                 id: t.id,
-                phase: TouchPhase::Ended,
+                phase: if cancelled {
+                    TouchPhase::Cancelled
+                } else {
+                    TouchPhase::Ended
+                },
                 position: t.position,
             });
         }
@@ -729,6 +806,44 @@ impl InputRecorder {
     }
 }
 
+/// Turn the `MouseUp`s of a frame's diff whose release was a cancel (the cause in
+/// [`Input::mouse_button_events`]: focus loss, OS state) into [`InputEvent::MouseCancel`]s. A
+/// button's last `MouseUp`s pair with its last release events, so what leaves the button up is
+/// what is recorded; a `MouseUp` without a release event (state changed behind `Input`'s back)
+/// stays one.
+fn cancel_releases(events: &mut [InputEvent], input: &Input) {
+    let mut buttons: Vec<MouseButton> = Vec::new();
+    for e in events.iter() {
+        if let InputEvent::MouseUp(b) = e
+            && !buttons.contains(b)
+        {
+            buttons.push(*b);
+        }
+    }
+    for b in buttons {
+        let is_up = |e: &InputEvent| matches!(e, InputEvent::MouseUp(x) if *x == b);
+        let ups = events.iter().filter(|e| is_up(e)).count();
+        let causes: Vec<MouseButtonCause> = input
+            .mouse_button_events()
+            .iter()
+            .filter(|e| !e.pressed && e.button == b)
+            .map(|e| e.cause)
+            .collect();
+        let unpaired = ups.saturating_sub(causes.len());
+        let mut causes = causes[causes.len().saturating_sub(ups)..].iter();
+        for (n, e) in events.iter_mut().filter(|e| is_up(e)).enumerate() {
+            if n < unpaired {
+                continue;
+            }
+            if let Some(&cause) = causes.next()
+                && cause.is_cancel()
+            {
+                *e = InputEvent::MouseCancel { button: b, cause };
+            }
+        }
+    }
+}
+
 /// Emit down/up/tap events for one kind of button, in a deterministic order.
 #[allow(clippy::too_many_arguments)]
 fn diff_buttons<T: Copy + Eq + std::hash::Hash + std::fmt::Debug>(
@@ -795,183 +910,4 @@ impl Plugin for InputRecorderPlugin {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn builder_orders_events_and_duration() {
-        let s = InputScript::new()
-            .key_up(5, KeyCode::KeyA)
-            .key_down(0, KeyCode::KeyA)
-            .at(5, InputEvent::Text("x".into()));
-        assert_eq!(s.duration(), 6);
-        assert_eq!(s.events()[0].tick, 0);
-        let at5: Vec<_> = s.events_at(5).cloned().collect();
-        assert_eq!(
-            at5,
-            vec![InputEvent::KeyUp(KeyCode::KeyA), InputEvent::Text("x".into())]
-        );
-        assert_eq!(s.events_at(3).count(), 0);
-        let later = s.then(&InputScript::new().tap_key(0, KeyCode::Space));
-        assert_eq!(later.duration(), 8);
-        assert_eq!(InputScript::new().duration(), 0);
-    }
-
-    #[test]
-    fn gestures_shape() {
-        let s = InputScript::new().swipe(2, 7, Vec2::ZERO, Vec2::new(100.0, 0.0), 4);
-        assert_eq!(s.len(), 6);
-        assert_eq!(s.duration(), 2 + 4 + 2);
-        assert_eq!(
-            s.events()[4].event,
-            InputEvent::Touch {
-                id: 7,
-                phase: TouchPhase::Moved,
-                position: Vec2::new(100.0, 0.0)
-            }
-        );
-        let p = InputScript::new().pinch(0, 1, Vec2::new(50.0, 50.0), 10.0, 30.0, 2);
-        assert_eq!(p.len(), 2 + 4 + 2);
-        let d = InputScript::new().drag(0, MouseButton::Left, Vec2::ZERO, Vec2::ONE, 3);
-        assert_eq!(d.duration(), 5);
-        assert_eq!(d.events().last().unwrap().event, InputEvent::MouseUp(MouseButton::Left));
-    }
-
-    #[test]
-    fn ron_roundtrip_all_variants() {
-        let s = InputScript::new()
-            .key_down(0, KeyCode::ArrowLeft)
-            .key_tap_same_frame(1, KeyCode::Enter)
-            .type_text(1, "hi")
-            .click(2, MouseButton::Other(9), Vec2::new(1.5, 2.5))
-            .at(3, InputEvent::MouseMotion(Vec2::X))
-            .at(3, InputEvent::MouseLeft)
-            .wheel(4, Vec2::new(0.0, -1.0))
-            .touch_tap(5, 3, Vec2::splat(4.0))
-            .at(6, InputEvent::GamepadConnected(2))
-            .gamepad_press(6, 2, GamepadButton::DPadUp, 2)
-            .gamepad_axis(7, 2, GamepadAxis::RightTrigger, 0.5)
-            .at(9, InputEvent::GamepadDisconnected(2))
-            .at(9, InputEvent::WindowSize(Vec2::new(640.0, 480.0)))
-            .at(10, InputEvent::ReleaseAll);
-        let text = s.to_ron().unwrap();
-        assert!(text.contains("ArrowLeft"), "{text}");
-        assert_eq!(InputScript::from_ron(&text).unwrap(), s);
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested/script.ron");
-        s.save(&path).unwrap();
-        assert_eq!(InputScript::load(&path).unwrap(), s);
-        assert!(matches!(InputScript::from_ron("nope"), Err(ScriptError::Ron(_))));
-    }
-
-    #[test]
-    fn any_deserializer_sorts_events() {
-        let text = r#"(events: [
-            (tick: 5, event: KeyUp(KeyA)),
-            (tick: 0, event: KeyDown(KeyA)),
-            (tick: 5, event: Text("x")),
-            (tick: 2, event: Wheel((0.0, 1.0))),
-        ])"#;
-        // Plain `ron::from_str` (not just `from_ron`) and JSON, also nested in another struct.
-        let s: InputScript = ron::from_str(text).unwrap();
-        let ticks: Vec<u64> = s.events().iter().map(|e| e.tick).collect();
-        assert_eq!(ticks, [0, 2, 5, 5]);
-        assert_eq!(s.duration(), 6);
-        assert_eq!(
-            s.events_at(5).cloned().collect::<Vec<_>>(),
-            [InputEvent::KeyUp(KeyCode::KeyA), InputEvent::Text("x".into())],
-            "same-tick order is kept"
-        );
-        #[derive(Deserialize)]
-        struct Level {
-            intro: InputScript,
-        }
-        let json = format!(
-            r#"{{"intro": {}}}"#,
-            serde_json::to_string(&s.clone().reversed_for_test()).unwrap()
-        );
-        let level: Level = serde_json::from_str(&json).unwrap();
-        assert_eq!(level.intro.events().first().unwrap().tick, 0);
-        assert_eq!(level.intro.duration(), 6);
-        let mut pushed = level.intro;
-        pushed.push(3, InputEvent::ReleaseAll);
-        assert_eq!(pushed.events()[2].tick, 3);
-    }
-
-    impl InputScript {
-        /// Events in reverse order (bypasses the sorted invariant to build unsorted input).
-        fn reversed_for_test(mut self) -> Self {
-            self.events.reverse();
-            self
-        }
-    }
-
-    #[test]
-    fn recorder_diffs_input_state() {
-        let mut input = Input::default();
-        let mut rec = InputRecorder::default();
-        rec.start(10);
-        input.inject_key_down(KeyCode::KeyW);
-        input.inject_key_tap(KeyCode::Space);
-        input.inject_mouse_move(Vec2::new(5.0, 5.0));
-        input.inject_touch(1, TouchPhase::Started, Vec2::ONE);
-        input.inject_gamepad_axis(0, GamepadAxis::LeftStickX, 0.25);
-        rec.observe(10, &input);
-        input.end_frame();
-        input.inject_key_up(KeyCode::KeyW);
-        input.inject_mouse_move(Vec2::new(7.0, 5.0));
-        input.inject_mouse_motion(Vec2::new(1.0, 0.0));
-        input.inject_touch(1, TouchPhase::Moved, Vec2::new(3.0, 1.0));
-        rec.observe(11, &input);
-        input.end_frame();
-        input.inject_touch(1, TouchPhase::Ended, Vec2::new(3.0, 1.0));
-        input.inject_gamepad_disconnected(0);
-        rec.observe(12, &input);
-        let s = rec.stop();
-        assert!(!rec.is_recording());
-        let at = |t| s.events_at(t).cloned().collect::<Vec<_>>();
-        assert_eq!(
-            at(0),
-            vec![
-                InputEvent::KeyDown(KeyCode::KeyW),
-                InputEvent::KeyTap(KeyCode::Space),
-                InputEvent::MouseMove(Vec2::new(5.0, 5.0)),
-                InputEvent::Touch {
-                    id: 1,
-                    phase: TouchPhase::Started,
-                    position: Vec2::ONE
-                },
-                InputEvent::GamepadConnected(0),
-                InputEvent::GamepadAxis {
-                    pad: 0,
-                    axis: GamepadAxis::LeftStickX,
-                    value: 0.25
-                },
-            ]
-        );
-        assert_eq!(
-            at(1),
-            vec![
-                InputEvent::KeyUp(KeyCode::KeyW),
-                InputEvent::MouseMove(Vec2::new(7.0, 5.0)),
-                InputEvent::MouseMotion(Vec2::new(1.0, 0.0)),
-                InputEvent::Touch {
-                    id: 1,
-                    phase: TouchPhase::Moved,
-                    position: Vec2::new(3.0, 1.0)
-                },
-            ]
-        );
-        assert_eq!(
-            at(2),
-            vec![
-                InputEvent::Touch {
-                    id: 1,
-                    phase: TouchPhase::Ended,
-                    position: Vec2::new(3.0, 1.0)
-                },
-                InputEvent::GamepadDisconnected(0),
-            ]
-        );
-    }
-}
+mod tests;

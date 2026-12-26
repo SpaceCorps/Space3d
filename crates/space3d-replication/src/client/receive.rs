@@ -6,38 +6,186 @@
 //!   `RemoteDespawned` then despawn. `FULL_RESET` → despawn every mapped entity not listed.
 //! * Per-entity `last_applied_tick`: a record older than or equal to it is skipped (safe under
 //!   reordering thanks to the snapshot invariant).
-//! * Component values with unresolved entity references are parked in [`PendingRefs`] and
-//!   retried after each snapshot (dropped after 1 s, when the holder despawns, or when a newer
-//!   value or a removal of the same component arrives).
+//! * Component values that hold entity references are kept in [`PendingRefs`]: a value whose
+//!   target is not known yet is *parked*, an applied one is *bound* to the `NetId`s it
+//!   resolved. Both are decoded again whenever one of the entities they asked for is spawned
+//!   (and only then: they are indexed by target), so a target that arrives late, or that left
+//!   the client's scope and came back as a new local entity, is picked up without the server
+//!   resending anything (design doc §8.2). A newer value, a removal of the component or the
+//!   despawn of the holder drops the kept value.
 
 use super::connection::{Connection, lost};
 use super::{ConnectionEvent, ConnectionState, FailReason, Mispredicted, NetClient, RemoteDespawned};
 use crate::mapping::DecodeCtx;
 use crate::protocol::control::{ControlMsg, TimeMsg};
 use crate::protocol::handshake::{Disconnect, HelloAuth, Reject, RejectCode, Welcome};
-use crate::protocol::snapshot::{SnapshotView, flags as sflags, op};
+use crate::protocol::snapshot::SnapshotView;
 use crate::protocol::{AckField, ChannelId, DataPacket, Packet, WireLimits, decode_packet};
 use crate::registry::{ClientMode, ReplicationRegistry};
 use crate::wire::{DecodeError, Reader};
-use crate::{Controlled, Interpolated, NetEntity, NetId, Predicted, Remote, Simulated, Tick};
+use crate::{FastMap, NetId, Predicted, Tick};
+use smallvec::SmallVec;
 use space3d_core::{Entity, Events, Resources, SystemCtx, TickRate, World};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
-/// Parked component values waiting for referenced entities. At most one value per
-/// `(holder, kind)`: a newer value (applied, parked or removed) replaces it, so a parked value
-/// is always the newest the server sent for that component.
+/// A kept component value that holds entity references (see [`PendingRefs`]).
+#[derive(Clone, Debug)]
+struct KeptRef {
+    kind: u16,
+    /// The value as the server sent it.
+    bytes: SmallVec<[u8; 16]>,
+    /// The `NetId`s decoding asked for: when the value was parked, the ones up to and including
+    /// the first that was unknown (a decoder stops there); when it was applied, all of them.
+    targets: SmallVec<[NetId; 2]>,
+    /// Waiting for a target the client does not have (`true`), or applied (`false`).
+    parked: bool,
+}
+
+/// What the client keeps of component values that hold entity references, at most one value
+/// per `(holder, kind)`: the newest the server sent, so a kept value is never older than what
+/// the world shows (a newer value applied, parked or removed replaces it).
+///
+/// * **Parked**: a target is not known yet; the value is decoded again when a snapshot spawns
+///   any entity it asked for, however long that takes (an entity that is out of the client's
+///   scope is simply not there yet). A value that asked for no entity at all (its wire form
+///   holds no reference the client could ever resolve) is dropped with a warning.
+/// * **Bound**: applied; remembers which `NetId`s it resolved. When one of them is spawned
+///   again (its entity left the client's scope and returned as a new local entity, so the
+///   component still points at the old, despawned one) the value is decoded again and
+///   rewritten.
+///
+/// Both kinds sit in one `(target, holder, kind)` index, so a snapshot that spawns entities
+/// looks up exactly the values that asked for them: what it costs does not grow with the
+/// number of values kept, and neither does applying a newer value.
+///
+/// Memory is bounded by the number of holders times reference components; nothing outlives
+/// its holder.
 #[derive(Default)]
 pub struct PendingRefs {
-    /// `(holder, kind, bytes, first seen)`.
-    pub entries: Vec<(NetId, u16, Vec<u8>, Tick)>,
+    /// Kept values, per holder.
+    kept: FastMap<NetId, SmallVec<[KeptRef; 1]>>,
+    /// `(target, holder, kind)` of every kept value: which values to decode again when
+    /// `target` is spawned.
+    watchers: BTreeSet<(NetId, NetId, u16)>,
+}
+
+/// Counts of the reference values a client keeps ([`NetClient::reference_stats`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReferenceStats {
+    /// Values waiting for an entity the client does not have.
+    pub parked: usize,
+    /// Applied values that hold references (decoded again when a target is spawned).
+    pub bound: usize,
 }
 
 impl PendingRefs {
-    /// Drop the parked value of `(holder, kind)`, if any.
+    /// Drop the parked or bound value of `(holder, kind)`, if any.
     pub fn forget(&mut self, holder: NetId, kind: u16) {
-        if !self.entries.is_empty() {
-            self.entries.retain(|(h, k, _, _)| !(*h == holder && *k == kind));
+        let Some(values) = self.kept.get_mut(&holder) else {
+            return;
+        };
+        let Some(i) = values.iter().position(|v| v.kind == kind) else {
+            return;
+        };
+        let v = values.swap_remove(i);
+        if values.is_empty() {
+            self.kept.remove(&holder);
         }
+        self.unwatch(holder, &v);
+    }
+
+    /// Drop everything kept for `holder` (it despawned).
+    pub(crate) fn forget_holder(&mut self, holder: NetId) {
+        if let Some(values) = self.kept.remove(&holder) {
+            for v in values {
+                self.unwatch(holder, &v);
+            }
+        }
+    }
+
+    /// Drop the values of `holder` whose kind is not in `present` (a spawn record lists the
+    /// components the entity has now).
+    pub(crate) fn retain_present(&mut self, holder: NetId, present: u64) {
+        if let Some(values) = self.kept.get(&holder) {
+            let gone: SmallVec<[u16; 4]> = values
+                .iter()
+                .map(|v| v.kind)
+                .filter(|k| present & (1u64 << *k) == 0)
+                .collect();
+            for kind in gone {
+                self.forget(holder, kind);
+            }
+        }
+    }
+
+    /// Park a value that waits for any of `targets` (the ids its decoder asked for), replacing
+    /// whatever was kept for `(holder, kind)`. A value that asked for nothing is not kept.
+    pub(crate) fn park(&mut self, holder: NetId, kind: u16, bytes: &[u8], targets: &[NetId]) {
+        self.keep(holder, kind, bytes, targets, true);
+    }
+
+    /// Remember an applied value and the entities it resolved (replacing what was kept).
+    pub(crate) fn bind(&mut self, holder: NetId, kind: u16, bytes: &[u8], targets: &[NetId]) {
+        self.keep(holder, kind, bytes, targets, false);
+    }
+
+    fn keep(&mut self, holder: NetId, kind: u16, bytes: &[u8], targets: &[NetId], parked: bool) {
+        self.forget(holder, kind);
+        if targets.is_empty() {
+            return;
+        }
+        for t in targets {
+            self.watchers.insert((*t, holder, kind));
+        }
+        self.kept.entry(holder).or_default().push(KeptRef {
+            kind,
+            bytes: SmallVec::from_slice(bytes),
+            targets: SmallVec::from_slice(targets),
+            parked,
+        });
+    }
+
+    fn unwatch(&mut self, holder: NetId, v: &KeptRef) {
+        for t in &v.targets {
+            self.watchers.remove(&(*t, holder, v.kind));
+        }
+    }
+
+    /// The kept values that asked for `target`: `(holder, kind)`.
+    fn watching(&self, target: NetId) -> SmallVec<[(NetId, u16); 4]> {
+        self.watchers
+            .range((target, NetId(0), 0)..=(target, NetId(u32::MAX), u16::MAX))
+            .map(|(_, h, k)| (*h, *k))
+            .collect()
+    }
+
+    /// The kept value of `(holder, kind)`: its bytes, and whether it is parked.
+    fn value(&self, holder: NetId, kind: u16) -> Option<(SmallVec<[u8; 16]>, bool)> {
+        self.kept
+            .get(&holder)?
+            .iter()
+            .find(|v| v.kind == kind)
+            .map(|v| (v.bytes.clone(), v.parked))
+    }
+
+    /// Forget everything (session reset).
+    pub(crate) fn clear(&mut self) {
+        self.kept.clear();
+        self.watchers.clear();
+    }
+
+    /// Counts.
+    pub fn stats(&self) -> ReferenceStats {
+        let (mut parked, mut bound) = (0, 0);
+        for v in self.kept.values().flatten() {
+            if v.parked {
+                parked += 1;
+            } else {
+                bound += 1;
+            }
+        }
+        ReferenceStats { parked, bound }
     }
 }
 
@@ -370,217 +518,8 @@ fn on_data(
     }
 }
 
-fn set_marker<T: space3d_core::hecs::Component + Default>(world: &mut World, e: Entity, on: bool, was: bool) {
-    if on && !was {
-        let _ = world.insert_one(e, T::default());
-    } else if !on && was {
-        let _ = world.remove_one::<T>(e);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_snapshot(
-    net: &mut NetClient,
-    conn: &mut Connection,
-    registry: &ReplicationRegistry,
-    world: &mut World,
-    tick: Tick,
-    view: &SnapshotView<'_>,
-) {
-    let header = view.header;
-    if header.input_ack_delta != u32::MAX {
-        let acked = Tick(tick.0.saturating_sub(header.input_ack_delta));
-        if conn.input_ack.is_none_or(|a| acked > a) {
-            conn.input_ack = Some(acked);
-        }
-    }
-    if tick >= net.last_snapshot_tick {
-        net.pending_slack = Some(header.input_slack);
-    }
-    if header.flags & sflags::FULL_RESET != 0 && net.reset_seen.is_none() && tick > net.last_snapshot_tick {
-        net.reset_seen = Some(Default::default());
-    }
-    let predicted_mask = registry.predicted_mask();
-    let interpolated_mask = registry.interpolated_mask();
-    let prediction_on = net.config.prediction.enabled;
-    let prediction_running = net.prediction.next_tick.is_some();
-    let send_interval = conn.welcome.as_ref().map_or(1, |w| w.send_interval);
-    // The newest other snapshot that arrived before this one (another part of the same tick
-    // counts as this one; an older, reordered snapshot knows nothing about the gap).
-    let received_before = match tick.cmp(&net.last_snapshot_tick) {
-        std::cmp::Ordering::Greater => net.last_snapshot_tick,
-        std::cmp::Ordering::Equal => net.prev_snapshot_tick,
-        std::cmp::Ordering::Less => Tick::ZERO,
-    };
-    for rec in &view.entities {
-        let existing = net.map.entity(rec.net_id);
-        let entity = match existing {
-            Some(e) => {
-                if net.metas.get(&rec.net_id).is_some_and(|m| m.last_applied >= tick) {
-                    continue; // stale
-                }
-                e
-            }
-            None => {
-                if rec.op & op::SPAWN == 0 {
-                    continue; // delta for an entity we never saw (reordered datagram)
-                }
-                if net.tombstones.get(&rec.net_id).is_some_and(|t| *t >= tick) {
-                    continue; // spawn older than a despawn we already applied (reordered datagram)
-                }
-                net.tombstones.remove(&rec.net_id);
-                let e = world.spawn((NetEntity(rec.net_id), Remote));
-                net.map.insert(rec.net_id, e);
-                net.metas.insert(rec.net_id, EntityMeta::default());
-                e
-            }
-        };
-        if let Some(seen) = net.reset_seen.as_mut() {
-            seen.insert(rec.net_id, ());
-        }
-        let mut meta = net.metas.get(&rec.net_id).copied().unwrap_or_default();
-        meta.last_applied = tick;
-        // A spawn carries the full state: drop registered components it does not list.
-        if rec.op & op::SPAWN != 0 && existing.is_some() {
-            for entry in registry.components() {
-                if rec.present & entry.bit() == 0 && entry.ops.contains(world, entity) {
-                    entry.ops.remove(world, entity);
-                }
-            }
-            // Parked values of components this full state does not list are gone too.
-            let present = rec.present;
-            net.pending_refs
-                .entries
-                .retain(|(h, k, _, _)| *h != rec.net_id || present & (1u64 << *k) != 0);
-        }
-        let mut removed = rec.removed;
-        while removed != 0 {
-            let kind = removed.trailing_zeros() as u16;
-            removed &= removed - 1;
-            if let Some(entry) = registry.component(kind) {
-                entry.ops.remove(world, entity);
-            }
-            net.prediction.forget_kind(rec.net_id, kind);
-            // A parked (older) value must not re-insert a removed component.
-            net.pending_refs.forget(rec.net_id, kind);
-        }
-        // Markers.
-        let controlled = rec.op & op::CONTROLLED != 0;
-        meta.pred_kinds = (meta.pred_kinds | rec.present) & predicted_mask & !rec.removed;
-        meta.interp_kinds = (meta.interp_kinds | rec.present) & interpolated_mask & !rec.removed;
-        let predicted = prediction_on && controlled && meta.pred_kinds != 0;
-        let interpolated = !predicted && meta.interp_kinds != 0;
-        set_marker::<Controlled>(world, entity, controlled, meta.controlled);
-        if predicted != meta.predicted {
-            set_marker::<Predicted>(world, entity, predicted, meta.predicted);
-            set_marker::<Simulated>(world, entity, predicted, meta.predicted);
-            if predicted {
-                for entry in registry.components().iter().filter(|c| c.mode.is_interpolated()) {
-                    entry.ops.clear_buffers(world, entity);
-                }
-            }
-        }
-        set_marker::<Interpolated>(world, entity, interpolated, meta.interpolated);
-        meta.controlled = controlled;
-        meta.predicted = predicted;
-        meta.interpolated = interpolated;
-        net.metas.insert(rec.net_id, meta);
-        // Components.
-        for (kind, bytes) in &rec.components {
-            let Some(entry) = registry.component(*kind) else {
-                tracing::warn!(kind, "unknown component kind from server");
-                continue;
-            };
-            let mut ctx = DecodeCtx::new(&net.map);
-            let result = if predicted && entry.mode.is_predicted() {
-                net.prediction.confirm(rec.net_id, tick, *kind, bytes);
-                let has = entry.ops.contains(world, entity);
-                if !prediction_running || !has {
-                    let r = entry.ops.apply(world, entity, bytes, &mut ctx);
-                    if has || prediction_running {
-                        net.prediction.request_rollback(tick);
-                    }
-                    r
-                } else if !net.prediction.compares(tick) {
-                    // History before a snap is stale; the confirmed value is stored above.
-                    entry.ops.check(bytes, &mut ctx)
-                } else {
-                    // Compare with what we predicted for that tick.
-                    let differs = match super::prediction::history_bytes(world, entity, tick, *kind) {
-                        Some(h) => entry.ops.differs(&h, bytes, &mut DecodeCtx::new(&net.map)),
-                        None => true,
-                    };
-                    if differs {
-                        net.prediction.request_rollback(tick);
-                    }
-                    entry.ops.check(bytes, &mut ctx)
-                }
-            } else {
-                match entry.mode {
-                    ClientMode::Apply | ClientMode::Predict => entry.ops.apply(world, entity, bytes, &mut ctx),
-                    ClientMode::Interpolate | ClientMode::PredictAndInterpolate => entry.ops.push_sample(
-                        world,
-                        entity,
-                        tick,
-                        bytes,
-                        &mut ctx,
-                        send_interval,
-                        rec.op & op::DEFERRED != 0,
-                        received_before,
-                    ),
-                    ClientMode::Delayed => entry.ops.push_delayed(world, entity, tick, bytes, &mut ctx),
-                }
-            };
-            match result {
-                // A newer value supersedes any parked one (it must never be re-applied later).
-                Ok(()) => net.pending_refs.forget(rec.net_id, *kind),
-                Err(DecodeError::Unresolved) => {
-                    net.pending_refs.forget(rec.net_id, *kind);
-                    net.pending_refs.entries.push((rec.net_id, *kind, bytes.to_vec(), tick));
-                }
-                Err(e) => tracing::warn!(%e, component = entry.name, "bad component from server"),
-            }
-        }
-    }
-    for d in &view.despawns {
-        let Some(e) = net.map.entity(d.net_id) else {
-            // Despawn overtook the spawn (reordered datagrams): remember it, so the late spawn
-            // does not create an entity nobody will ever despawn.
-            let t = net.tombstones.entry(d.net_id).or_insert(tick);
-            *t = (*t).max(tick);
-            continue;
-        };
-        if net.metas.get(&d.net_id).is_some_and(|m| m.last_applied > tick) {
-            continue; // respawned after this (reordered) packet
-        }
-        despawn_remote(net, d.net_id, e, d.out_of_scope, tick);
-    }
-    if tick > net.last_snapshot_tick {
-        net.prev_snapshot_tick = net.last_snapshot_tick;
-        net.last_snapshot_tick = tick;
-        // Reordering spans well under a second; keep tombstones for TOMBSTONE_SECS.
-        let keep = (net.prediction.nominal_hz.max(1.0) * TOMBSTONE_SECS) as u32;
-        if !net.tombstones.is_empty() {
-            net.tombstones.retain(|_, t| tick.0.saturating_sub(t.0) <= keep);
-        }
-    }
-    if header.flags & sflags::SYNC_COMPLETE != 0 {
-        if let Some(seen) = net.reset_seen.take() {
-            for id in net.map.net_ids() {
-                if !seen.contains_key(&id)
-                    && let Some(e) = net.map.entity(id)
-                {
-                    despawn_remote(net, id, e, false, tick);
-                }
-            }
-        }
-        if net.state == ConnectionState::Syncing {
-            net.state = ConnectionState::Connected;
-            net.events.push(ConnectionEvent::Synced);
-        }
-    }
-    retry_pending(net, registry, world, tick);
-}
+mod snapshot;
+use snapshot::apply_snapshot;
 
 /// How long a despawned `NetId` is remembered (reordered / duplicated spawn records older than
 /// the despawn are ignored meanwhile).
@@ -591,7 +530,7 @@ fn despawn_remote(net: &mut NetClient, id: NetId, e: Entity, out_of_scope: bool,
     net.map.remove(id);
     net.metas.remove(&id);
     net.prediction.forget(id);
-    net.pending_refs.entries.retain(|(h, _, _, _)| *h != id);
+    net.pending_refs.forget_holder(id);
     net.despawn_queue.push(e);
     net.pending_despawn_events.push(RemoteDespawned {
         net_id: id,
@@ -600,26 +539,67 @@ fn despawn_remote(net: &mut NetClient, id: NetId, e: Entity, out_of_scope: bool,
     });
 }
 
-fn retry_pending(net: &mut NetClient, registry: &ReplicationRegistry, world: &mut World, tick: Tick) {
-    if net.pending_refs.entries.is_empty() {
+/// Park a value that could not be decoded for an unresolved reference, or drop it (with a
+/// warning) when its decoder asked for no entity at all: nothing that is spawned later can
+/// resolve it, only a newer value.
+fn park(refs: &mut PendingRefs, holder: NetId, kind: u16, bytes: &[u8], ctx: &DecodeCtx<'_>) {
+    if ctx.requested().is_empty() {
+        refs.forget(holder, kind);
+        warn_unresolvable(holder, kind);
+    } else {
+        refs.park(holder, kind, bytes, ctx.requested());
+    }
+}
+
+fn warn_unresolvable(holder: NetId, kind: u16) {
+    tracing::warn!(
+        ?holder,
+        kind,
+        "dropping value with an unresolved entity reference (it names no entity the server replicates)"
+    );
+}
+
+/// After a snapshot: decode again the kept values that asked for an entity it spawned, each
+/// once. A parked value gets its target (or the next one it is missing); a bound one, whose
+/// component still points at the local entity the target had before it left the client's
+/// scope, is rewritten with the new one. Values that asked for no spawned entity are not
+/// touched, however many are kept.
+fn resolve_refs(net: &mut NetClient, registry: &ReplicationRegistry, world: &mut World, spawned: &[NetId]) {
+    if spawned.is_empty() || net.pending_refs.watchers.is_empty() {
         return;
     }
-    let hz = net.prediction.nominal_hz.max(1.0) as u32;
-    let entries = std::mem::take(&mut net.pending_refs.entries);
-    for (holder, kind, bytes, first) in entries {
-        let Some(e) = net.map.entity(holder) else { continue };
-        if tick.0.saturating_sub(first.0) > hz {
-            tracing::warn!(?holder, kind, "dropping value with an unresolved entity reference");
-            continue;
-        }
-        let Some(entry) = registry.component(kind) else {
+    let due: BTreeSet<(NetId, u16)> = spawned
+        .iter()
+        .flat_map(|target| net.pending_refs.watching(*target))
+        .collect();
+    for (holder, kind) in due {
+        let Some((bytes, parked)) = net.pending_refs.value(holder, kind) else {
             continue;
         };
-        let mut ctx = DecodeCtx::new(&net.map);
+        let (Some(e), Some(entry)) = (net.map.entity(holder), registry.component(kind)) else {
+            // The holder is not mapped any more, or its component is not registered: gone.
+            net.pending_refs.forget(holder, kind);
+            continue;
+        };
+        if !parked {
+            // The server confirms a controlled entity's predicted components every snapshot.
+            if entry.mode.is_predicted() && world.satisfies::<&Predicted>(e) {
+                continue;
+            }
+            if entry.mode.is_interpolated() || entry.mode == ClientMode::Delayed {
+                // Buffered samples hold the stale entity; the value is written directly.
+                entry.ops.clear_buffers(world, e);
+            }
+        }
+        let mut ctx = DecodeCtx::tracking(&net.map);
         match entry.ops.apply(world, e, &bytes, &mut ctx) {
-            Err(DecodeError::Unresolved) => net.pending_refs.entries.push((holder, kind, bytes, first)),
-            Err(err) => tracing::warn!(%err, "bad pending component"),
-            Ok(()) => {}
+            Ok(()) => net.pending_refs.bind(holder, kind, &bytes, ctx.requested()),
+            // Another target of the value is missing now: wait for it like a new value.
+            Err(DecodeError::Unresolved) => park(&mut net.pending_refs, holder, kind, &bytes, &ctx),
+            Err(err) => {
+                net.pending_refs.forget(holder, kind);
+                tracing::warn!(%err, component = entry.name, "bad kept component");
+            }
         }
     }
 }
@@ -630,133 +610,4 @@ pub(crate) fn emit_mispredicted(res: &mut Resources, ev: Mispredicted) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::client::ClientConfig;
-    use crate::transport::{ClientTransport, Connector, TransportError};
-    use std::sync::Arc;
-
-    struct NoConnect;
-
-    impl Connector for NoConnect {
-        fn connect(&self, _url: &str) -> Result<Box<dyn ClientTransport>, TransportError> {
-            Err(TransportError::Connect("offline".into()))
-        }
-    }
-
-    fn handshaking(auth: HelloAuth, resuming: bool) -> (NetClient, Connection) {
-        let mut net = NetClient::new(ClientConfig::default());
-        let mut conn = Connection::new(Arc::new(NoConnect), "mem://gs".into(), auth, &net.config);
-        conn.resuming = resuming;
-        if resuming {
-            conn.resume_token = Some(vec![1, 2, 3]);
-        }
-        net.state = ConnectionState::Handshaking;
-        (net, conn)
-    }
-
-    fn busy() -> Reject {
-        Reject {
-            code: RejectCode::RoomFull,
-            message: "room busy".into(),
-            retry_after_ms: Some(1_000),
-        }
-    }
-
-    /// Regression: a draining server's refusal (`ServerDraining`, with a retry delay) was
-    /// terminal even for reusable credentials, and a ticket client had no retry hint.
-    #[test]
-    fn server_draining_is_a_transient_refusal() {
-        let now = Duration::from_secs(10);
-        let draining = Reject {
-            code: RejectCode::ServerDraining,
-            message: "server draining".into(),
-            retry_after_ms: Some(1_000),
-        };
-        let (mut net, mut conn) = handshaking(HelloAuth::Dev { name: "a".into() }, false);
-        on_reject(&mut net, &mut conn, now, draining.clone());
-        assert!(!matches!(net.state, ConnectionState::Failed(_)), "{:?}", net.state);
-        assert!(conn.retry_at.is_some_and(|t| t >= now + Duration::from_secs(1)));
-        // A spent ticket fails, but says when to ask the player service again.
-        let (mut net, mut conn) = handshaking(HelloAuth::Ticket("t".into()), false);
-        on_reject(&mut net, &mut conn, now, draining);
-        let ConnectionState::Failed(reason) = &net.state else {
-            panic!("{:?}", net.state)
-        };
-        assert_eq!(reason.retry_after(), Some(Duration::from_secs(1)));
-        assert_eq!(
-            FailReason::Rejected(Reject::new(RejectCode::BadTicket, "no")).retry_after(),
-            None
-        );
-    }
-
-    /// A resume refused as busy (with a retry delay) is retried, not treated as terminal.
-    #[test]
-    fn transient_reject_of_a_resume_retries_after_the_delay() {
-        let now = Duration::from_secs(10);
-        let (mut net, mut conn) = handshaking(HelloAuth::Ticket("t".into()), true);
-        on_reject(&mut net, &mut conn, now, busy());
-        assert!(
-            matches!(
-                net.state,
-                ConnectionState::Connecting { .. } | ConnectionState::Reconnecting { .. }
-            ),
-            "{:?}",
-            net.state
-        );
-        assert!(conn.retry_at.is_some_and(|t| t >= now + Duration::from_secs(1)));
-        // Not transient: fails.
-        let (mut net, mut conn) = handshaking(HelloAuth::Ticket("t".into()), true);
-        on_reject(&mut net, &mut conn, now, Reject::new(RejectCode::BadTicket, "no"));
-        assert!(matches!(net.state, ConnectionState::Failed(_)));
-        // A single-use ticket (not a resume) cannot be presented again: fails.
-        let (mut net, mut conn) = handshaking(HelloAuth::Ticket("t".into()), false);
-        on_reject(&mut net, &mut conn, now, busy());
-        assert!(matches!(net.state, ConnectionState::Failed(_)));
-        // Dev credentials are reusable.
-        let (mut net, mut conn) = handshaking(HelloAuth::Dev { name: "a".into() }, false);
-        on_reject(&mut net, &mut conn, now, busy());
-        assert!(!matches!(net.state, ConnectionState::Failed(_)));
-    }
-
-    /// A transient refusal of a resume is not retried when the retry would come after the
-    /// server's resume window (the slot is gone by then): the session fails, and the game asks
-    /// the player service where the room is.
-    #[test]
-    fn a_resume_is_not_retried_past_the_resume_window() {
-        let now = Duration::from_secs(10);
-        for (window_s, lost_ago, retried) in [
-            (20, Duration::from_secs(1), true),
-            (1, Duration::from_millis(500), false),
-        ] {
-            let (mut net, mut conn) = handshaking(HelloAuth::Ticket("t".into()), true);
-            conn.welcome = Some(crate::client::connection::tests::welcome(window_s));
-            conn.lost_at = Some(now - lost_ago);
-            on_reject(&mut net, &mut conn, now, busy());
-            assert_eq!(
-                !matches!(net.state, ConnectionState::Failed(_)),
-                retried,
-                "{:?}",
-                net.state
-            );
-        }
-    }
-
-    #[test]
-    fn ack_window() {
-        let mut a = None;
-        record_seq(&mut a, 10);
-        record_seq(&mut a, 12);
-        let f = a.unwrap();
-        assert_eq!(f.ack, 12);
-        assert!(f.acks(12) && f.acks(10) && !f.acks(11));
-        record_seq(&mut a, 11);
-        assert!(a.unwrap().acks(11));
-        record_seq(&mut a, 60);
-        assert_eq!(a.unwrap().bits, 0);
-        // Wrap-around.
-        let mut b = Some(AckField { ack: u16::MAX, bits: 0 });
-        record_seq(&mut b, 1);
-        assert!(b.unwrap().acks(u16::MAX) && b.unwrap().acks(1));
-    }
-}
+mod tests;

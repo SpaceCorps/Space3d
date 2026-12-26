@@ -3,8 +3,11 @@
 ## 1. Install
 
 * Rust **1.98+** (`rustup update stable`).
-* The CLI: `cargo install --path crates/space3d-cli` from a Space3d checkout (installs the
-  `space3d` binary into `~/.cargo/bin`).
+* The CLI, prebuilt (Windows, macOS, Linux; x64 and arm64), checksum-verified by the script:
+  `curl -fsSL https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.sh | sh`, or on
+  Windows `irm https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.ps1 | iex`.
+  From source instead: `cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli --locked`
+  (a few minutes the first time), or `cargo install --path crates/space3d-cli` in a checkout.
 * Run `space3d doctor` — it lists what is installed for each platform and prints the exact
   command for anything missing (wasm target, `wasm-bindgen-cli`, Android NDK, Xcode, …).
 
@@ -25,7 +28,7 @@ Options: `--space3d-path <checkout>` (use a local engine checkout instead of git
 
 ```text
 my_game/
-├── Cargo.toml            space3d dependency, profiles, workspace with mobile/
+├── Cargo.toml            space3d dependency, epaint patch, profiles, workspace with mobile/
 ├── src/lib.rs            the game: `build(app)` + `GamePlugin`
 ├── src/main.rs           space3d::main!(my_game::build)
 ├── src/stories.rs        storybook
@@ -90,7 +93,9 @@ impl Plugin for GamePlugin {
   ```
 * **Input** via named actions: `ActionMap::bind("jump", Binding::Key(KeyCode::Space))`, then
   `ctx.resources.expect::<ActionState>().just_pressed("jump")`. Touch regions work as virtual
-  buttons on phones.
+  buttons on phones. `KeyCode`s are physical key positions (WASD stays WASD-shaped on AZERTY);
+  show players the key's label on their layout with `Input::key_cap` — see
+  [Keyboard layouts](platforms.md#keyboard-layouts).
 
 ## 5. `DefaultPlugins` and `MinimalPlugins`
 
@@ -114,13 +119,31 @@ Environment switches understood by both:
 
 ## 6. Cargo features of `space3d`
 
-Default: `render`, `platform`, `assets`, `audio`, `physics`, `scene`, `net`, `db`, `ui`.
+Default: `render`, `platform`, `assets`, `audio`, `physics`, `scene`, `level`, `level-assets`,
+`net`, `db`, `ui`.
 Optional: `editor`, `github`, `stories`, `test` (generated projects enable `stories` and
-`editor`, plus `test` for their tests). A dedicated server can use
+`editor`, plus `test` for their tests; `stories` holds the engine's UI stories, so it builds
+egui even without `ui`). The engine crates of features you leave off stay out of your
+`Cargo.lock` too, except `space3d-assets` (and its image / glTF / OBJ loaders), which `render`
+lists without building it so that `render` + `assets` get their integration. Third-party crates
+list their own unbuilt optional dependencies: with `physics`, nalgebra and parry add glam
+0.30–0.32, robust and spade. A dedicated server can use
 `space3d = { …, default-features = false, features = ["net"] }` (see
 `examples/multiplayer_chat`).
+
+## 7. Updating Space3d
+
+Space3d is consumed by git revision. After bumping the pinned `rev`, run `cargo update -p space3d`
+(or `cargo update`). Bump the `rev` of the `[patch.crates-io] epaint` entry with it: it gives
+egui Space3d's Chinese and Japanese line breaking, and only applies while it comes from the same
+Space3d revision (a game created before it existed adds it by hand, see
+[UI: Chinese and Japanese line breaking](ui.md#chinese-and-japanese-line-breaking-kinsoku);
+`space3d doctor` warns when it is missing, unused or not Space3d's). Space3d always tracks the latest stable release of its dependencies, so a
+consumer lockfile pinned to an older version can fail to resolve, e.g. `space3d-net` needs
+`hyper-util ^0.1.21` ("failed to select a version for `hyper-util`"): update that crate too —
+`cargo update -p hyper-util` — or simply `cargo update`.
 
 ## Next
 
 * [Testing](testing.md) · [Storybook](storybook.md) · [Platforms](platforms.md) ·
-  [Networking](networking.md) · [Performance](performance.md)
+  [UI](ui.md) · [Networking](networking.md) · [Performance](performance.md)

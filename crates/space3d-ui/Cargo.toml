@@ -8,10 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
 space3d-core.workspace = true
 space3d-render.workspace = true
 space3d-platform.workspace = true
-egui.workspace = true
+# egui 0.38 no longer bundles fonts by default.
+egui = { workspace = true, features = ["default_fonts"] }
 egui-wgpu.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -23,3 +25,6 @@ tracing-wasm.workspace = true
 
 [dev-dependencies]
 pollster.workspace = true
+# tests/kinsoku.rs: the golden screenshot story and the Cargo.lock guard.
+space3d-stories.workspace = true
+toml.workspace = true

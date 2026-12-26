@@ -28,15 +28,11 @@
 #![warn(missing_docs)]
 
 pub mod admin;
-pub mod clock;
 pub mod config;
 pub mod game;
 pub mod gs;
-pub mod health;
-pub mod lifecycle;
 pub mod loadtest;
 pub mod logging;
-pub mod metrics;
 pub mod ps;
 pub mod security;
 #[cfg(test)]
@@ -46,6 +42,7 @@ pub mod testing;
 
 pub use config::{ConfigError, Role, ServerConfig};
 pub use game::{GameDefinition, NoGame, RecoveryPolicy, RoomSpec};
+pub use space3d_server_ops::{clock, health, lifecycle, metrics};
 
 use clock::UnixClock;
 use gs::checkpoint::{CheckpointStore, LocalCheckpoints, NoCheckpoints, PlayerServiceCheckpoints, RemoteCheckpoints};
@@ -194,7 +191,7 @@ impl<G: GameDefinition> ServerMain<G> {
     /// Parse CLI args (`--config <path>` / `SPACE3D_CONFIG`, `--role`, `--check-config`,
     /// `--print-default-config`) and load the TOML file with the `SPACE3D__A__B` env overlay.
     pub fn from_env(game: G) -> Result<Self, ServerError> {
-        Self::from_env_layered(game, None)
+        Self::from_args(game, std::env::args().collect(), None)
     }
 
     /// [`Self::from_env`] with game-supplied config defaults (TOML) layered **under** the
@@ -202,13 +199,15 @@ impl<G: GameDefinition> ServerMain<G> {
     /// `SPACE3D__*` env ← `--role`. A game binary can ship settings that work out of the box
     /// (e.g. an all-in-one loopback dev server) while deployments still override everything.
     pub fn from_env_with_defaults(game: G, defaults: &str) -> Result<Self, ServerError> {
-        Self::from_env_layered(game, Some(defaults))
+        Self::from_args(game, std::env::args().collect(), Some(defaults))
     }
 
-    fn from_env_layered(game: G, defaults: Option<&str>) -> Result<Self, ServerError> {
+    /// [`Self::from_env_with_defaults`] with the arguments given, the first of them the program's
+    /// name: for a program that hosts the server inside another runtime, whose process arguments
+    /// are not the server's. `healthcheck`, `--help` and the printing flags end the process.
+    pub fn from_args(game: G, args: Vec<String>, defaults: Option<&str>) -> Result<Self, ServerError> {
         use clap::Parser;
         // `server healthcheck [--ready] [--url ...]` (container probes) works for game binaries too.
-        let args: Vec<String> = std::env::args().collect();
         if args.get(1).map(String::as_str) == Some("healthcheck") {
             let ready = args.iter().any(|a| a == "--ready");
             let url = args
@@ -226,7 +225,7 @@ impl<G: GameDefinition> ServerMain<G> {
                 });
             std::process::exit(if health::probe(&url, ready) { 0 } else { 1 });
         }
-        let cli = Cli::parse();
+        let cli = Cli::try_parse_from(args).unwrap_or_else(|e| e.exit());
         if cli.print_default_config {
             print!("{}", ServerConfig::example_toml());
             if let Some(defaults) = defaults {
@@ -666,16 +665,21 @@ impl<G: GameDefinition> ServerMain<G> {
     /// Build and run until SIGTERM/SIGINT finishes the drain. Exit codes: 0 clean, 1 forced
     /// (second signal), 2 config/startup error.
     pub fn run(self) -> ExitCode {
+        ExitCode::from(self.run_status())
+    }
+
+    /// [`Self::run`] that gives the exit code as a number, for a program that hosts the server.
+    pub fn run_status(self) -> u8 {
         logging::init(&self.config.log);
         if self.check_only {
-            return ExitCode::SUCCESS;
+            return 0;
         }
         let mut app = match self.build() {
             Ok(app) => app,
             Err(e) => {
                 tracing::error!(error = %e, "startup failed");
                 eprintln!("startup failed: {e}");
-                return ExitCode::from(2);
+                return 2;
             }
         };
         lifecycle::install_signal_handlers(app.resources.expect::<LifecycleHandle>().clone());
@@ -701,7 +705,7 @@ impl<G: GameDefinition> ServerMain<G> {
         let code = app.resources.get::<ExitStatus>().map_or(0, |e| e.0);
         drop(app);
         tracing::info!(code, "space3d server stopped");
-        ExitCode::from(code)
+        code
     }
 }
 

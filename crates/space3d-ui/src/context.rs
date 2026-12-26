@@ -1,13 +1,61 @@
 //! [`EguiContext`] resource and the per-frame begin/end systems.
+//!
+//! Each frame is one egui pass, begun in `Stage::PreUpdate` (`begin_frame`) and ended in
+//! `Stage::PostUpdate` (`end_frame`) with `egui::Context::begin_pass` / `end_pass`, so UI
+//! systems in between use the context directly. egui 0.36 calls its plugins' pass hooks
+//! (`Plugin::on_begin_pass` / `on_end_pass`) only from `Context::run_ui`, so the engine runs them
+//! itself in `run_ui`'s order: the begin hooks right after the pass begins, the end hooks right
+//! before it ends, both with the same top-level [`egui::Ui`] over the screen (id
+//! `(viewport_id, "__top_ui")`, like `run_ui`'s). See [`EguiContext::add_plugin`].
 
-use crate::UiPlugin;
 use crate::input::InputTranslator;
 use crate::overlay::EguiOverlay;
+use crate::title_bar::TitleBarPass;
+use crate::{UiPlugin, UiTheme, UiThemeSync};
 use space3d_core::glam::Vec2;
 use space3d_core::{SystemCtx, Time};
-use space3d_platform::{Input, WindowState};
+use space3d_platform::{Input, TitleBar, WindowState};
 use space3d_render::{RenderOverlays, Renderer};
+use std::any::TypeId;
 use std::sync::{Arc, Mutex};
+
+/// Which egui plugin pass hook to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PassHook {
+    Begin,
+    End,
+}
+
+/// Runs one plugin's hook (if that plugin is registered with the context).
+type HookRunner = fn(&egui::Context, &mut egui::Ui, PassHook);
+
+fn run_hook<P: egui::Plugin>(ctx: &egui::Context, ui: &mut egui::Ui, hook: PassHook) {
+    ctx.with_plugin::<P, _>(|plugin| match hook {
+        PassHook::Begin => plugin.on_begin_pass(ui),
+        PassHook::End => plugin.on_end_pass(ui),
+    });
+}
+
+fn hook_of<P: egui::Plugin>() -> (TypeId, HookRunner) {
+    (TypeId::of::<P>(), run_hook::<P>)
+}
+
+/// egui's built-in plugins with pass hooks, in egui's registration order (`Context::default`).
+/// egui's first plugin, the private `CallbackPlugin` behind `Context::on_begin_pass` /
+/// `Context::on_end_pass`, cannot be reached from outside egui.
+fn builtin_hooks() -> Vec<(TypeId, HookRunner)> {
+    vec![
+        hook_of::<egui::debug_text::DebugTextPlugin>(),
+        hook_of::<egui::text_selection::LabelSelectionState>(),
+        hook_of::<egui::DragAndDrop>(),
+    ]
+}
+
+// The pass's top-level `Ui` lives in the resource between `begin_frame` and `end_frame`.
+const _: () = {
+    const fn send_sync<T: Send + Sync>() {}
+    send_sync::<egui::Ui>();
+};
 
 /// Statistics of the last finished egui pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,7 +92,15 @@ pub struct EguiContext {
     injected: Vec<egui::Event>,
     clipboard: String,
     cursor_icon: egui::CursorIcon,
+    /// `cursor_icon` has been written to `space3d_platform::WindowCursor` at least once.
+    cursor_sent: bool,
     stats: UiFrameStats,
+    /// Plugins whose pass hooks the engine runs, in order.
+    plugin_hooks: Vec<(TypeId, HookRunner)>,
+    /// The pass's top-level `Ui`, handed to the plugins' begin and end hooks.
+    top_ui: Option<egui::Ui>,
+    /// The strip of a window with content under its title bar (`crate::title_bar`).
+    title_bar: TitleBarPass,
 }
 
 impl std::fmt::Debug for EguiContext {
@@ -75,8 +131,58 @@ impl EguiContext {
             injected: Vec::new(),
             clipboard: String::new(),
             cursor_icon: egui::CursorIcon::Default,
+            cursor_sent: false,
             stats: UiFrameStats::default(),
+            plugin_hooks: builtin_hooks(),
+            top_ui: None,
+            title_bar: TitleBarPass::default(),
         }
+    }
+
+    /// Add an egui [`egui::Plugin`] to the context (`egui::Context::add_plugin`) and run its
+    /// pass hooks every pass: `on_begin_pass` right after the pass begins (`Stage::PreUpdate`,
+    /// before UI systems), `on_end_pass` right before it ends (`Stage::PostUpdate`, after them),
+    /// both with the pass's top-level [`egui::Ui`], as `egui::Context::run_ui` does. Hooks run
+    /// in registration order, after egui's built-in plugins (debug text, label selection,
+    /// drag-and-drop). Adding a plugin type twice does nothing.
+    ///
+    /// Use this instead of `egui::Context::add_plugin`: egui runs pass hooks only from
+    /// `run_ui`, which the engine's pass does not use, and egui has no way to list the plugins
+    /// of a context, so the engine only runs the hooks of plugins it knows about. For a plugin
+    /// that is already registered with the context (e.g. by a library), see
+    /// [`Self::register_pass_hooks`]. egui's `Context::on_begin_pass` / `on_end_pass` callbacks
+    /// live in a private egui plugin and never run; register a plugin instead.
+    ///
+    /// The input and output hooks (`Plugin::input_hook`, `output_hook`) are run by egui itself.
+    pub fn add_plugin<P: egui::Plugin>(&mut self, plugin: P) {
+        self.ctx.add_plugin(plugin);
+        self.register_pass_hooks::<P>();
+    }
+
+    /// Run the pass hooks of plugin type `P` every pass, like [`Self::add_plugin`], for a plugin
+    /// registered with `egui::Context::add_plugin` (nothing runs while no `P` is registered).
+    /// Registering a type twice does nothing.
+    pub fn register_pass_hooks<P: egui::Plugin>(&mut self) {
+        let hook = hook_of::<P>();
+        if !self.plugin_hooks.iter().any(|(id, _)| *id == hook.0) {
+            self.plugin_hooks.push(hook);
+        }
+    }
+
+    /// Run every registered plugin's `hook` with `ui`.
+    fn run_pass_hooks(&self, ui: &mut egui::Ui, hook: PassHook) {
+        for (_, run) in &self.plugin_hooks {
+            run(&self.ctx, ui, hook);
+        }
+    }
+
+    /// End the running pass: the plugins' end hooks, then `egui::Context::end_pass`.
+    fn end_pass(&mut self) -> egui::FullOutput {
+        if let Some(mut top) = self.top_ui.take() {
+            self.run_pass_hooks(&mut top, PassHook::End);
+        }
+        self.in_pass = false;
+        self.ctx.end_pass()
     }
 
     /// The egui context (cheap to clone).
@@ -135,6 +241,26 @@ impl EguiContext {
         self.pointer_over
     }
 
+    /// Whether a pointer release in this frame's pass was a **cancel**: the window lost the
+    /// focus mid-press, the OS showed the button up with no release event, or the system
+    /// cancelled a touch (see `docs/platforms.md`, "Mouse buttons, focus and the UI"). egui
+    /// registers no click and no drop for it, but it still ends the press, so
+    /// `Response::drag_stopped()` and `hovered()` + `any_released()` are `true` in that frame:
+    /// code that decides a drop or a commit from them should skip a frame for which this is
+    /// `true` (or [`Self::button_cancelled_this_frame`] for its button) and undo instead.
+    /// Valid from `Stage::PreUpdate` of the frame (the pass begins) until the next frame's.
+    /// [`crate::pointer_cancelled_this_frame`] is the same for code with only an
+    /// [`egui::Context`].
+    pub fn pointer_cancelled_this_frame(&self) -> bool {
+        crate::input::pointer_cancelled_this_frame(&self.ctx)
+    }
+
+    /// Like [`Self::pointer_cancelled_this_frame`] for one pointer button (a cancelled touch is
+    /// the primary button's).
+    pub fn button_cancelled_this_frame(&self, button: egui::PointerButton) -> bool {
+        crate::input::pointer_cancel_cause(&self.ctx, button).is_some()
+    }
+
     /// Queue a raw egui event for the next pass (tests, custom platforms, IME...).
     pub fn push_event(&mut self, event: egui::Event) {
         self.injected.push(event);
@@ -179,7 +305,7 @@ impl EguiContext {
             (
                 e.ctx.clone(),
                 e.available_rect,
-                egui::Id::new(("space3d_root_ui", e.root_uis)),
+                egui::Id::unique(("space3d_root_ui", e.root_uis)),
             )
         };
         let mut ui = egui::Ui::new(
@@ -216,6 +342,10 @@ fn screen_info(sys: &SystemCtx, settings: &UiPlugin) -> ([u32; 2], f32, bool, us
     };
     let native_ppp = settings
         .pixels_per_point
+        .or_else(|| {
+            let points = settings.short_side_points.filter(|p| *p > 0.0)?;
+            Some((size[0].min(size[1]) as f32 / points).max(1.0))
+        })
         .unwrap_or_else(|| window.map_or(1.0, |w| w.scale_factor as f32))
         .max(0.1);
     let focused = window.is_none_or(|w| w.focused);
@@ -223,9 +353,22 @@ fn screen_info(sys: &SystemCtx, settings: &UiPlugin) -> ([u32; 2], f32, bool, us
     (size, native_ppp, focused, max_texture_side)
 }
 
+/// A part of the UI's CPU work in a frame, timed while the returned guard lives: a trace span of the kind the schedule opens round every
+/// system (`"system"`, with a `name`), so a profiler lists it beside them ("ui::end_frame.tessellate"). Costs nothing while no
+/// subscriber takes trace spans.
+fn part(name: &'static str) -> tracing::span::EnteredSpan {
+    tracing::trace_span!("system", name = name).entered()
+}
+
 /// `Stage::PreUpdate`: translate input and begin the egui pass.
-pub(crate) fn begin_frame(sys: &mut SystemCtx, translator: &mut InputTranslator, settings: &UiPlugin) {
+pub(crate) fn begin_frame(
+    sys: &mut SystemCtx,
+    translator: &mut InputTranslator,
+    theme: &mut UiThemeSync,
+    settings: &UiPlugin,
+) {
     let (size, native_ppp, focused, max_texture_side) = screen_info(sys, settings);
+    let ui_theme = sys.resources.get::<UiTheme>().copied();
     let (time, dt) = sys
         .resources
         .get::<Time>()
@@ -234,11 +377,13 @@ pub(crate) fn begin_frame(sys: &mut SystemCtx, translator: &mut InputTranslator,
         return;
     };
     if e.in_pass {
-        // The previous pass was never ended (e.g. PostUpdate was skipped): drop it.
-        let _ = e.ctx.end_pass();
-        e.in_pass = false;
+        // The previous pass was never ended (e.g. PostUpdate was skipped): drop it (its
+        // plugins still see it end).
+        let _ = e.end_pass();
     }
     if !e.enabled {
+        // No pass, so no release is a cancel of this frame's.
+        crate::input::publish_pointer_cancels(&e.ctx, Default::default());
         return;
     }
     let ppp = native_ppp * e.ctx.zoom_factor();
@@ -246,16 +391,36 @@ pub(crate) fn begin_frame(sys: &mut SystemCtx, translator: &mut InputTranslator,
     let injected = std::mem::take(&mut e.injected);
 
     let mut events = Vec::new();
-    if let Some(input) = sys.resources.get::<Input>() {
-        translator.translate(input, ppp, time, &clipboard, &mut events);
-    }
+    translator.focus(focused, &mut events);
+    let (cancelled, cancels) = match sys.resources.get::<Input>() {
+        Some(input) => {
+            let cancelled = translator.translate(input, ppp, time, &clipboard, &mut events);
+            (cancelled, translator.cancelled_buttons())
+        }
+        None => (false, Default::default()),
+    };
     events.extend(injected);
     if let Some(o) = sys.resources.get_mut::<RenderOverlays>() {
         o.set_scale_factor(ppp);
     }
 
+    // `UiPlugin::inside_safe_area`: the UI keeps out of a phone's notch and home bar.
+    let safe = sys
+        .resources
+        .get::<space3d_platform::SafeArea>()
+        .copied()
+        .filter(|_| settings.inside_safe_area)
+        .unwrap_or_default();
     let e = sys.resources.expect_mut::<EguiContext>();
-    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32 / ppp, size[1] as f32 / ppp));
+    let full = egui::vec2(size[0] as f32 / ppp, size[1] as f32 / ppp);
+    let (left, top) = (safe.left as f32 / ppp, safe.top as f32 / ppp);
+    let screen = egui::Rect::from_min_max(
+        egui::pos2(left, top),
+        egui::pos2(
+            (full.x - safe.right as f32 / ppp).max(left + 1.0),
+            (full.y - safe.bottom as f32 / ppp).max(top + 1.0),
+        ),
+    );
     let mut raw = egui::RawInput {
         screen_rect: Some(screen),
         max_texture_side: Some(max_texture_side),
@@ -278,28 +443,72 @@ pub(crate) fn begin_frame(sys: &mut SystemCtx, translator: &mut InputTranslator,
             ..Default::default()
         },
     );
+    crate::input::publish_pointer_cancels(&e.ctx, cancels);
     e.pixels_per_point = ppp;
     e.screen_size_px = size;
     e.available_rect = screen;
     e.root_uis = 0;
+    if cancelled && e.ctx.plugin_opt::<egui::DragAndDrop>().is_some() {
+        // A release was cancelled (focus loss, a release only the OS saw): whatever was being
+        // dragged is dropped nowhere.
+        egui::DragAndDrop::clear_payload(&e.ctx);
+    }
+    // An inserted or changed `UiTheme` restyles egui once, between passes (no resource: the
+    // style is never touched).
+    theme.sync(&e.ctx, ui_theme.as_ref());
+    // (egui drops here what the last pass laid out and this one has not asked for yet: the galleys)
+    let span = part("ui::begin_frame.pass");
     e.ctx.begin_pass(raw);
+    drop(span);
     e.in_pass = true;
+    // `run_ui`'s top-level ui, handed to the plugins' begin hooks now and end hooks in
+    // `end_frame`. What they claim (a panel...) is not available to root-ui systems.
+    let ctx = e.ctx.clone();
+    let mut top = egui::Ui::new(
+        ctx.clone(),
+        egui::Id::unique((ctx.viewport_id(), "__top_ui")),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    );
+    e.run_pass_hooks(&mut top, PassHook::Begin);
+    e.available_rect = top.available_rect_before_wrap();
+    e.top_ui = Some(top);
 }
 
 /// `Stage::PostUpdate`: end the pass, tessellate and hand the frame to the render overlay.
 pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) {
-    let natives = crate::textures::resolve_native_views(sys.resources);
+    // A window with content under its title bar: what its strip is this frame.
+    let title_bar = sys.resources.get::<TitleBar>().filter(|bar| bar.active).map(|bar| {
+        let buttons = bar.buttons.filter(|_| bar.draw_buttons);
+        (bar.height, buttons, bar.maximized)
+    });
+    let focused = sys.resources.get::<WindowState>().is_none_or(|w| w.focused);
+    // A focused text field asks the platform for typed text: on a phone, the on-screen
+    // keyboard (`space3d_platform::TextInput`; the last pass's answer, one frame late).
+    // (a text field, not any focus: a focused button takes Enter and wants no keyboard on screen)
+    if let Some(wanted) = sys.resources.get::<EguiContext>().map(|e| e.ctx().text_edit_focused()) {
+        let text_input = sys.resources.init::<space3d_platform::TextInput>();
+        if text_input.wanted != wanted {
+            text_input.wanted = wanted;
+        }
+    }
     let Some(e) = sys.resources.get_mut::<EguiContext>() else {
         return;
     };
     if !e.in_pass {
         if !e.enabled {
-            // Nothing to draw while disabled.
+            // Nothing to draw while disabled, and nothing of the UI's in the title bar.
             crate::overlay::lock(overlay).clear_frame();
+            publish_title_bar_claims(sys);
         }
         return;
     }
-    e.in_pass = false;
+    // The plugins' end hooks first (they may still show UI, end a drag-to-select, drop a
+    // drag-and-drop payload...), as in `run_ui`.
+    if let Some(mut top) = e.top_ui.take() {
+        e.run_pass_hooks(&mut top, PassHook::End);
+    }
     // Query interaction state while the pass state is still the current one.
     // (egui's own `is_pointer_over_egui` relies on `run_ui` bookkeeping, so the background
     // layer is tested against our root-ui available rect instead.)
@@ -312,15 +521,35 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
     let any_down = e.ctx.input(|i| i.pointer.any_down());
     e.wants_pointer = e.ctx.egui_is_using_pointer() || (e.pointer_over && !any_down);
     e.wants_keyboard = e.ctx.egui_wants_keyboard_input();
-    let output = e.ctx.end_pass();
+    // After all UI: what of the title bar's strip is the UI's, and the window buttons over it.
+    if let Some((height, buttons, maximized)) = title_bar {
+        e.title_bar.collect(&e.ctx, height, e.pixels_per_point);
+        if let Some(buttons) = buttons {
+            crate::title_bar::paint_buttons(&e.ctx, &buttons, maximized, focused, e.pixels_per_point);
+        }
+    }
+    let span = part("ui::end_frame.pass");
+    let output = e.end_pass();
+    drop(span);
     for cmd in &output.platform_output.commands {
         if let egui::OutputCommand::CopyText(text) = cmd {
             e.clipboard.clone_from(text);
         }
     }
-    e.cursor_icon = output.platform_output.cursor_icon;
+    // Only a change of egui's cursor is passed on, so a cursor a game sets itself (e.g. a
+    // crosshair in flight) stays until egui asks for a different one.
+    let new_cursor = output.platform_output.cursor_icon;
+    let cursor_changed = new_cursor != e.cursor_icon || !e.cursor_sent;
+    e.cursor_icon = new_cursor;
     let ppp = output.pixels_per_point;
+    let interrupt = output
+        .platform_output
+        .ime
+        .is_some_and(|ime| ime.should_interrupt_composition);
+    let (password, caret) = ime_text_input(output.platform_output.ime, ppp);
+    let span = part("ui::end_frame.tessellate");
     let primitives = e.ctx.tessellate(output.shapes, ppp);
+    drop(span);
     let (mut vertices, mut indices) = (0, 0);
     for p in &primitives {
         if let egui::epaint::Primitive::Mesh(m) = &p.primitive {
@@ -336,5 +565,171 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
         textures: e.ctx.tex_manager().read().num_allocated(),
         pixels_per_point: ppp,
     };
+    let natives = crate::textures::resolve_native_views(sys.resources);
     crate::overlay::lock(overlay).set_frame(primitives, ppp, output.textures_delta, natives);
+    if cursor_changed && let Some(window_cursor) = sys.resources.get_mut::<space3d_platform::WindowCursor>() {
+        window_cursor.icon = winit_cursor(new_cursor);
+        if let Some(e) = sys.resources.get_mut::<EguiContext>() {
+            e.cursor_sent = true;
+        }
+    }
+    // What a desktop's input method needs to know of the focused field, from this pass (as
+    // `wanted`): a password field gets none, and the others open their candidate list at the caret.
+    let text_input = sys.resources.init::<space3d_platform::TextInput>();
+    if text_input.password != password {
+        text_input.password = password;
+    }
+    if text_input.caret != caret {
+        text_input.caret = caret;
+    }
+    // (egui sets it on a focus change or click into a field:
+    // the platform acts on the first pass of a run of them, and only while a composition is going on)
+    if text_input.interrupt != interrupt {
+        text_input.interrupt = interrupt;
+    }
+    publish_title_bar_claims(sys);
+}
+
+/// Hands the strip's claims of the pass (none without one) to `space3d_platform::TitleBar`.
+fn publish_title_bar_claims(sys: &mut SystemCtx) {
+    if sys.resources.get::<TitleBar>().is_none() {
+        return;
+    }
+    let Some(e) = sys.resources.get_mut::<EguiContext>() else {
+        return;
+    };
+    let mut claims = std::mem::take(&mut e.title_bar.claims);
+    if let Some(bar) = sys.resources.get_mut::<TitleBar>() {
+        bar.set_ui_claims(&mut claims);
+    }
+    // The buffer that came back, for the next pass.
+    if let Some(e) = sys.resources.get_mut::<EguiContext>() {
+        e.title_bar.claims = claims;
+    }
+}
+
+/// What the text field that owns the keyboard in a pass (`PlatformOutput::ime`, which a focused
+/// `TextEdit` sets) tells the platform: whether it is a password field, and where its caret is
+/// in physical pixels (`pixels_per_point` the pass's; the caret's rectangle, or the field's when
+/// that is no rectangle). A password field has no caret to tell, and nothing focused has none.
+fn ime_text_input(
+    ime: Option<egui::output::IMEOutput>,
+    pixels_per_point: f32,
+) -> (bool, Option<space3d_platform::ImeArea>) {
+    let Some(ime) = ime else {
+        return (false, None);
+    };
+    if ime.purpose == egui::IMEPurpose::Password {
+        return (true, None);
+    }
+    let area = |r: egui::Rect| {
+        space3d_platform::ImeArea::from_points([r.min.x, r.min.y], [r.width(), r.height()], pixels_per_point)
+    };
+    (false, area(ime.cursor_rect).or_else(|| area(ime.rect)))
+}
+
+/// egui's cursor as the window's (`None` hides the pointer), as egui-winit maps it.
+pub fn winit_cursor(icon: egui::CursorIcon) -> Option<space3d_platform::CursorIcon> {
+    use egui::CursorIcon as E;
+    use space3d_platform::CursorIcon as W;
+    Some(match icon {
+        E::None => return None,
+        E::Default => W::Default,
+        E::ContextMenu => W::ContextMenu,
+        E::Help => W::Help,
+        E::PointingHand => W::Pointer,
+        E::Progress => W::Progress,
+        E::Wait => W::Wait,
+        E::Cell => W::Cell,
+        E::Crosshair => W::Crosshair,
+        E::Text => W::Text,
+        E::VerticalText => W::VerticalText,
+        E::Alias => W::Alias,
+        E::Copy => W::Copy,
+        E::Move => W::Move,
+        E::NoDrop => W::NoDrop,
+        E::NotAllowed => W::NotAllowed,
+        E::Grab => W::Grab,
+        E::Grabbing => W::Grabbing,
+        E::AllScroll => W::AllScroll,
+        E::ResizeHorizontal => W::EwResize,
+        E::ResizeNeSw => W::NeswResize,
+        E::ResizeNwSe => W::NwseResize,
+        E::ResizeVertical => W::NsResize,
+        E::ResizeEast => W::EResize,
+        E::ResizeSouthEast => W::SeResize,
+        E::ResizeSouth => W::SResize,
+        E::ResizeSouthWest => W::SwResize,
+        E::ResizeWest => W::WResize,
+        E::ResizeNorthWest => W::NwResize,
+        E::ResizeNorth => W::NResize,
+        E::ResizeNorthEast => W::NeResize,
+        E::ResizeColumn => W::ColResize,
+        E::ResizeRow => W::RowResize,
+        E::ZoomIn => W::ZoomIn,
+        E::ZoomOut => W::ZoomOut,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ime(purpose: egui::IMEPurpose, rect: egui::Rect, cursor_rect: egui::Rect) -> egui::output::IMEOutput {
+        egui::output::IMEOutput {
+            purpose,
+            rect,
+            cursor_rect,
+            should_interrupt_composition: false,
+        }
+    }
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+    }
+
+    #[test]
+    fn the_caret_goes_to_the_platform_in_physical_pixels() {
+        let field = rect(50.0, 280.0, 300.0, 24.0);
+        let caret = rect(100.0, 284.0, 2.0, 16.0);
+        let out = ime(egui::IMEPurpose::Normal, field, caret);
+        let at = |ppp| ime_text_input(Some(out), ppp);
+        let area = |x, y, width, height| Some(space3d_platform::ImeArea { x, y, width, height });
+        assert_eq!(at(1.0), (false, area(100, 284, 2, 16)));
+        assert_eq!(at(1.5), (false, area(150, 426, 3, 24)));
+        assert_eq!(at(2.0), (false, area(200, 568, 4, 32)));
+    }
+
+    #[test]
+    fn a_password_field_is_told_and_has_no_caret() {
+        let out = ime(
+            egui::IMEPurpose::Password,
+            rect(50.0, 280.0, 300.0, 24.0),
+            rect(100.0, 284.0, 2.0, 16.0),
+        );
+        assert_eq!(ime_text_input(Some(out), 1.0), (true, None));
+    }
+
+    #[test]
+    fn no_field_no_caret() {
+        assert_eq!(ime_text_input(None, 1.0), (false, None));
+    }
+
+    #[test]
+    fn the_fields_rectangle_stands_in_for_a_caret_that_is_none() {
+        let field = rect(50.0, 280.0, 300.0, 24.0);
+        let nan = rect(f32::NAN, 0.0, 1.0, 1.0);
+        let out = ime(egui::IMEPurpose::Terminal, field, nan);
+        let (password, caret) = ime_text_input(Some(out), 1.0);
+        assert!(!password, "a terminal field is no password field");
+        assert_eq!(
+            caret,
+            Some(space3d_platform::ImeArea {
+                x: 50,
+                y: 280,
+                width: 300,
+                height: 24
+            })
+        );
+    }
 }

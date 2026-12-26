@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
   <title>{{title}}</title>
+  <!-- Start the .wasm download with the page instead of after the JS glue has run. -->
+  <link rel="modulepreload" href="./{{name}}.js">
+  <link rel="preload" href="./{{name}}_bg.wasm" as="fetch" type="application/wasm" crossorigin>
   <style>
     html, body { margin: 0; height: 100%; background: #0b0d12; color: #c9d1e0; font: 14px system-ui, sans-serif; overflow: hidden; }
     /* `!important`: the runner sets the canvas' CSS size from the window size; the page decides. */

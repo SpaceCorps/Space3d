@@ -1,7 +1,8 @@
 //! Gameplay tests driven by simulated input. They run headless and deterministically: every
 //! step is exactly one fixed tick (1/60 s), no window and no GPU needed.
 
-use {{crate_name}}::{ARENA, GamePlugin, PLAYER_SPEED};
+use {{crate_name}}::{ARENA, GamePlugin, PLAYER_SPEED, Spin};
+use space3d::level::Tags;
 use space3d::prelude::*;
 use space3d::test::prelude::*;
 
@@ -17,6 +18,16 @@ fn player_position(app: &TestApp) -> Vec3 {
 }
 
 #[test]
+fn the_level_gives_tagged_entities_their_behaviour() {
+    let mut app = game();
+    assert_eq!(app.entities_with::<Spin>().len(), 3, "the props spin");
+    // Also an entity that appears later: added in the editor, or by your code.
+    let cube = app.world.spawn((Tags::new(["spin:2"]), Transform::IDENTITY));
+    app.step();
+    assert!(app.world.get::<&Spin>(cube).is_ok_and(|spin| spin.0 == 2.0));
+}
+
+#[test]
 fn holding_right_moves_the_player_at_player_speed() {
     let mut app = game();
     let start = player_position(&app);
@@ -29,8 +40,9 @@ fn holding_right_moves_the_player_at_player_speed() {
 #[test]
 fn wasd_works_too() {
     let mut app = game();
+    let start = player_position(&app);
     app.hold_key(KeyCode::KeyW, 12);
-    assert!(player_position(&app).z < -0.5);
+    assert!(player_position(&app).z < start.z - 0.5);
 }
 
 #[test]
@@ -43,12 +55,13 @@ fn the_player_cannot_leave_the_arena() {
 #[test]
 fn touching_the_right_edge_moves_right() {
     let mut app = game(); // 256×256 virtual screen
+    let start = player_position(&app);
     let finger = Vec2::new(250.0, 128.0);
     app.input().inject_touch(1, TouchPhase::Started, finger);
     app.step_ticks(20);
     app.input().inject_touch(1, TouchPhase::Ended, finger);
     app.step();
-    assert!(player_position(&app).x > 0.5, "{:?}", player_position(&app));
+    assert!(player_position(&app).x > start.x + 0.5, "{:?}", player_position(&app));
 }
 
 #[test]

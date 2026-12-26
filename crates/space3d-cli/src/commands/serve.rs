@@ -18,6 +18,8 @@ pub fn run(ctx: &Ctx, args: &ServeArgs) -> Result<()> {
         install_tools: args.install_tools,
         sim: false,
         no_wasm_opt: !args.cargo.release,
+        keep_profile: false,
+        no_precompress: false,
     };
     let dist = project.dist_dir(Platform::Web.name());
     if !args.no_build {
@@ -127,6 +129,49 @@ mod tests {
         assert_eq!(wasm.header("content-type"), Some("application/wasm"));
         // SPA fallback.
         assert_eq!(get("/level/3").text(), "<html>game</html>");
+        handle.shutdown();
+    }
+
+    #[test]
+    fn serves_precompressed_copies_with_content_encoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let wasm: Vec<u8> = b"\0asm\x01\0\0\0".iter().copied().cycle().take(64 * 1024).collect();
+        std::fs::write(dir.path().join("index.html"), "<html>game</html>").unwrap();
+        std::fs::write(dir.path().join("game_bg.wasm"), &wasm).unwrap();
+        crate::commands::build::precompress_dir(dir.path()).unwrap();
+        let br = std::fs::read(dir.path().join("game_bg.wasm.br")).unwrap();
+        let handle = start(dir.path(), ([127, 0, 0, 1], 0)).unwrap();
+        let http = space3d_net::Http::new();
+        let get = |path: &str, encoding: Option<&str>| {
+            let mut req = space3d_net::HttpRequest::get(format!("{}{path}", handle.url()));
+            if let Some(e) = encoding {
+                req = req.header("accept-encoding", e);
+            }
+            let mut task = http.request(req);
+            loop {
+                if let Some(r) = task.poll() {
+                    break r.unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let packed = get("/game_bg.wasm", Some("gzip, deflate, br"));
+        assert_eq!(packed.header("content-encoding"), Some("br"));
+        // Still `application/wasm`, so `WebAssembly.instantiateStreaming` accepts it.
+        assert_eq!(packed.header("content-type"), Some("application/wasm"));
+        assert!(
+            packed
+                .header("vary")
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("accept-encoding")
+        );
+        assert_eq!(packed.body, br);
+        let gz = get("/game_bg.wasm", Some("gzip"));
+        assert_eq!(gz.header("content-encoding"), Some("gzip"));
+        let plain = get("/game_bg.wasm", None);
+        assert_eq!(plain.header("content-encoding"), None);
+        assert_eq!(plain.body, wasm);
         handle.shutdown();
     }
 

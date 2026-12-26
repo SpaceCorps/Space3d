@@ -42,13 +42,16 @@
 //! | `assets` | asset server, loaders, hot reload, texture/mesh editing | `assets` (yes) |
 //! | `audio` | kira audio, spatial emitters | `audio` (yes) |
 //! | `physics` | rapier physics | `physics` (yes) |
+//! | `particles` | particle effects, `.pfx.ron` loader (own prelude: `space3d::particles::prelude`) | `particles` (no) |
 //! | `scene` | scenes, prefabs, snapshots | `scene` (yes) |
+//! | `level` | a game's `assets/scene.ron`: `load_level`, `Tags`, `MeshSource` | `level` (yes) |
+//! | `level_assets` | the models and pictures a level names by path: `LevelAssetsPlugin` | `level-assets` (yes) |
 //! | `net` | HTTP/WebSocket clients + native servers | `net` (yes) |
 //! | `db` | SQLite / localStorage stores | `db` (yes) |
 //! | `ui` | egui integration, debug overlay | `ui` (yes) |
 //! | `editor` | scene inspector, texture & model editors | `editor` (no) |
 //! | `github` | releases, update checker, crash reporter | `github` (no) |
-//! | `stories` | storybook | `stories` (no) |
+//! | `stories` | storybook, with the engine's UI stories (builds egui) | `stories` (no) |
 //! | `test` | test harness, input simulation, golden screenshots | `test` (no) |
 //!
 //! ## Environment variables understood by the plugin groups
@@ -56,6 +59,10 @@
 //! * `SPACE3D_EXIT_AFTER_FRAMES=N` / `SPACE3D_EXIT_AFTER_SECS=S` — [`AutoExitPlugin`]
 //! * `SPACE3D_HEADLESS=1` or `=WxH` — [`DefaultPlugins`] without a window (each axis clamped
 //!   to `1..=`[`MAX_HEADLESS_SIZE`])
+//! * `SPACE3D_HEADLESS_UNPACED=1` — the headless runner runs as fast as possible, one fixed
+//!   step per frame ([`space3d_core::HeadlessPacing::Unpaced`]; default: real-time deadline pacing)
+//! * `SPACE3D_SCREENSHOT=path.png` (+ `_AT_FRAME`, `_COUNT`, `_EVERY`) — [`ScreenshotPlugin`]: save frames, then exit
+//!   (native, `render` + `test` features)
 //! * `SPACE3D_AUDIO=off|mock` — audio backend override (`audio` crate)
 //! * `RUST_LOG` — log filter ([`LogPlugin`], native)
 
@@ -63,6 +70,13 @@
 
 pub mod entry;
 mod plugins;
+
+#[cfg(all(feature = "render", feature = "test", not(target_arch = "wasm32")))]
+mod screenshot;
+#[cfg(all(feature = "render", feature = "test", not(target_arch = "wasm32")))]
+pub use screenshot::{
+    ENV_SCREENSHOT, ENV_SCREENSHOT_AT_FRAME, ENV_SCREENSHOT_COUNT, ENV_SCREENSHOT_EVERY, ScreenshotPlugin,
+};
 
 pub use plugins::{
     AutoExitPlugin, DefaultPlugins, ENV_EXIT_AFTER_FRAMES, ENV_EXIT_AFTER_SECS, ENV_HEADLESS, LogPlugin,
@@ -85,8 +99,14 @@ pub use space3d_db as db;
 pub use space3d_editor as editor;
 #[cfg(feature = "github")]
 pub use space3d_github as github;
+#[cfg(feature = "level")]
+pub use space3d_level as level;
+#[cfg(feature = "level-assets")]
+pub use space3d_level_assets as level_assets;
 #[cfg(feature = "net")]
 pub use space3d_net as net;
+#[cfg(feature = "particles")]
+pub use space3d_particles as particles;
 #[cfg(feature = "physics")]
 pub use space3d_physics as physics;
 #[cfg(feature = "platform")]
@@ -105,6 +125,8 @@ pub use space3d_stories as stories;
 pub use space3d_test as test;
 #[cfg(feature = "ui")]
 pub use space3d_ui as ui;
+#[cfg(feature = "xr")]
+pub use space3d_xr as xr;
 
 /// Implementation details of [`main!`]. Not public API.
 #[doc(hidden)]

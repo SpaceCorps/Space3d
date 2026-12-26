@@ -49,6 +49,8 @@ pub mod loaders;
 mod model;
 mod par;
 mod path;
+#[cfg(feature = "render")]
+pub mod render;
 mod server;
 mod source;
 
@@ -58,11 +60,18 @@ pub use handle::{AssetId, AssetIndex, Handle, UntypedAssetId};
 #[cfg(all(feature = "hot-reload", not(target_arch = "wasm32")))]
 pub use hot_reload::HotReloadWatcher;
 pub use loader::{AssetLoader, LoadContext, MAX_DEPENDENCY_ROUNDS};
-pub use loaders::{GltfLoader, ImageLoader, MeshLoader, ObjLoader};
-pub use model::{AlphaMode, MaterialData, ModelData, ModelMesh, NodeData, Primitive};
+pub use loaders::{
+    CubeConvention, CubemapData, GltfLoader, HdrImageLoader, ImageLoader, MeshLoader, ObjLoader, SkyboxLoader,
+};
+pub use model::{
+    AlphaMode, MaterialData, MaterialTextureInfo, ModelData, ModelMesh, NodeData, Primitive, PrimitiveExtras,
+    SamplerData, TextureInfo, UvTransformData, WrapMode,
+};
 pub use par::PAR_ROW_THRESHOLD;
 pub use path::AssetPath;
 pub use server::{AssetServer, LoadState};
+#[cfg(target_os = "android")]
+pub use source::{AndroidAssetSource, set_android_asset_manager};
 pub use source::{AssetSource, BoxedFuture, FileSource, HttpSource, MemorySource, default_source};
 
 use space3d_core::{App, Events, ImageData, MeshData, Plugin, Stage, SystemCtx};
@@ -94,7 +103,11 @@ impl Default for AssetsPlugin {
     fn default() -> Self {
         Self {
             root: "assets".into(),
-            hot_reload: cfg!(all(feature = "hot-reload", not(target_arch = "wasm32"))),
+            // A phone has no asset folder to watch (an APK's assets are zip entries).
+            hot_reload: cfg!(all(
+                feature = "hot-reload",
+                not(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))
+            )),
         }
     }
 }
@@ -127,9 +140,13 @@ impl Plugin for AssetsPlugin {
             ctx.resources
                 .scope::<AssetServer, _>(|resources, server| server.process(resources));
         });
+        // Every type a built-in loader produces (the `.hdr` and `.skybox` loaders too: loading
+        // a `CubemapData` or `HdrImageData` needs no extra setup).
         app.init_asset::<ImageData>()
             .init_asset::<MeshData>()
-            .init_asset::<ModelData>();
+            .init_asset::<ModelData>()
+            .init_asset::<space3d_core::HdrImageData>()
+            .init_asset::<CubemapData>();
     }
 }
 

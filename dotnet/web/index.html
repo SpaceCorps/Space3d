@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Space3d</title>
+  <!-- All downloads begin with the page, and not one after the other. -->
+  <link rel="modulepreload" href="./engine.js">
+  <link rel="modulepreload" href="./_framework/dotnet.js">
+  <link rel="modulepreload" href="./_framework/dotnet.runtime.js">
+  <link rel="modulepreload" href="./_framework/dotnet.native.js">
+  <link rel="preload" href="./engine_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b0d12; color: #c9d1e0; font: 14px system-ui, sans-serif; overflow: hidden; }
+    canvas#space3d { display: block; width: 100vw !important; height: 100vh !important; touch-action: none; outline: none; }
+    #status { position: fixed; left: 16px; bottom: 16px; opacity: .7; pointer-events: none; }
+    #error { position: fixed; inset: auto 16px 16px 16px; max-height: 60vh; overflow: auto; margin: 0; padding: 14px 16px; white-space: pre-wrap;
+      font: 13px/1.5 ui-monospace, Consolas, monospace; background: #3b1016; color: #ffd9dc; border: 1px solid #a33a45; border-radius: 8px; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="space3d" tabindex="0"></canvas>
+  <div id="status">Loading</div>
+  <pre id="error" role="alert" hidden></pre>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

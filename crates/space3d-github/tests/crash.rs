@@ -1,7 +1,8 @@
 //! Crash reporter end to end: panic hook → local storage → opt-in issue creation.
-//! One test function because the panic hook is process-global.
+//! Its own test binary, and one test function, because the panic hook is process-global.
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "it/common/mod.rs"]
 mod common;
 
 use space3d_core::prelude::*;

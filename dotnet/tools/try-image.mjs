@@ -1,0 +1,60 @@
+// node tools/try-image.mjs [tag]
+// The server's Docker image, as the developer of a game makes one: the server of the bundle
+// (artifacts/bundle/space3d-dotnet-server-linux-x64.zip) with samples/arena. Builds it, starts it as in production
+// until Docker says that it is healthy, and stops it with SIGTERM, which it has to answer with 0. Linux with Docker
+// (CI). `try-multiplayer.mjs --image <tag>` then plays on it. The build context is artifacts/image.
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import path from "node:path";
+import { artifacts, root } from "./parts.mjs";
+import { built } from "./player.mjs";
+import { sleep } from "./chrome.mjs";
+
+const tag = process.argv[2] ?? "space3d-arena-server";
+const zip = path.join(artifacts, "bundle", "space3d-dotnet-server-linux-x64.zip");
+if (!existsSync(zip)) throw new Error(`${zip} is not there: tools/bundle.sh server`);
+const context = path.join(artifacts, "image");
+
+/** Run a program; its output, trimmed. A failure is an error with what it said. */
+function run(program, args, options = {}) {
+  const done = spawnSync(program, args, { cwd: context, encoding: "utf8", windowsHide: true, ...options });
+  if (done.status !== 0) throw new Error(`${program} ${args.join(" ")}: ${done.error?.message ?? done.stderr ?? done.status}`);
+  return done.stdout?.trim() ?? "";
+}
+const docker = (...args) => run("docker", args);
+
+rmSync(context, { recursive: true, force: true });
+mkdirSync(path.join(context, "space3d"), { recursive: true });
+run("unzip", ["-q", zip, "-d", path.join(context, "space3d")]);
+cpSync(await built(path.join(root, "samples/arena")), path.join(context, "bin/page/game"), { recursive: true });
+run("docker", ["build", "-f", "space3d/server/Dockerfile", "-t", tag, "."], { stdio: "inherit" });
+console.log(`image: ${docker("image", "inspect", "-f", "{{.Size}}", tag)} bytes`);
+
+const name = `${tag}-check`.replace(/[^a-zA-Z0-9_.-]/g, "-");
+spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+try {
+  // As in production, with secrets of its own, reached through a port of this computer.
+  docker("run", "-d", "--name", name, "-p", "127.0.0.1::7777",
+    "-e", `SPACE3D_KEYS=k1:${randomBytes(32).toString("base64")}`,
+    "-e", `SPACE3D_ADMIN_TOKENS=${randomBytes(32).toString("hex")}`, tag);
+  const health = () => docker("inspect", "-f", "{{.State.Status}} {{.State.Health.Status}}", name);
+  const start = Date.now();
+  while (!health().endsWith(" healthy")) {
+    if (Date.now() - start > 120_000 || !health().startsWith("running")) throw new Error(`not healthy: ${health()}`);
+    await sleep(500);
+  }
+  console.log(`healthy after ${((Date.now() - start) / 1000).toFixed(1)} s`);
+  const port = docker("port", name, "7777/tcp").split("\n")[0];
+  const ready = await fetch(`http://${port}/readyz`);
+  if (!ready.ok) throw new Error(`/readyz answered ${ready.status}`);
+  const stopping = Date.now();
+  docker("stop", "-t", "30", name); // SIGTERM, and SIGKILL only after 30 s
+  const code = docker("inspect", "-f", "{{.State.ExitCode}}", name);
+  console.log(`stopped with ${code} after ${((Date.now() - stopping) / 1000).toFixed(1)} s`);
+  if (code !== "0") throw new Error(`the server ended with ${code} on SIGTERM`);
+} finally {
+  const logs = spawnSync("docker", ["logs", name], { encoding: "utf8" });
+  console.log(`----- ${name} -----\n${`${logs.stdout ?? ""}${logs.stderr ?? ""}`.slice(-6000)}`);
+  spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+}
