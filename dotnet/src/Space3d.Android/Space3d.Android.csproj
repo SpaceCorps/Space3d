@@ -48,11 +48,13 @@
     </ItemGroup>
   </Target>
 
-  <!-- An app without the engine would build, and end on the device. -->
+  <!--
+    An app without the engine would build, and end on the device. All of RuntimeIdentifiers gets into the APK, also
+    with `-r`, so each needs its library.
+  -->
   <Target Name="Space3dNeedsTheEngine" BeforeTargets="BeforeBuild">
     <PropertyGroup>
-      <Space3dFor>;$(RuntimeIdentifier);</Space3dFor>
-      <Space3dFor Condition="'$(RuntimeIdentifier)' == ''">;$(RuntimeIdentifiers);</Space3dFor>
+      <Space3dFor>;$(RuntimeIdentifiers);$(RuntimeIdentifier);</Space3dFor>
     </PropertyGroup>
     <Error Condition="$(Space3dFor.Contains(';android-arm64;')) And !Exists('$(Space3dLibraries)arm64-v8a/libspace3d_dotnet_native.so')"
            Text="There is no engine library for arm64: run `bash tools/build-engine.sh android arm64-v8a`." />
