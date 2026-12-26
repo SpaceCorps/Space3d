@@ -1,10 +1,10 @@
 name: C# games on Android
 # Games in C# as Android apps (dotnet/tools/bundle/android.props). The engine library (crates/space3d-dotnet-native),
-# for phones (arm64) and emulators (x86_64), is built with the runner's NDK and looked into: it needs only Android's own
-# libraries, has the functions that NativeActivity and C# look for, and is aligned for 16 KB pages, which Google Play
-# asks for. Then the Android part of the bundle is packed, and from that zip alone, without Rust, the game of its
-# template is published as an author does it. The APK is checked (dotnet/tools/check-apk.sh) and played on an emulator,
-# where a finger rolls the ball.
+# for phones (arm64) and emulators (x86_64), is built with the runner's NDK and looked into by
+# dotnet/tools/build-engine.sh: it needs only Android's own libraries, has the functions that NativeActivity and C# look
+# for, and is aligned for 16 KB pages, which Google Play asks for. Then the Android part of the bundle is packed, and
+# from that zip alone, without Rust, the game of its template is published as an author does it. The APK is checked
+# (dotnet/tools/check-apk.sh) and played on an emulator, where a finger rolls the ball.
 on:
   push:
     branches: [main]
@@ -58,44 +58,8 @@ jobs:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # With the runner's latest NDK: its default one is older, and does not align for 16 KB pages by itself.
-      - name: Build the library
+      - name: Build the library, and check what it needs, its functions and its pages
         run: bash dotnet/tools/build-engine.sh android "$ABI"
-      - name: What it needs, its functions and its pages
-        run: |
-          lib=dotnet/artifacts/android/$ABI/libspace3d_dotnet_native.so
-          NDK_BIN=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
-          ls -l "$lib"
-
-          # It may need only libraries of Android 9 itself: the app brings no other with it. A C++ dependency would
-          # ask for libc++_shared.so, which links here and is missing on the phone.
-          dynamic=$("$NDK_BIN/llvm-readelf" -dW "$lib")
-          needed=$(sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' <<< "$dynamic")
-          [ -n "$needed" ]
-          for name in $needed; do
-            [ -f "$NDK_BIN/../sysroot/usr/lib/$TARGET/28/$name" ] || { echo "::error::needs $name, not of Android 9"; exit 1; }
-          done
-          echo "Needs: ${needed//$'\n'/ }"
-          # Android expects a library to say its own name (the crate's build.rs does).
-          grep -qF 'soname: [libspace3d_dotnet_native.so]' <<< "$dynamic" || { echo "::error::no SONAME"; exit 1; }
-
-          # NativeActivity looks for ANativeActivity_onCreate, C# for the s3d_ functions: all that the source has.
-          functions=$(grep -rhoE 'extern "C" fn s3d_[a-z0-9_]+' crates/space3d-dotnet-native/src | awk '{print $NF}')
-          grep -qx s3d_android_open <<< "$functions" || { echo "::error::the source was not searched rightly"; exit 1; }
-          exports=$("$NDK_BIN/llvm-nm" --dynamic --defined-only --format=just-symbols "$lib")
-          missing=0
-          for name in ANativeActivity_onCreate $functions; do
-            grep -qx "$name" <<< "$exports" || { echo "::error::$name is not exported"; missing=1; }
-          done
-          [ "$missing" = 0 ]
-          echo "Exported: ANativeActivity_onCreate and $(wc -w <<< "$functions") s3d_ functions"
-
-          # 16 KB pages: every part that is loaded into memory is aligned to 16384 bytes or more.
-          aligns=$("$NDK_BIN/llvm-readelf" -lW "$lib" | awk '$1 == "LOAD" { print $NF }')
-          [ -n "$aligns" ]
-          for align in $aligns; do
-            (( align >= 16384 )) || { echo "::error::a LOAD segment is aligned to $align, less than 16 KB"; exit 1; }
-          done
-          echo "LOAD segments aligned to: ${aligns//$'\n'/ }"
       - uses: actions/upload-artifact@v7
         with:
           name: space3d-dotnet-native-${{ matrix.target }}

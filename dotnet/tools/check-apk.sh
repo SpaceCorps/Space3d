@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # What a phone and Google Play ask of a game's APK, and what the bundle puts in it: signed; aligned for 16 KB pages,
-# the APK (zipalign) and every library in it, .NET's too; the engine for each processor that it claims; the game's
-# files. Prints the sizes. Needs ANDROID_HOME (build-tools 35 or newer) and a JDK.
+# the APK (zipalign) and every library in it, .NET's too; every library made for the processor of its folder; the
+# engine for each processor that it claims; the game's files. Prints the sizes. Needs ANDROID_HOME (build-tools 35 or
+# newer) and a JDK.
 #   bash tools/check-apk.sh <apk> [abi...]     arm64-v8a and x86_64 when none are named
 set -euo pipefail
 apk="$1"
@@ -27,12 +28,20 @@ for abi in "$@"; do
 done
 grep -qx assets/space3d-game.zip <<< "$entries" || { echo "the game's files are not in it" >&2; exit 1; }
 
-# Every part of a library that is loaded into memory is aligned to 16384 bytes or more.
+# A library of another processor than its folder's ends the app on the device. And every part of a library that is
+# loaded into memory is aligned to 16384 bytes or more.
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 libraries=0
 while read -r entry; do
   unzip -p "$apk" "$entry" > "$work/library"
+  case "$entry" in
+    lib/arm64-v8a/*) processor=AArch64 ;;
+    lib/x86_64/*) processor='Advanced Micro Devices X86-64' ;;
+    *) echo "$entry: the engine is for no such processor" >&2; exit 1 ;;
+  esac
+  machine="$("$readelf" -h "$work/library" | sed -n 's/^ *Machine: *//p')"
+  [ "$machine" = "$processor" ] || { echo "$entry is a library for $machine, and not for $processor" >&2; exit 1; }
   aligns="$("$readelf" -lW "$work/library" | awk '$1 == "LOAD" { print $NF }')"
   [ -n "$aligns" ] || { echo "$entry is not a library" >&2; exit 1; }
   for align in $aligns; do
@@ -40,7 +49,7 @@ while read -r entry; do
   done
   libraries=$((libraries + 1))
 done < <(grep '^lib/.*\.so$' <<< "$entries")
-echo "16 KB pages: the APK and its $libraries libraries"
+echo "16 KB pages: the APK and its $libraries libraries, each for the processor of its folder"
 
 echo "== sizes, unpacked and in the APK"
 unzip -v "$apk"
