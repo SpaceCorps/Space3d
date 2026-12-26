@@ -5626,6 +5626,7 @@ dependencies = [
  "space3d-editor-protocol",
  "space3d-editor-reports",
  "space3d-graph",
+ "space3d-graph-editor",
  "space3d-ground-grid",
  "space3d-host-bridge",
  "space3d-level",
@@ -5749,6 +5750,15 @@ dependencies = [
  "space3d-platform",
  "space3d-scene",
  "tracing",
+]
+
+[[package]]
+name = "space3d-graph-editor"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+ "space3d-graph",
 ]
 
 [[package]]

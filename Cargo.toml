@@ -86,6 +86,7 @@ space3d-server-ops = { path = "src/crates/space3d-server-ops" }
 space3d-particle-data = { path = "src/crates/space3d-particle-data" }
 space3d-particles = { path = "src/crates/space3d-particles" }
 space3d-graph = { path = "src/crates/space3d-graph" }
+space3d-graph-editor = { path = "src/crates/space3d-graph-editor" }
 space3d-xr = { path = "src/crates/space3d-xr" }
 
 # core / ecs / math

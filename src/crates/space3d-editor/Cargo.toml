@@ -34,6 +34,7 @@ space3d-editor-protocol.workspace = true
 space3d-editor-reports.workspace = true
 space3d-host-bridge.workspace = true
 space3d-graph.workspace = true
+space3d-graph-editor.workspace = true
 # The storybook viewer lists the engine's UI stories too.
 space3d-stories = { workspace = true, features = ["ui"] }
 serde.workspace = true
