@@ -1,0 +1,196 @@
+//! What a client that makes ticks up can get: a violation as before unless the server stalled,
+//! then an allowance of the ticks lost and no more, and never an input applied early.
+
+use crate::game::{Move, Protocol, Room, Rules};
+use space3d_core::prelude::*;
+use space3d_replication::prelude::*;
+use space3d_replication::protocol::handshake::{ClientCaps, Hello, HelloAuth};
+use space3d_replication::protocol::input::InputWindow;
+use space3d_replication::protocol::{ChannelId, DataWriter, MAGIC, PROTOCOL_VERSION};
+use space3d_replication::server::{JoinRequest, RoomInbound, RoomSender, room_channel};
+use space3d_replication::time::{ManualClock, NetClockHandle};
+use space3d_replication::transport::{CloseCode, Lane, LinkTx, PeerInfo, TransportCaps, TransportError};
+use space3d_replication::wire::Writer;
+use space3d_replication::{LinkId, ReplicationRegistry};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const STEP: Duration = Duration::from_nanos(16_666_667);
+
+/// A link that only remembers why it was closed.
+#[derive(Default)]
+struct FakeTx {
+    closed: Mutex<Option<String>>,
+}
+
+impl LinkTx for FakeTx {
+    fn caps(&self) -> TransportCaps {
+        TransportCaps::stream(1 << 20)
+    }
+    fn send(&self, _lane: Lane, _packet: Vec<u8>) -> Result<(), TransportError> {
+        Ok(())
+    }
+    fn backlog_bytes(&self) -> usize {
+        0
+    }
+    fn close(&self, _code: CloseCode, reason: &str) {
+        self.closed.lock().unwrap().get_or_insert_with(|| reason.to_owned());
+    }
+    fn is_open(&self) -> bool {
+        self.closed.lock().unwrap().is_none()
+    }
+}
+
+/// A room with one client whose packets are written by hand.
+struct Cheat {
+    app: App,
+    clock: ManualClock,
+    inbox: RoomSender,
+    link: Arc<FakeTx>,
+}
+
+impl Cheat {
+    fn join() -> Self {
+        let clock = ManualClock::new();
+        let mut app = App::new().with_tickrate(60.0);
+        app.insert_resource(NetClockHandle(Arc::new(clock.clone())));
+        let (inbox, rx) = room_channel(1024);
+        app.insert_resource(rx);
+        app.add_plugin(ServerReplicationPlugin::default());
+        app.add_plugin(Protocol).add_plugin(Rules);
+        app.update(STEP);
+        let hello = Hello {
+            magic: MAGIC,
+            protocol: PROTOCOL_VERSION,
+            game_id: "stall".into(),
+            game_version: String::new(),
+            schema_hash: app.resources.expect::<ReplicationRegistry>().schema_hash(),
+            auth: HelloAuth::Dev { name: "cheat".into() },
+            caps: ClientCaps::default(),
+            client_time_us: 0,
+        };
+        let link = Arc::new(FakeTx::default());
+        let join = JoinRequest {
+            link: LinkId(1),
+            tx: link.clone(),
+            peer: PeerInfo {
+                addr: None,
+                client_ip: None,
+                origin: None,
+                user_agent: None,
+                transport: "memory",
+            },
+            hello,
+            identity: Some(PlayerIdentity::dev("cheat")),
+        };
+        assert!(inbox.try_send(RoomInbound::Join(Box::new(join))).is_ok());
+        let mut room = Self {
+            app,
+            clock,
+            inbox,
+            link,
+        };
+        room.run(60);
+        room
+    }
+
+    fn tick(&mut self) {
+        self.clock.advance(STEP);
+        self.app.update(STEP);
+    }
+
+    /// Run the room, sending an empty packet now and then so that it does not time out.
+    fn run(&mut self, ticks: u32) {
+        for t in 0..ticks {
+            if t % 60 == 0 {
+                self.packet(DataWriter::new(None, None, Tick(0)).finish());
+            }
+            self.tick();
+        }
+    }
+
+    /// Time passes, the room does not tick.
+    fn stall(&mut self, d: Duration) {
+        self.clock.advance(d);
+    }
+
+    fn packet(&self, bytes: Vec<u8>) {
+        let _ = self.inbox.try_send(RoomInbound::Packet { link: LinkId(1), bytes });
+    }
+
+    /// One tick in which the client sends an input for `ahead` ticks after the server's.
+    fn claim(&mut self, ahead: u32) {
+        let tick = self.net().tick().after(ahead);
+        let input = postcard::to_stdvec(&Move { x: 1 }).unwrap();
+        let mut window = Writer::new();
+        InputWindow::encode(&mut window, &[(tick, &input)], 0);
+        let mut data = DataWriter::new(None, None, tick);
+        data.block_bytes(ChannelId::Input, &window.into_vec());
+        self.packet(data.finish());
+        self.tick();
+    }
+
+    fn net(&self) -> &NetServer {
+        self.app.resources.expect::<NetServer>()
+    }
+
+    fn strikes(&self) -> u64 {
+        self.net().room_stats().strikes
+    }
+}
+
+#[test]
+fn ticks_far_ahead_of_a_server_on_time_are_still_a_violation() {
+    let mut c = Cheat::join();
+    // Four times the input window is the most an honest lead explains.
+    c.claim(128);
+    assert_eq!(c.strikes(), 0);
+    for n in 1..=4 {
+        c.claim(129);
+        assert_eq!(c.strikes(), n);
+        assert!(c.link.is_open());
+    }
+    c.claim(1_000);
+    assert_eq!(c.link.closed.lock().unwrap().as_deref(), Some("input too far ahead"));
+    assert_eq!(c.net().room_stats().kicks, 1);
+}
+
+#[test]
+fn a_stall_widens_the_bound_by_the_ticks_lost_and_no_more() {
+    let mut c = Cheat::join();
+    c.stall(Duration::from_secs(3));
+    // 180 ticks lost: 128 + 180 is as far as a client that predicted through it can be.
+    c.claim(300);
+    assert_eq!(c.strikes(), 0);
+    c.claim(320);
+    assert_eq!(c.strikes(), 1);
+    for _ in 0..4 {
+        c.claim(100_000);
+    }
+    assert!(!c.link.is_open(), "still kicked");
+}
+
+#[test]
+fn the_allowance_for_a_stall_runs_out() {
+    let mut c = Cheat::join();
+    c.stall(Duration::from_secs(3));
+    c.run(540);
+    c.claim(200);
+    assert_eq!(c.strikes(), 0, "nine seconds later the stall still counts");
+    c.run(120);
+    c.claim(200);
+    assert_eq!(c.strikes(), 1, "eleven seconds later it does not");
+}
+
+#[test]
+fn a_tick_far_ahead_gains_nothing() {
+    let mut c = Cheat::join();
+    c.stall(Duration::from_secs(3));
+    c.claim(200);
+    // The room reaches the claimed tick: the input for it was never kept.
+    c.run(260);
+    let (_, pawn) = c.app.resources.expect::<Room>().pawns[0];
+    assert_eq!(c.app.world.get::<&Transform>(pawn).unwrap().translation.x, 0.0);
+    assert_eq!(c.net().room_stats().inputs_ok, 0);
+    assert_eq!(c.strikes(), 0);
+}
