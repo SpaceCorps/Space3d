@@ -1,6 +1,6 @@
 /// <summary>
-/// One room of the arena, on the server: a thing for each player, which walks by <see cref="Rules.Move"/>, and the
-/// greetings, which the server counts.
+/// One room of the arena, on the server: a thing for each player, which walks by <see cref="Rules.Move"/>, the
+/// greetings, which the server counts, and how often each player has joined, which it saves for them.
 /// </summary>
 public sealed class ArenaRoom : NetRoom
 {
@@ -26,7 +26,18 @@ public sealed class ArenaRoom : NetRoom
         var thing = Spawn("assets/player.ron", at, owner: player);
         Set(thing, new Score());
         things[player.Id] = thing;
+        // Only the server writes this key; it lasts beyond the room.
+        Load(player, "arena.joins", saved =>
+        {
+            var joins = int.TryParse(saved, out var before) ? before + 1 : 1;
+            Save(player, "arena.joins", $"{joins}");
+            Log.Info($"arena: {player.Name} has joined {joins} times");
+        });
     }
 
-    public override void Left(NetPlayer player) => things.Remove(player.Id);
+    public override void Left(NetPlayer player)
+    {
+        things.Remove(player.Id);
+        Log.Info($"arena: {player.Name} has left");
+    }
 }

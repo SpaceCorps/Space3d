@@ -1,6 +1,6 @@
 /// <summary>
 /// The arena as a player sees it: walk with the arrow keys or WASD, greet the others with Space. It needs the
-/// game's server (`Space3d.Server` with this game); see dotnet/README.md.
+/// game's server (`Space3d.Server` with this game); see dotnet/README.md. With an account it counts the visits.
 /// </summary>
 public sealed class Arena : Game
 {
@@ -44,6 +44,13 @@ public sealed class Arena : Game
         });
         // The address is --server, or the "server" of game.json, or else the one of a server on this computer.
         Net.Connect();
+        // Kept in the player's account: a player may write "settings". The developer's ws:// way keeps nothing.
+        Net.Load("settings", saved =>
+        {
+            var visit = int.TryParse(saved, out var before) ? before + 1 : 1;
+            Log.Info($"arena: visit {visit}");
+            Net.Save("settings", $"{visit}", () => Log.Info($"arena: saved visit {visit}"));
+        }, why => Log.Info($"arena: visits are not counted: {why}"));
     }
 
     public override void Tick()

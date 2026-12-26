@@ -137,7 +137,8 @@ public static class Rules
 ```
 
 A room has `Joined`, `Left`, `Start` and `Tick`; `Spawn`, `Despawn`, `SetPose`; `Set`, `Get` and `Remove` for
-`[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Players`, `Range` and `Below` (random).
+`[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Load` and `Save` for a player's
+[saved data](#what-is-saved); `Players`, `Range` and `Below` (random).
 `Input`, `Time`, `Ui`, `Physics` and the other parts of a single-player game do not exist on a server.
 
 ### What a player sees
@@ -178,7 +179,9 @@ public override void Tick()
   (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
   can read, so give a game an origin of its own. There is no password and no recovery: lose the file, lose the account.
 - **Name.** `--name` (`?name=`), else the one given to `Net.Connect`, else the account's own (`Guest-` and six
-  characters for a new one). A name has at most 32 characters and is not unique: the account says who a player is
+  characters for a new one). `Net.Name` reads it and sets it: the account is renamed at once when signed in, else at the
+  next sign-in, and the name set stays over the one given to `Net.Connect` until that gives another one. A room keeps
+  the name a player came with. A name has at most 32 characters and is not unique: the account says who a player is
   (`Me.Id`), not the name.
 - **Two players on one computer.** `--name` also picks the account: two names are two players, and two copies with one
   name push each other out. Without one, each copy of the desktop program that runs at the same time takes an account of
@@ -188,6 +191,36 @@ public override void Tick()
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
   server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
   (20 seconds), else anew.
+
+### What is saved
+
+A server with accounts keeps data for each player, for their next run and every room: a text under a key. The player's
+program reads it and writes some keys of its own; a room reads and writes all of them.
+
+```csharp
+// The player's program, in a room or not: it signs in by itself.
+Net.Load("settings", saved => volume = float.TryParse(saved, out var read) ? read : 1);   // null: nothing is saved
+Net.Save("settings", "0.5", failed: why => Log.Warn(why));
+
+// A room, for one of its players.
+Load(player, "progress", saved => level = int.TryParse(saved, out var read) ? read : 1,
+    failed: () => Kick(player, "your progress cannot be read"));
+Save(player, "progress", $"{level}");
+```
+
+- **Keys and values.** A key is 1 to 64 of `A-Z a-z 0-9 _ . -`, a value a text of at most 16 KiB, in a format of your
+  own. What something else kept as other JSON comes back as that JSON. The last save wins.
+- **Answers** come in a later tick, on the game thread. What cannot be read calls `failed` (with why, on the player's
+  side; without a `failed`, a warning is logged) and never `loaded` with null, which means that nothing is saved: do
+  not save defaults over progress that could not be read.
+- **Who writes what.** A player's program may write only the keys that the server lets players write
+  (`player_service.client_writable_keys`, as shipped `settings`); for another, `failed` says "only the server writes
+  this key". What counts, such as progress or an inventory, the room keeps, so a changed program cannot write it.
+- **In a room.** A player's loads are answered one after another, and fail after 15 seconds; a player who has left is
+  told nothing, but what is saved in `Left` is kept. A save goes out after the tick: a load right after it can still
+  give the old value, so keep what matters in a field of the room as well.
+- **The address** of `Net.Load` and `Net.Save` is that of the last `Net.Connect`, else the one that it would take. A
+  `ws://` address has no accounts: there they fail, and what a room saves belongs to whoever takes that name.
 
 ### The server
 
@@ -206,11 +239,11 @@ then `dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll <fol
 It is the engine's [dedicated server](../docs/design/game-server.md): settings from `--config <file>` and
 `SPACE3D__SECTION__KEY`, `/healthz`, `/readyz`, `/metrics` and `POST /admin/v1/drain` on the admin address,
 `healthcheck [--ready]` for containers. As shipped it is for developing: it listens on `127.0.0.1:7777` (the player
-service and the rooms, `http://127.0.0.1:7777`; admin on `127.0.0.1:9090`), keeps guest accounts in `data/players.db`
-and also takes players with only a name (`ws://127.0.0.1:7777/play`). Where others reach it, it does not start like
-that: on an address that other machines reach, behind a proxy named in `SPACE3D__SECURITY__TRUSTED_PROXIES`, or with
-`SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. For players elsewhere it wants
-`SPACE3D__ENV=production` and `SPACE3D__GAME__ALLOW_DEV_AUTH=false`, with two secrets ([put it online](#put-it-online);
+service and the rooms, `http://127.0.0.1:7777`; admin on `127.0.0.1:9090`), keeps guest accounts and their saved data
+in `data/players.db` and also takes players with only a name (`ws://127.0.0.1:7777/play`). Where others reach it, it
+does not start like that: on an address that other machines reach, behind a proxy named in
+`SPACE3D__SECURITY__TRUSTED_PROXIES`, or with `SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. For
+players elsewhere it wants `SPACE3D__ENV=production` and `SPACE3D__GAME__ALLOW_DEV_AUTH=false`, with two secrets ([put it online](#put-it-online);
 the Docker image sets both settings). The page of the game is `bin/page`, for any web server.
 
 **A Docker image** of the server with the game is made from the Linux zip, without Rust or the .NET SDK in it:
@@ -235,7 +268,7 @@ On the web page instead (after `tools/build-engine.sh web` and `node tools/build
 `node tools/serve.mjs samples/arena`, then <http://localhost:4780/?name=alice> and `?name=bob` in two windows side by
 side. `node tools/try-multiplayer.mjs` does this without windows, with two players whose keys are scripted: two desktop
 players, or with `--web` the page in headless Chrome and a desktop player; with `--accounts` they join with guest
-accounts.
+accounts, and a second run loads what the first one saved.
 
 ### Put it online
 
@@ -312,8 +345,8 @@ docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_A
   again, empty; its players are disconnected. The third time within five minutes, the room is closed instead. Rooms
   are not saved. A loop or a recursion that never ends is another matter: the first stops the rooms of its thread, the
   second ends the server.
-- **Guest accounts only.** No passwords or recovery, and none of the player service's saves, leaderboards, matchmaking
-  or lobbies from C#. Quick play puts a player into any room with a free seat.
+- **Guest accounts only.** No passwords or recovery, and none of the player service's leaderboards, matchmaking or
+  lobbies from C# yet. Quick play puts a player into any room with a free seat.
 - **Not yet:** lag compensation, interest management and phones. With `--watch`, a change of what is shared asks for a
   new start of the player, a page with `?live` loads again, and the server has to be started again with the new dll in
   any case.
@@ -328,7 +361,7 @@ cargo test -p space3d-dotnet-bridge-tests                                  # lay
 cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
 cargo test -p space3d-dotnet-server-tests                                  # the multiplayer server
 cargo test -p space3d-dotnet-client-tests                                  # the client in the player
-cargo test -p space3d-dotnet-online-tests                                  # guest accounts and joining
+cargo test -p space3d-dotnet-online-tests                                  # guest accounts, joining, saved data
 bash tools/check-drift.sh                                                  # a field moved only in Rust is noticed
 node tools/play.mjs                                                        # plays in a headless Chrome, with pictures
 node tools/try-player.mjs                                                  # the desktop player, without a window
