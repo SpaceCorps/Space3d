@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "space3d",
-      "source": "./integrations/claude-code",
+      "source": "./src/integrations/claude-code",
       "description": "Build, run, test and ship Space3d (Rust) games with Claude Code."
     }
   ]

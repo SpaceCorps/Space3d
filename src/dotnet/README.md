@@ -1,0 +1,441 @@
+# Space3d games in C#
+
+Games in C# on the [Space3d](../../README.md) engine. The engine (loop, physics, drawing, sound) is Rust, built once in
+release mode. A game is one small dll of about 10 KB, so a changed line needs a C# compile and a restart inside the
+page, and no Rust build.
+
+**This is a preview.** It works in the browser, [on the desktop](#on-the-desktop) (Windows, Linux, macOS) and as a
+native library for tests. Its C# names can change with every release, and C# sees only a part of the engine. What was
+measured, what failed and what is missing: [docs/PROOF.md](docs/PROOF.md).
+
+**Which one to choose.** C#: small games, up to about a thousand things with rules of their own, alone or
+[together](#multiplayer) within the limits below. Rust: large online games, very many things, or the best speed there
+is. Going from C# to Rust later means writing the rules again; scene files, pictures and sounds stay.
+
+```csharp
+public sealed class Ball : Behaviour<RollAndCollect>
+{
+    public float Speed = 6f, Jump = 5.5f; // the scene file can set these
+
+    public override void Tick()
+    {
+        var stick = Input.Stick("move");
+        var want = new Vector3(stick.X, 0, -stick.Y) * Speed;
+        Velocity = Maths.Lerp(Velocity with { Y = 0 }, want, 8f * Time.Step) with { Y = Velocity.Y };
+        if (Input.Pressed("jump") && Physics.Ray(Position, Dir.Down, 0.6f, ignore: Entity).Hit)
+            Velocity = Velocity with { Y = Jump };
+    }
+
+    public override void Hit(Entity other)
+    {
+        if (other.Get<Cube>() is { } cube) Game.Collect(cube);
+    }
+}
+```
+
+There are two ways to begin: from the repository, with Rust, as below; or with the finished [bundle](#the-bundle)
+of a release and nothing but the .NET SDK.
+
+## From nothing to a game in the browser
+
+You need
+
+- [Rust](https://rustup.rs); rustup takes the right version by itself,
+- the [.NET SDK 11](https://dotnet.microsoft.com/download), without any workload,
+- [Node](https://nodejs.org) 24 or newer,
+- on Linux what the engine needs: `libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libdbus-1-dev pkg-config`,
+- and, if you like, `wasm-opt` from [binaryen](https://github.com/WebAssembly/binaryen/releases), which makes the engine a
+  little smaller.
+
+On Windows run the commands in Git Bash. When the `dotnet` on your path is an older one, name the right one:
+`export SPACE3D_DOTNET=/path/to/dotnet`.
+
+```bash
+git clone https://github.com/SpaceCorps/Space3d
+cd Space3d/src/dotnet
+cargo install wasm-bindgen-cli --locked --version 0.2.130
+
+bash tools/build-engine.sh web      # the engine for the browser: many minutes, once
+bash tools/build-dotnet.sh          # .NET, the C# library and the compile service: a minute, once
+node tools/build-site.mjs           # puts both together
+node tools/serve.mjs samples/roll-and-collect
+```
+
+Play at <http://localhost:4780/?live>: arrow keys or WASD roll the ball, Space jumps. Then change a line in
+`samples/roll-and-collect/src/Game.cs`, for example `Jump = 5.5f` to `Jump = 9f`, and save. The page plays the new game;
+a mistake shows as a message with file and line, and the old game goes on.
+
+`node tools/serve.mjs templates/basic` plays the other game, which also takes a finger.
+
+## On the desktop
+
+The same game, with the same dll, runs as a program of its own: a window, sound, keyboard and mouse. The **player**
+(`src/Space3d.Player`) is that program, published with .NET inside, with the engine library beside it and the game in
+`game/`. A release has one for Windows, Linux (x64) and macOS (Apple silicon), `space3d-dotnet-player-<system>.zip`.
+Unpack it into the game's `space3d` folder as in [the bundle](#the-bundle), and `dotnet build` also makes the program,
+by copying only:
+
+```bash
+dotnet build                               # bin/desktop/<system>/<the game's title>, beside bin/page
+dotnet build -p:Space3dSystem=linux-x64    # for another system, with its player unpacked too
+```
+
+**To ship it**, build with `dotnet build -c Release` and zip the folder `bin/desktop/<system>/`. Nobody needs .NET, an
+SDK or a compiler to play it. (A build without `-c Release`, `bin/page` too, holds the full paths of your sources, for
+breakpoints.) A program for Linux or macOS that was built on Windows needs `chmod +x` once there, and macOS asks before
+it opens a program from the internet that is not signed (`xattr -dr com.apple.quarantine <folder>`). On Linux it needs a
+graphics driver and `libasound2 libudev1 libdbus-1-3 libxkbcommon-x11-0`, which desktops have (`libasound2t64` on Ubuntu
+24.04).
+
+**While you write it**, start the program with `--watch`: each `dotnet build` then starts the new game in the same
+window. Mouse buttons are keys (`Input.Button("fire", Key.MouseLeft)`), and `Input.Mouse` and `Input.ScreenSize` say
+where the mouse is. An error of the game shows over the picture, with file and line; opened by a double click on
+Windows, the lines of the program go to a `.log` file beside it.
+
+```text
+<player> [game folder] [--watch] [--keys steps.txt] [--seed n] [--server url] [--name name]
+```
+
+For a check without a person, the engine's switches work: `SPACE3D_HEADLESS=640x360` opens no window,
+`SPACE3D_SCREENSHOT=shot.png` with `SPACE3D_SCREENSHOT_AT_FRAME=300` writes a picture and ends, and
+`--keys` presses keys at ticks, from lines like `60 ArrowRight down` or `90 mouse 640 200`.
+
+From the repository, with Rust: `bash tools/build-engine.sh native && bash tools/build-dotnet.sh`, then
+`node tools/player.mjs win-x64 samples/roll-and-collect` (or `linux-x64`, `osx-arm64`, on that system) makes
+`artifacts/desktop/roll-and-collect-win-x64/`.
+
+## On Android (a first proof)
+
+Not a way to ship a game yet. `src/Space3d.Android` is Gem Hunt as an app: its activity is Android's `NativeActivity`,
+and the engine's library runs the game while C# has the rules, on a phone as on a desktop. It needs the .NET workload
+`android`, a JDK 21 and an Android SDK with platform 37 and an NDK r28 or newer. From the repository:
+
+```bash
+dotnet workload install android --version 11.0.101.2
+export ANDROID_NDK_HOME=<the NDK>
+bash tools/build-engine.sh android           # the engine for phones (arm64) and emulators (x86_64), once
+dotnet build src/Space3d.Android -c Release -p:AndroidSdkDirectory=<the SDK> -p:JavaSdkDirectory=<the JDK>
+```
+
+The APK is in `artifacts/dotnet/bin/Space3d.Android/release/`. `ANDROID_HOME=<the SDK> node tools/try-android.mjs <apk>`
+plays it on a running x86_64 emulator and checks the pictures; start that with `-gpu lavapipe`, for with SwiftShader
+(emulator 37.2) only one of the first frames reaches the screen. No phone has run it yet.
+
+Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it
+does nothing yet (C# sees `Escape`). What the game throws is shown over the picture and in `adb logcat -s space3d`. A
+Release build can leave the game's own file and line out of that trace, for the JIT inlines code that runs often into
+the engine; a Debug build names them, and so does `-p:TieredPGO=false`, at a cost in speed.
+
+## Multiplayer
+
+A multiplayer game is written once, in one set of C# files: what server and players share, the rules of a room as a
+class, and what each player sees. The server is a prebuilt program (`Space3d.Server`) that loads the game's dll.
+Players play it on the web page and with the desktop player, in the same rooms.
+
+```csharp
+[NetInput] public struct Walk { public float X, Z; }                        // what a player holds down
+[Replicated] public struct Runner { public float Speed; }                   // on things, everyone sees it
+[NetMessage(SentBy.Client)] public struct Say { [MaxLength(80)] public string Text; }
+[NetMessage(SentBy.Server)] public struct Said { [MaxLength(150)] public string Text; } // a name and a text
+
+public sealed class Arena : NetRoom                                         // one object for each room
+{
+    public Arena() => On<Say>((player, say) => SendAll(new Said { Text = $"{player.Name}: {say.Text}" }));
+
+    public override void Joined(NetPlayer player) =>
+        Set(Spawn("assets/runner.ron", Vector3.Zero, player), new Runner { Speed = 5 });
+}
+
+public static class Rules
+{
+    [Movement] // run by the server, and at once by the player's own client
+    public static void Walking(in Walk input, ref Pose pose, ref Runner runner, float dt)
+    {
+        var way = new Vector3(input.X, 0, input.Z);             // whatever that player's program says
+        if (way.LengthSquared() > 1) way = Vector3.Normalize(way);
+        pose.Position += way * runner.Speed * dt;
+    }
+}
+```
+
+A room has `Joined`, `Left`, `Start` and `Tick`; `Spawn`, `Despawn`, `SetPose`; `Set`, `Get` and `Remove` for
+`[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Players`, `Range` and `Below` (random).
+`Input`, `Time`, `Ui`, `Physics` and the other parts of a single-player game do not exist on a server.
+
+### What a player sees
+
+A game joins with `Net.Connect()` and gets the things of its room as entities:
+
+```csharp
+public override void Start()
+{
+    Net.Input(() => new Walk { X = Input.Stick("walk").X, Z = -Input.Stick("walk").Y });   // every tick
+    Net.OnCame(thing => thing.Paint(Net.IsMine(thing) ? new Colour(1, 0.4f, 0) : new Colour(0.1f, 0.4f, 1)));
+    Net.On<Said>(said => Log.Info(said.Text));                                              // from the server
+    Net.Connect();
+}
+
+public override void Tick()
+{
+    if (Input.Pressed("greet")) Net.Send(new Say { Text = "hello" });
+}
+```
+
+- **Things.** What a room spawns comes as an entity made from its scene file, stands where the server has it, and goes
+  when the server removes it (`Net.OnCame`, `Net.OnWent`, `Net.Things`, `Net.Mine`). The player's own thing moves at
+  once by the `[Movement]` function, the others are interpolated. `Net.Get<Runner>(thing)` reads a `[Replicated]`
+  struct. A dynamic body of a scene file becomes kinematic: the server decides where things are.
+- **Connection.** `Net.Status`, `Net.OnStatus` and `Net.Why` say how it is. After a short drop the player joins again
+  by itself and keeps its things (the server waits 20 seconds). With an account, a player who is gone longer, or whose
+  server started again, asks for a room again for a minute (rooms are not saved, so it may be a new one). A game may
+  also write `if (!Net.Online) Net.Connect();` in `Tick`: tries start at least two seconds apart, and `Net.Why` says
+  meanwhile why the last one failed. Written so, it comes back after a kick as well.
+- **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
+  `"server"` in `game.json`, else `http://127.0.0.1:7777`. With `https://host` (or `https://host:port`) the player gets
+  a guest account and joins a room by quick play; `http://` is only for this computer (`localhost`, `127.0.0.1`,
+  `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which the server
+  allows only when it listens on this computer alone.
+- **Accounts.** One guest account for each device and server, made at the first join. All that is kept on the device is
+  a random secret: on the desktop in `online.db` in the folder `Space3d` of the local application data
+  (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
+  can read, so give a game an origin of its own. There is no password and no recovery: lose the file, lose the account.
+- **Name.** `--name` (`?name=`), else the one given to `Net.Connect`, else the account's own (`Guest-` and six
+  characters for a new one). A name has at most 32 characters and is not unique: the account says who a player is
+  (`Me.Id`), not the name.
+- **Two players on one computer.** `--name` also picks the account: two names are two players, and two copies with one
+  name push each other out. Without one, each copy of the desktop program that runs at the same time takes an account of
+  its own; two tabs of the page are one account, and push each other out.
+- **On the web page.** An `https` page can only reach an `https` or `wss` server, and a server on another origin has to
+  list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`). A browser stops a page
+  that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
+  server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
+  (20 seconds), else anew.
+
+### The server
+
+A release has it for Windows, Linux (x64) and macOS (Apple silicon): `space3d-dotnet-server-<system>.zip`, unpacked
+into the game's `space3d` folder as in [the bundle](#the-bundle). It plays the game of the folder that `dotnet build`
+makes, or of `game/` beside it:
+
+```bash
+dotnet build -c Release
+space3d/server/linux-x64/Space3d.Server bin/page/game       # or space3d/server/win-x64/Space3d.Server.exe
+```
+
+From the repository, with Rust: `bash tools/build-engine.sh server` (once), `dotnet build src/Space3d.Server -c Release`,
+then `dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll <folder with game.json and game.dll>`.
+
+It is the engine's [dedicated server](../docs/design/game-server.md): settings from `--config <file>` and
+`SPACE3D__SECTION__KEY`, `/healthz`, `/readyz`, `/metrics` and `POST /admin/v1/drain` on the admin address,
+`healthcheck [--ready]` for containers. As shipped it is for developing: it listens on `127.0.0.1:7777` (the player
+service and the rooms, `http://127.0.0.1:7777`; admin on `127.0.0.1:9090`), keeps guest accounts in `data/players.db`
+and also takes players with only a name (`ws://127.0.0.1:7777/play`). Where others reach it, it does not start like
+that: on an address that other machines reach, behind a proxy named in `SPACE3D__SECURITY__TRUSTED_PROXIES`, or with
+`SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. For players elsewhere it wants
+`SPACE3D__ENV=production` and `SPACE3D__GAME__ALLOW_DEV_AUTH=false`, with two secrets ([put it online](#put-it-online);
+the Docker image sets both settings). The page of the game is `bin/page`, for any web server.
+
+**A Docker image** of the server with the game is made from the Linux zip, without Rust or the .NET SDK in it:
+
+```bash
+docker build -f space3d/server/Dockerfile -t my-game-server .     # in the game's folder, after dotnet build -c Release
+```
+
+It listens on port 7777 (`/healthz`, `/readyz`), has a health check, drains and ends on SIGTERM, and is set for
+production ([put it online](#put-it-online)).
+
+To play the sample, [samples/arena](samples/arena) (walk, greet with Space), after `tools/build-engine.sh native` and
+`server` and `tools/build-dotnet.sh`:
+
+```bash
+node tools/player.mjs win-x64 samples/arena             # or linux-x64, osx-arm64
+dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll artifacts/desktop/arena-win-x64/game
+artifacts/desktop/arena-win-x64/arena.exe               # twice: two players, each with an account
+```
+
+On the web page instead (after `tools/build-engine.sh web` and `node tools/build-site.mjs`), with the server running:
+`node tools/serve.mjs samples/arena`, then <http://localhost:4780/?name=alice> and `?name=bob` in two windows side by
+side. `node tools/try-multiplayer.mjs` does this without windows, with two players whose keys are scripted: two desktop
+players, or with `--web` the page in headless Chrome and a desktop player; with `--accounts` they join with guest
+accounts.
+
+### Put it online
+
+The image of the server runs as in production on port 7777; a proxy with TLS before it gives players `https://` and
+`wss://`. It needs two secrets of its own, made once and kept with the host:
+
+```bash
+openssl rand -base64 32     # SPACE3D_KEYS=k1:<this>
+openssl rand -hex 32        # SPACE3D_ADMIN_TOKENS
+docker run -d --restart unless-stopped -p 127.0.0.1:7777:7777 -v game-data:/data \
+  -e SPACE3D_KEYS=k1:... -e SPACE3D_ADMIN_TOKENS=... \
+  -e SPACE3D__GAME__PUBLIC_URL=wss://game.example.com/play \
+  -e 'SPACE3D__SECURITY__TRUSTED_PROXIES=["172.16.0.0/12"]' my-game-server
+```
+
+```text
+# Caddyfile: TLS, WebSocket and X-Forwarded-For come with it
+game.example.com {
+    respond /internal/* 404
+    reverse_proxy 127.0.0.1:7777
+}
+```
+
+Players then join with `Net.Connect("https://game.example.com")`, or with `--server` (`?server=`) and that address.
+
+| Variable | What |
+| --- | --- |
+| `SPACE3D_KEYS` | `k1:` and 32 random bytes in base64. It signs sessions and tickets: who has it can be anyone |
+| `SPACE3D_ADMIN_TOKENS` | For the admin address; 16 characters or more |
+| `SPACE3D__GAME__PUBLIC_URL` | `wss://HOST/play`: where tickets send players. Without it they are sent to their own machine |
+| `SPACE3D__SECURITY__TRUSTED_PROXIES` | Where the proxy connects from, such as `["172.16.0.0/12"]` for one on the Docker host |
+| `SPACE3D__PLAYER_SERVICE__CORS_ORIGINS` | For a web page on another origin, `["https://PAGE"]`: exact origins, `*` stops the server |
+
+- **Another proxy** has to give the one port TLS, pass the WebSocket upgrade of `/play`, set `X-Forwarded-For`, wait
+  more than 25 seconds for an answer and keep `/internal/` closed. Without trusted proxies all players count as the
+  proxy's one address, which may hold 8 connections. Never trust `0.0.0.0/0` (players could then make up their
+  address), and a private range only when nothing but the proxy reaches the port.
+- **Not public:** the admin address stays inside the container (`127.0.0.1:9090`: drain, metrics, bans).
+- **Data:** the accounts are in the volume `/data` (writable by user 1654). Back it up, and run one server only.
+- **A leaked `SPACE3D_KEYS`** lets anyone be anyone: replace the value, and players sign in again by themselves. (To
+  change a key that did not leak without a break, give `k2:<new>,k1:<old>` with `SPACE3D__SECURITY__SIGNING_KID=k2` and
+  drop `k1` 30 days later: an old key counts while it is listed.)
+- **Players get the whole game.dll**, rules of the room included: keep no keys or passwords in it.
+
+To try the image on one Linux machine, without TLS or secrets:
+
+```bash
+docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_AUTH=true \
+  -e SPACE3D__GAME__BIND=127.0.0.1:7777 -e SPACE3D__PLAYER_SERVICE__BIND=127.0.0.1:7777 my-game-server
+```
+
+### The limits
+
+- **The server decides.** A player's own thing is predicted only by the `[Movement]` function, from its input, its pose
+  and one `[Replicated]` struct; everything else arrives from the server a moment later.
+- **No physics on the server.** Movement functions keep things where they may be themselves.
+- **Flat state.** A `[Replicated]` struct has at most 256 bytes of numbers, bools, enums, vectors and `NetEntity`; the
+  input 64; a message 4096, with `[MaxLength]` on its strings and arrays. A game has at most 24 replicated structs,
+  32 messages and 8 movement functions. In a `[Movement]`, a `NetEntity` of the input is `NetEntity.None`.
+- **What a player sends is theirs to choose.** A changed program can send any finite number, any value of an enum, and
+  as a `NetEntity` any thing of the room, another player's too, or none: clamp what you use, check that the player may
+  do that to that thing, and look first (`Exists`, `TryGet`). Texts and arrays keep to their `[MaxLength]`. A player's
+  name has at most 32 characters, which can be 64 `char`s.
+- **One build.** Server and client built from different declarations are refused at the handshake. What the numbers of
+  an enum mean is not part of that check.
+- **Order.** Messages of one type arrive in the order they were sent. Two types that arrive in the same tick are
+  handled one type after the other, not in the order sent.
+- **Not too many messages.** The server takes 30 a second from a player, and up to twice that at once
+  (`SPACE3D__LIMITS__MESSAGES_PER_SEC`). The rest are dropped, and a player who keeps on is put out. Messages sent at
+  once travel together: more than 16 KiB or some 60 of them are lost, or the connection is. What is held down belongs
+  in the input; a press that counts once (`Input.Pressed`) in a message, for the server repeats an input that is late.
+- **Rooms run at the same time**, on several threads: keep a room's things in its fields, not in statics. An exception
+  in a room or a movement, also one that what a player sends brings about, is logged and the engine starts the room
+  again, empty; its players are disconnected. The third time within five minutes, the room is closed instead. Rooms
+  are not saved. A loop or a recursion that never ends is another matter: the first stops the rooms of its thread, the
+  second ends the server.
+- **Guest accounts only.** No passwords or recovery, and none of the player service's saves, leaderboards, matchmaking
+  or lobbies from C#. Quick play puts a player into any room with a free seat.
+- **Not yet:** lag compensation, interest management and phones. With `--watch`, a change of what is shared asks for a
+  new start of the player, a page with `?live` loads again, and the server has to be started again with the new dll in
+  any case.
+
+## Tests
+
+```bash
+bash tools/build-engine.sh native                                          # the engine as a native library, once
+bash tools/build-engine.sh server                                          # the multiplayer server, once
+"${SPACE3D_DOTNET:-dotnet}" run --project tests/Space3d.Tests -c Release   # C# games on the real engine
+cargo test -p space3d-dotnet-bridge-tests                                  # layout, rows, scene files
+cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
+cargo test -p space3d-dotnet-server-tests                                  # the multiplayer server
+cargo test -p space3d-dotnet-client-tests                                  # the client in the player
+cargo test -p space3d-dotnet-online-tests                                  # guest accounts and joining
+bash tools/check-drift.sh                                                  # a field moved only in Rust is noticed
+node tools/play.mjs                                                        # plays in a headless Chrome, with pictures
+node tools/try-player.mjs                                                  # the desktop player, without a window
+node tools/try-multiplayer.mjs                                             # server and two players, without a window
+node tools/try-multiplayer.mjs --web                                       # the page and a desktop player together
+node tools/try-multiplayer.mjs --accounts                                  # the same with guest accounts
+node tools/try-image.mjs                                                   # the server's Docker image (Linux)
+```
+
+A game is tested without a window, tick by tick, and the same input gives the same end:
+[templates/basic/tests](templates/basic/tests/Program.cs) shows how.
+
+## The bundle
+
+`bash tools/bundle.sh` makes, in `artifacts/bundle`, what a release offers to those who do not want to build Rust
+(on a PC, the parts for its own system):
+
+| File | What is in it |
+| --- | --- |
+| `space3d-dotnet-web.tar.zst` | `page/` (loader, engine, trimmed .NET), `references/` (what a game is compiled against), `game.props` (how), `template/`, licences, `bundle.json` |
+| `space3d-dotnet-<system>.zip` | `native/`: the engine as a library, `Space3d.Testing.dll`, `test.props`, `bundle.json` |
+| `space3d-dotnet-player-<system>.zip` | `player/<system>/`: the desktop player with .NET and the engine library, licences, `bundle.json` |
+| `space3d-dotnet-server-<system>.zip` | `server/<system>/`: the server of multiplayer games, as the player; for Linux also `server/Dockerfile` |
+| `space3d-dotnet-SHA256SUMS` | The sums of the others |
+
+`bundle.json` holds the version, the hash of the memory layout, the commit, the tools and the sum of each file. **Files of
+different bundles do not belong together.** A game compiled for one bundle has to be compiled again for the next.
+
+Releases after 0.2.0 get these files. A new game from them, on a computer with the .NET SDK only:
+
+```bash
+mkdir -p my-game/space3d && cd my-game
+tar -xf ../space3d-dotnet-web.tar.zst -C space3d       # needs zstd; the tar.exe of Windows 11 has it
+unzip -q ../space3d-dotnet-linux-x64.zip -d space3d    # for the tests: the one of your system
+cp -r space3d/template/. .
+dotnet build                                           # the finished page: bin/page
+dotnet run --file serve.cs                             # play at http://localhost:4790/
+dotnet run --project tests                             # plays it without a window
+```
+
+For the program of the game, unpack `space3d-dotnet-player-<system>.zip` into `space3d` too ([on the
+desktop](#on-the-desktop)), and for the server of a multiplayer game `space3d-dotnet-server-<system>.zip`
+([the server](#the-server)).
+
+On Linux the tests need three libraries of the system: `libasound2 libudev1 libdbus-1-3` (on Ubuntu 24.04 `libasound2t64`).
+The page needs none of them. `bin/page` is plain files for any web server. Compress them there (brotli makes the page about a third of its size).
+`bash tools/try-bundle.sh` does the steps above with the files in `artifacts/bundle`, plays the program without a window
+and the page in headless Chrome.
+
+## Where things are
+
+| Folder | What |
+| --- | --- |
+| `../crates/space3d-dotnet-wire` | The memory both halves share: the only place where it is written by hand |
+| `../crates/space3d-dotnet-gen` | Makes `Wire.g.cs`, `wire.g.js` and `docs/wire.md` from it |
+| `../crates/space3d-dotnet-rows`, `-scenes`, `-host` | Slots and rows; scene files; the plugin with loop, commands and calls |
+| `../crates/space3d-dotnet-bounds`, `-files` | The box around a model file; the files of a game |
+| `../crates/space3d-dotnet-web`, `-native` | The two shells of the engine: browser module, native library |
+| `../crates/space3d-dotnet-window` | The window around the bridge, for the player |
+| `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |
+| `../crates/space3d-dotnet-schema`, `-server`, `-server-tests` | Multiplayer: the protocol, the server, their tests |
+| `../crates/space3d-dotnet-client`, `-client-tests` | Multiplayer: the client in the desktop player and the page, and its tests |
+| `../crates/space3d-dotnet-online`, `-online-tests` | Multiplayer: guest accounts and joining by quick play, and their tests |
+| `../crates/space3d-dotnet-steer-bench` | The bench's steering in Rust, for `tools/measure/steer.mjs` and `native.mjs` |
+| `../crates/space3d-dotnet-scene-bench` | The bench scene as a game in Rust, for `tools/measure/native.mjs` |
+| `src/Space3d` | What games use. Knows no platform |
+| `src/Space3d.Browser` | .NET for the browser, trimmed by `games-may-use.xml`. The only project that knows the browser |
+| `src/Space3d.Testing` | `TestGame`: a game without a window |
+| `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and, later, the apps for phones |
+| `src/Space3d.Player` | The desktop player: the game's dll and files from a folder, `--watch`, scripted keys |
+| `src/Space3d.Android` | Gem Hunt as an Android app: the proof that C# and `NativeActivity` share one engine library |
+| `src/Space3d.Server` | The server of a multiplayer game: loads its dll into the engine's server |
+| `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
+| `samples/arena` | The multiplayer sample: shared, server and player C# files, two scene files |
+| `templates/basic` | What a new game starts from |
+| `web` | The page: loads both modules, compares their hash, copies the blocks |
+| `tools/Space3d.Compile` | The compile service: text in, dll or messages out, without MSBuild and without running the game |
+| `tools/bundle.sh`, `tools/bundle` | The files for others, and how a game and its tests are compiled with them |
+| `tools/player.mjs`, `tools/try-player.mjs` | Makes the desktop player of a system, and a game's program; checks them |
+| `tools/gameserver.mjs` | Makes the server of multiplayer games for a system |
+| `tools/try-multiplayer.mjs`, `tools/try-image.mjs` | Check a multiplayer game end to end (desktop and page), and the server's Docker image |
+| `tools/try-android.mjs` | Plays the Android app on an emulator and checks its pictures |
+| `tools/measure` | The measurements of `docs/PROOF.md` |
+| `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |
+| `artifacts` | Everything that is built, not in git. Several GB with the cargo folder of the prebuilt engine |
+
+After a change of `space3d-dotnet-wire` run `cargo run -p space3d-dotnet-gen` and build all parts again; CI fails when the
+made files are older than the layout. The version is that of the engine, taken from the workspace's `Cargo.toml`.

@@ -12,10 +12,10 @@ on:
   pull_request:
     paths:
       - "Cargo.toml"
-      - "crates/*/Cargo.toml"
-      - "examples/*/Cargo.toml"
-      - "crates/space3d-cli/templates/**"
-      - "third_party/**"
+      - "src/crates/*/Cargo.toml"
+      - "src/examples/*/Cargo.toml"
+      - "src/crates/space3d-cli/templates/**"
+      - "src/third_party/**"
       - ".github/workflows/fresh-resolve.yml"
 
 env:
@@ -41,7 +41,7 @@ jobs:
       - name: A new user's game (CLI installed, scaffold built, no engine lockfile)
         run: |
           # `cargo install --path` without --locked resolves afresh, like `--git` does.
-          cargo install --path crates/space3d-cli --root "$RUNNER_TEMP/s3d"
+          cargo install --path src/crates/space3d-cli --root "$RUNNER_TEMP/s3d"
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/s3d/bin/space3d" new smoke --template 3d --space3d-path "$GITHUB_WORKSPACE"
           cd smoke

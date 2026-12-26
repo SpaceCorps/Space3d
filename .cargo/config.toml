@@ -1,4 +1,4 @@
-# Build speed (docs/build-speed.md).
+# Build speed (src/docs/build-speed.md).
 #
 # Windows (MSVC): link with rust-lld, which ships with the Rust toolchain, instead of link.exe;
 # links of the big test binaries are several times faster. Opt out for one shell with

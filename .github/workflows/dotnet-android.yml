@@ -1,20 +1,20 @@
 name: C# games on Android
-# The engine library of a C# game's Android app (crates/space3d-dotnet-native), for phones (arm64) and emulators
+# The engine library of a C# game's Android app (src/crates/space3d-dotnet-native), for phones (arm64) and emulators
 # (x86_64). Built with the runner's NDK and looked into: it needs only Android's own libraries, has the functions
 # that NativeActivity and C# look for, and is aligned for 16 KB pages, which Google Play asks for. Then the app
-# (dotnet/src/Space3d.Android, Gem Hunt) runs on an emulator, where a finger rolls the ball.
+# (src/dotnet/src/Space3d.Android, Gem Hunt) runs on an emulator, where a finger rolls the ball.
 on:
   push:
     branches: [main]
-    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
-            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Android/**", "dotnet/templates/basic/**",
-            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/tools/parts.mjs",
-            "dotnet/Directory.Build.props", "dotnet/global.json"]
+    paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
+            "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Android/**", "src/dotnet/templates/basic/**",
+            "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/try-android.mjs", "src/dotnet/tools/parts.mjs",
+            "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   pull_request:
-    paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
-            "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Android/**", "dotnet/templates/basic/**",
-            "dotnet/tools/build-engine.sh", "dotnet/tools/try-android.mjs", "dotnet/tools/parts.mjs",
-            "dotnet/Directory.Build.props", "dotnet/global.json"]
+    paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
+            "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Android/**", "src/dotnet/templates/basic/**",
+            "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/try-android.mjs", "src/dotnet/tools/parts.mjs",
+            "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   workflow_dispatch:
 
 permissions:
@@ -50,15 +50,15 @@ jobs:
       - run: rustup target add "$TARGET"
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ". -> dotnet/artifacts/cargo"
+          workspaces: ". -> src/dotnet/artifacts/cargo"
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # With the runner's latest NDK: its default one is older, and does not align for 16 KB pages by itself.
       - name: Build the library
-        run: bash dotnet/tools/build-engine.sh android "$ABI"
+        run: bash src/dotnet/tools/build-engine.sh android "$ABI"
       - name: What it needs, its functions and its pages
         run: |
-          lib=dotnet/artifacts/android/$ABI/libspace3d_dotnet_native.so
+          lib=src/dotnet/artifacts/android/$ABI/libspace3d_dotnet_native.so
           NDK_BIN=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
           ls -l "$lib"
 
@@ -75,7 +75,7 @@ jobs:
           grep -qF 'soname: [libspace3d_dotnet_native.so]' <<< "$dynamic" || { echo "::error::no SONAME"; exit 1; }
 
           # NativeActivity looks for ANativeActivity_onCreate, C# for the s3d_ functions: all that the source has.
-          functions=$(grep -rhoE 'extern "C" fn s3d_[a-z0-9_]+' crates/space3d-dotnet-native/src | awk '{print $NF}')
+          functions=$(grep -rhoE 'extern "C" fn s3d_[a-z0-9_]+' src/crates/space3d-dotnet-native/src | awk '{print $NF}')
           grep -qx s3d_android_open <<< "$functions" || { echo "::error::the source was not searched rightly"; exit 1; }
           exports=$("$NDK_BIN/llvm-nm" --dynamic --defined-only --format=just-symbols "$lib")
           missing=0
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: space3d-dotnet-native-${{ matrix.target }}
-          path: dotnet/artifacts/android/${{ matrix.abi }}/libspace3d_dotnet_native.so
+          path: src/dotnet/artifacts/android/${{ matrix.abi }}/libspace3d_dotnet_native.so
           if-no-files-found: error
           retention-days: 7
 
@@ -112,29 +112,29 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: space3d-dotnet-native-aarch64-linux-android
-          path: dotnet/artifacts/android/arm64-v8a
+          path: src/dotnet/artifacts/android/arm64-v8a
       - uses: actions/download-artifact@v8
         with:
           name: space3d-dotnet-native-x86_64-linux-android
-          path: dotnet/artifacts/android/x86_64
+          path: src/dotnet/artifacts/android/x86_64
       - uses: actions/setup-dotnet@v6
-        with: { global-json-file: dotnet/global.json }
+        with: { global-json-file: src/dotnet/global.json }
       - uses: actions/setup-node@v7
         with: { node-version: 26 }
       - name: The .NET workload for Android, and the platform it builds for
-        working-directory: dotnet
+        working-directory: src/dotnet
         run: |
           dotnet workload install android --version 11.0.101.2
           # The runner's SDK has its licences accepted: nothing to answer.
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" < /dev/null > /dev/null
       - name: The app
-        working-directory: dotnet
+        working-directory: src/dotnet
         run: >-
           dotnet build src/Space3d.Android -c Release
           -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
       # The emulator below runs x86_64 only, so it would not miss the engine for phones.
       - name: The engine for phones and for emulators is in the APK
-        working-directory: dotnet
+        working-directory: src/dotnet
         run: |
           apk=artifacts/dotnet/bin/Space3d.Android/release/org.spacecorps.space3d.gemhunt-Signed.apk
           for abi in arm64-v8a x86_64; do
@@ -154,13 +154,13 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu lavapipe
-          script: node dotnet/tools/try-android.mjs dotnet/artifacts/dotnet/bin/Space3d.Android/release/org.spacecorps.space3d.gemhunt-Signed.apk
+          script: node src/dotnet/tools/try-android.mjs src/dotnet/artifacts/dotnet/bin/Space3d.Android/release/org.spacecorps.space3d.gemhunt-Signed.apk
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: space3d-android-app
           path: |
-            dotnet/artifacts/pictures
-            dotnet/artifacts/dotnet/bin/Space3d.Android/release/*-Signed.apk
+            src/dotnet/artifacts/pictures
+            src/dotnet/artifacts/dotnet/bin/Space3d.Android/release/*-Signed.apk
           if-no-files-found: ignore
           retention-days: 7

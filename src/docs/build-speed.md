@@ -1,0 +1,232 @@
+# Build and test speed
+
+How long the workspace takes to build and test, what was changed to make it faster, and how to
+measure it again. Numbers from 2026-12-07, on the main development PC (Windows 11, 32 threads).
+
+## How it was measured
+
+`src/scripts/build-speed/measure.sh <repo> <target-dir> <out-dir>` (Git Bash). Phases:
+
+| phase | what it times |
+|---|---|
+| cold | `cargo test --workspace --exclude hello_cube_mobile --no-run --timings` in an empty target dir |
+| noop | the same again, nothing changed |
+| scene / core / render | an edit in that crate's `src/lib.rs` (a new private function), then `cargo test -p <crate> --no-run` |
+| core_ws | an edit in `space3d-core`, then `cargo test --workspace --no-run` (everything depends on core) |
+| render_test | an edit in the render `headless` test file, then `cargo test -p space3d-render --no-run` |
+| check | `cargo check --workspace --all-targets` once, then after a core edit |
+| run | `cargo test --workspace --no-fail-fast`, warm |
+| nextest | `cargo nextest run --workspace --no-fail-fast`, then `cargo test --workspace --doc` |
+
+Edit phases are the median of 3 edits. Conditions, so the numbers can be read correctly:
+
+- **6 cargo jobs** (`CARGO_BUILD_JOBS=6`, the shared build-slot pool of this PC). Other projects'
+  builds ran at the same time, so single numbers carry noise of roughly ±20 %. Only differences
+  well above that are claimed below.
+- **sccache off** (`RUSTC_WRAPPER=` empty): the compiler's time is measured, not the cache's.
+- The run phases use CI's settings, `SPACE3D_NO_GPU=1 SPACE3D_PERF_BUDGET_SCALE=4`. With the GPU on,
+  this PC's run did not finish: tests on the shared GPU hung (see "Not solved").
+- On Windows, `sampler.ps1` records the peak working set of the build's rustc and linker processes
+  and how long linkers ran (summed over parallel links).
+
+## Before and after
+
+`before` is main at afe5d72. `after` is merged test binaries (PR #100) plus rust-lld (this PR's
+`.cargo/config.toml`). Both columns were taken with the same script, on the same PC, hours
+apart. The other levers below are measured separately.
+
+| | before | after |
+|---|---:|---:|
+| cold `cargo test --workspace --no-run` | 1836 s (30.6 min) | **1271 s (21.2 min)** |
+| test binaries built | 144 | 81 (82 with ui `tools.rs` kept apart) |
+| linker processes / summed linker time (cold) | 180 / 2030 s | **94 / 166 s** |
+| peak RAM of rustc + linkers (cold) | 11.3 GB | **6.7 GB** |
+| all build units, summed (`--timings`) | 10855 s | 6935 s |
+| no-op rebuild | 3.4 s | 3.9 s |
+| edit `space3d-scene`, `test -p` | 8.5 s | 9.8 s |
+| edit `space3d-core`, `test -p` | 5.7 s | 8.0 s |
+| edit `space3d-core`, `test --workspace` | 223 s | **159 s** |
+| edit `space3d-render` src, `test -p` | 40.2 s | **14.0 s** |
+| edit a render test file, `test -p` | 9.5 s | **5.0 s** |
+| `check --workspace --all-targets`, first | 413 s | **218 s** |
+| `check`, after a core edit | 73.6 s | **22.7 s** |
+
+Test run, warm, GPU off, on main (both runs back to back on the same tree):
+
+| | time |
+|---|---:|
+| `cargo test --workspace` (incl. doctests) | 196 s |
+| `cargo nextest run --workspace` + `cargo test --workspace --doc` | 99 s + 38 s = **137 s** |
+
+All 1799 tests pass in the merged layout with every lever applied, the same count as on main.
+
+Reading the table honestly:
+
+- The leaf-crate edit loops (`scene`, `core` with `-p`) were already short. They did not get
+  faster; the differences are within the noise.
+- The big wins are links and the critical path: anything that relinks many test binaries (a
+  render `src` edit, a core edit across the workspace, a cold build).
+- `cargo check` profits because fewer test targets have to be checked.
+
+## What changed and what each lever gave
+
+1. **One integration-test binary per crate** (PR #100). 70 files in 10 crates became modules of
+   `tests/it/main.rs`, so the shared helpers compile once and there is one link per crate:
+   144 → 82 test binaries. Files with their own `#[global_allocator]`, the custom-harness test,
+   `space3d-test` (it sets a process env var), `space3d-ui`'s `tools.rs` (process-wide
+   profiler state), `space3d-server`'s `logging.rs` (a scoped `tracing` subscriber races
+   tracing's process-wide callsite-interest cache) and `space3d-github`'s `crash.rs` (installs
+   the process-global panic hook) stay as separate binaries. Before moving a file into `it/`,
+   read its header: a file that says it needs its own binary stays apart. Trade-off: an edit to one render test file now
+   recompiles the whole render test binary (17k lines), but with rust-lld that is still faster
+   than before (5.0 s vs 9.5 s).
+2. **rust-lld on Windows** (`.cargo/config.toml`). Linker time in a cold build goes from 2030 s
+   to 166 s (together with 1.). Opt out with `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=link.exe`.
+   Linux x86_64 already links with rust-lld (the default since Rust 1.90) and macOS with ld-prime,
+   so only the MSVC host is configured.
+3. **rustls with `ring` instead of aws-lc-rs** (separate PR, the owner decides). `aws-lc-sys`'s
+   build script compiles aws-lc from C. It took **902 s and sat on the critical path** of the
+   cold build: net → replication → server waited for it (`cargo --timings`). With ring, rustls
+   was ready at 264 s instead of 591 s (with lld) or 1226 s (main). At 6 jobs the build is
+   throughput-bound, so the wall-time saving is that job time / 6, about 1–2.5 min; on a machine
+   with idle cores it is up to the whole 7–15 min. The cost: no post-quantum key exchange
+   (rustls' `prefer-post-quantum` needs aws-lc).
+4. **`debug = "line-tables-only"` for dependencies** (`[profile.dev.package."*"]`). Dependencies
+   keep file:line in backtraces but drop full debug info. **Not in a PR yet**: a run with it
+   happened while the machine was much busier (unchanged dependencies built 36 % slower), so it
+   could not be told apart from load. A back-to-back A/B is queued in `src/scripts/build-speed`.
+5. **cargo-nextest in CI**: every test in its own process, all binaries at once. Warm local run:
+   137 s (nextest + doctests) vs 196 s (`cargo test`). Process-per-test also isolates the
+   process-wide state that made one ui test fail after the merge. `.config/nextest.toml` stops a
+   hung test after 10 minutes instead of holding the run.
+
+Levers looked at and not taken:
+
+- **Examples out of `cargo test --workspace`**: 19 of the 20 examples contain `#[test]`s (unit
+  tests in `src/`), so leaving them out would lose coverage. `default-members` changes only
+  `cargo test` without `--workspace`. Kept as is.
+- **`doctest = false`**: only `space3d-core` and `space3d-cli` have no doctests. The saving is a few
+  seconds of rustdoc per crate, so this was not worth a manifest knob.
+- **workspace `opt-level` 0**: not measured. Many tests drive whole frames and simulations, and
+  their run time would grow. Left at 1.
+- **`split-debuginfo`**: on Windows only `packed` (PDB) exists; macOS is already `unpacked`.
+- **Splitting `space3d-render`**: with 6 cargo jobs the cold build is throughput-bound (on average
+  5.9 of 6 jobs busy, `cargo --timings`); there is no single long chain through render to cut.
+  A split would add work (another crate's metadata and link), not remove it.
+- **Feature-gating heavy deps for `-p space3d-core` / `-p space3d-scene`**: they already depend
+  only on hecs, glam, serde, ron and friends (plus criterion as a dev-dependency for benches).
+
+## Not solved
+
+- **GPU tests on a shared desktop GPU**: with other sessions using the GPU, render's
+  `gpu::tests::growth_is_clamped_to_max_buffer_size` (lib) and the render `headless` binary sat
+  idle for 20–47 minutes on main (a wgpu device that never answers). The GL-backend tests
+  `gl_blend_modes_composite_exactly`, `cube_on_gl_is_texture_cube_map` and
+  `gl_instant_converges_frame_1` fail on main on this PC. The nextest slow-timeout now ends such a
+  hang. The root cause is not investigated.
+- Cold builds are still dominated by dependencies (wgpu, naga, egui, rapier, image, gltf). sccache
+  (`E:/cache/sccache` here, `Swatinem/rust-cache` in CI) is the lever for those, not this repo.
+
+## Reproduce
+
+```sh
+# Git Bash on Windows; any shell with bash on Linux/macOS (the sampler is Windows-only)
+export CARGO_TARGET_DIR=/path/to/empty-target
+src/scripts/build-speed/measure.sh . "$CARGO_TARGET_DIR" /tmp/build-speed
+cat /tmp/build-speed/results.txt
+# subsets: PHASES="cold render render_test" REPEAT=5 src/scripts/build-speed/measure.sh ...
+```
+
+## Local renderer iteration
+
+Use `cargo build --locked --profile iterate -p space3d-render` during development.
+This profile uses incremental unoptimized workspace code without debug symbols
+and inherits dev's optimization for external packages. The first run populates
+a separate Cargo profile in the configured shared target directory. Keep dev
+for debugging and release for frame-time measurements.
+
+For ray settings and GPU table layout changes, run
+`cargo test --profile iterate -p space3d-rt` first. The small crate has no
+wgpu dependency. Verify shader changes with the renderer too:
+
+```sh
+cargo run --profile iterate -p space3d-render --example rt_effects -- captures 1280 720 dusk
+```
+
+On Windows use `./scripts/bench-rebuild.ps1 -Profile dev` and repeat with
+`-Profile iterate`. The script warms each build, touches lib.rs three times,
+and reports wall time including Cargo startup. Run without other builds using
+the same cache. A lock wait or dependency recompile invalidates a sample.
+Pass `-Package space3d-rt` for the isolated ray settings build.
+
+### Measuring a real mesh edit
+
+Run `python src/scripts/bench-render-edit.py` from a clean disposable checkout.
+The script warms `cargo build --locked --profile iterate -p space3d-render`,
+sets the edge collapse length cost to 2e-4, 3e-4 and the original 1e-4, and
+reports wall time and recompiled targets from Cargo JSON. Pass
+`--package space3d-mesh-lod` to build only that library. To reproduce the
+comparison, run the same script from a separate checkout at 5a3fa48, 97047b0
+and dcde4ec, with the same shared Cargo cache and Rust 1.98.1.
+
+| Revision | Warm edit seconds | Median | Recompiled |
+|---|---|---:|---|
+| 5a3fa48 | 2.208, 3.009, 4.572 | 3.009 | Renderer including GPU code |
+| 97047b0 | 8.993, 14.814, 8.434 | 8.993 | Mesh library and renderer including GPU code |
+| dcde4ec | 1.441, 1.603, 7.062 | 1.603 | Mesh library and public re-exports |
+
+These Windows measurements include Cargo startup. Other jobs were running
+on the same machine and the slowest final sample exceeded every baseline
+sample. The reliable change is that Cargo reused the GPU backend for all
+three final edits. These numbers measure neither clean builds nor game links.
+Changes to the GPU backend itself still compile that package. Measure those
+with `./scripts/bench-rebuild.ps1 -Package space3d-render-backend`.
+
+### Editing the GPU backend
+
+Applications keep depending on `space3d-render`. For day-to-day work on the
+engine, use the narrowest package for the code being edited. None of the
+following packages depends on `space3d-render-backend`. Geometry, IBL and
+pipeline can build in parallel. Resources uses all three. Lighting, extraction and
+post-processing can build in parallel on top of resources. None depends
+on the frame driver.
+
+| Package | What to edit |
+|---|---|
+| `space3d-render-data` | Scene components, handles, lighting settings, texture sources and vertex layouts |
+| `space3d-render-geometry` | Mesh arena, CPU culling bounds and instance buffers |
+| `space3d-ibl` | Environment baking, lighting compute shaders and BRDF lookup table |
+| `space3d-render-pipeline` | Pipeline cache, shader generation and validation, forward and depth WGSL |
+| `space3d-render-resources` | GPU assets and textures, cubemap uploads, device capabilities, render-node contracts, output and ray tracing |
+| `space3d-render-extract` | Instance uploads, ECS sorting and batching, material caching |
+| `space3d-render-post` | Bloom, exposure, grading, distortion, FXAA, screen effects and pooled textures |
+| `space3d-render-lighting` | Lighting, shadows, skybox and environment bindings |
+
+For example, after a shader change run
+`cargo test --locked --profile iterate -p space3d-render-pipeline --lib`.
+This runs the offline shader tests without building the renderer. The tests
+that create pipelines on a real device stay in the backend. Run those with
+`cargo test --locked --profile iterate -p space3d-render-backend --lib pipeline_device_tests -- --test-threads=1`.
+Run `cargo test --locked --profile iterate -p space3d-render-post --lib`
+to check post-processing without rebuilding the frame driver. Its GPU tests
+request an offscreen device and submit their own passes. Run the backend
+tests to check frame scheduling and interaction between packages. Building a full application after changing a dependency can
+still recompile its consumers and relink the application.
+
+Run `cargo test --locked --profile iterate -p space3d-render-lighting --lib`
+to check shadow fitting in isolation. For an end-to-end edit loop run
+`python src/scripts/bench-shadow-edit.py` from the root of a clean, disposable
+checkout with an idle build cache. This warms the `headless_capture` example,
+changes the directional shadow fade constant twice and restores the original
+for the third timed build. Each sample includes Cargo startup, compilation
+and the final executable link. Cargo's timing reports separate the example
+from the library builds. For comparisons use the same script and toolchain
+on both revisions. Discard samples with lock waits or unrelated rebuilds.
+Use `python src/scripts/bench-shadow-edit.py --bloom` for the same measurement
+with edits to the bloom shader knee (30, 31 and the original 32).
+
+Run `cargo test --locked --profile iterate -p space3d-render-extract --lib`
+to check batch ordering, material interning and mask iteration without the
+backend or a GPU. To time an executable rebuild after changing the parallel
+matrix gather threshold (31,744, 33,792 and the original 32,768 instances),
+run `python src/scripts/bench-shadow-edit.py --gather`.

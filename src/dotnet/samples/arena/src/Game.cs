@@ -1,0 +1,69 @@
+/// <summary>
+/// The arena as a player sees it: walk with the arrow keys or WASD, greet the others with Space. It needs the
+/// game's server (`Space3d.Server` with this game); see src/dotnet/README.md.
+/// </summary>
+public sealed class Arena : Game
+{
+    /// <summary>Where each thing was first seen, until it walked away from there.</summary>
+    readonly Dictionary<Entity, Vector3> still = [];
+    readonly Dictionary<Entity, int> greetings = [];
+    readonly List<string> lines = [];
+
+    int Greetings(Entity thing) => greetings.TryGetValue(thing, out var count) ? count : 0;
+
+    public override void Setup()
+    {
+        Input.Stick("walk", Keys.Wasd, Keys.Arrows);
+        Input.Button("greet", Key.Space);
+    }
+
+    public override void Start()
+    {
+        Light.Ambient(new Colour(0.65f, 0.75f, 1f), 0.35f);
+        Net.Input(() => new Walk { Stick = Input.Stick("walk") });
+        Net.OnStatus(status => Log.Info($"arena: {status} {Net.Why}".TrimEnd()));
+        Net.OnCame(thing =>
+        {
+            var mine = Net.IsMine(thing);
+            thing.Paint(mine ? new Colour(1f, 0.35f, 0.02f) : new Colour(0.1f, 0.45f, 1f));
+            still[thing] = thing.Position;
+            Log.Info($"arena: {thing.Name} is here{(mine ? ", that is me" : "")}");
+        });
+        Net.OnWent(thing =>
+        {
+            still.Remove(thing);
+            greetings.Remove(thing);
+            Log.Info($"arena: {thing.Name} left");
+        });
+        Net.On<Greeted>(greeted =>
+        {
+            Log.Info($"arena: {greeted.Name} says \"{greeted.Words}\"");
+            lines.Add($"{greeted.Name}: {greeted.Words}");
+            if (lines.Count > 4) lines.RemoveAt(0);
+            Ui.Text("greetings", string.Join('\n', lines), Corner.BottomLeft, 20);
+        });
+        // The address is --server, or the "server" of game.json, or else the one of a server on this computer.
+        Net.Connect();
+    }
+
+    public override void Tick()
+    {
+        if (Input.Pressed("greet") && Net.Me is { } me) Net.Send(new Greet { Words = $"hello from {me.Name}" });
+        foreach (var thing in Net.Things)
+        {
+            if (still.TryGetValue(thing, out var from) && Vector3.Distance(from, thing.Position) > 1)
+            {
+                still.Remove(thing);
+                Log.Info($"arena: {thing.Name} walks");
+            }
+            var count = Net.Get<Score>(thing)?.Greetings ?? 0;
+            if (count != Greetings(thing))
+            {
+                greetings[thing] = count;
+                Log.Info($"arena: {thing.Name} greeted {count} times");
+            }
+        }
+        var score = string.Join("    ", Net.Things.Select(thing => $"{thing.Name} {Greetings(thing)}"));
+        Ui.Text("score", Net.Online ? score : $"{Net.Status}  {Net.Why}", Corner.TopLeft, 24);
+    }
+}
