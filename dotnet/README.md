@@ -126,6 +126,23 @@ does nothing yet (C# sees `Escape`). What the game throws is shown over the pict
 Release build can leave the game's own file and line out of that trace, for the JIT inlines code that runs often into
 the engine; a Debug build names them, and so does `-p:TieredPGO=false`, at a cost in speed.
 
+## On iOS (a first proof)
+
+Not a way to ship a game yet. `src/Space3d.iOS` is Gem Hunt as an app: the engine is a static library linked into the
+app's program, and C#'s `Main` runs the game as the desktop player does, while the engine's loop starts UIKit. It needs
+a Mac with Xcode 27.3 and the .NET workload `ios`. From the repository:
+
+```bash
+dotnet workload install ios --version 11.0.101.2
+bash tools/build-engine.sh ios              # the engine for iPhones and the simulator, once
+dotnet build src/Space3d.iOS -c Release -p:RuntimeIdentifier=iossimulator-arm64
+node tools/try-ios.mjs artifacts/dotnet/bin/Space3d.iOS/release_iossimulator-arm64/Space3d.iOS.app
+```
+
+`try-ios.mjs` runs it on a new simulator, waits for C#'s ticks in the log and checks a picture of the screen. A build
+for iPhones (`-p:RuntimeIdentifier=ios-arm64`) needs a signature to run on one; `-p:EnableCodeSigning=false` builds it
+without. No iPhone has run it, and touch is untested.
+
 ## Multiplayer
 
 A multiplayer game is written once, in one set of C# files: what server and players share, the rules of a room as a
@@ -422,6 +439,7 @@ and the page in headless Chrome.
 | `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and, later, the apps for phones |
 | `src/Space3d.Player` | The desktop player: the game's dll and files from a folder, `--watch`, scripted keys |
 | `src/Space3d.Android` | Gem Hunt as an Android app: the proof that C# and `NativeActivity` share one engine library |
+| `src/Space3d.iOS` | Gem Hunt as an iOS app, the engine linked in; `src/Space3d.Hosting.iOS` is `GameHost` built for iOS |
 | `src/Space3d.Server` | The server of a multiplayer game: loads its dll into the engine's server |
 | `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
 | `samples/arena` | The multiplayer sample: shared, server and player C# files, two scene files |
@@ -433,6 +451,7 @@ and the page in headless Chrome.
 | `tools/gameserver.mjs` | Makes the server of multiplayer games for a system |
 | `tools/try-multiplayer.mjs`, `tools/try-image.mjs` | Check a multiplayer game end to end (desktop and page), and the server's Docker image |
 | `tools/try-android.mjs` | Plays the Android app on an emulator and checks its pictures |
+| `tools/try-ios.mjs` | Runs the iOS app on a simulator and checks its log and a picture |
 | `tools/measure` | The measurements of `docs/PROOF.md` |
 | `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |
 | `artifacts` | Everything that is built, not in git. Several GB with the cargo folder of the prebuilt engine |
