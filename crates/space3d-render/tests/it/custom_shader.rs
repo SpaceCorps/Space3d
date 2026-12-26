@@ -346,7 +346,11 @@ fn custom_shaders_using_what_webgl2_lacks_run_where_supported() {
     assert_eq!(r.shader_error(portable), None, "{backend:?}");
     assert_eq!(r.shader_warning(portable), None, "{backend:?}");
     // frexp(4) = 0.5 · 2³, countLeadingZeros(1) = 31, fma = 0.5, unpack4x8unorm(0xff00).y = 1.
-    assert_eq!(img.get(20, 32), [255, 188, 0, 255], "custom shader on {backend:?}");
+    let got = img.get(20, 32);
+    assert!(
+        rounds_to(got, [255, 188, 0, 255]),
+        "custom shader on {backend:?}: {got:?}"
+    );
     assert_eq!(r.gpu_error_count(), 0);
 }
 

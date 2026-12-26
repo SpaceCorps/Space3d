@@ -1,0 +1,11 @@
+[package]
+name = "space3d-scene-ids"
+description = "Space3d editors: an id of its own for every entity of a scene file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-scene.workspace = true

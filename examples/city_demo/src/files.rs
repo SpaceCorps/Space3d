@@ -27,22 +27,9 @@ pub const TEXTURE_SETS: [&str; 6] = [
     "brick_wall_10",
     "beige_wall_002",
 ];
-pub const CARS: [&str; 10] = [
-    "sedan",
-    "sedan-sports",
-    "hatchback-sports",
-    "taxi",
-    "suv",
-    "suv-luxury",
-    "van",
-    "delivery",
-    "truck",
-    "police",
-];
-
 /// Every file a tier needs, as (path to fetch, name the loaders ask for). Low and Medium take
 /// the 1k sky and the 512 px textures (`tex512/`, stored under the `tex/` names), Medium and
-/// Low skip the street-prop scans; High takes the 2k sky, the 1k textures and the props.
+/// Low skip the street-prop scans. Medium keeps the 1k road. All tiers use the same car packs. High takes the 2k sky, the 1k textures and the props.
 /// (`tier`: 0 Low, 1 Medium, 2 High.)
 #[allow(dead_code)]
 pub fn needed(tier: u8) -> Vec<(String, String)> {
@@ -54,16 +41,22 @@ pub fn needed(tier: u8) -> Vec<(String, String)> {
     for set in TEXTURE_SETS {
         for map in ["Diffuse", "arm", "nor_gl"] {
             let name = format!("tex/{set}_{map}.jpg");
-            v.push(if tier == 2 {
+            v.push(if tier == 2 || (tier > 0 && set == "asphalt_02") {
                 same(name)
             } else {
                 (format!("tex512/{set}_{map}.jpg"), name)
             });
         }
     }
-    v.push(same("tex/kenney_car_colormap.png".into()));
-    for car in CARS {
-        v.push(same(format!("models/kenney_{car}.glb")));
+    v.push(same("models/jacaranda.glb".into()));
+    v.push(same("tex/jacaranda.png".into()));
+    if tier > 0 {
+        for channel in ["diff", "nor_gl", "arm"] {
+            v.push(same(format!("tex/bark_{channel}.jpg")));
+        }
+    }
+    for model in ["saloon", "compact", "coupe", "utility"] {
+        v.push(same(format!("models/{model}.glb")));
     }
     if tier == 2 {
         for m in ["fire_hydrant", "metal_trash_can", "painted_wooden_bench"] {

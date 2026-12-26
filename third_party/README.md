@@ -12,7 +12,7 @@ through `[patch.crates-io]` in the root `Cargo.toml`. They are not workspace mem
 
 ## epaint: kinsoku line breaking (and three UAX #14 rules)
 
-Vendored version: **epaint 0.36.2** (egui commit `49682f8baa058bf49e011035cfbd6e825f88a5ef`, `crates/epaint`).
+Vendored version: **epaint 0.38.1** (egui commit `4c9460b644b27168d16fdadf646f4390aab2250f`, `crates/epaint`).
 
 epaint is egui's paint and text layout crate, © Emil Ernerfeldt and the egui contributors,
 dual-licensed MIT or Apache-2.0. `epaint/` is the crate exactly as published on crates.io
@@ -209,7 +209,7 @@ so this is paid only when a text or its width changes.
   marks, the shortcut for common pairs against the full rules, and upstream's own
   `test_cjk`/`test_pre_cjk` rows. With the hook removed, 1188 violations and six failing
   tests. Run:
-  `cargo test --manifest-path third_party/epaint/Cargo.toml --target-dir target/third_party --lib text::`
+  `cargo test --manifest-path third_party/epaint/Cargo.toml --target-dir target/third_party --features default_fonts --lib text::`
   (all of epaint's own tests pass too).
 * `crates/space3d-ui/tests/line_breaks.rs`: chat lines "12:04  [T]\u{a0}Name: text" (sections
   as in the SpaceCorps chat) at every width from 140 to 600 pt: the tag's row holds the start of
@@ -271,3 +271,12 @@ Games get kinsoku with the same one-line `[patch.crates-io]` (git form, same `re
 `space3d` dependency); see `docs/ui.md`, "Chinese and Japanese line breaking". `space3d new`
 writes it; `space3d doctor` warns when it is missing, unused, not Space3d's copy (a game's own
 older one), or from another Space3d revision than `space3d`.
+
+## egui-wgpu 0.38.1
+
+This is the crates.io distribution of egui-wgpu 0.38.1 (MIT OR Apache-2.0),
+without its standalone lockfile, with the egui licenses included. The published
+crate uses wgpu 30. Space3d uses this path dependency for wgpu 31 across the
+renderer, UI and optional DLSS. Local changes cover the dependency version,
+texture descriptors, sRGB format query and optional queue submission index.
+Switch back to the registry once egui-wgpu supports the same wgpu version.

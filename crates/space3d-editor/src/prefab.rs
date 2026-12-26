@@ -20,7 +20,6 @@ use crate::components::{display_name, ensure_stable_id, find_by_id};
 use crate::files::sanitize_file_name;
 use crate::history::{EditCommand, EditorHistory, EntitySnapshot};
 use crate::scene_ops::subtree;
-use serde::{Deserialize, Serialize};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{Parent, SystemCtx, Transform};
 use space3d_render::{Material, Mesh3d};
@@ -33,13 +32,7 @@ use std::path::{Path, PathBuf};
 /// File suffix of prefab files.
 pub const PREFAB_SUFFIX: &str = ".prefab.ron";
 
-/// Marks the root of a prefab instance: the prefab file it was spawned from. Saved in scenes
-/// (as `"PrefabInstance"`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PrefabInstance {
-    /// Prefab file path (as given when instancing / creating).
-    pub path: String,
-}
+pub use space3d_level::PrefabInstance;
 
 /// What the prefab inspector section asks for (see [`prefab_section_ui`]).
 #[derive(Clone, Debug, PartialEq, Eq)]

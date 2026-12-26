@@ -23,7 +23,7 @@ fn preview_app(theme: Option<UiTheme>) -> App {
     app.init_resource::<Measured>();
     let mut preview = ThemePreview::default();
     app.add_ui_system(move |ctx, sys| {
-        let r = egui::Area::new(egui::Id::new("preview"))
+        let r = egui::Area::new(egui::Id::unique("preview"))
             .fixed_pos([0.0, 0.0])
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style()).show(ui, |ui| preview.ui(ui));

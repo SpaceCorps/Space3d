@@ -337,6 +337,18 @@ for family in [FontFamily::Proportional, FontFamily::Monospace] {
 ctx.set_fonts(fonts); // `EguiContext::ctx()`, or in a UI system
 ```
 
+Typing these scripts into a `TextEdit` needs the OS input method, which the engine turns on
+while a text field has the focus (never for a password field), forwards as egui's `Event::Ime`
+and tells where the caret is, so the candidate list opens at the field: see
+[Input methods (IME)](platforms.md#input-methods-ime) for what is on where, the kill switch
+(`SPACE3D_NO_IME=1`) and the manual test. A game that mirrors the text it takes into another
+rule (an alphabet filter that rewrites the bound `String`) must leave it alone while a
+composition is going on (egui writes the preedit into the `String`: a rule that cuts it ends
+the composition), and filter the text once the commit has come. A field that loses the focus in
+the middle of a composition keeps the letters as plain text (egui takes no input method event
+without the focus): a game that wants them gone drops them itself. Linux has no bundled CJK
+font: ship one or load the system's.
+
 ## Chinese and Japanese line breaking (kinsoku)
 
 Space3d's egui breaks Chinese and Japanese text by the kinsoku (禁則処理) rules of JIS X 4051
@@ -398,7 +410,7 @@ builds crates.io's epaint, without kinsoku. Check with:
   crates.io, from another Space3d revision than `space3d`, or from a path without Space3d's
   kinsoku module (a game's own older copy), and says when `space3d`'s revision predates
   `third_party/epaint` (update `space3d` first);
-* `cargo tree -i epaint` — shows `epaint v0.36.2 (https://github.com/SpaceCorps/Space3d?rev=…)`
+* `cargo tree -i epaint` — shows `epaint v0.38.1 (https://github.com/SpaceCorps/Space3d?rev=…)`
   (or the local path), not a bare version;
 * a test in the game that only compiles with the patched epaint:
   `const _: u32 = space3d::ui::egui::epaint::text::kinsoku::VERSION;` (with the UAX #14 rules,

@@ -253,15 +253,15 @@ fn lit_window(cx: u32, cy: u32, seed: u32, p: f32) -> Lit {
     let b = 0.08 + 0.92 * r(2).powi(3);
     let t = r(3);
     let tint = if t < 0.5 {
-        Vec3::new(1.0, 0.70, 0.36)
+        Vec3::new(1.0, 0.51, 0.18)
     } else if t < 0.78 {
         Vec3::new(1.0, 0.84, 0.62)
     } else if t < 0.9 {
         Vec3::new(0.62, 0.78, 1.0)
     } else if t < 0.96 {
-        Vec3::new(1.0, 0.38, 0.62)
+        Vec3::new(1.0, 0.35, 0.13)
     } else {
-        Vec3::new(0.5, 1.0, 0.6)
+        Vec3::new(0.48, 0.8, 1.0)
     };
     Lit {
         on,
@@ -413,14 +413,14 @@ fn brick_texel(x: u32, y: u32, cx: u32, cy: u32, lx: u32, ly: u32, seed: u32) ->
         if inside(lx, ly, fx0, fy0, fx1, fy1) {
             // two sashes with a transom
             if lx.abs_diff(32) < 1 || ly.abs_diff(fy0 + (fy1 - fy0) / 3) < 1 {
-                let mut f = Texel::new(Vec3::splat(0.55), 0.55);
+                let mut f = Texel::new(Vec3::splat(0.21), 0.55);
                 f.height = 0.4;
                 return f;
             }
             let lit = lit_window(cx, cy, seed, 0.3);
             return window_glass(&lit, ly, fy0, fy1, 4.0);
         }
-        let mut f = Texel::new(Vec3::new(0.62, 0.6, 0.55), 0.6);
+        let mut f = Texel::new(Vec3::new(0.21, 0.19, 0.17), 0.6);
         f.height = 0.6;
         return f;
     }
@@ -461,15 +461,17 @@ fn glass_texel(x: u32, y: u32, cx: u32, cy: u32, lx: u32, ly: u32, seed: u32) ->
     t.metal = 0.85;
     t.height = -0.3;
     // whole floors light up together, with gaps
-    let floor_on = unit(hash(cx * 2 + pane, cy, seed + 3)) < 0.22 && unit(hash(0, cy, seed + 11)) < 0.7;
+    let occupancy = unit(hash(0, cy, seed + 11));
+    let floor_on = unit(hash(cx / 2, cy, seed + 3)) < 0.16 + 0.64 * occupancy.powi(3)
+        && unit(hash(cx * 2 + pane, cy, seed + 13)) > 0.12;
     if floor_on {
-        let c = unit(hash(cx * 2 + pane, cy, seed + 4));
+        let c = unit(hash(cx / 2, cy, seed + 4));
         let tintc = if c < 0.6 {
-            Vec3::new(1.0, 0.88, 0.7)
+            Vec3::new(1.0, 0.68, 0.37)
         } else if c < 0.85 {
             Vec3::new(0.85, 0.92, 1.0)
         } else {
-            Vec3::new(1.0, 0.72, 0.45)
+            Vec3::new(1.0, 0.46, 0.17)
         };
         let v = ly as f32 / 46.0;
         t.emis = tintc * (0.55 + 0.4 * (1.0 - v)) * (0.8 + 0.2 * n);
@@ -522,6 +524,39 @@ fn stone_texel(x: u32, y: u32, cx: u32, cy: u32, lx: u32, ly: u32, seed: u32) ->
     t
 }
 
+/// Illuminated shop signs. Each byte is one column of a 5 by 7 glyph,
+/// with the top row in the low bit. Space letters across the bay.
+fn sign_pixel(bay: u32, x: u32, y: u32) -> bool {
+    const SIGNS: [&[u8]; 8] = [b"CAFE", b"DELI", b"METRO", b"BOOKS", b"BAKE", b"FILM", b"TEA", b"ART"];
+    let name = SIGNS[bay as usize];
+    let start = (CELL - name.len() as u32 * 8) / 2;
+    if x < start || !(5..12).contains(&y) {
+        return false;
+    }
+    let Some(letter) = name.get(((x - start) / 8) as usize) else {
+        return false;
+    };
+    let glyph: [u8; 5] = match letter {
+        b'A' => [126, 9, 9, 9, 126],
+        b'B' => [127, 73, 73, 73, 54],
+        b'C' => [62, 65, 65, 65, 34],
+        b'D' => [127, 65, 65, 34, 28],
+        b'E' => [127, 73, 73, 73, 65],
+        b'F' => [127, 9, 9, 9, 1],
+        b'I' => [0, 65, 127, 65, 0],
+        b'K' => [127, 8, 20, 34, 65],
+        b'L' => [127, 64, 64, 64, 64],
+        b'M' => [127, 2, 12, 2, 127],
+        b'O' => [62, 65, 65, 65, 62],
+        b'R' => [127, 9, 25, 41, 70],
+        b'S' => [38, 73, 73, 73, 50],
+        b'T' => [1, 1, 127, 1, 1],
+        _ => return false,
+    };
+    let column = ((x - start) % 8) as usize;
+    column < glyph.len() && glyph[column] & (1 << (y - 5)) != 0
+}
+
 /// The ground-floor shopfronts: 8 bays, each a different shop (lit windows, doors, signs,
 /// shutters).
 pub fn shop_textures(seed: u32) -> TextureSet {
@@ -546,27 +581,23 @@ pub fn shop_textures(seed: u32) -> TextureSet {
             };
             t.base = Vec3::splat(0.03);
             t.height = 1.0;
-            if inside(lx, y, 6, 4, CELL - 6, 14) {
-                // letter-like bars
-                let bars = unit(hash(x / 4, 3, seed + cx)) > 0.35;
-                if bars && kind > 0.2 {
-                    t.emis = sign * 0.9;
-                    t.base = sign * 0.3;
-                }
+            if kind > 0.08 && sign_pixel(cx, lx, y) {
+                t.emis = sign;
+                t.base = sign * 0.3;
             }
             return t;
         }
         // awning stripe
         if (18..26).contains(&y) {
-            let stripe = (x / 8) % 2 == 0;
+            let seam = x.is_multiple_of(16);
             let c = if accent < 0.5 {
                 Vec3::new(0.35, 0.04, 0.05)
             } else {
                 Vec3::new(0.04, 0.12, 0.28)
             };
-            t.base = if stripe { c } else { Vec3::splat(0.5) };
-            t.rough = 0.75;
-            t.height = if stripe { 0.8 } else { 0.0 };
+            t.base = c * if seam { 0.27 } else { 0.54 };
+            t.rough = 0.48;
+            t.height = if seam { 0.0 } else { 0.8 };
             return t;
         }
         let shutter = kind < 0.08;
@@ -669,7 +700,23 @@ pub fn shop_textures(seed: u32) -> TextureSet {
 
 /// Wet asphalt, one tile of `ASPHALT_TILE_M` meters: aggregate grain, hairline cracks, patches
 /// and puddles (low roughness, flat normals).
-pub const ASPHALT_TILE_M: f32 = 4.0;
+pub const ASPHALT_TILE_M: f32 = 3.2;
+
+/// Worn thermoplastic. Missing flakes reveal the road through the alpha
+/// mask. Small chips merge into an unbroken line at distance.
+pub fn lane_paint() -> ImageData {
+    let mut img = ImageData::new(512, 512);
+    for y in 0..512 {
+        for x in 0..512 {
+            let dirt = fbm_t(x as f32 / 32., y as f32 / 32., 16, 4, 91);
+            let grit = unit(hash(x, y, 74));
+            let cover = smooth(0.29, 0.50, dirt * 0.72 + grit * 0.28);
+            let value = (102. + 62. * grit + 57. * dirt) as u8;
+            img.set(x, y, [value, value, value, (cover * 255.) as u8]);
+        }
+    }
+    img
+}
 
 pub fn asphalt_textures(seed: u32) -> TextureSet {
     let s = 1024u32;
@@ -793,7 +840,7 @@ pub fn palette() -> Palette {
     let z = Vec3::ZERO;
     let cells: [(Vec3, f32, f32, Vec3); 16] = [
         (Vec3::ONE, 0.12, 0.55, z),
-        (Vec3::new(0.012, 0.02, 0.028), 0.04, 0.2, z),
+        (Vec3::new(0.026, 0.043, 0.066), 0.105, 0.28, z),
         (Vec3::splat(0.025), 0.75, 0.0, z),
         (Vec3::new(0.28, 0.29, 0.31), 0.42, 1.0, z),
         (Vec3::new(0.62, 0.62, 0.6), 0.45, 0.0, z),
@@ -811,7 +858,7 @@ pub fn palette() -> Palette {
             Vec3::new(0.02, 0.03, 0.04),
             0.06,
             0.2,
-            Vec3::new(1.0, 0.82, 0.55) * 0.18,
+            Vec3::new(1.0, 0.82, 0.55) * 0.024,
         ),
     ];
     let (w, h) = (PALETTE_CELLS * 4, 4);
@@ -871,59 +918,8 @@ pub fn glow_texture() -> ImageData {
     img
 }
 
-// ----------------------------------------------------------------------------------------------
-// The sky
-// ----------------------------------------------------------------------------------------------
-
-/// The direction toward the sun: low over the horizon, a little off the streets' axis.
-pub fn sun_direction() -> Vec3 {
-    let (el, az) = (6.0f32.to_radians(), 18.0f32.to_radians());
-    Vec3::new(el.cos() * az.sin(), el.sin(), -el.cos() * az.cos()).normalize()
-}
-
-/// Linear HDR radiance of the dusk sky toward `d`.
-pub fn sky(d: Vec3) -> Vec3 {
-    let sun = sun_direction();
-    let up = d.y;
-    let cos_s = d.dot(sun).clamp(-1.0, 1.0);
-    let ang = cos_s.acos();
-    // Gradient: warm band at the horizon, teal-to-indigo toward the zenith.
-    let h = up.clamp(0.0, 1.0);
-    let zenith = Vec3::new(0.018, 0.045, 0.15);
-    let mid = Vec3::new(0.09, 0.17, 0.36);
-    let horizon_far = Vec3::new(0.30, 0.20, 0.30);
-    let horizon_sun = Vec3::new(1.5, 0.55, 0.16);
-    let toward = smooth(-0.2, 1.0, cos_s);
-    let horizon = horizon_far.lerp(horizon_sun, toward);
-    let t1 = h.powf(0.45);
-    let t2 = h.powf(0.8);
-    let mut col = horizon.lerp(mid, t1).lerp(zenith, t2 * 0.8 + t1 * 0.0);
-    // Sun glow: a wide scatter lobe, a tighter bright one and the disc.
-    col += Vec3::new(1.0, 0.42, 0.12) * 0.45 * (-ang * 4.0).exp();
-    col += Vec3::new(1.0, 0.62, 0.3) * 2.2 * (-ang * 11.0).exp();
-    col += Vec3::new(1.0, 0.85, 0.6) * 220.0 * smooth(0.0105, 0.0065, ang.min(0.0105)) * (ang < 0.0105) as u32 as f32;
-    // Clouds: a layer of stratocumulus, lit from below by the low sun.
-    if up > 0.01 {
-        let p = Vec3::new(d.x, 0.0, d.z) / (up + 0.18) * 2.2;
-        let big = fbm3(Vec3::new(p.x * 0.7, 3.7, p.z * 1.2), 5, 41);
-        let fine = fbm3(Vec3::new(p.x * 3.0, 1.3, p.z * 4.0), 4, 77);
-        let dens = smooth(0.46, 0.7, big * 0.75 + fine * 0.3);
-        let fade = smooth(0.0, 0.14, up) * (1.0 - smooth(0.7, 1.0, up) * 0.6);
-        let sun_side = smooth(-0.3, 1.0, cos_s);
-        // dark violet bases, orange-pink edges toward the sun
-        let base = Vec3::new(0.10, 0.09, 0.2).lerp(Vec3::new(0.85, 0.42, 0.3), sun_side * (1.0 - h * 0.6));
-        let edge = (1.0 - dens).powf(1.5) * 0.9 + 0.1;
-        let lit = Vec3::new(1.6, 0.7, 0.35) * sun_side * sun_side * edge;
-        let cloud = base * (0.55 + 0.5 * fine) + lit;
-        col = col.lerp(cloud, dens * fade * 0.92);
-    }
-    if up < 0.0 {
-        // Below the horizon: the dark warm city ground.
-        let g = Vec3::new(0.085, 0.06, 0.05);
-        col = col.lerp(g, smooth(0.0, -0.08, up));
-    }
-    col
-}
+mod atmosphere;
+pub use atmosphere::{sky, sun_direction};
 
 /// Six `Rgba16Float` faces of [`sky`] (face order +X, −X, +Y, −Y, +Z, −Z).
 pub fn sky_cubemap(size: u32) -> CubemapSource {

@@ -43,8 +43,11 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Registry cache, not type=gha: the repo's 10 GB Actions cache is always full, so GitHub evicted the
+          # big Rust (wasm) layers and every site commit recompiled all examples. ghcr has no such cap.
+          # PRs only read it; main/release builds write it (first main build after this is cold, then cached).
+          cache-from: type=registry,ref=ghcr.io/spacecorps/space3d-site:buildcache
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=registry,ref=ghcr.io/spacecorps/space3d-site:buildcache,mode=max,image-manifest=true,oci-mediatypes=true' || '' }}
       # Sliplane: create the service from this image once, then add its deploy webhook URL as the
       # repo secret SLIPLANE_DEPLOY_HOOK. Skipped while the secret is unset.
       - name: Redeploy on Sliplane
@@ -78,7 +81,7 @@ jobs:
         with: { node-version: 24 }
       - run: corepack enable && corepack install
         working-directory: site
-      - run: pnpm install --frozen-lockfile && pnpm run build
+      - run: pnpm install --frozen-lockfile && pnpm run build && pnpm run check:links && pnpm run check:chrome
         working-directory: site
       - name: Serve dist with site/nginx.conf and crawl the site
         run: |
@@ -88,12 +91,12 @@ jobs:
           fail=0
           bad() { echo "FAIL: $*"; fail=1; }
           # routes that must answer 200 (redirects followed)
-          for p in / /play/editor/ /docs /docs/ /docs.html /docs/getting-started/ /docs/graphics/frame/ /examples.html /claude-code.html                    /cli/ /about/ /contact/ /privacy/ /agents/ /llms.txt /llms-full.txt /robots.txt /sitemap.xml /openapi.json                    /api/examples.json /api/docs.json /api/posts.json /feed.xml /blog/ /api/posts.json /feed.xml /blog/ /.well-known/api-catalog /.well-known/agent-skills/index.json; do
+          for p in / /play/editor/ /docs /docs/ /docs.html /docs/getting-started/ /docs/graphics/frame/ /examples.html /claude-code.html                    /pricing/ /cli/ /about/ /contact/ /privacy/ /agents/ /llms.txt /llms-full.txt /robots.txt /sitemap.xml /openapi.json                    /api/examples.json /api/docs.json /api/posts.json /feed.xml /blog/ /api/posts.json /feed.xml /blog/ /.well-known/api-catalog /.well-known/agent-skills/index.json; do
             code=$(curl -s -o /dev/null -w '%{http_code}' -L "$B$p")
             echo "$code $p"; [ "$code" = 200 ] || bad "$p -> $code"
           done
           # Markdown negotiation: Markdown for Accept: text/markdown, HTML otherwise, Vary: Accept on both
-          for p in / /docs/getting-started/ /cli/ /examples.html /play/editor/ /blog/ /blog/fixing-flaky-tests-at-the-root/; do
+          for p in / /docs/getting-started/ /cli/ /pricing/ /examples.html /play/editor/ /blog/ /blog/fixing-flaky-tests-at-the-root/; do
             h=$(curl -s -D - -o /tmp/md -H 'Accept: text/markdown' "$B$p" )
             echo "$h" | grep -qi '^content-type: text/markdown' || bad "$p: no text/markdown"
             echo "$h" | grep -qi '^vary:.*accept' || bad "$p: no Vary: Accept"
@@ -124,6 +127,16 @@ jobs:
               code=$(curl -s -o /dev/null -w '%{http_code}' -L "$B$l")
               [ "$code" = 200 ] || bad "BROKEN $code $l (on $page)"
             done
+          done
+          # www redirects to the apex, keeping path and query
+          curl -sI -H 'Host: www.space3d.dev' "$B/blog/?a=1" | grep -qi '^location: https://space3d.dev/blog/?a=1' || bad "www does not redirect"
+          # twins point at their page; non-pages are kept out of the index; pages are not
+          curl -sI "$B/docs/getting-started/index.md" | grep -qi '^link: <https://space3d.dev/docs/getting-started/>; rel="canonical"' || bad "twin canonical"
+          for p in /llms.txt /llms-full.txt /feed.xml /claude/SKILL.md /api/posts.json; do
+            curl -sI "$B$p" | grep -qi '^x-robots-tag: noindex' || bad "$p: no X-Robots-Tag"
+          done
+          for p in / /blog/ /blog/page/2/ /play/editor/ /sitemap.xml /video/hero.webm; do
+            curl -sI "$B$p" | grep -qi '^x-robots-tag' && bad "$p: must be indexable"
           done
           # the feed is RSS and lists every post; pages carry a feed autodiscovery link
           curl -s $B/feed.xml | python3 -c "import sys,xml.dom.minidom as m;d=m.parseString(sys.stdin.read());assert d.getElementsByTagName('item')" || bad "feed.xml"

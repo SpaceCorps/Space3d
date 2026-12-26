@@ -1,0 +1,20 @@
+<Project>
+  <!--
+    A program that plays the game without a window, on the engine as a native library. It compiles the
+    game's files again, so it knows the game's classes. No packages, so it needs no network.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS8618</NoWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(MSBuildThisFileDirectory)Space3d.dll;$(MSBuildThisFileDirectory)Space3d.Testing.dll" />
+    <None Include="$(MSBuildThisFileDirectory)*space3d_dotnet_native.*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+    <Using Include="System.Numerics;Space3d;Space3d.Testing" />
+    <Compile Include="../src/**/*.cs" />
+  </ItemGroup>
+</Project>

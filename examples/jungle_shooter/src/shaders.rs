@@ -25,6 +25,12 @@ fn vertex_hook(v: VertexInput, inst: InstanceInput, out: VsOut) -> VsOut {{
     let move_ = vec3<f32>(slow * 0.11, quick * 0.025, slow * 0.07) * reach
         + vec3<f32>(quick, quick * 0.7, -quick) * MY_FLUTTER * reach;
     o.world_pos = p + move_ * wind * gust;
+    // Brush small leaves away from the player, keeping the roots planted.
+    if (MY_SWAY > 0.4) {{
+        let d = p.xz - view.camera_pos.xz;
+        let push = (1.0 - smoothstep(0.12, 0.91, length(d))) * smoothstep(0.0, 0.75, v.position.y);
+        o.world_pos += vec3<f32>(d.x, -0.28, d.y) * push;
+    }}
     o.clip = view.view_proj * vec4<f32>(o.world_pos, 1.0);
     return o;
 }}
@@ -41,8 +47,27 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {{
     // Looking toward the sun through a leaf.
     let through = pow(max(dot(-to_eye, l), 0.0), 3.0);
     let lit = s3d_shadow_factor(in.world_pos, l, l);
-    let scatter = albedo * vec3<f32>(1.25, 1.55, 0.45) * sun.color.rgb * (0.10 + 0.9 * through) * lit * MY_GLOW;
-    return vec4<f32>(color.rgb + scatter, color.a);
+    // Broad leaves transmit most when the light crosses the blade. Keep edge-on
+    // leaves dark, and tint the transmitted light warmer than the shaded face.
+    let n = normalize(in.normal);
+    let incidence = abs(dot(n, l));
+    // Thick veins and woody stems transmit less sunlight. Chlorophyll
+    // passes yellow-green light most efficiently through the thin blades.
+    let thickness = smoothstep(0.025,0.19,tex.g);
+    let transmission=mix(0.42,1.45,thickness);
+    let scatter = transmission * albedo * vec3<f32>(1.65, 1.38, 0.52) * sun.color.rgb
+        * (0.08 + 1.35 * through) * lit * MY_GLOW * (0.35 + 0.65 * incidence);
+    // A card can reflect the sun across dozens of blades at once. Limit
+    // this broad glint to a diffuse response plus a soft waxy highlight.
+    let diffuse = albedo * sun.color.rgb * incidence;
+    let excess = max(color.rgb - diffuse, vec3<f32>(0.0));
+    let peak = max(excess.r, max(excess.g, excess.b));
+    let reflected = min(color.rgb, diffuse) + excess / (1.0 + 1.8 * peak);
+    // Cool the waxy rim at glancing angles and break up the uniform
+    // colour at the tips where the leaf thins.
+    let rim=pow(1.0-clamp(abs(dot(n,to_eye)),0.0,1.0),4.0);
+    let sheen = rim * albedo * vec3<f32>(0.26,0.57,0.39) * lit * thickness;
+    return vec4<f32>(reflected * vec3<f32>(0.81, 1.0, 1.04) + scatter * 0.72 + sheen, color.a);
 }}
 "#
     )
@@ -71,10 +96,22 @@ fn my_noise(p: vec2<f32>) -> f32 {
 fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
     let p = in.world_pos.xz;
     let broad = my_noise(p * 0.11) * 0.6 + my_noise(p * 0.47) * 0.4;
-    var c = color.rgb * (0.72 + 0.56 * broad);
+    let mottling = my_noise(p * 1.6) * 0.65 + my_noise(p * 5.3) * 0.35;
+    var c = color.rgb * (0.42 + 0.68 * broad + 0.46 * mottling);
     c = mix(c, c * vec3<f32>(0.85, 1.12, 0.7), smoothstep(0.55, 0.8, my_noise(p * 0.19 + vec2<f32>(17.0))));
     let wet = 1.0 - smoothstep(-0.6, -0.15, in.world_pos.y);
     c *= 1.0 - 0.45 * wet;
+    // A broken water film collects in shallow, level patches. Use the same
+    // canopy probe as the stream so reflections follow the player's view.
+    let pool = smoothstep(0.56, 0.625, 0.56 * broad + 0.44 * mottling)
+        * smoothstep(0.98, 1.0, in.normal.y);
+    let eye = normalize(view.camera_pos.xyz - in.world_pos);
+    let ripple = vec2<f32>(mottling - 0.5, my_noise(p * 7.7) - 0.5) * 0.055;
+    let n = normalize(vec3<f32>(ripple.x, 1.0, ripple.y));
+    let reflection = textureSampleLevel(s3d_env_specular, s3d_env_sampler,
+        view.env_rotation * reflect(-eye,n), 0.65).rgb * view.env_params.y;
+    let fresnel = 0.025 + 0.59 * pow(1.0 - clamp(dot(eye,n),0.0,1.0),5.0);
+    c = mix(c, c * 0.38 + reflection * vec3<f32>(0.87, 0.92, 1.05) * fresnel, pool);
     return vec4<f32>(c, color.a);
 }
 "#;

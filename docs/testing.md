@@ -112,7 +112,9 @@ fn title_screen() {
   `SPACE3D_UPDATE_SNAPSHOTS=1`).
 * GPUs differ slightly: `CompareOptions` has per-channel tolerance, allowed differing-pixel
   fraction and SSIM; `SPACE3D_SNAPSHOT_VARIANT=backend|os|os-backend` stores per-platform goldens
-  when a backend renders visibly differently.
+  when a backend renders visibly differently. On a software rasterizer (lavapipe, WARP) the
+  storybook tests compare scenes with 16 levels, 0.5 % of pixels and SSIM ≥ 0.99; stories tagged
+  `ui` stay at the default.
 
 ### Environment switches
 

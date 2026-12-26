@@ -10,8 +10,8 @@ cargo run -p jungle_shooter --release
 It also runs in a browser, from the site's examples page (mouse and keyboard needed). There `C`
 alone crouches, and growing the jungle holds the page still for a few seconds.
 
-Everything is generated at start-up, in the background: terrain, plants, ruins, textures, sky and
-sounds. The only files used are three concrete textures (see [ASSETS.md](ASSETS.md)).
+Terrain, plants, ruins, sky and sounds are generated at start-up. The materials combine
+[scanned surfaces](ASSETS.md) with procedural leaves, masonry and ripples.
 
 ## Playing
 
@@ -36,7 +36,7 @@ The temple's stair and the outside stairs of the two nearest towers can be climb
 
 ## What it shows off
 
-- **Instanced vegetation**: some sixteen thousand plants at the high tier, in per-square instance
+- **Instanced vegetation**: scanned and modeled ferns, shrubs, calatheas and grass, in per-square instance
   buffers, so each square is culled on its own.
 - **Custom shaders**: wind, leaves lit from behind, mossy ground, flowing water.
 - **Volumetric light shafts**: a render node that marches each pixel's ray against the sun's

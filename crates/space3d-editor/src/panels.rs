@@ -282,9 +282,12 @@ impl Selection {
     /// Replace the selection (the last entity becomes the primary).
     pub fn set(&mut self, entities: impl IntoIterator<Item = Entity>) {
         self.entities.clear();
-        for e in entities {
-            self.add(e);
-        }
+        self.entities.extend(entities);
+        // The last time one is named counts.
+        let mut seen = std::collections::HashSet::new();
+        self.entities.reverse();
+        self.entities.retain(|e| seen.insert(*e));
+        self.entities.reverse();
     }
 
     /// Add `e` (it becomes the primary).
@@ -502,7 +505,7 @@ pub(crate) fn viewport_drop_zones(ctx: &egui::Context, viewport: egui::Rect, lay
     zones.push((DockArea::Floating, viewport.shrink(edge)));
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("space3d_dock_zones"),
+        egui::Id::unique("space3d_dock_zones"),
     ));
     let pointer = ctx.pointer_hover_pos();
     let mut hit = None;

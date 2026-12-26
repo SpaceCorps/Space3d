@@ -274,9 +274,37 @@ impl ComponentRegistry {
         self.by_name.contains_key(name)
     }
 
+    /// Whether scene files can carry the component `name`: it is registered, and not as
+    /// snapshot-only. Spawning a scene with any other name is an error.
+    pub fn is_serializable(&self, name: &str) -> bool {
+        self.by_name(name).is_some_and(|e| e.serde.is_some())
+    }
+
     /// Whether type `T` is registered.
     pub fn is_registered<T: 'static>(&self) -> bool {
         self.by_type.contains_key(&TypeId::of::<T>())
+    }
+
+    /// Whether `entity` has the component that is registered as `name`.
+    pub fn has(&self, world: &World, entity: Entity, name: &str) -> bool {
+        self.by_name(name).is_some_and(|entry| (entry.has)(world, entity))
+    }
+
+    /// Component `name` of `entity` as a scene file holds it. `None` when it is not there, or not
+    /// written to scenes.
+    pub fn value(&self, world: &World, entity: Entity, name: &str) -> Option<Result<ComponentValue, SceneError>> {
+        let ids = HashMap::new();
+        let serde = self.by_name(name)?.serde.as_ref()?;
+        (serde.save)(world, entity, &SaveContext { ids: &ids, world })
+    }
+
+    /// Take the component `name` from `entity`. `false` when it is not registered or not there.
+    pub fn remove(&self, world: &mut World, entity: Entity, name: &str) -> bool {
+        let Some(entry) = self.by_name(name).filter(|entry| (entry.has)(world, entity)) else {
+            return false;
+        };
+        (entry.remove)(world, entity);
+        true
     }
 
     /// Registered names, in registration order.

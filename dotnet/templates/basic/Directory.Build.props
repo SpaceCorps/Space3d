@@ -1,0 +1,7 @@
+<Project>
+  <!-- Where the bundle is unpacked: SPACE3D_BUNDLE, or the folder `space3d` in this one. -->
+  <PropertyGroup>
+    <Space3dBundle>$(SPACE3D_BUNDLE)</Space3dBundle>
+    <Space3dBundle Condition="'$(Space3dBundle)' == ''">$(MSBuildThisFileDirectory)space3d</Space3dBundle>
+  </PropertyGroup>
+</Project>

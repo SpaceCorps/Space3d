@@ -23,21 +23,51 @@ export const ORIGIN = "https://space3d.dev";
 export const GH = "https://github.com/SpaceCorps/Space3d";
 export const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** The page chrome (head, header, footer) of templates/chrome.html, with the docs stylesheet. */
-export function loadChrome() {
-  const src = readFileSync(join(site, "templates", "chrome.html"), "utf8").replace(/\r\n/g, "\n");
+const chromeSource = () => readFileSync(join(site, "templates", "chrome.html"), "utf8").replace(/\r\n/g, "\n");
+
+/**
+ * The page chrome (head, header, footer) of templates/chrome.html. The docs stylesheet and script come
+ * with it unless `docs` is false (a designed page that brings its own stylesheet).
+ */
+export function loadChrome({ docs = true } = {}) {
+  const src = chromeSource();
   const headEnd = src.indexOf("<main");
   const footStart = src.indexOf("<footer");
   if (headEnd < 0 || footStart < 0) throw new Error("templates/chrome.html needs <main> and <footer>");
   const top = src
     .slice(0, headEnd)
-    .replace("</head>", '<link rel="stylesheet" href="/src/docs.css"><script type="module" src="/src/docs.js"></script>@HEAD@</head>');
+    .replace("</head>", `${docs ? '<link rel="stylesheet" href="/src/docs.css"><script type="module" src="/src/docs.js"></script>' : ""}@HEAD@</head>`);
   return { top, bottom: src.slice(footStart) };
 }
 
-/** A full page: `inner` goes inside `<main>`; `head` is extra markup for `<head>`. */
-export function page(chrome, { title, desc, inner, head = "", mainClass = "wrap" }) {
-  return `${chrome.top
+/**
+ * The header and the footer of templates/chrome.html exactly as every page carries them (still with
+ * @STUDIO_URL@ in them: the build swaps the address in). The tracked pages (index.html, claude-code.html,
+ * examples.html) hold copies; scripts/sync-chrome.mjs keeps those equal to these.
+ */
+export function chromeBlocks() {
+  const src = chromeSource();
+  const header = src.match(/<header class="nav">[\s\S]*?<\/header>/)?.[0];
+  const footer = src.match(/<footer class="foot">[\s\S]*?<\/footer>/)?.[0];
+  if (!header || !footer) throw new Error('templates/chrome.html needs a <header class="nav"> and a <footer class="foot">');
+  return { header, footer };
+}
+
+/** Marks the link to `path` in the header's nav and mobile menu as the current page (aria-current="page"). */
+export function markCurrent(html, path) {
+  if (!path) return html;
+  const mark = (links) => links.split(`<a href="${path}">`).join(`<a href="${path}" aria-current="page">`);
+  return html
+    .replace(/(<nav class="nav-links"[^>]*>)([\s\S]*?)(<\/nav>)/, (_, open, links, close) => open + mark(links) + close)
+    .replace(/(<div class="panel">)([\s\S]*?)(<\/div>)/, (_, open, links, close) => open + mark(links) + close);
+}
+
+/**
+ * A full page: `inner` goes inside `<main>`; `head` is extra markup for `<head>`; `current` is the path
+ * of the page when it has a link in the header's nav (that link gets aria-current="page").
+ */
+export function page(chrome, { title, desc, inner, head = "", mainClass = "wrap", current = "" }) {
+  return `${markCurrent(chrome.top, current)
     .replace("@TITLE@", () => esc(title))
     .replace("@DESC@", () => esc(desc))
     .replace("@HEAD@", () => head)}<main id="main" class="${mainClass}">\n${inner}\n</main>\n${chrome.bottom}`;

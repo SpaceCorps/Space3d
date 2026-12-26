@@ -71,7 +71,7 @@ pub fn panel(ui: &egui::Context, ctx: &mut SystemCtx) {
     let max_h = (ui.content_rect().height() - 40.0).max(120.0);
     let wide = ui.content_rect().width() > 760.0;
     egui::Window::new(title)
-        .id(egui::Id::new("shield_panel"))
+        .id(egui::Id::unique("shield_panel"))
         .default_open(wide)
         .default_pos([12.0, 12.0])
         .default_width(330.0)

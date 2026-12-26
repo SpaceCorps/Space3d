@@ -1,0 +1,18 @@
+[package]
+name = "space3d-test-image"
+description = "Space3d image comparisons and PNG helpers without the application test harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+# Match the workspace version, enabling only PNG for wasm.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "space3d-dotnet-server-tests"
+description = "Tests of space3d-dotnet-schema and space3d-dotnet-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+# The server in memory with virtual clients, for the C# tests.
+[[example]]
+name = "space3d_dotnet_server_driver"
+path = "examples/driver.rs"
+crate-type = ["cdylib"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+space3d-core.workspace = true
+space3d-dotnet-schema.workspace = true
+space3d-dotnet-server.workspace = true
+space3d-replication = { workspace = true, features = ["harness"] }
+space3d-server.workspace = true

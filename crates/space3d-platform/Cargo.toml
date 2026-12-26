@@ -22,13 +22,27 @@ pollster.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 js-sys.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlCanvasElement", "Navigator"] }
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "EventTarget", "HtmlCanvasElement", "HtmlElement", "Navigator"] }
 console_error_panic_hook.workspace = true
 tracing-wasm.workspace = true
 tracing-subscriber.workspace = true
 
+# `Win32_Graphics_Gdi` (monitors, screen coordinates) and `Win32_UI_Shell` (is a taskbar set to
+# auto-hide?): content under the title bar (src/title_bar/windows.rs).
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Content under the title bar (src/title_bar/macos.rs): where the traffic lights are. The objc2
+# crates winit 0.30 itself uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5.2"
+objc2-app-kit = { version = "0.2.2", features = ["NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.2.2", features = ["NSGeometry"] }
 
 # Gamepads (src/gamepad.rs). Desktop only: gilrs has no Android or iOS backend (Android pads
 # come through winit's key events, runner.rs), and the web one is not wired yet.
@@ -50,11 +64,11 @@ harness = false
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 vigem-client = "0.1.4"
 
-# The scene delegate (src/ios.rs); the objc2 winit 0.30 itself uses.
+# The scene delegate (src/ios.rs).
 [target.'cfg(target_os = "ios")'.dependencies]
-objc2 = "0.5.2"
+objc2 = "0.6.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }
 # Questions to the activity (src/android.rs); the jni android-activity itself uses.
-jni = "0.22.4"
+jni = "0.22.5"

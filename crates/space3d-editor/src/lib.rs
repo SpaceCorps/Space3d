@@ -23,6 +23,9 @@
 //! * [`GraphEditor`] — visual-script editor for `space3d_graph::Script` (a bottom dock tab:
 //!   Window menu or F6): pan/zoom canvas, add-node search, typed wires, comments, undo, live pin values and
 //!   the executing nodes highlighted while the game runs ([`GraphEditorPlugin`]).
+//! * Host mode ([`connect_host`]): framed by a web page (Studio), [`editor_app`] takes the scene
+//!   from it and posts saves, state and selection back (`space3d-editor-protocol`; see
+//!   docs/editor.md).
 //! * [`run_editor`] — standalone editor app; [`run_storybook`] — storybook viewer (sidebar
 //!   tree + search, live story viewport, knobs, tick controls, screenshots), native and web.
 //!   Both insert `space3d_ui::UiTheme::compact()` (dense panels: property rows with a label
@@ -51,16 +54,20 @@ pub mod graph_editor;
 mod graph_stories;
 mod hierarchy;
 pub mod history;
+mod host;
 mod inspector;
 mod model_editor;
 pub mod panels;
+mod picking;
 mod prefab;
 mod project;
+mod scene_file;
 pub mod scene_ops;
 pub mod sim;
 mod storybook;
 mod sub_app;
 mod texture_editor;
+mod view_tools;
 pub mod viewport;
 mod widgets;
 
@@ -76,6 +83,7 @@ pub use graph_editor::{GraphEditor, GraphEditorPlugin, GraphView};
 pub use graph_stories::graph_stories;
 pub use hierarchy::{HierarchyAction, RenameState, can_reparent, hierarchy_ui};
 pub use history::{EditCommand, EditorHistory, EntitySnapshot};
+pub use host::{HostTransport, connect_host};
 pub use inspector::{InspectorState, inspector_ui};
 pub use model_editor::{
     Axis, MeshOpParams, ModelEditor, PREVIEW_ORIGIN, faces_facing, raycast_mesh, raycast_mesh_face,
@@ -235,7 +243,13 @@ impl EditorConfig {
     }
 }
 
-fn host_app(title: &str, size: (u32, u32), headless: Option<(u32, u32)>, exit_after: Option<u64>) -> App {
+fn host_app(
+    title: &str,
+    size: (u32, u32),
+    headless: Option<(u32, u32)>,
+    exit_after: Option<u64>,
+    canvas_id: Option<&str>,
+) -> App {
     let mut app = App::new();
     match headless {
         Some((w, h)) => {
@@ -248,6 +262,7 @@ fn host_app(title: &str, size: (u32, u32), headless: Option<(u32, u32)>, exit_af
                     title: title.to_owned(),
                     width: size.0,
                     height: size.1,
+                    canvas_id: canvas_id.map(str::to_owned),
                     ..Default::default()
                 },
             });
@@ -268,16 +283,31 @@ fn host_app(title: &str, size: (u32, u32), headless: Option<(u32, u32)>, exit_af
 }
 
 /// Build the standalone editor app without running it (tests, custom runners).
+///
+/// On the web, framed by another page, it starts in host mode ([`connect_host`]): the page
+/// hands it the scene and takes the saves, and the canvas (`#space3d` when the page has one)
+/// fills the frame.
 pub fn editor_app(config: &EditorConfig) -> App {
+    let parent = space3d_host_bridge::Parent::connect();
+    #[cfg(target_arch = "wasm32")]
+    if parent.is_some() {
+        host::tell_the_page_of_a_crash();
+    }
     let mut app = host_app(
         &config.title,
         (config.width, config.height),
         config.headless,
         config.exit_after_frames,
+        parent.is_some().then_some("space3d"),
     );
     app.add_plugin(config.plugin());
     if let Some(setup) = &config.setup {
         setup(&mut app);
+    }
+    if let Some(parent) = parent {
+        connect_host(&mut app, parent);
+        #[cfg(target_arch = "wasm32")]
+        host::fill_frame();
     }
     app
 }
@@ -295,6 +325,7 @@ pub fn storybook_app(book: Storybook, config: StorybookConfig) -> App {
         (config.width, config.height),
         config.headless,
         config.exit_after_frames,
+        None,
     );
     app.add_plugin(StorybookPlugin { book, config });
     app

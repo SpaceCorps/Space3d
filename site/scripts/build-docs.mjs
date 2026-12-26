@@ -143,7 +143,7 @@ function writeSplit({ f, md, title, desc, slug, split }) {
   const intro = renderMarkdown(split.intro, { slug, fixLink: linkFor, imageSrc: imageSrc(f) });
   const listHtml = `<h2 id="parts">Parts</h2>\n<p>This document is long, so it is split into ${n} parts. Each part is also Markdown at its URL plus <code>index.md</code>.</p>\n<ol class="doc-list">${list
     .map(([u, t, heads]) => `<li><a href="${u}"><strong>${esc(t)}</strong></a><br><small>${heads.map(esc).join(" · ")}</small></li>`)
-    .join("\n")}</ol>\n<script>(function(){var h=location.hash.slice(1);var w=${JSON.stringify(where)};if(h&&w[h]!==undefined)location.replace("${urlOf(f)}part-"+(w[h]+1)+"/#"+h)})()</script>`;
+    .join("\n")}</ol>\n<script>(function(){var h=location.hash.slice(1);var w=${JSON.stringify(where)};var p=${JSON.stringify(split.parts.map((_, i) => partUrl(i)))};if(h&&w[h]!==undefined)location.replace(p[w[h]]+"#"+h)})()</script>`;
   searchIndex.push({ s: slug, u: urlOf(f), t: title, h: [["parts", "Parts"]], x: split.intro.replace(/[#*`>|]/g, " ").replace(/\s+/g, " ").slice(0, 6000) });
   write(
     slug,

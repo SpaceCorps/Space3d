@@ -24,6 +24,7 @@
 mod files;
 
 mod city;
+mod coachwork;
 mod effects;
 mod flight;
 mod foliage;
@@ -32,20 +33,24 @@ mod people;
 mod procgen;
 mod props;
 mod real;
+mod road;
 mod traffic;
+mod vehicles;
 
 use city::{CityData, LightSpot};
 use mesh::MeshBuilder;
 use procgen::{Facade, TextureSet};
-use space3d::assets::render::{RenderModel, spawn_model};
+use space3d::assets::render::spawn_model;
 use space3d::particles::prelude::*;
 use space3d::prelude::*;
+use space3d::render::InstanceTransform;
 use space3d::render::{
     Bloom, ColorGrading, CubemapHandle, DirectionalShadow, EnvironmentLight, FilmGrain, Fog, FrameSettings,
     FxaaQuality, GpuTimings, GraphicsQuality, IblSettings, LightingSettings, RayTracing, RenderStats, Renderer,
     RtReflections, ShadingModel, ShadowFit, Ssao, Ssr, Vignette,
 };
 use space3d::tasks::Task;
+use vehicles::Rolling;
 
 /// A tunable number: the environment variable `name` (native only) or `default`.
 fn knob(name: &str, default: f32) -> f32 {
@@ -64,12 +69,16 @@ struct Textures {
 struct Rest {
     shop: TextureSet,
     asphalt: TextureSet,
+    paint: ImageData,
     paving: TextureSet,
     roof: TextureSet,
     palette: procgen::Palette,
     walls: [Option<(TextureSet, f32)>; 4],
     glow: ImageData,
     leaf: ImageData,
+    trunk: MeshData,
+    bark: Option<TextureSet>,
+    crown: MeshData,
     ripples: Vec<ImageData>,
 }
 
@@ -103,7 +112,32 @@ struct Pedestrian {
 /// A moving vehicle: its entity and its car in [`traffic::Traffic`].
 struct Car {
     entity: Entity,
+    reflection: Option<Entity>,
     id: usize,
+}
+
+/// Meshes and material handles shared across all traffic with the same paint.
+struct VehicleLod {
+    far: MeshHandle,
+    near: Rolling<MeshHandle>,
+    mid: Option<(MeshHandle, usize)>,
+    driver: Option<usize>,
+    shadow: usize,
+}
+
+struct TrafficMaterials {
+    amber: Material,
+    palette: [Material; 2],
+    paint: [Option<[Material; 2]>; 4],
+}
+
+impl TrafficMaterials {
+    fn finish(&self, mid: Option<(MeshHandle, usize)>, moving: bool) -> &Material {
+        let set = mid
+            .and_then(|(_, kind)| self.paint[kind].as_ref())
+            .unwrap_or(&self.palette);
+        &set[usize::from(moving)]
+    }
 }
 
 struct Slot {
@@ -137,7 +171,10 @@ struct Demo {
     pos: Vec3,
     spots: Vec<LightSpot>,
     cars: Vec<Car>,
+    vehicle_parts: Vec<Entity>,
     traffic: Option<traffic::Traffic>,
+    materials: Option<TrafficMaterials>,
+    contact: Option<InstanceBufferHandle>,
     /// Each chunk's signal heads and their reflections, one mesh per signal phase, and the
     /// phase showing.
     signals: Vec<(Entity, [MeshHandle; 5])>,
@@ -222,7 +259,10 @@ fn add_game(app: &mut App, headless: bool) {
         pos: Vec3::ZERO,
         spots: Vec::new(),
         cars: Vec::new(),
+        vehicle_parts: Vec::new(),
         traffic: None,
+        materials: None,
+        contact: None,
         signals: Vec::new(),
         signal_phase: usize::MAX,
         signals_spots: Vec::new(),
@@ -231,7 +271,7 @@ fn add_game(app: &mut App, headless: bool) {
         streaks: Vec::new(),
         streak_fade: 1.0,
         slots: Vec::new(),
-        hud: !headless,
+        hud: !headless && !cfg!(target_arch = "wasm32"),
         shots: shots_from_env(),
         timings: knob("CITY_REPORT", 0.0) > 0.5,
         ripples: Vec::new(),
@@ -292,8 +332,8 @@ fn setup(ctx: &mut SystemCtx) {
         Name("sun".into()),
         Transform::IDENTITY.looking_at(-sun_dir, Vec3::Y),
         DirectionalLight {
-            color: Vec3::new(1.0, 0.56, 0.26),
-            intensity: knob("CITY_SUN", 4.2),
+            color: Vec3::new(1.0, 0.45, 0.18),
+            intensity: knob("CITY_SUN", 5.2),
         },
         DirectionalShadow::new().with_fit(ShadowFit::Camera {
             camera: None,
@@ -302,20 +342,20 @@ fn setup(ctx: &mut SystemCtx) {
         }),
     ));
     let grade = ColorGrading {
-        saturation: knob("CITY_SATURATION", 1.12),
-        contrast: knob("CITY_CONTRAST", 1.08),
-        temperature: knob("CITY_TEMPERATURE", 0.06),
+        saturation: knob("CITY_SATURATION", 1.23),
+        contrast: knob("CITY_CONTRAST", 1.19),
+        temperature: knob("CITY_TEMPERATURE", -0.035),
         tint: knob("CITY_TINT", 0.0),
-        gain: Vec3::new(1.03, 1.0, 0.97),
-        lift: Vec3::new(0.0, 0.0, 0.008),
+        gain: Vec3::new(1.0, 1.025, 1.06),
+        lift: Vec3::new(0.0, 0.004, 0.009),
         ..ColorGrading::default()
     };
     let post = PostProcess::default()
         .with_tonemapper(Tonemapper::AgX)
-        .with_exposure(knob("CITY_EXPOSURE", -0.3))
+        .with_exposure(knob("CITY_EXPOSURE", -0.86))
         .with_bloom(
             Bloom::glow()
-                .with_intensity(knob("CITY_BLOOM", 0.5))
+                .with_intensity(knob("CITY_BLOOM", 0.32))
                 .with_threshold(knob("CITY_BLOOM_THRESHOLD", 1.0), 0.6)
                 .with_scatter(0.78),
         )
@@ -328,24 +368,23 @@ fn setup(ctx: &mut SystemCtx) {
         })
         .with_film_grain(FilmGrain {
             enabled: true,
-            intensity: 0.03,
+            intensity: 0.008,
             ..FilmGrain::default()
         })
-        .with_chromatic_aberration(0.07)
         .with_fxaa(FxaaQuality::High);
     // Height fog, SSAO and screen-space reflections (opt-in post effects; the tiers drop them
     // where the device cannot run them).
     let post = if knob("CITY_EFFECTS", 1.0) > 0.5 {
         post.with_fog(Fog {
             enabled: true,
-            color: Vec3::new(0.52, 0.46, 0.55),
-            density: knob("CITY_FOG", 0.0007),
+            color: Vec3::new(0.18, 0.295, 0.46),
+            density: knob("CITY_FOG", 0.00105),
             height_falloff: 0.012,
             sky_amount: 0.95,
             sky_falloff: 7.0,
-            sun_color: Vec3::new(1.0, 0.6, 0.3),
-            sun_intensity: knob("CITY_FOG_SUN", 1.3),
-            sun_exponent: 8.0,
+            sun_color: Vec3::new(1.0, 0.43, 0.16),
+            sun_intensity: knob("CITY_FOG_SUN", 0.86),
+            sun_exponent: 19.0,
             ..Fog::default()
         })
         .with_ssao(Ssao::on().with_radius(1.5).with_intensity(1.0))
@@ -480,7 +519,8 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
         models: Some(space3d::tasks::spawn_compute(real::models)),
         rest: Some(space3d::tasks::spawn_compute(move || Rest {
             shop: procgen::shop_textures(5),
-            asphalt: real::asphalt(low).unwrap_or_else(|| procgen::asphalt_textures(21)),
+            paint: procgen::lane_paint(),
+            asphalt: road::weather(real::asphalt(low).unwrap_or_else(|| procgen::asphalt_textures(21))),
             paving: real::paving(low).unwrap_or_else(|| procgen::paving_textures(33)),
             roof: real::roof(low).unwrap_or_else(|| procgen::roof_textures(44)),
             palette: procgen::palette(),
@@ -491,7 +531,10 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
                 real::wall(Facade::Stone, low),
             ],
             glow: procgen::glow_texture(),
-            leaf: foliage::leaf_texture(),
+            leaf: foliage::jacaranda(),
+            trunk: foliage::trunk(),
+            bark: real::bark(low),
+            crown: foliage::crown(),
             ripples: foliage::ripple_frames(24, if low { 192 } else { 384 }),
         })),
         city: Some(space3d::tasks::spawn_compute(city::generate)),
@@ -571,643 +614,10 @@ fn spawn_mesh(world: &mut World, assets: &mut RenderAssets, data: MeshData, mate
     world.spawn((Transform::IDENTITY, Mesh3d(h), material.clone()));
 }
 
-/// Register the generated content and spawn the city.
-fn dress(ctx: &mut SystemCtx, l: Loading) {
-    let models = l.got_models.unwrap();
-    let (sky, a, b, rest, city) = (
-        l.got_sky.unwrap(),
-        l.got_a.unwrap(),
-        l.got_b.unwrap(),
-        l.got_rest.unwrap(),
-        l.got_city.unwrap(),
-    );
-    let quality0 = ctx.resources.expect::<Demo>().quality.unwrap_or_default();
-    let assets = ctx.resources.expect_mut::<RenderAssets>();
-    let sun = sky.sun;
-    let sky = assets.add_cubemap(sky.source);
-    let emissive = knob("CITY_WINDOWS", 1.8);
-    // Real walls (tiled at world scale) under alpha-masked window layers; glass towers are the
-    // atlas alone (opaque, smooth, dark, metallic).
-    let mut wall_mats: [Option<Material>; 4] = [None, None, None, None];
-    for (slot, w) in rest.walls.into_iter().enumerate() {
-        if let Some((set, tile)) = w {
-            let maps = upload(assets, set);
-            wall_mats[slot] = Some(lit_material(&maps, 0.0).with_tiling(4.0 / tile, 4.0 / tile));
-        }
-    }
-    let mut facade_mats: [Option<Material>; 4] = [None, None, None, None];
-    for (kind, set) in a.facades.into_iter().chain(b.facades) {
-        let maps = upload(assets, set);
-        let slot = match kind {
-            Facade::Concrete => 0,
-            Facade::Brick => 1,
-            Facade::Glass => 2,
-            Facade::Stone => 3,
-        };
-        let mat = lit_material(&maps, emissive);
-        facade_mats[slot] = Some(if wall_mats[slot].is_some() {
-            mat.with_alpha_mask(0.5)
-        } else {
-            mat
-        });
-    }
-    let shop_mat = lit_material(&upload(assets, rest.shop), knob("CITY_SHOPS", 1.4));
-    // the water film on the wet road fills the grain: a full-strength gravel normal map under a
-    // near-mirror finish glitters in the low sun like a patch of sparks (`CITY_ROAD_NORMAL`)
-    let mut road_mat = lit_material(&upload(assets, rest.asphalt), 0.0);
-    road_mat.normal_scale = knob("CITY_ROAD_NORMAL", 0.2);
-    let paving_mat = lit_material(&upload(assets, rest.paving), 0.0);
-    let roof_mat = lit_material(&upload(assets, rest.roof), 0.0);
-    let (pb, po, pe) = (
-        assets.add_texture(rest.palette.base),
-        assets.add_texture(rest.palette.orm),
-        assets.add_texture(rest.palette.emissive),
-    );
-    let props = |emissive: f32| {
-        Material::color(Vec4::ONE)
-            .with_texture(pb)
-            .with_orm_map(po)
-            .with_metallic_roughness(1.0, 1.0)
-            .with_emissive_map(pe, Vec3::splat(emissive))
-    };
-    let hot = props(knob("CITY_PROPS_GLOW", 14.0));
-    let cold = props(0.0);
-    let glow_tex = assets.add_image(rest.glow);
-    let glow_mat = Material::additive(Vec4::ONE)
-        .with_texture(glow_tex)
-        .with_render_order(-5);
-
-    let ripple_handles: Vec<TextureHandle> = rest.ripples.into_iter().map(|i| assets.add_image_linear(i)).collect();
-    let puddle_mat = Material::color(Vec4::new(0.012, 0.014, 0.018, 1.0))
-        .with_metallic_roughness(0.0, 0.02)
-        .with_normal_map(ripple_handles[0], knob("CITY_RIPPLE", 1.0));
-    let leaf_tex = assets.add_image(rest.leaf);
-    let mut leaf_mat = Material::color(Vec4::ONE)
-        .with_texture(leaf_tex)
-        .with_alpha_mask(0.5)
-        .with_metallic_roughness(0.0, 0.95);
-    leaf_mat.double_sided = true;
-    spawn_mesh(ctx.world, assets, city.ground, &road_mat);
-    // beyond the city: damp dark earth, rough (no mirror), and the distant skyline in the haze
-    let far_mat = Material::color(Vec4::new(0.05, 0.047, 0.045, 1.0)).with_metallic_roughness(0.0, 0.85);
-    spawn_mesh(ctx.world, assets, city.far_ground, &far_mat);
-    spawn_mesh(ctx.world, assets, city.far_city, &props(0.0));
-    let mut parked = Vec::new();
-    let mut signal_meshes = Vec::new();
-    let mut streaks = Vec::new();
-    let mut street_props = Vec::new();
-    let mut walkers: Vec<people::Walker> = Vec::new();
-    for chunk in city.chunks {
-        parked.extend(chunk.parked);
-        walkers.extend(chunk.walkers);
-        street_props.extend(chunk.props);
-        for (i, f) in chunk.facade.into_iter().enumerate() {
-            spawn_mesh(ctx.world, assets, f, facade_mats[i].as_ref().unwrap());
-        }
-        for (i, w) in chunk.wall.into_iter().enumerate() {
-            if let Some(m) = &wall_mats[i] {
-                spawn_mesh(ctx.world, assets, w, m);
-            }
-        }
-        spawn_mesh(ctx.world, assets, chunk.shop, &shop_mat);
-        spawn_mesh(ctx.world, assets, chunk.roof, &roof_mat);
-        spawn_mesh(ctx.world, assets, chunk.paving, &paving_mat);
-        spawn_mesh(ctx.world, assets, chunk.props_hot, &hot);
-        spawn_mesh(ctx.world, assets, chunk.props_cold, &cold);
-        spawn_mesh(ctx.world, assets, chunk.glow, &glow_mat);
-        if !chunk.streaks.indices.is_empty() {
-            let h = assets.add_mesh(chunk.streaks);
-            streaks.push(ctx.world.spawn((Transform::IDENTITY, Mesh3d(h), glow_mat.clone())));
-        }
-        for (meshes, mat) in [(chunk.signals, &hot), (chunk.signal_glow, &glow_mat)] {
-            let handles = meshes.map(|m| assets.add_mesh(m));
-            let e = ctx.world.spawn((Transform::IDENTITY, Mesh3d(handles[0]), mat.clone()));
-            signal_meshes.push((e, handles));
-        }
-        if !chunk.puddle.indices.is_empty() {
-            let h = assets.add_mesh(chunk.puddle);
-            ctx.world
-                .spawn((Transform::IDENTITY, Mesh3d(h), puddle_mat.clone(), Puddle));
-        }
-        spawn_mesh(ctx.world, assets, chunk.leaves, &leaf_mat);
-    }
-    let vehicle_handles: Vec<MeshHandle> = city.vehicles.into_iter().map(|m| assets.add_mesh(m)).collect();
-
-    // Vehicles: the CC0 models (the renderer instances their parts), the procedural cars where
-    // a model did not load.
-    struct CarAsset {
-        /// The model in its paint jobs.
-        variants: Vec<RenderModel>,
-        half_len: f32,
-        scale: f32,
-        weight: u32,
-        lights: MeshHandle,
-        streaks: MeshHandle,
-    }
-    let palette = models.palette.map(|p| {
-        let tex: Vec<TextureHandle> = p.variants.into_iter().map(|i| assets.add_image(i)).collect();
-        (tex, assets.add_image_linear(p.orm))
-    });
-    let mut car_assets: Vec<CarAsset> = Vec::new();
-    for m in models.cars {
-        let rm = m.model.upload(assets);
-        // paint, glass, chrome and rubber come from the packed map of the palette; the models
-        // that carry a livery (taxi, police, trucks) keep their own colours
-        let paintable = ["sedan", "sedan-sports", "hatchback-sports", "suv", "suv-luxury", "van"].contains(&m.name);
-        let mut variants = Vec::new();
-        match &palette {
-            Some((tex, orm)) => {
-                for t in tex.iter().take(if paintable { tex.len() } else { 1 }) {
-                    let mut v = rm.clone();
-                    for part in &mut v.parts {
-                        part.material.base_color_texture = Some(*t);
-                        part.material = part
-                            .material
-                            .clone()
-                            .with_orm_map(*orm)
-                            .with_metallic_roughness(1.0, 1.0);
-                    }
-                    variants.push(v);
-                }
-            }
-            None => {
-                let mut v = rm;
-                for part in &mut v.parts {
-                    let wheel = part.name.as_deref().is_some_and(|n| n.contains("wheel"));
-                    part.material.roughness = if wheel { 0.75 } else { 0.28 };
-                    part.material.metallic = if wheel { 0.0 } else { 0.25 };
-                }
-                variants.push(v);
-            }
-        }
-        let mut lb = MeshBuilder::new();
-        props::add_car_lights(&mut lb, m.lights);
-        // the lights' reflections on the wet road, ahead of and behind the car, in line with them
-        let mut sb = MeshBuilder::new();
-        let ys = 0.05 / m.scale;
-        let [(hx, ..), (tx, ..)] = m.lights;
-        let (zf, zb) = (m.lights[0].4, m.lights[1].4);
-        for side in [-1.0f32, 1.0] {
-            city::streak(
-                &mut sb,
-                Vec3::new(side * hx, ys, zf + 3.4),
-                Vec3::Z,
-                3.3,
-                0.22,
-                Vec3::new(1.0, 0.92, 0.75) * 1.4,
-            );
-            city::streak(
-                &mut sb,
-                Vec3::new(side * tx, ys, zb - 2.3),
-                Vec3::Z,
-                2.2,
-                0.2,
-                Vec3::new(1.0, 0.06, 0.03) * 1.4,
-            );
-        }
-        car_assets.push(CarAsset {
-            variants,
-            half_len: m.half_len * m.scale,
-            scale: m.scale,
-            weight: m.weight,
-            lights: assets.add_mesh(lb.finish()),
-            streaks: assets.add_mesh(sb.finish()),
-        });
-    }
-    let total_weight: u32 = car_assets.iter().map(|c| c.weight).sum();
-    let pick = |r: &mut city::Rng| {
-        let mut x = r.int(total_weight.max(1));
-        for (i, c) in car_assets.iter().enumerate() {
-            if x < c.weight {
-                return i;
-            }
-            x -= c.weight;
-        }
-        0
-    };
-
-    // Traffic on the streets around the center: a lane loop each way, two lanes a side.
-    let mut cars = Vec::new();
-    let mut rng = city::Rng::new(4242);
-    let mut lanes = Vec::new();
-    let mut lane_cars = Vec::new();
-    for s in 6..=10 {
-        for along_z in [true, false] {
-            for dir in [1.0f32, -1.0] {
-                for (li, offset) in city::LANES.into_iter().enumerate() {
-                    let v0 = rng.range(9.0, 14.0) * if li == 1 { 1.12 } else { 1.0 };
-                    let n = if s == 8 { 7 } else { 4 };
-                    for k in 0..n {
-                        let along = -traffic::SPAN * 0.5 + traffic::SPAN / n as f32 * k as f32 + rng.range(-12.0, 12.0);
-                        lane_cars.push((lanes.len(), along));
-                    }
-                    lanes.push(traffic::Lane {
-                        along_z,
-                        dir,
-                        line: city::street(s),
-                        offset,
-                        v0,
-                    });
-                }
-            }
-        }
-    }
-    let mut sim = traffic::Traffic::new(lanes);
-    for (lane, along) in lane_cars {
-        let bus = rng.chance(0.07);
-        let (entity, half_len) = if bus || car_assets.is_empty() {
-            let variant = if bus {
-                vehicle_handles.len() - 1
-            } else {
-                rng.int(vehicle_handles.len() as u32 - 1) as usize
-            };
-            let e = ctx
-                .world
-                .spawn((Transform::IDENTITY, Mesh3d(vehicle_handles[variant]), hot.clone()));
-            (e, if bus { 5.5 } else { 2.2 })
-        } else {
-            let a = &car_assets[pick(&mut rng)];
-            let e = spawn_model(
-                ctx.world,
-                &a.variants[rng.int(a.variants.len() as u32) as usize],
-                Transform::IDENTITY.with_scale(Vec3::splat(a.scale)),
-            );
-            ctx.world
-                .spawn((Transform::IDENTITY, Mesh3d(a.lights), hot.clone(), Parent(e)));
-            streaks.push(
-                ctx.world
-                    .spawn((Transform::IDENTITY, Mesh3d(a.streaks), glow_mat.clone(), Parent(e))),
-            );
-            (e, a.half_len)
-        };
-        let id = sim.add(lane, along, half_len);
-        cars.push(Car { entity, id });
-    }
-    // Parked cars (no lights on).
-    for (pos, yaw, seed) in parked.into_iter().take(1500) {
-        let rot = Quat::from_rotation_y(yaw);
-        if car_assets.is_empty() {
-            let h = vehicle_handles[seed as usize % (vehicle_handles.len() - 1)];
-            ctx.world.spawn((
-                Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(rot),
-                Mesh3d(h),
-                cold.clone(),
-            ));
-        } else {
-            let a = &car_assets[seed as usize % car_assets.len()];
-            let t = Transform::from_xyz(pos.x, pos.y, pos.z)
-                .with_rotation(rot)
-                .with_scale(Vec3::splat(a.scale));
-            spawn_model(ctx.world, &a.variants[(seed / 7) as usize % a.variants.len()], t);
-        }
-    }
-    // Hydrants, bins and benches (high-detail scans: only near the flythrough).
-    let path: Vec<Vec3> = (0..flight::duration() as i32)
-        .map(|t| flight::sample(t as f32).0)
-        .collect();
-    let near_path = |p: Vec3| path.iter().any(|q| q.distance_squared(p) < 70.0 * 70.0);
-    let prop_models = [models.hydrant, models.trash, models.bench].map(|m| m.map(|m| m.upload(assets)));
-    let mut counts = [0u32; 3];
-    let caps = [150, 150, 100];
-    for (kind, pos, yaw) in street_props {
-        let k = kind as usize;
-        let Some(model) = &prop_models[k] else {
-            continue;
-        };
-        if counts[k] >= caps[k] || !near_path(pos) {
-            continue;
-        }
-        counts[k] += 1;
-        let t = Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(Quat::from_rotation_y(yaw));
-        spawn_model(ctx.world, model, t);
-    }
-
-    // Pedestrians near the flythrough: the walking human (its frames shared by everyone) in
-    // 16 outfits (a palette texture each), some under an umbrella.
-    let ped_cap = match quality0 {
-        GraphicsQuality::Low => 150,
-        GraphicsQuality::Medium => 350,
-        _ => 700,
-    };
-    let mut pedestrians = Vec::new();
-    // (no pedestrian file: no pedestrians)
-    if let (Some((frames, cycle)), Some((held, _))) = (people::walk_cycle(false), people::walk_cycle(true)) {
-        let meshes: std::sync::Arc<Vec<MeshHandle>> =
-            std::sync::Arc::new(frames.into_iter().map(|f| assets.add_mesh(f)).collect());
-        // umbrella carriers walk with the right forearm raised, the shaft in that hand
-        let held: std::sync::Arc<Vec<MeshHandle>> =
-            std::sync::Arc::new(held.into_iter().map(|f| assets.add_mesh(f)).collect());
-        let outfits: Vec<(Material, Option<MeshHandle>)> = (0..people::OUTFITS as u32)
-            .map(|i| {
-                let o = people::outfit(i);
-                let tex = assets.add_image(people::outfit_palette(&o));
-                let cloth = Material::color(Vec4::ONE)
-                    .with_texture(tex)
-                    .with_metallic_roughness(0.0, 0.85);
-                (cloth, people::umbrella_mesh(&o).map(|m| assets.add_mesh(m)))
-            })
-            .collect();
-        for w in walkers
-            .into_iter()
-            .filter(|w| path.iter().any(|q| q.distance_squared(w.origin) < 75.0 * 75.0))
-        {
-            if pedestrians.len() >= ped_cap {
-                break;
-            }
-            let (cloth, umbrella) = &outfits[w.outfit as usize];
-            let meshes = if umbrella.is_some() { &held } else { &meshes };
-            let (p, yaw, phase) = people::pose(&w, 0.0, cycle);
-            let frame = people::frame_index(phase, meshes.len());
-            let entity = ctx.world.spawn((
-                Transform::from_xyz(p.x, p.y, p.z).with_rotation(Quat::from_rotation_y(yaw)),
-                Mesh3d(meshes[frame]),
-                cloth.clone(),
-            ));
-            if let Some(u) = umbrella {
-                ctx.world
-                    .spawn((Transform::IDENTITY, Mesh3d(*u), cold.clone(), Parent(entity)));
-            }
-            pedestrians.push(Pedestrian {
-                entity,
-                walker: w,
-                meshes: meshes.clone(),
-                cycle,
-                frame,
-            });
-        }
-    }
-
-    // Particle effects: steam on the streets and roofs, drizzle and mist around the camera.
-    let mut handles = Vec::new();
-    {
-        let reg = ctx.resources.expect_mut::<ParticleEffects>();
-        for src in [effects::STEAM, effects::RAIN, effects::MIST] {
-            match ParticleEffect::from_ron(src)
-                .map_err(|e| e.to_string())
-                .and_then(|fx| reg.add(fx).map_err(|e| e.to_string()))
-            {
-                Ok(h) => handles.push(h),
-                Err(e) => eprintln!("city_demo: effect failed: {e}"),
-            }
-        }
-    }
-    let quality = ctx.resources.expect::<Demo>().quality.unwrap_or_default();
-    let camera = ctx.resources.expect::<Demo>().camera;
-    if handles.len() == 3 {
-        let steam_count = match quality {
-            GraphicsQuality::Low => 20,
-            GraphicsQuality::Medium => 40,
-            _ => 70,
-        };
-        for p in city.steam.iter().filter(|p| far_from_path(**p)).take(steam_count) {
-            ctx.world.spawn((
-                Transform::from_xyz(p.x, p.y, p.z),
-                ParticleEmitter::new(handles[0]).with_prewarm(5.0),
-            ));
-        }
-        // `CITY_RAIN=0`: no drizzle and mist (A/B captures)
-        if let Some(cam) = camera.filter(|_| knob("CITY_RAIN", 1.0) > 0.5) {
-            for (h, prewarm) in [(handles[1], 1.2), (handles[2], 8.0)] {
-                let e = ctx
-                    .world
-                    .spawn((Transform::IDENTITY, ParticleEmitter::new(h).with_prewarm(prewarm)));
-                let _ = ctx.world.insert_one(e, Parent(cam));
-            }
-        }
-    }
-
-    // The sky is the background and the light.
-    // The HDRI's sun is turned to the streets' azimuth and lights the city with its elevation.
-    let target_az = 18f32.to_radians();
-    let (rot, sun_dir) = match sun {
-        Some((az, el)) => (
-            Quat::from_rotation_y(az - target_az),
-            Vec3::new(el.cos() * target_az.sin(), el.sin(), -el.cos() * target_az.cos()),
-        ),
-        None => (Quat::IDENTITY, procgen::sun_direction()),
-    };
-    for (t, _) in ctx.world.query_mut::<(&mut Transform, &DirectionalLight)>() {
-        *t = Transform::IDENTITY.looking_at(-sun_dir, Vec3::Y);
-    }
-    if let Some(cam) = camera {
-        let mut env =
-            EnvironmentLight::new(sky).with_intensity(knob("CITY_ENV_DIFFUSE", 0.9), knob("CITY_ENV_SPECULAR", 0.7));
-        env.rotation = rot;
-        let mut sb = Skybox::new(sky);
-        sb.rotation = rot;
-        sb.intensity = knob("CITY_SKY", 0.55);
-        sb.ground = Some((Vec3::new(0.52, 0.46, 0.55) * knob("CITY_GROUND", 0.7), 0.07));
-        let _ = ctx.world.insert(cam, (sb, env));
-    }
-    let d = ctx.resources.expect_mut::<Demo>();
-    d.sky = Some(sky);
-    d.spots = city.lights;
-    d.signals_spots = city.signals;
-    d.cars = cars;
-    d.traffic = Some(sim);
-    d.signals = signal_meshes;
-    d.signal_phase = usize::MAX;
-    if knob("CITY_DEBUG", 0.0) > 0.5 {
-        for p in pedestrians.iter().take(6) {
-            println!("ped at {:?} axis {:?}", p.walker.origin, p.walker.axis);
-        }
-    }
-    d.walkers = pedestrians;
-    d.streaks = streaks;
-    d.streak_fade = 1.0;
-    d.ripples = ripple_handles;
-    d.dressed = 0;
-}
-
-fn pedestrians(ctx: &mut SystemCtx) {
-    let d = ctx.resources.expect_mut::<Demo>();
-    let time = d.time;
-    for p in &mut d.walkers {
-        let (pos, yaw, phase) = people::pose(&p.walker, time, p.cycle);
-        let frame = people::frame_index(phase, p.meshes.len());
-        if let Ok(mut t) = ctx.world.get::<&mut Transform>(p.entity) {
-            t.translation = pos;
-            t.rotation = Quat::from_rotation_y(yaw);
-        }
-        if frame != p.frame {
-            p.frame = frame;
-            if let Ok(mut m) = ctx.world.get::<&mut Mesh3d>(p.entity) {
-                m.0 = p.meshes[frame];
-            }
-        }
-    }
-}
-
-/// Plays the ripple frames on every puddle.
-fn ripples(ctx: &mut SystemCtx) {
-    let d = ctx.resources.expect_mut::<Demo>();
-    if d.ripples.is_empty() {
-        return;
-    }
-    let frame = (d.time * foliage::RIPPLE_FPS) as usize % d.ripples.len();
-    if frame == d.ripple_frame {
-        return;
-    }
-    d.ripple_frame = frame;
-    let tex = d.ripples[frame];
-    for (m, _) in ctx.world.query_mut::<(&mut Material, &Puddle)>() {
-        m.normal_texture = Some(tex);
-    }
-}
-
-/// Steps the traffic to the demo's time and switches the signals to the phase showing.
-fn traffic(ctx: &mut SystemCtx) {
-    let d = ctx.resources.expect_mut::<Demo>();
-    let time = d.time;
-    let phase = city::signal_phase(time);
-    if phase != d.signal_phase {
-        d.signal_phase = phase;
-        for (e, meshes) in &d.signals {
-            if let Ok(mut m) = ctx.world.get::<&mut Mesh3d>(*e) {
-                m.0 = meshes[phase];
-            }
-        }
-    }
-    let Some(sim) = d.traffic.as_mut() else {
-        return;
-    };
-    sim.advance_to(time);
-    for c in &d.cars {
-        let (p, yaw) = sim.pose(c.id, time);
-        if let Ok(mut t) = ctx.world.get::<&mut Transform>(c.entity) {
-            t.translation = p;
-            t.rotation = Quat::from_rotation_y(yaw);
-        }
-    }
-}
-
-/// Hand the lamps, signals, signs and car headlights nearest the camera to the real lights,
-/// fading them in and out so none pops.
-fn street_lights(ctx: &mut SystemCtx) {
-    let dt = ctx.time().delta_secs();
-    let d = ctx.resources.expect_mut::<Demo>();
-    let Some(cam) = d.camera else {
-        return;
-    };
-    let Ok(cam_pos) = ctx.world.get::<&Transform>(cam).map(|t| t.translation) else {
-        return;
-    };
-    let lamp_scale = knob("CITY_LAMPS", 1.0);
-    // candidates: (id, distance², spot)
-    let mut cands: Vec<(u32, f32, LightSpot)> = Vec::new();
-    for (i, s) in d.spots.iter().enumerate() {
-        let d2 = s.pos.distance_squared(cam_pos);
-        if d2 < 110.0 * 110.0 {
-            cands.push((i as u32, d2, *s));
-        }
-    }
-    let (sz, sx) = city::SIGNAL_PHASES[city::signal_phase(d.time)];
-    for (i, &(red, along_z)) in d.signals_spots.iter().enumerate() {
-        let state = if along_z { sz } else { sx };
-        let pos = red - Vec3::Y * (0.36 * state as f32);
-        let d2 = pos.distance_squared(cam_pos);
-        if d2 < 110.0 * 110.0 {
-            cands.push((
-                3_000_000 + i as u32,
-                d2,
-                LightSpot {
-                    pos,
-                    color: city::signal_color(state),
-                    intensity: 3.0,
-                    range: 11.0,
-                },
-            ));
-        }
-    }
-    let sim = d.traffic.as_ref();
-    for (i, c) in d.cars.iter().enumerate() {
-        let Some(sim) = sim else {
-            break;
-        };
-        let (p, yaw) = sim.pose(c.id, d.time);
-        let half_len = sim.half_len(c.id);
-        if p.distance_squared(cam_pos) > 90.0 * 90.0 {
-            continue;
-        }
-        let fwd = Vec3::new(yaw.sin(), 0.0, yaw.cos());
-        let head = p + fwd * (half_len + 1.8) + Vec3::Y * 0.8;
-        cands.push((
-            1_000_000 + i as u32,
-            head.distance_squared(cam_pos),
-            LightSpot {
-                pos: head,
-                color: Vec3::new(1.0, 0.9, 0.72),
-                intensity: 7.0,
-                range: 17.0,
-            },
-        ));
-        let tail = p - fwd * (half_len + 0.6) + Vec3::Y * 0.7;
-        cands.push((
-            2_000_000 + i as u32,
-            tail.distance_squared(cam_pos) + 400.0,
-            LightSpot {
-                pos: tail,
-                color: Vec3::new(1.0, 0.06, 0.03),
-                intensity: 1.6,
-                range: 6.0,
-            },
-        ));
-    }
-    // Rank by distance discounted by reach and keep the best 14.
-    cands.sort_by(|a, b| {
-        let ka = a.1.sqrt() - a.2.range * 0.6;
-        let kb = b.1.sqrt() - b.2.range * 0.6;
-        ka.total_cmp(&kb)
-    });
-    cands.truncate(14);
-    let mut taken = vec![false; cands.len()];
-    for slot in &mut d.slots {
-        if let Some(id) = slot.id {
-            match cands.iter().position(|c| c.0 == id) {
-                Some(k) => taken[k] = true,
-                None => {
-                    slot.fade = (slot.fade - dt * 3.0).max(0.0);
-                    if slot.fade <= 0.0 {
-                        slot.id = None;
-                    }
-                }
-            }
-        }
-    }
-    for (k, c) in cands.iter().enumerate() {
-        if taken[k] {
-            continue;
-        }
-        if let Some(slot) = d.slots.iter_mut().find(|s| s.id.is_none()) {
-            slot.id = Some(c.0);
-            slot.fade = 0.0;
-        }
-    }
-    for slot in &mut d.slots {
-        let spot = slot.id.and_then(|id| cands.iter().find(|c| c.0 == id));
-        let Ok((t, l)) = ctx
-            .world
-            .query_one_mut::<(&mut Transform, &mut PointLight)>(slot.entity)
-        else {
-            continue;
-        };
-        if let Some(c) = spot {
-            slot.fade = (slot.fade + dt * 3.0).min(1.0);
-            let f = slot.fade * slot.fade * (3.0 - 2.0 * slot.fade);
-            t.translation = c.2.pos;
-            l.color = c.2.color;
-            l.intensity = c.2.intensity * lamp_scale * f;
-            l.range = c.2.range;
-        } else if slot.id.is_none() {
-            l.intensity = 0.0;
-            t.translation.y = -500.0;
-        } else {
-            // leaving: its fade runs down (the light stays where it was)
-            l.intensity *= 0.92;
-        }
-    }
-}
-
+mod animation;
+mod assembly;
+use animation::{pedestrians, ripples, street_lights, traffic};
+use assembly::dress;
 /// Steam is kept off the flythrough: no source within 18 m of the camera path.
 fn far_from_path(p: Vec3) -> bool {
     let mut t = 0.0;
@@ -1450,7 +860,7 @@ fn hud(ui: &egui::Context, ctx: &mut SystemCtx) {
         };
         // A fixed-width card: the text never wraps into a narrow column (the area otherwise
         // sizes itself from the first, empty frame).
-        egui::Area::new(egui::Id::new("city_loading"))
+        egui::Area::new(egui::Id::unique("city_loading"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -1539,6 +949,14 @@ mod tests {
         assert!(app.resources.expect::<Demo>().sky.is_some(), "content arrived");
         app.step_ticks(30);
         let img = render_to_image(&mut app).expect("capture");
+        // A bad custom shader falls back to the built-in one and can still
+        // produce a lit frame without raising a wgpu validation error.
+        let renderer = app.resources.expect::<Renderer>();
+        for material in app.world.query_mut::<&Material>() {
+            if let Some(shader) = material.shader {
+                assert_eq!(renderer.shader_error(shader), None);
+            }
+        }
         assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
         let lit = img.pixels.chunks(4).filter(|p| p[0].max(p[1]).max(p[2]) > 60).count();
         assert!(lit > 2000, "{lit} lit pixels");

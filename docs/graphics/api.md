@@ -250,7 +250,7 @@ A builder edits only the files it owns; everything else goes through the foundat
 | `src/components.rs` (`Material` fields and docs) | F |
 | `src/material.rs` | F→P-MAT |
 | `src/frame/{mod, plan, views, targets, passes, nodes, depth, tests}.rs` | F |
-| `src/frame/{extract, draws}.rs` | F→P-MAT |
+| `space3d-render-extract`, `src/frame/draws.rs` | F→P-MAT |
 | `src/pipeline/{mod, view, depth}.rs` | F |
 | `src/pipeline/{forward, instance}.rs`, `src/{arena, assets, texture, handles}.rs` | F→P-MAT |
 | `src/lighting/**` | F→P-MAT |
@@ -263,7 +263,7 @@ A builder edits only the files it owns; everything else goes through the foundat
 | `src/shaders/post/{bloom, exposure, exposure_dl, fxaa, distortion_mesh}.wgsl` | P-POST |
 | `tests/{frame_modes, nodes, overlay_stages, depth_views, gpu_timings, footprint, capture_hdr, alloc_frame, gl, alloc, headless, custom_shader}.rs`, `tests/common/mod.rs` | F |
 | `tests/{materials, environment, shadows, gl_materials, alloc_materials}.rs`, `tests/common/materials.rs` (glTF import renders: `space3d-assets/tests/gltf_materials.rs`) | P-MAT |
-| `tests/{post, post_distortion, gl_post, alloc_post}.rs`, `tests/common/post.rs` | P-POST |
+| `tests/{post, post_distortion, gl_post, alloc_post}.rs`, `tests/common/post/` | P-POST |
 | `benches/{instancing, frame}.rs` / `materials.rs` / `post.rs`; `crates/space3d-stories/{benches/graphics.rs, tests/perf_graphics.rs}` (the Battle scene needs particles and the showcase content) | F / P-MAT / P-POST; I |
 | `examples/frame_nodes.rs` | F |
 | `crates/space3d-assets/**` (incl. the `render` feature) | F (skeleton) → P-MAT |

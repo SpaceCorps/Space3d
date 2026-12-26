@@ -1,0 +1,11 @@
+[package]
+name = "space3d-rt"
+description = "Space3d hardware ray tracing settings, GPU table layouts and WGSL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true

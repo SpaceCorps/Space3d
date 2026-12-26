@@ -1,0 +1,8 @@
+(entities: [
+  (id: "00000000-0000-0000-0000-000000000001", components: {
+    "Name": "player",
+    "MeshSource": {"Cube": {"size": 1.0}},
+    "Material": {"base_color": [0.6, 0.6, 0.6, 1.0], "metallic": 0.0, "roughness": 0.8, "emissive": [0.0, 0.0, 0.0]},
+    "Transform": {"translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+  }),
+])

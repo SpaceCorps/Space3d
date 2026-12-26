@@ -9,8 +9,10 @@ use crate::components::EditorInternal;
 use crate::viewport::{ViewCamera, primary_camera};
 use space3d_core::glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use space3d_core::hecs::{Entity, World};
-use space3d_core::{App, GlobalTransform, Stage, SystemCtx, Transform};
-use space3d_render::{Camera3d, Mesh3d, Projection, RenderAssets, RenderTarget};
+use space3d_core::{App, GlobalTransform, Resources, Stage, SystemCtx, Transform};
+use space3d_placement::Place;
+use space3d_render::{Camera3d, Mesh3d, Projection, RenderAssets, RenderTarget, Renderer};
+use std::f32::consts::FRAC_PI_2;
 
 /// Render order of the editor camera: above game cameras, so it also wins in a frame rendered
 /// outside the schedule (`render_to_image`), where the game cameras are still active.
@@ -19,6 +21,10 @@ pub const EDITOR_CAMERA_ORDER: i32 = 1_000_000;
 /// Radians per point of mouse movement (orbit and fly look).
 const LOOK_SPEED: f32 = 0.008;
 const MAX_PITCH: f32 = 89f32.to_radians();
+/// As near as zooming comes to the pivot; from there on it takes the pivot along.
+const LEAST_DISTANCE: f32 = 0.2;
+/// A finger that went so far (in points) turns the camera and does not tap.
+const FINGER_TURNS: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum CamDrag {
@@ -27,13 +33,26 @@ enum CamDrag {
     Fly,
 }
 
+/// The fingers on a touch screen, from the first that goes down to the last that is lifted.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Fingers {
+    /// There are none, or what they do is not for the camera.
+    #[default]
+    None,
+    /// One, that went down here.
+    One { press: Vec2, turns: bool },
+    /// There were two at a time. (The one that is left does nothing any more.)
+    Two,
+}
+
 /// Editor camera state (resource inserted by `EditorPlugin`).
 ///
 /// The view looks at `target` from `distance` away; `yaw` turns around +Y (0 looks along
 /// -Z) and `pitch` up/down. Controls (inside the viewport, not over an egui window):
-/// orbit = Alt + left drag or middle drag, pan = Shift + middle drag, zoom = scroll, fly = hold
-/// the right button + WASD / QE (Shift = faster) and look with the mouse, `F` = frame the
-/// selection.
+/// orbit = Alt + left drag or middle drag, pan = Shift + middle drag, zoom = scroll or pinch,
+/// towards what is under the pointer, fly = hold the right button + WASD / QE (Shift = faster,
+/// scroll = change the speed) and look with the mouse, `F` = frame the selection. On a touch screen
+/// one finger orbits, two pan and zoom.
 #[derive(Clone, Debug)]
 pub struct EditorCamera {
     /// Render through the editor camera (`false`: the game's own camera).
@@ -55,6 +74,7 @@ pub struct EditorCamera {
     initialized: bool,
     entity: Option<Entity>,
     drag: Option<CamDrag>,
+    fingers: Fingers,
     /// Game cameras switched off for this frame (restored in `Stage::Last`).
     switched_off: Vec<Entity>,
 }
@@ -73,6 +93,7 @@ impl Default for EditorCamera {
             initialized: false,
             entity: None,
             drag: None,
+            fingers: Fingers::None,
             switched_off: Vec::new(),
         }
     }
@@ -134,9 +155,21 @@ impl EditorCamera {
         self.drag == Some(CamDrag::Fly)
     }
 
-    /// Whether a camera gesture (orbit / pan / fly) is in progress.
+    /// Whether a camera gesture (orbit / pan / fly, or fingers that move it) is in progress.
     pub fn is_dragging(&self) -> bool {
-        self.drag.is_some()
+        self.drag.is_some() || self.has_two_fingers() || matches!(self.fingers, Fingers::One { turns: true, .. })
+    }
+
+    /// Whether two fingers move the camera, or did and one of them is still down.
+    pub(crate) fn has_two_fingers(&self) -> bool {
+        self.fingers == Fingers::Two
+    }
+
+    /// The finger that went down moves something else.
+    pub(crate) fn leave_the_finger(&mut self) {
+        if !self.has_two_fingers() {
+            self.fingers = Fingers::None;
+        }
     }
 
     /// The editor camera entity, once spawned.
@@ -176,8 +209,17 @@ impl EditorCamera {
         self.clear_color = cam.clear_color;
     }
 
-    /// Frame `center` / `radius` (keeps the view direction).
+    /// The camera is placed by someone else: enabling it does not take the game camera's view.
+    pub(crate) fn keep_view(&mut self) {
+        self.initialized = true;
+    }
+
+    /// Frame `center` / `radius` (keeps the view direction). Nothing happens when they are not
+    /// finite.
     pub fn focus(&mut self, center: Vec3, radius: f32) {
+        if !center.is_finite() || !radius.is_finite() {
+            return;
+        }
         self.target = center;
         match &mut self.projection {
             Projection::Perspective { fov_y, .. } => self.distance = frame_distance(radius, *fov_y),
@@ -200,6 +242,98 @@ impl EditorCamera {
         h / view_height.max(1.0)
     }
 
+    /// Look at the pivot from the side that `out` (an axis) points to.
+    pub(crate) fn look_from_side(&mut self, out: Vec3) {
+        (self.yaw, self.pitch) = if out.y.abs() > 0.5 {
+            (0.0, -out.y.signum() * FRAC_PI_2)
+        } else {
+            (f32::atan2(out.x, out.z), 0.0)
+        };
+    }
+
+    /// Everything is `factor` times as far away, and what is at `pointer` (in points of a `screen`)
+    /// stays there.
+    fn zoom(&mut self, factor: f32, pointer: Vec2, screen: Vec2) {
+        let (_, dir) = self.view_camera(screen.x / screen.y.max(1.0)).ray(pointer, screen);
+        let (eye, forward) = (self.eye(), self.forward());
+        let before = self.distance;
+        self.distance = (before * factor).clamp(LEAST_DISTANCE.min(before), 1.0e5);
+        let (fixed, factor) = match &mut self.projection {
+            Projection::Orthographic { height, .. } => {
+                let was = *height;
+                *height = (was * factor).clamp(0.01, 1.0e5);
+                let per_point = was / screen.y.max(1.0);
+                let off = (pointer - screen * 0.5) * per_point;
+                let turned = orbit_rotation(self.yaw, self.pitch);
+                (self.target + turned * Vec3::new(off.x, -off.y, 0.0), *height / was)
+            }
+            _ => {
+                let along = dir.dot(forward);
+                if !dir.is_finite() || along < 0.05 {
+                    return;
+                }
+                (eye + dir * (before / along), self.distance / before)
+            }
+        };
+        self.target = fixed + (self.target - fixed) * factor;
+        if factor >= 1.0 - 1e-6 && self.distance < before * 1.0001 && self.distance <= LEAST_DISTANCE {
+            // As near as it gets: go on through.
+            self.target += forward * LEAST_DISTANCE;
+        }
+    }
+
+    /// What fingers do in this frame. `in_view`: whether a point is on the view and nothing over it.
+    fn follow_fingers(&mut self, ctx: &egui::Context, view_height: f32, in_view: impl Fn(Option<egui::Pos2>) -> bool) {
+        let (touching, two, pressed, at, delta) = ctx.input(|i| {
+            (
+                i.any_touches(),
+                i.multi_touch(),
+                i.pointer.primary_pressed(),
+                i.pointer.latest_pos(),
+                i.pointer.delta(),
+            )
+        });
+        let point = |at: egui::Pos2| Vec2::new(at.x, at.y);
+        if !touching {
+            self.fingers = Fingers::None;
+        } else if let Some(two) = two {
+            if !self.has_two_fingers() && !in_view(Some(two.center_pos)) {
+                return;
+            }
+            self.fingers = Fingers::Two;
+            self.drag = None;
+            self.pan(Vec2::new(two.translation_delta.x, two.translation_delta.y), view_height);
+            if two.zoom_delta > 0.0 && two.zoom_delta.is_finite() && two.zoom_delta != 1.0 {
+                let screen = ctx.content_rect().size();
+                self.zoom(
+                    two.zoom_delta.recip(),
+                    point(two.center_pos),
+                    Vec2::new(screen.x, screen.y),
+                );
+            }
+        } else if pressed && in_view(at) {
+            if let Some(at) = at {
+                self.fingers = Fingers::One {
+                    press: point(at),
+                    turns: false,
+                };
+            }
+        } else if let (Fingers::One { press, turns }, Some(at)) = (self.fingers, at) {
+            let turns = turns || press.distance(point(at)) > FINGER_TURNS;
+            self.fingers = Fingers::One { press, turns };
+            if turns {
+                self.turn(Vec2::new(delta.x, delta.y));
+            }
+        }
+    }
+
+    /// Slide the view by `delta` points: what is at the pivot follows the pointer.
+    fn pan(&mut self, delta: Vec2, view_height: f32) {
+        let k = self.units_per_point(view_height);
+        let r = self.rotation();
+        self.target += (r * Vec3::NEG_X * delta.x + r * Vec3::Y * delta.y) * k;
+    }
+
     fn turn(&mut self, delta: Vec2) {
         self.yaw -= delta.x * LOOK_SPEED;
         self.pitch = (self.pitch - delta.y * LOOK_SPEED).clamp(-MAX_PITCH, MAX_PITCH);
@@ -217,6 +351,7 @@ impl EditorCamera {
     ) {
         if !self.enabled {
             self.drag = None;
+            self.fingers = Fingers::None;
             return;
         }
         self.init_from_world(world);
@@ -225,6 +360,7 @@ impl EditorCamera {
                 viewport.contains(pos) && ctx.layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background)
             })
         };
+        self.follow_fingers(ctx, viewport.height(), in_view);
         let input = ctx.input(|i| {
             (
                 i.pointer.hover_pos(),
@@ -236,11 +372,11 @@ impl EditorCamera {
                 i.pointer.middle_down(),
                 i.pointer.secondary_down(),
                 i.modifiers,
-                wheel_points(&i.events),
+                Wheel::of(&i.events),
                 i.stable_dt.clamp(0.0, 0.1),
             )
         });
-        let (hover, delta, p_pressed, m_pressed, s_pressed, p_down, m_down, s_down, mods, scroll, dt) = input;
+        let (hover, delta, p_pressed, m_pressed, s_pressed, p_down, m_down, s_down, mods, wheel, dt) = input;
         let delta = Vec2::new(delta.x, delta.y);
         let over = in_view(hover);
 
@@ -266,11 +402,7 @@ impl EditorCamera {
 
         match self.drag {
             Some(CamDrag::Orbit) => self.turn(delta),
-            Some(CamDrag::Pan) => {
-                let k = self.units_per_point(viewport.height());
-                let r = self.rotation();
-                self.target += (r * Vec3::NEG_X * delta.x + r * Vec3::Y * delta.y) * k;
-            }
+            Some(CamDrag::Pan) => self.pan(delta, viewport.height()),
             Some(CamDrag::Fly) => {
                 let eye = self.eye();
                 self.turn(delta);
@@ -288,13 +420,15 @@ impl EditorCamera {
             None => {}
         }
 
-        // Zoom.
-        if over && scroll.y != 0.0 {
-            let f = (-scroll.y * 0.002).exp();
-            self.distance = (self.distance * f).clamp(0.05, 1.0e5);
-            if let Projection::Orthographic { height, .. } = &mut self.projection {
-                *height = (*height * f).clamp(0.01, 1.0e5);
-            }
+        // Zoom, or the speed of flying.
+        if self.is_flying() {
+            self.fly_speed = (self.fly_speed * wheel.0.exp()).clamp(0.05, 1.0e4);
+        } else if let Some(pos) = hover.filter(|_| over && wheel.0 != 0.0) {
+            let screen = ctx.content_rect().size();
+            self.zoom((-wheel.0).exp(), Vec2::new(pos.x, pos.y), Vec2::new(screen.x, screen.y));
+        }
+        if matches!(self.drag, Some(CamDrag::Orbit | CamDrag::Pan)) {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         }
 
         // Focus.
@@ -308,28 +442,57 @@ impl EditorCamera {
     }
 }
 
-/// Unsmoothed mouse-wheel motion of this frame, in points (a line is 40 points).
-fn wheel_points(events: &[egui::Event]) -> egui::Vec2 {
-    events
-        .iter()
-        .filter_map(|e| match e {
-            egui::Event::MouseWheel { unit, delta, .. } => Some(match unit {
-                egui::MouseWheelUnit::Point => *delta,
-                egui::MouseWheelUnit::Line => *delta * 40.0,
-                egui::MouseWheelUnit::Page => *delta * 400.0,
-            }),
+/// How much nearer the wheel, or two fingers on a trackpad, want to be in this frame: the logarithm of
+/// the factor.
+struct Wheel(f32);
+
+impl Wheel {
+    /// For each point that the wheel or two fingers scroll (a line is 40 points).
+    const SCROLL: f32 = 0.002;
+    /// The same for two fingers that spread: a browser tells that as a wheel with Ctrl, in small
+    /// steps.
+    const PINCH: f32 = 0.01;
+    /// One event does not do more than this (Ctrl with a real wheel comes in large steps).
+    const MOST: f32 = 0.3;
+
+    fn of(events: &[egui::Event]) -> Self {
+        let each = events.iter().filter_map(|e| match e {
+            egui::Event::MouseWheel {
+                unit, delta, modifiers, ..
+            } => {
+                let points = match unit {
+                    egui::MouseWheelUnit::Point => delta.y,
+                    egui::MouseWheelUnit::Line => delta.y * 40.0,
+                    egui::MouseWheelUnit::Page => delta.y * 400.0,
+                };
+                let speed = if modifiers.ctrl { Self::PINCH } else { Self::SCROLL };
+                Some((points * speed).clamp(-Self::MOST, Self::MOST))
+            }
+            egui::Event::Zoom(factor) if *factor > 0.0 => Some(factor.ln()),
             _ => None,
-        })
-        .fold(egui::Vec2::ZERO, |a, b| a + b)
+        });
+        Self(each.filter(|nearer| nearer.is_finite()).sum())
+    }
 }
 
 /// World-space bounding sphere of `selected`: mesh AABBs, or a 1-unit sphere around entities
-/// without a mesh.
+/// without a mesh. What is nowhere (positions that are not finite) does not count.
 pub fn selection_bounds(world: &World, assets: Option<&RenderAssets>, selected: &[Entity]) -> Option<(Vec3, f32)> {
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    let mut take = |min: Vec3, max: Vec3| {
+        if min.is_finite() && max.is_finite() {
+            lo = lo.min(min);
+            hi = hi.max(max);
+        }
+    };
     for &e in selected {
-        let Ok(g) = world.get::<&GlobalTransform>(e).map(|g| g.0) else {
+        // (Its `GlobalTransform` is as old as the last frame, and what is new has none.)
+        let g = if world.satisfies::<&Transform>(e) {
+            Place::of(world, e).matrix
+        } else if let Ok(g) = world.get::<&GlobalTransform>(e) {
+            g.0
+        } else {
             continue;
         };
         let aabb = world
@@ -345,18 +508,22 @@ pub fn selection_bounds(world: &World, assets: Option<&RenderAssets>, selected: 
                         if i & 4 == 0 { b.min.z } else { b.max.z },
                     );
                     let p = g.transform_point3(c);
-                    lo = lo.min(p);
-                    hi = hi.max(p);
+                    take(p, p);
                 }
             }
             None => {
                 let p = g.w_axis.truncate();
-                lo = lo.min(p - Vec3::ONE);
-                hi = hi.max(p + Vec3::ONE);
+                take(p - Vec3::ONE, p + Vec3::ONE);
             }
         }
     }
     (lo.x <= hi.x).then(|| ((lo + hi) * 0.5, ((hi - lo) * 0.5).length()))
+}
+
+/// Width by height of what is drawn to.
+pub(crate) fn screen_aspect(resources: &Resources) -> f32 {
+    let size = resources.get::<Renderer>().map(Renderer::size);
+    size.map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32)
 }
 
 /// The camera the viewport shows: the editor camera while enabled, else [`primary_camera`].
@@ -370,6 +537,10 @@ pub fn shown_camera(world: &World, editor: Option<&EditorCamera>, aspect: f32) -
 /// Spawn the editor camera entity if needed; returns it.
 fn ensure_entity(cam: &mut EditorCamera, world: &mut World) -> Entity {
     if let Some(e) = cam.entity.filter(|&e| world.contains(e)) {
+        // Lost when a game cleared the world and Stop brought it back.
+        if !world.satisfies::<&EditorInternal>(e) {
+            let _ = world.insert_one(e, EditorInternal);
+        }
         return e;
     }
     let e = world.spawn((

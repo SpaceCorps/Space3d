@@ -28,7 +28,11 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
         ensure_crypto_provider();
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let config = rustls::ClientConfig::builder()
+        let provider = rustls::crypto::CryptoProvider::get_default()
+            .expect("ensure_crypto_provider installed the default provider");
+        let config = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .expect("TLS provider must support the default protocol versions")
             .with_root_certificates(roots)
             .with_no_client_auth();
         builder.use_preconfigured_tls(config)

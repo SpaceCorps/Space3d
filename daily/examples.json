@@ -517,6 +517,605 @@
     "scripts/build-speed"
    ],
    "capture": "renders of the real timing output (like the networking-chat post); no window"
+  },
+  {
+   "id": "frame-budget",
+   "example": "instancing_million",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Rust game performance: the Space3d frame budget guide",
+   "tags": [
+    "performance",
+    "rust",
+    "rendering"
+   ],
+   "blurb": "docs/performance.md: never block the frame, few draw calls, upload only what changed, measuring, build settings.",
+   "sources": [
+    "docs/performance.md",
+    "examples/instancing_million/src"
+   ],
+   "capture": "hello-style frames of instancing_million at other frame numbers"
+  },
+  {
+   "id": "materials-guide",
+   "example": "pbr_showcase",
+   "frame": 200,
+   "size": "1920x1080",
+   "title": "Rust PBR materials: maps, blend modes and glTF import",
+   "tags": [
+    "materials",
+    "gltf",
+    "rendering"
+   ],
+   "blurb": "docs/graphics/materials.md: maps, blend modes, shading models, glTF import, prewarm; link the pbr-showcase post instead of repeating it.",
+   "sources": [
+    "docs/graphics/materials.md",
+    "examples/pbr_showcase/src"
+   ],
+   "capture": "extra frames of pbr_showcase at other frame numbers"
+  },
+  {
+   "id": "graphics-api-policy",
+   "example": "graphics_showcase",
+   "frame": 200,
+   "size": "1920x1080",
+   "title": "Rust engine API stability: the Space3d graphics policy",
+   "tags": [
+    "rendering",
+    "api",
+    "rust"
+   ],
+   "blurb": "docs/graphics/api.md: semver policy, config structs with Default and builders, where each graphics API lives, ownership map.",
+   "sources": [
+    "docs/graphics/api.md",
+    "docs/graphics.md",
+    "examples/graphics_showcase/src"
+   ],
+   "capture": "graphics_showcase at frames 200, 280 and 360"
+  },
+  {
+   "id": "spinning-cubes",
+   "example": "space3d-platform",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Rust GPU instancing: 52,500 spinning cubes in Space3d",
+   "tags": [
+    "rendering",
+    "instancing",
+    "platform"
+   ],
+   "blurb": "crates/space3d-platform/examples/spinning_cubes.rs: 2,500 ECS entities batched plus 50,000 explicit instances; link the instancing-million and frame-budget posts.",
+   "sources": [
+    "crates/space3d-platform/examples/spinning_cubes.rs",
+    "docs/performance.md"
+   ],
+   "capture": "cargo run -p space3d-platform --example spinning_cubes -- --capture out.png --frames 100 (SPACE3D_HEADLESS=1920x1080)"
+  },
+  {
+   "id": "headless-capture",
+   "example": "space3d-render",
+   "frame": 0,
+   "size": "1600x900",
+   "title": "Headless rendering in Rust: render a scene to PNG",
+   "tags": [
+    "rendering",
+    "headless",
+    "testing"
+   ],
+   "blurb": "crates/space3d-render/examples/headless_capture.rs: RenderPlugin::headless and render_to_image; link the golden-screenshot post.",
+   "sources": [
+    "crates/space3d-render/examples/headless_capture.rs",
+    "docs/testing.md"
+   ],
+   "capture": "cargo run -p space3d-render --example headless_capture -- out.png gpu|cpu"
+  },
+  {
+   "id": "skybox-ibl",
+   "example": "pbr_showcase",
+   "frame": 90,
+   "size": "1920x1080",
+   "title": "Skybox and image-based lighting in a Rust engine",
+   "tags": [
+    "rendering",
+    "skybox",
+    "ibl",
+    "examples"
+   ],
+   "blurb": "A procedural nebula cubemap as Skybox and EnvironmentLight: the same sky lights the ship through an IblSettings bake.",
+   "sources": [
+    "examples/pbr_showcase/src",
+    "docs/graphics.md"
+   ],
+   "capture": "pbr_showcase at SPACE3D_PBR_OFF=env and SPACE3D_PBR_OFF=shadow,env for the comparison frames"
+  },
+  {
+   "id": "color-grading-lut",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Color grading with a 3D LUT in Rust",
+   "tags": [
+    "rendering",
+    "post-processing",
+    "color-grading",
+    "examples"
+   ],
+   "blurb": "ColorGrading (temperature, saturation, contrast) plus a ColorLut built from a generated .cube file.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "1,7"
+   },
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics.md"
+   ],
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =1,7 and =1,2,4,7 for the comparison frames"
+  },
+  {
+   "id": "directional-shadows",
+   "example": "pbr_showcase",
+   "frame": 150,
+   "size": "1920x1080",
+   "title": "Directional shadows in a Rust game engine",
+   "tags": [
+    "rendering",
+    "shadows",
+    "examples"
+   ],
+   "blurb": "One DirectionalLight with a DirectionalShadow fitted top-down over the flight plane; the S key adds and removes it at run time.",
+   "env": {
+    "SPACE3D_PBR_OFF": "env"
+   },
+   "sources": [
+    "examples/pbr_showcase/src",
+    "docs/graphics.md",
+    "docs/graphics/materials.md"
+   ],
+   "capture": "pbr_showcase at SPACE3D_PBR_OFF=env (hero), SPACE3D_PBR_OFF=shadow,env (no shadow), frames 150"
+  },
+  {
+   "id": "tonemappers",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Tonemapping in Rust: AgX, ACES and Reinhard",
+   "tags": [
+    "rendering",
+    "tonemapping",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "The five Tonemapper choices of the post_processing example (AgX, AcesFitted, KhronosPbrNeutral, Reinhard, None) on the same HDR frame.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "none",
+    "SPACE3D_POST_TONEMAPPER": "0"
+   },
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics.md",
+    "docs/graphics/post.md"
+   ],
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and SPACE3D_POST_TONEMAPPER=0..4 for the comparison frames"
+  },
+  {
+   "id": "screen-distortion",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "Screen-space distortion in Rust: shockwave and haze",
+   "tags": [
+    "rendering",
+    "distortion",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "DistortionMaterial meshes in the post_processing example: a Radial warp shockwave ring and Normal heat haze behind the engine nozzles.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "1,8"
+   },
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ],
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=1 (no distortion) and =1,8 and =1,8 at other frames for the comparison frames"
+  },
+  {
+   "id": "fxaa-anti-aliasing",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "title": "FXAA anti-aliasing in a Rust game engine",
+   "tags": [
+    "rendering",
+    "fxaa",
+    "anti-aliasing",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "PostProcess::with_fxaa(FxaaQuality): the FXAA 3.11 pass after tonemapping in the post_processing example, on and off.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "3"
+   },
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ],
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =3 for the comparison frames (zoom crops of ship edges)"
+  },
+  {
+   "id": "bloom-hdr-glow",
+   "title": "Bloom in Rust: HDR glow for a game engine",
+   "tags": [
+    "rendering",
+    "bloom",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "The Bloom settings on the PostProcess of the post_processing example: engine nozzles and lasers glow above the HDR threshold, on and off.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "1"
+   },
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =1 for the comparison frames (zoom crops of engine glow)",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "lens-effects-vignette-grain",
+   "title": "Vignette, chromatic aberration and film grain in Rust",
+   "tags": [
+    "rendering",
+    "vignette",
+    "film-grain",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "Vignette, with_chromatic_aberration and FilmGrain on the PostProcess of the post_processing example, keys 4, 5 and 6.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "4,5,6"
+   },
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =4,5,6 for the comparison frames",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "auto-exposure-eye-adaptation",
+   "title": "Auto exposure in Rust: eye adaptation for a game engine",
+   "tags": [
+    "rendering",
+    "auto-exposure",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "AutoExposure::on() with a -1.5 EV compensation on the post_processing example: the metered exposure, the histogram and the percentile window.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "2"
+   },
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =2 for the comparison frames",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "dither-banding",
+   "title": "Dithering in Rust: removing banding from dark gradients",
+   "tags": [
+    "rendering",
+    "dither",
+    "post-processing",
+    "examples"
+   ],
+   "blurb": "PostProcess::dither in the post_processing example (key 9): triangular dither in the last pass, on and off, on the dark nebula gradient.",
+   "env": {
+    "SPACE3D_POST_EFFECTS": "9"
+   },
+   "capture": "post_processing with SPACE3D_POST_EFFECTS=none and =9, zoomed crops of the dark nebula gradient with levels stretched for comparison",
+   "example": "post_processing",
+   "frame": 60,
+   "size": "1920x1080",
+   "sources": [
+    "examples/post_processing/src",
+    "docs/graphics/post.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "particle-ribbons-beams",
+   "title": "Particle ribbons and beams in Rust: trails and lasers",
+   "tags": [
+    "particles",
+    "ribbons",
+    "beams",
+    "examples"
+   ],
+   "blurb": "RibbonLayer trails and BeamLayer beams from docs/graphics/particles.md, used by the particles example (held laser, repair beam, missile trails, LASER_SHOT hitscan beams).",
+   "capture": "particles at frames 150 (hero), 90 and 220 for the extra images",
+   "example": "particles",
+   "frame": "150",
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "docs/graphics/particles.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "procedural-game-audio",
+   "title": "Procedural game audio in Rust: synthesize every sound",
+   "tags": [
+    "audio",
+    "procedural",
+    "jungle",
+    "examples"
+   ],
+   "blurb": "jungle_shooter/src/sound.rs synthesizes its cues and a 12 s seamless ambience at 32 kHz; space3d::audio (kira) buses, PlayParams, sound_from_samples, distance and pan.",
+   "capture": "jungle_shooter at frames 60, 120 and 200 for the extra images",
+   "example": "jungle_shooter",
+   "frame": "60",
+   "size": "1920x1080",
+   "sources": [
+    "examples/jungle_shooter/src/sound.rs",
+    "examples/jungle_shooter/src/session.rs",
+    "crates/space3d-audio/src/lib.rs"
+   ]
+  },
+  {
+   "id": "particle-soft-depth-sorting",
+   "title": "Soft particles and sorting in a Rust engine",
+   "tags": [
+    "particles",
+    "depth",
+    "sorting",
+    "examples"
+   ],
+   "blurb": "Soft particles fade against scene depth and layers sort so overlapping smoke, glow and sprites blend in order (docs/graphics/particles.md: Soft particles and scene depth, Sorting).",
+   "capture": "particles at frames 110 (hero), 70 and 200 for the extra images",
+   "frame": "110",
+   "example": "particles",
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "docs/graphics/particles.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "particle-quality-lod-budgets",
+   "title": "Particle quality, LOD and budgets in Rust",
+   "tags": [
+    "particles",
+    "performance",
+    "lod",
+    "examples"
+   ],
+   "blurb": "Quality tiers, LOD and per-frame particle budgets plus the CPU and GPU backends from docs/graphics/particles.md, shown by the particles example.",
+   "capture": "particles at frames 180 (hero), 100 and 240 for the extra images",
+   "frame": "180",
+   "example": "particles",
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "docs/graphics/particles.md",
+    "docs/graphics.md"
+   ]
+  },
+  {
+   "id": "engine-exhaust-throttle",
+   "title": "Engine exhaust and throttle in a Rust particle system",
+   "tags": [
+    "particles",
+    "effects",
+    "throttle",
+    "examples"
+   ],
+   "blurb": "ParticleEmitter::rate_scale and ThrottleResponse in engine_exhaust.pfx.ron: one flame that gets shorter and dimmer at partial throttle, never puffs; the afterburner in the particles example.",
+   "capture": "particles at frames 130 (hero), 55 and 205 for the extra images",
+   "example": "particles",
+   "frame": 130,
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "crates/space3d-particles/assets/particles/engine_exhaust.pfx.ron",
+    "docs/graphics/particles.md"
+   ]
+  },
+  {
+   "id": "particle-effects-ron-authoring",
+   "title": "Author particle effects as RON data in Rust",
+   "tags": [
+    "particles",
+    "ron",
+    "hot-reload",
+    "examples"
+   ],
+   "blurb": "ParticleEffect as data: layers, shapes, curves, from_ron, .pfx.ron assets with hot reload, and the Rust builder, from docs/graphics/particles.md and the built-in effect files.",
+   "capture": "particles at frames 75 (hero), 160 and 230 for the extra images",
+   "example": "particles",
+   "frame": 75,
+   "size": "1920x1080",
+   "sources": [
+    "examples/particles/src/main.rs",
+    "crates/space3d-particles/assets/particles/hit_spark.pfx.ron",
+    "docs/graphics/particles.md"
+   ]
+  },
+  {
+   "id": "point-lights",
+   "example": "city_demo",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Point lights in Rust: a city lit by the 16 nearest",
+   "tags": [
+    "rendering",
+    "lighting",
+    "examples"
+   ],
+   "blurb": "PointLight { color, intensity, range }, the 16 nearest lights per view (spec D19), the forward falloff, city_demo's 18-slot light pool that keeps 14 ranked lights and fades them.",
+   "sources": [
+    "examples/city_demo/src/main.rs",
+    "crates/space3d-render-backend/src/frame/views.rs",
+    "docs/graphics/api.md"
+   ],
+   "env": {
+    "CITY_SUN": "0.35",
+    "CITY_AMBIENT": "0.01",
+    "CITY_EXPOSURE": "-0.3"
+   },
+   "capture": "city_demo SPACE3D_SHOTS=0,12,24,40 with a dimmed sun; a CITY_LAMPS=0 run for the lights-off comparison"
+  },
+  {
+   "id": "render-to-texture",
+   "example": "graphics_showcase",
+   "frame": 600,
+   "size": "1920x1080",
+   "title": "Render to texture in Rust: a second camera as a HUD inset",
+   "tags": [
+    "rendering",
+    "camera",
+    "examples"
+   ],
+   "blurb": "add_render_target_with, Camera3d with_target(RenderTarget::Texture), transparent clear, a HUD camera with order 10, the graphics_showcase ship previews.",
+   "sources": [
+    "examples/graphics_showcase/src/main.rs",
+    "crates/space3d-stories/src/engine/showcase/scenes.rs",
+    "docs/graphics/frame.md"
+   ]
+  },
+  {
+   "id": "render-scale-dynamic-resolution",
+   "example": "space3d-stories",
+   "frame": 0,
+   "size": "1920x1080",
+   "title": "Render scale in Rust: dynamic resolution in Space3d",
+   "tags": [
+    "rendering",
+    "examples"
+   ],
+   "blurb": "FrameSettings::render_scale and DynamicResolution, the Engine/Frame/Render Scale story.",
+   "sources": [
+    "crates/space3d-stories/src/engine/frame.rs",
+    "docs/graphics/frame.md"
+   ],
+   "note": "Posted 2026-12-23 with run_story_headless captures of the storybook story at 1920x1080 with knob values, not the ScreenshotPlugin."
+  },
+  {
+   "id": "split-screen-cameras",
+   "example": "space3d-stories",
+   "frame": 0,
+   "size": "1920x1080",
+   "title": "Split screen in Rust: multiple cameras in Space3d",
+   "tags": [
+    "rendering",
+    "examples"
+   ],
+   "blurb": "Split screen, picture-in-picture, display view and render target, the Engine/Frame/Multi Camera story.",
+   "sources": [
+    "crates/space3d-stories/src/engine/frame.rs",
+    "docs/graphics/frame.md"
+   ],
+   "note": "Posted 2026-12-23 with run_story_headless captures of the storybook story at 1920x1080 with knob values, not the ScreenshotPlugin."
+  },
+  {
+   "example": "city_demo",
+   "frame": 300,
+   "size": "1920x1080",
+   "id": "crowd-animation",
+   "title": "Crowd animation in Rust: 3D pedestrians without skinning",
+   "tags": [
+    "animation",
+    "crowd",
+    "instancing",
+    "examples"
+   ],
+   "blurb": "city_demo pedestrians: a baked 24-frame walk cycle swapped per walker by distance walked, outfits as palette textures, umbrellas, signal-gated crosswalks.",
+   "env": {
+    "CITY_FOLLOW": "2"
+   },
+   "sources": [
+    "examples/city_demo/src/people.rs",
+    "examples/city_demo/src/animation.rs",
+    "examples/city_demo/ASSETS.md"
+   ],
+   "capture": "city_demo with CITY_FOLLOW=1 and =2, plus a CITY_CAM street view"
+  },
+  {
+   "example": "city_demo",
+   "frame": 300,
+   "size": "1920x1080",
+   "id": "procedural-city-generation",
+   "title": "Procedural city generation in Rust: blocks to meshes",
+   "tags": [
+    "procedural",
+    "city",
+    "mesh",
+    "examples"
+   ],
+   "blurb": "city_demo/src/city.rs: a 16 by 16 block grid with a seeded Rng, merged into per-chunk meshes built as plain data off the main thread.",
+   "env": {
+    "CITY_CAM": "-150,110,160,0,0,0"
+   },
+   "sources": [
+    "examples/city_demo/src/city.rs",
+    "examples/city_demo/src/city/buildings.rs",
+    "examples/city_demo/src/assembly.rs"
+   ],
+   "capture": "city_demo with CITY_CAM overhead, rooftop and street views"
+  },
+  {
+   "id": "volumetric-light-shafts",
+   "example": "jungle_shooter",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Volumetric light shafts in Rust: a WGSL ray march",
+   "tags": [
+    "rendering",
+    "lighting",
+    "wgsl",
+    "examples"
+   ],
+   "blurb": "jungle_shooter/src/volumetric.rs: a RenderNode that marches each pixel's ray against the sun's shadow map, with a procedural canopy beyond it.",
+   "sources": [
+    "examples/jungle_shooter/src/volumetric.rs",
+    "docs/graphics/frame.md"
+   ],
+   "capture": "jungle_shooter JUNGLE_SHOTS=plaza,jungle,up, plus a JUNGLE_SHAFTS=0 run for the comparison"
+  },
+  {
+   "id": "custom-wgsl-shaders",
+   "example": "city_demo",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Custom WGSL shaders in Rust: material hooks",
+   "tags": [
+    "rendering",
+    "shaders",
+    "wgsl",
+    "examples"
+   ],
+   "blurb": "CustomShader vertex_hook and fragment_hook spliced into the forward shader; city_demo windows, road, kerb and leaves.",
+   "sources": [
+    "crates/space3d-render-data/src/shader.rs",
+    "examples/city_demo/src/assembly.rs",
+    "examples/city_demo/src/windows.wgsl"
+   ],
+   "capture": "city_demo SPACE3D_SHOTS with CITY_CAM street views"
   }
  ]
 }

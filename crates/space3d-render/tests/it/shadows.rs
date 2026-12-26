@@ -46,7 +46,7 @@ fn render(app: &mut App) -> ImageData {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = std::thread::current().name().unwrap_or("x").replace("::", "_");
-        space3d_test::save_png(format!("{dir}/{name}_{n}.png"), &img).unwrap();
+        space3d_test_image::save_png(format!("{dir}/{name}_{n}.png"), &img).unwrap();
     }
     img
 }

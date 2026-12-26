@@ -10,14 +10,18 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mat {
     Ground,
+    FallenLeaf,
     Water,
     Bark,
     LeafA,
     LeafB,
     Fern,
+    FieldFern,
+    Shrub,
     Palm,
     BigLeaf,
     Grass,
+    SeedHeads,
     Vine,
     Rock,
     Stone,
@@ -29,10 +33,19 @@ pub enum Mat {
     Lamp,
 }
 
+/// Texture channels for a scanned plant. Retain the silhouette through
+/// the custom coverage mips. The normal and roughness channels are linear.
+struct LeafMaps {
+    base: TextureSource,
+    normal: ImageData,
+    orm: ImageData,
+}
+
 /// The textures, painted off the frame.
 pub struct Painted {
     bark: Surface,
     litter: Surface,
+    rock: Surface,
     stone: Surface,
     concrete: Surface,
     plating: Surface,
@@ -40,28 +53,59 @@ pub struct Painted {
     leaf_a: TextureSource,
     leaf_b: TextureSource,
     fern: TextureSource,
+    field_fern: LeafMaps,
+    shrub: LeafMaps,
     palm: TextureSource,
-    big_leaf: TextureSource,
-    grass: TextureSource,
+    big_leaf: LeafMaps,
+    grass: LeafMaps,
+    seed_heads: TextureSource,
     vine: TextureSource,
 }
 
 /// Paints everything at `size` texels (surfaces) and half that (cut-outs).
 pub fn paint(size: u32) -> Painted {
     let cut = (size / 2).max(256);
+    macro_rules! plant {
+        ($name:literal,$tint:expr) => {
+            LeafMaps {
+                base: textures::botanical(
+                    include_bytes!(concat!("../assets/", $name, ".jpg")),
+                    Some(include_bytes!(concat!("../assets/", $name, "_alpha.png"))),
+                    size,
+                    $tint,
+                ),
+                normal: textures::linear_map(include_bytes!(concat!("../assets/", $name, "_nor_gl.jpg")), size),
+                orm: textures::linear_map(include_bytes!(concat!("../assets/", $name, "_arm.jpg")), cut),
+            }
+        };
+    }
     Painted {
-        bark: textures::bark(size),
-        litter: textures::litter(size),
+        bark: textures::trunk(size),
+        litter: textures::forest_floor(size),
+        rock: textures::rock(size),
         stone: textures::temple_stone(size),
         concrete: textures::ruin_concrete(),
         plating: textures::plating(size / 2),
         ripples: textures::ripples(size / 2),
-        leaf_a: textures::leaf_spray(cut, 5),
+        leaf_a: textures::botanical(
+            include_bytes!("../assets/searsia.png"),
+            None,
+            cut,
+            Vec3::new(0.87, 1.23, 0.94),
+        ),
+        field_fern: plant!("fern_02", Vec3::new(0.91, 1.12, 0.97)),
+        shrub: plant!("shrub_02", Vec3::new(0.86, 1.14, 0.95)),
         leaf_b: textures::leaf_spray(cut, 23),
         fern: textures::fern(cut),
         palm: textures::palm(cut),
-        big_leaf: textures::big_leaf(cut),
-        grass: textures::grass(cut / 2),
+        big_leaf: plant!("calathea", Vec3::new(0.84, 1.02, 0.76)),
+        seed_heads: textures::botanical(
+            include_bytes!("../assets/bermuda_seed.png"),
+            None,
+            256,
+            Vec3::new(1.14, 1.65, 0.99),
+        ),
+        grass: plant!("grass_bermuda_01", Vec3::new(0.9, 1.02, 0.82)),
         vine: textures::vine(cut / 2),
     }
 }
@@ -98,17 +142,29 @@ impl Materials {
             let mut m = Material::color(tint.extend(1.0))
                 .with_texture(h)
                 .with_alpha_mask(0.45)
-                .with_metallic_roughness(0.0, 0.72)
+                .with_metallic_roughness(0.0, if double { 0.61 } else { 0.8 })
                 .with_shader(shader);
             m.double_sided = double;
             m
         };
 
+        let scan = |assets: &mut RenderAssets, leaf: LeafMaps, shader| {
+            let normal = assets.add_image_linear(leaf.normal);
+            let orm = assets.add_image_linear(leaf.orm);
+            cut(assets, leaf.base, shader, true, Vec3::ONE)
+                .with_normal_map(normal, 0.82)
+                .with_orm_map(orm)
+                .with_metallic_roughness(0.0, 1.0)
+        };
         let mut all = HashMap::new();
-        let litter = surface(assets, p.litter, 1.1);
-        all.insert(Mat::Ground, litter.clone().with_shader(ground_shader));
-        all.insert(Mat::Rock, litter.with_shader(ground_shader));
-        all.insert(Mat::Bark, surface(assets, p.bark, 1.2));
+        all.insert(
+            Mat::FallenLeaf,
+            Material::color(Vec4::ONE).with_metallic_roughness(0.0, 0.54),
+        );
+        let litter = surface(assets, p.litter, 1.05);
+        all.insert(Mat::Ground, litter.with_shader(ground_shader));
+        all.insert(Mat::Rock, surface(assets, p.rock, 0.9).with_shader(ground_shader));
+        all.insert(Mat::Bark, surface(assets, p.bark, 0.85));
         all.insert(Mat::Stone, surface(assets, p.stone, 1.0));
         all.insert(Mat::Concrete, surface(assets, p.concrete, 1.0));
         all.insert(Mat::Metal, surface(assets, p.plating, 1.0));
@@ -126,9 +182,11 @@ impl Materials {
         all.insert(Mat::LeafB, leaf_b);
         all.insert(Mat::Fern, cut(assets, p.fern, plant, true, Vec3::ONE));
         all.insert(Mat::Palm, cut(assets, p.palm, plant, true, Vec3::ONE));
-        all.insert(Mat::BigLeaf, cut(assets, p.big_leaf, plant, true, Vec3::ONE));
-        // Grass carries both windings itself, so it is lit the same from both sides.
-        all.insert(Mat::Grass, cut(assets, p.grass, grass, false, Vec3::ONE));
+        all.insert(Mat::BigLeaf, scan(assets, p.big_leaf, plant));
+        all.insert(Mat::Shrub, scan(assets, p.shrub, plant));
+        all.insert(Mat::FieldFern, scan(assets, p.field_fern, plant));
+        all.insert(Mat::SeedHeads, cut(assets, p.seed_heads, grass, true, Vec3::ONE));
+        all.insert(Mat::Grass, scan(assets, p.grass, grass));
         all.insert(Mat::Vine, cut(assets, p.vine, hanging, true, Vec3::ONE));
         all.insert(
             Mat::Glow,

@@ -81,7 +81,7 @@ pub fn canopy(width: u32) -> HdrImageData {
         // Seam-free noise on the sphere.
         let n = fbm(d.x * 3.1 + d.y * 1.7, d.z * 3.1 - d.y * 1.3, 4, 29);
         let m = fbm(d.x * 9.0 + d.y * 5.0, d.z * 9.0 - d.y * 4.0, 3, 31);
-        let leaf = Vec3::new(0.035, 0.085, 0.022).lerp(Vec3::new(0.16, 0.30, 0.06), m);
+        let leaf = Vec3::new(0.035, 0.062, 0.04).lerp(Vec3::new(0.105, 0.18, 0.11), m);
         if d.y >= 0.0 {
             let open = smoothstep(0.52, 0.66, n + d.y * 0.2 - 0.08) * smoothstep(0.1, 0.5, d.y);
             let sky = sky_color(d) * 1.4;

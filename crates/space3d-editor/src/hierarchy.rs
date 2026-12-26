@@ -8,6 +8,7 @@ use crate::panels::Selection;
 use crate::scene_ops::{AddKind, subtree};
 use space3d_core::Parent;
 use space3d_core::hecs::{Entity, World};
+use space3d_level_assets::ModelPart;
 use std::collections::HashMap;
 
 /// What the user did in the hierarchy.
@@ -51,7 +52,7 @@ fn build_tree(world: &World) -> Tree {
     let mut entities: Vec<Entity> = world
         .iter()
         .map(|e| e.entity())
-        .filter(|&e| !world.satisfies::<&EditorInternal>(e))
+        .filter(|&e| is_listed(world, e))
         .collect();
     entities.sort_unstable_by_key(|e| (e.id(), e.to_bits()));
     let names = entities
@@ -102,12 +103,14 @@ pub(crate) fn range_selection(world: &World, anchor: Option<Entity>, to: Entity)
     }
 }
 
-/// Entities the hierarchy lists (editor-internal ones are hidden).
+/// Whether the hierarchy shows `e`: nothing of the editor's own, nor what draws a model from a file.
+fn is_listed(world: &World, e: Entity) -> bool {
+    !world.satisfies::<&EditorInternal>(e) && !world.satisfies::<&ModelPart>(e)
+}
+
+/// Entities the hierarchy lists.
 pub(crate) fn entity_count(world: &World) -> usize {
-    world
-        .iter()
-        .filter(|e| !world.satisfies::<&EditorInternal>(e.entity()))
-        .count()
+    world.iter().filter(|e| is_listed(world, e.entity())).count()
 }
 
 /// Whether moving `child` under `parent` keeps the hierarchy acyclic.

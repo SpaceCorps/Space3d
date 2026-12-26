@@ -24,6 +24,7 @@
 //! editor / Model editor, F3 debug overlay, F4 profiler, ` console.
 
 use serde::{Deserialize, Serialize};
+use space3d_assets::{AssetServer, FileSource};
 use space3d_core::prelude::*;
 use space3d_editor::{EditorConfig, EditorState, MeshSource, run_editor};
 use space3d_render::{Camera3d, DirectionalLight, Material, PointLight};
@@ -177,7 +178,10 @@ fn main() {
         .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/city_demo/assets").to_owned());
     let mut config = EditorConfig::new("Space3d Editor").with_setup(move |app: &mut App| {
         setup(app);
+        // The folder that is shown, and the one that scenes use files from.
         app.resources.expect_mut::<EditorState>().project.asset_dir = assets.clone();
+        let folder = FileSource::new(assets.clone());
+        app.resources.expect_mut::<AssetServer>().set_default_source(folder);
         if let Some(path) = screenshot.clone() {
             screenshot_system(app, path, at);
         }

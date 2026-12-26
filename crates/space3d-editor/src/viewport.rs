@@ -3,11 +3,13 @@
 
 use crate::camera::EditorCamera;
 pub use crate::camera::shown_camera;
-use crate::components::{EditorInternal, ensure_stable_id};
+use crate::components::{EditorInternal, ensure_stable_id, names_of};
 use crate::history::{EditCommand, EditorHistory};
-use space3d_core::glam::{Mat4, Quat, Vec2, Vec3};
+use space3d_core::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{GlobalTransform, Parent, Transform};
+use space3d_level_assets::ModelPart;
+use space3d_placement::Place;
 use space3d_render::{Camera3d, DirectionalLight, Mesh3d, PointLight, RenderAssets, RenderTarget, Visibility};
 use space3d_scene::StableId;
 
@@ -36,7 +38,26 @@ impl ViewCamera {
             return None;
         }
         let n = clip.truncate() / clip.w;
-        Some(Vec2::new((n.x * 0.5 + 0.5) * size.x, (0.5 - n.y * 0.5) * size.y))
+        let on_screen = Vec2::new((n.x * 0.5 + 0.5) * size.x, (0.5 - n.y * 0.5) * size.y);
+        on_screen.is_finite().then_some(on_screen)
+    }
+
+    /// The part of a line in the world that is in front of the camera, on a `size` screen (see
+    /// [`Self::project`]).
+    pub fn project_line(&self, a: Vec3, b: Vec3, size: Vec2) -> Option<[Vec2; 2]> {
+        let to_clip = self.view_proj();
+        let (a, b) = (to_clip * a.extend(1.0), to_clip * b.extend(1.0));
+        // In front of the near plane (`z >= 0` in clip space).
+        let (from, to) = (a.z.min(a.w), b.z.min(b.w));
+        if from < 0.0 && to < 0.0 {
+            return None;
+        }
+        let cut = |start: Vec4, end: Vec4, s: f32, e: f32| if s < 0.0 { start.lerp(end, s / (s - e)) } else { start };
+        let ends = [cut(a, b, from, to), cut(b, a, to, from)].map(|clip| {
+            let n = clip.truncate() / clip.w.max(1e-6);
+            Vec2::new((n.x * 0.5 + 0.5) * size.x, (0.5 - n.y * 0.5) * size.y)
+        });
+        ends.iter().all(|end| end.is_finite()).then_some(ends)
     }
 
     /// World-space ray through screen position `pos` of a `size` screen.
@@ -77,7 +98,8 @@ pub fn ray_aabb(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
 pub fn pick(world: &World, assets: Option<&RenderAssets>, origin: Vec3, dir: Vec3) -> Option<(Entity, f32)> {
     let mut best: Option<(Entity, f32)> = None;
     let mut consider = |e: Entity, d: f32| {
-        if best.is_none_or(|(_, b)| d < b) {
+        // (Something without a size, or endlessly far away, has no distance.)
+        if d.is_finite() && best.is_none_or(|(_, b)| d < b) {
             best = Some((e, d));
         }
     };
@@ -85,6 +107,8 @@ pub fn pick(world: &World, assets: Option<&RenderAssets>, origin: Vec3, dir: Vec
         for (e, g, mesh, vis) in world
             .query::<(Entity, &GlobalTransform, &Mesh3d, Option<&Visibility>)>()
             .without::<&EditorInternal>()
+            // (Its model has a mesh with the bounds of all of it.)
+            .without::<&ModelPart>()
             .iter()
         {
             if vis == Some(&Visibility::Hidden) {
@@ -304,8 +328,8 @@ fn dist_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
 /// Result of one viewport interaction frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ViewportOutcome {
-    /// New selection from a click (`Some(None)` = clicked empty space).
-    pub select: Option<Option<Entity>>,
+    /// The left button went down on the view, and not on the gizmo.
+    pub pressed: bool,
     /// A gizmo drag is in progress.
     pub dragging: bool,
 }
@@ -322,12 +346,17 @@ struct GizmoFrame {
 
 impl GizmoFrame {
     fn new(world: &World, cam: &ViewCamera, size: Vec2, e: Entity, mode: GizmoMode, space: GizmoSpace) -> Option<Self> {
-        let g = world.get::<&GlobalTransform>(e).ok().map(|g| g.0)?;
-        let (_, rotation, origin) = g.to_scale_rotation_translation();
+        // (Its `GlobalTransform` is as old as the last frame.)
+        let place = match world.satisfies::<&Transform>(e) {
+            true => Place::of(world, e).matrix,
+            false => world.get::<&GlobalTransform>(e).ok()?.0,
+        };
+        let (_, rotation, origin) = place.to_scale_rotation_translation();
         let o = cam.project(origin, size)?;
         let len = (origin - cam.eye).length() * 0.15;
         let local = space == GizmoSpace::Local || mode == GizmoMode::Scale;
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| if local { (rotation * a).normalize() } else { a });
+        let turned = |a: Vec3| (rotation * a).try_normalize().unwrap_or(a);
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| if local { turned(a) } else { a });
         let ends = axes.map(|a| cam.project(origin + a * len, size));
         let rings = if mode == GizmoMode::Rotate {
             axes.map(|a| {
@@ -515,9 +544,79 @@ impl Gizmo {
         self.drag.is_some()
     }
 
-    /// Draw the gizmo on the active (last) entity of `selected` and handle clicks/drags inside
+    /// End the drag in progress, if there is one, with everything where it is now: one undo step.
+    pub(crate) fn finish(&mut self, world: &World, history: &mut EditorHistory) {
+        let Some(d) = self.drag.take() else { return };
+        let (moved, changes): (Vec<Entity>, Vec<_>) = d
+            .targets
+            .iter()
+            .filter_map(|t| {
+                let now = *world.get::<&Transform>(t.entity).ok()?;
+                (now != t.start).then_some((t.entity, (t.id, Some(t.start), Some(now))))
+            })
+            .unzip();
+        if moved.is_empty() {
+            return;
+        }
+        let verb = match d.mode {
+            GizmoMode::Translate => "Move",
+            GizmoMode::Rotate => "Rotate",
+            GizmoMode::Scale => "Scale",
+        };
+        let label = format!("{verb} {}", names_of(world, &moved));
+        history.push(EditCommand::set_many(label, changes));
+    }
+
+    /// Whether the drag in progress has moved something.
+    pub(crate) fn has_moved(&self, world: &World) -> bool {
+        self.drag.as_ref().is_some_and(|d| {
+            let moved = |t: &DragTarget| world.get::<&Transform>(t.entity).is_ok_and(|now| *now != t.start);
+            d.targets.iter().any(moved)
+        })
+    }
+
+    /// Before the keys are read: Escape gives up the drag in progress, with everything back where it
+    /// was, and does nothing else.
+    pub(crate) fn give_up(&mut self, ctx: &egui::Context, world: &mut World) {
+        if self.drag.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.put_back(world);
+        }
+    }
+
+    /// Give up the drag in progress, with everything back where it was.
+    pub(crate) fn put_back(&mut self, world: &mut World) {
+        for t in self.drag.take().into_iter().flat_map(|d| d.targets) {
+            if world.satisfies::<&Transform>(t.entity) {
+                set_transform(world, t.entity, t.start);
+            }
+        }
+    }
+
+    /// Forget the drag in progress: what it moved is gone.
+    pub(crate) fn forget(&mut self) {
+        self.drag = None;
+    }
+
+    /// The viewport without a gizmo: what is there can be selected, and that is all.
+    pub(crate) fn click_only(
+        ctx: &egui::Context,
+        viewport: egui::Rect,
+        camera: Option<&EditorCamera>,
+    ) -> ViewportOutcome {
+        let (pos, pressed, alt) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_pressed(), i.modifiers.alt));
+        let busy = camera.is_some_and(EditorCamera::is_dragging) || alt;
+        let in_view = |pos: &egui::Pos2| {
+            viewport.contains(*pos) && ctx.layer_id_at(*pos).is_none_or(|l| l.order == egui::Order::Background)
+        };
+        ViewportOutcome {
+            pressed: pressed && !busy && pos.is_some_and(|pos| in_view(&pos)),
+            dragging: false,
+        }
+    }
+
+    /// Draw the gizmo on the active (last) entity of `selected` and handle drags of it inside
     /// `viewport` (points). A drag changes every selected entity by the same delta and records
-    /// one undo step. Picking and the gizmo use the camera the viewport shows
+    /// one undo step. The gizmo is where the camera the viewport shows sees it
     /// ([`shown_camera`]); W / E / R / X switch mode and space.
     #[allow(clippy::too_many_arguments)]
     pub fn interact(
@@ -525,7 +624,6 @@ impl Gizmo {
         ctx: &egui::Context,
         viewport: egui::Rect,
         world: &mut World,
-        assets: Option<&RenderAssets>,
         history: &mut EditorHistory,
         selected: &[Entity],
         settings: &mut GizmoSettings,
@@ -540,7 +638,7 @@ impl Gizmo {
             gizmo_keys(ctx, settings);
         }
         let Some(cam) = shown_camera(world, camera, aspect) else {
-            self.drag = None;
+            self.finish(world, history);
             return out;
         };
         let (pointer, pressed, down, mods) = ctx.input(|i| {
@@ -574,10 +672,16 @@ impl Gizmo {
             let painter = ctx
                 .layer_painter(egui::LayerId::new(
                     egui::Order::Background,
-                    egui::Id::new("space3d_gizmo"),
+                    egui::Id::unique("space3d_gizmo"),
                 ))
                 .with_clip_rect(viewport);
             f.draw(&painter, mode, hot);
+        }
+        if hot.is_some() {
+            ctx.set_cursor_icon(match self.drag {
+                Some(_) => egui::CursorIcon::Grabbing,
+                None => egui::CursorIcon::Grab,
+            });
         }
 
         // Continue / finish a drag.
@@ -594,24 +698,8 @@ impl Gizmo {
                 }
                 self.drag = Some(d);
             } else {
-                let label = match d.mode {
-                    GizmoMode::Translate => "Move",
-                    GizmoMode::Rotate => "Rotate",
-                    GizmoMode::Scale => "Scale",
-                };
-                let mut cmds: Vec<EditCommand> = d
-                    .targets
-                    .iter()
-                    .filter_map(|t| {
-                        let now = world.get::<&Transform>(t.entity).map(|t| *t).unwrap_or(t.start);
-                        (now != t.start).then(|| EditCommand::set(label, t.id, Some(t.start), Some(now)))
-                    })
-                    .collect();
-                match cmds.len() {
-                    0 => {}
-                    1 => history.push(cmds.pop().expect("one command")),
-                    _ => history.push(EditCommand::group(label, cmds)),
-                }
+                self.drag = Some(d);
+                self.finish(world, history);
             }
             return out;
         }
@@ -661,9 +749,7 @@ impl Gizmo {
                 return out;
             }
         }
-        // Otherwise pick.
-        let (origin, dir) = cam.ray(p, size);
-        out.select = Some(pick(world, assets, origin, dir).map(|(e, _)| e));
+        out.pressed = true;
         out
     }
 }

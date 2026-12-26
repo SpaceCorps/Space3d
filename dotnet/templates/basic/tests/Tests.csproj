@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="$(Space3dBundle)/native/test.props" />
+</Project>

@@ -1,6 +1,7 @@
 //! The ground: rolling forest floor, a plaza at the temple, a stream and a rim of hills. One
 //! height function feeds the meshes, the planting and the collisions.
 
+use crate::collide::{Shape, Solid};
 use crate::math::{fbm, lerp, smoothstep};
 use crate::mesh::Mesh;
 use space3d::prelude::*;
@@ -97,7 +98,7 @@ fn ground_color(x: f32, z: f32, h: f32) -> Vec4 {
     let mut c = earth.lerp(lush, smoothstep(0.38, 0.62, patch));
     // Trodden earth along the trails.
     let trail = 1.0 - smoothstep(0.6, 2.6, trail_distance(x, z));
-    c = c.lerp(Vec3::new(0.72, 0.55, 0.38), trail * 0.8);
+    c = c.lerp(Vec3::new(0.45, 0.32, 0.215), trail * 0.8);
     // Dark wet mud by the water.
     let wet = 1.0 - smoothstep(WATER + 0.05, WATER + 0.55, h);
     c = c.lerp(Vec3::new(0.25, 0.20, 0.14), wet * 0.85);
@@ -106,7 +107,7 @@ fn ground_color(x: f32, z: f32, h: f32) -> Vec4 {
 }
 
 /// The ground as a grid of chunks: fine where one walks, coarse beyond.
-pub fn chunks() -> Vec<MeshData> {
+pub fn chunks(forest: &[Solid]) -> Vec<MeshData> {
     let size = 48.0;
     let n = (EXTENT * 2.0 / size).ceil() as i32;
     let mut out = Vec::new();
@@ -115,6 +116,19 @@ pub fn chunks() -> Vec<MeshData> {
             let x0 = -EXTENT + cx as f32 * size;
             let z0 = -EXTENT + cz as f32 * size;
             let center = Vec2::new(x0 + size * 0.5, z0 + size * 0.5);
+            // Bake soft contact shade into the vertex colours. Check only trunks
+            // and rocks whose footprints overlap this chunk, including seams.
+            let feet: Vec<_> = forest
+                .iter()
+                .filter_map(|s| {
+                    let Shape::Cylinder { base, radius, .. } = s.shape else {
+                        return None;
+                    };
+                    let p = Vec2::new(base.x, base.z);
+                    let reach = radius * 1.5 + 1.25;
+                    ((center - p).abs().max_element() < size * 0.5 + reach).then_some((p, reach))
+                })
+                .collect();
             let step = if center.length() < 150.0 { 1.0 } else { 4.0 };
             let cells = (size / step) as u32;
             let mut m = Mesh::new();
@@ -129,11 +143,19 @@ pub fn chunks() -> Vec<MeshData> {
                         0.0
                     };
                     let h = height(x, z);
+                    let pos = Vec2::new(x, z);
+                    let mut shade = 1.0_f32;
+                    for &(p, reach) in &feet {
+                        let d2 = p.distance_squared(pos);
+                        if d2 < reach * reach {
+                            shade = shade.min(0.39 + 0.61 * smoothstep(0.0, reach, d2.sqrt()));
+                        }
+                    }
                     m.vertex(
                         Vec3::new(x, h - sag, z),
                         normal(x, z),
-                        Vec2::new(x, z) / 4.5,
-                        ground_color(x, z, h),
+                        pos / 4.1,
+                        ground_color(x, z, h) * Vec4::new(shade, shade, shade, 1.0),
                     );
                 }
             }
@@ -191,7 +213,7 @@ mod tests {
 
     #[test]
     fn ground_chunks_face_up() {
-        let all = chunks();
+        let all = chunks(&[]);
         let m = &all[all.len() / 2];
         let p = |i: u32| Vec3::from(m.positions[i as usize]);
         let t = &m.indices[..3];

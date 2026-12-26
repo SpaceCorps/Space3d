@@ -1,9 +1,8 @@
-//! Every texture of the jungle, painted in code: bark, the leaf litter of the floor, stone
-//! blocks, concrete (the city demo's CC0 scan, with moss and rain streaks), water ripples and
-//! the cut-out leaves. Colors are sRGB bytes; normal and ORM maps are linear.
+//! Scanned surfaces and procedural foliage, masonry and ripples.
+//! Colors are sRGB bytes. Normal and ORM maps are linear.
 
 use crate::math::{fbm_tile, hash, lerp, noise_p, smoothstep};
-use space3d::assets::edit::texture::decode_image;
+use space3d::assets::edit::texture::{Filter, decode_image, resize};
 use space3d::prelude::*;
 use space3d::render::TextureSource;
 
@@ -13,6 +12,49 @@ pub struct Surface {
     pub normal: ImageData,
     /// Occlusion, roughness, metallic.
     pub orm: ImageData,
+}
+
+// Keep the low tier's GPU footprint small. Packed AO/roughness maps need less
+// spatial detail than the base and normal maps and ship at half resolution.
+fn scan(bytes: [&[u8]; 3], limit: u32) -> Option<Surface> {
+    let map = |data: &[u8]| {
+        let image = decode_image(data).ok()?;
+        Some(if image.width > limit {
+            resize(&image, limit, limit, Filter::Bilinear)
+        } else {
+            image
+        })
+    };
+    Some(Surface {
+        base: map(bytes[0])?,
+        normal: map(bytes[1])?,
+        orm: map(bytes[2])?,
+    })
+}
+
+macro_rules! scanned {
+    ($id:literal, $limit:expr) => {
+        scan(
+            [
+                include_bytes!(concat!("../assets/", $id, "_Diffuse.jpg")),
+                include_bytes!(concat!("../assets/", $id, "_nor_gl.jpg")),
+                include_bytes!(concat!("../assets/", $id, "_arm.jpg")),
+            ],
+            $limit,
+        )
+    };
+}
+
+pub fn forest_floor(size: u32) -> Surface {
+    scanned!("brown_mud_leaves_01", size).unwrap_or_else(|| litter(size))
+}
+
+pub fn trunk(size: u32) -> Surface {
+    scanned!("bark_brown_02", size).unwrap_or_else(|| bark(size))
+}
+
+pub fn rock(size: u32) -> Surface {
+    scanned!("mossy_rock", size).unwrap_or_else(|| temple_stone(size))
 }
 
 fn byte(v: f32) -> u8 {
@@ -483,8 +525,8 @@ impl Cutout {
 }
 
 fn green(rng: &mut crate::math::Rng) -> Vec3 {
-    let deep = Vec3::new(0.10, 0.26, 0.05);
-    let lime = Vec3::new(0.38, 0.52, 0.10);
+    let deep = Vec3::new(0.065, 0.24, 0.14);
+    let lime = Vec3::new(0.36, 0.53, 0.16);
     let olive = Vec3::new(0.26, 0.33, 0.07);
     let t = rng.f();
     let base = deep.lerp(lime, t * t);
@@ -567,12 +609,22 @@ pub fn palm(size: u32) -> TextureSource {
     let n = 30;
     for k in 0..n {
         let t = k as f32 / n as f32;
-        let y = 0.95 - t * 0.85;
+        let y = 0.95 - t * 0.85 + rng.range(-0.006, 0.006);
         for side in [-1.0f32, 1.0] {
             let dir = Vec2::new(side * 0.8, -0.75 + rng.range(-0.1, 0.1));
             let col = Vec3::new(0.14, 0.30, 0.06).lerp(Vec3::new(0.42, 0.52, 0.12), rng.f() * 0.7);
-            let len = (0.55 - t * 0.3) * rng.range(0.85, 1.05);
-            c.leaf(Vec2::new(0.5, y), dir, len, 0.022, col, 0.1 * side, 0.0);
+            // Broken tips and gaps between leaflets interrupt the comb silhouette.
+            let wear = if rng.f() < 0.12 { rng.range(0.32, 0.68) } else { 1.0 };
+            let len = (0.55 - t * 0.3) * rng.range(0.8, 1.08) * wear;
+            c.leaf(
+                Vec2::new(0.5, y),
+                dir,
+                len,
+                rng.range(0.011, 0.019),
+                col,
+                0.1 * side,
+                0.0,
+            );
         }
     }
     c.stem(
@@ -583,57 +635,33 @@ pub fn palm(size: u32) -> TextureSource {
     c.finish()
 }
 
-/// One great banana / elephant-ear leaf with torn edges. Base at the bottom.
-pub fn big_leaf(size: u32) -> TextureSource {
-    let mut c = Cutout::new(size);
-    let s = size as f32;
-    for y in 0..size {
-        for x in 0..size {
-            let u = (x as f32 + 0.5) / s - 0.5;
-            let t = 1.0 - (y as f32 + 0.5) / s;
-            let half = 0.47 * (std::f32::consts::PI * (t * 0.93 + 0.035)).sin().max(0.0).powf(0.55);
-            if u.abs() > half {
-                continue;
-            }
-            let across = u.abs() / half.max(1e-3);
-            // Tears run along the veins, from the edge inward.
-            let vein_t = t - across * 0.14;
-            let cell = (vein_t * 13.0).floor();
-            let tear = hash(cell as i32, i32::from(u > 0.0), 5);
-            if tear > 0.7 && (vein_t * 13.0).fract() < 0.10 * across && across > 0.35 {
-                continue;
-            }
-            let mut col = Vec3::new(0.13, 0.31, 0.05).lerp(
-                Vec3::new(0.30, 0.50, 0.10),
-                noise_p(x as f32 * 0.02, y as f32 * 0.02, 0, 3),
-            );
-            let vein = ((vein_t * 40.0).fract() - 0.5).abs();
-            col *= 1.0 + 0.16 * (1.0 - smoothstep(0.05, 0.35, vein));
-            if u.abs() < 0.012 * (1.2 - t) {
-                col = Vec3::new(0.52, 0.62, 0.2);
-            }
-            col *= if u > 0.0 { 1.06 } else { 0.92 };
-            let yellow = smoothstep(0.8, 1.0, across) * smoothstep(0.4, 0.8, noise_p(t * 30.0, u * 30.0, 0, 8));
-            col = col.lerp(Vec3::new(0.5, 0.4, 0.08), yellow * 0.8);
-            c.pix[(y * size + x) as usize] = [col.x, col.y, col.z, 1.0];
-        }
+pub fn linear_map(bytes: &[u8], limit: u32) -> ImageData {
+    let img = decode_image(bytes).expect("embedded leaf channel");
+    if img.width > limit {
+        resize(&img, limit, limit, Filter::Bilinear)
+    } else {
+        img
     }
-    c.finish()
 }
 
-/// A clump of grass blades. Roots at the bottom.
-pub fn grass(size: u32) -> TextureSource {
-    let mut c = Cutout::new(size);
-    let mut rng = crate::math::Rng::new(53);
-    for _ in 0..46 {
-        let root = Vec2::new(rng.range(0.3, 0.7), 1.0);
-        let lean = rng.range(-0.45, 0.45);
-        let h = rng.range(0.45, 0.96);
-        let col = Vec3::new(0.14, 0.30, 0.05).lerp(Vec3::new(0.46, 0.55, 0.14), rng.f());
-        let mid = root + Vec2::new(lean * 0.35, -h * 0.6);
-        let tip = root + Vec2::new(lean, -h);
-        c.leaf(root, mid - root, root.distance(mid) * 1.15, 0.011, col * 0.8, 0.05, 0.0);
-        c.leaf(mid, tip - mid, mid.distance(tip), 0.009, col, 0.05, 0.0);
+/// Pack photographic colour and a separate coverage mask (or an RGBA
+/// branch bake) into the same coverage-preserving mip chain as the palms.
+pub fn botanical(color: &[u8], mask: Option<&[u8]>, limit: u32, tint: Vec3) -> TextureSource {
+    let load = |bytes: &[u8]| {
+        let img = decode_image(bytes).expect("embedded foliage image");
+        if img.width > limit {
+            resize(&img, limit, limit, Filter::Bilinear)
+        } else {
+            img
+        }
+    };
+    let rgb = load(color);
+    let mask = mask.map(load);
+    let mut c = Cutout::new(rgb.width);
+    for (i, p) in rgb.pixels.as_chunks::<4>().0.iter().enumerate() {
+        let a = mask.as_ref().map_or(p[3], |m| m.pixels[4 * i]);
+        let base = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * (tint / 255.0);
+        c.pix[i] = base.extend(a as f32 / 255.0).to_array();
     }
     c.finish()
 }
@@ -686,6 +714,20 @@ mod tests {
         let level2 = cover(&t.data[at..at + 32 * 32 * 4]);
         assert!(level0 > 0.2 && level0 < 0.9, "{level0}");
         assert!((level2 - level0).abs() < 0.08, "{level0} {level2}");
+    }
+
+    #[test]
+    fn forest_scans_decode_and_fit_the_low_tier() {
+        for s in [
+            scanned!("brown_mud_leaves_01", 512),
+            scanned!("bark_brown_02", 512),
+            scanned!("mossy_rock", 512),
+        ] {
+            let s = s.expect("all three maps decode");
+            for image in [s.base, s.normal, s.orm] {
+                assert_eq!((image.width, image.height), (512, 512));
+            }
+        }
     }
 
     #[test]
