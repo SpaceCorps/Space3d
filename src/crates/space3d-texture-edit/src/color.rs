@@ -125,7 +125,7 @@ pub fn tint(img: &mut ImageData, color: [u8; 4], strength: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::texture::white_noise;
+    use crate::white_noise;
 
     #[test]
     fn invert_twice_is_identity() {

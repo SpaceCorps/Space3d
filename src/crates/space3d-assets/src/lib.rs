@@ -67,12 +67,12 @@ pub use model::{
     AlphaMode, MaterialData, MaterialTextureInfo, ModelData, ModelMesh, NodeData, Primitive, PrimitiveExtras,
     SamplerData, TextureInfo, UvTransformData, WrapMode,
 };
-pub use par::PAR_ROW_THRESHOLD;
 pub use path::AssetPath;
 pub use server::{AssetServer, LoadState};
 #[cfg(target_os = "android")]
 pub use source::{AndroidAssetSource, set_android_asset_manager};
 pub use source::{AssetSource, BoxedFuture, FileSource, HttpSource, MemorySource, default_source};
+pub use space3d_texture_edit::PAR_ROW_THRESHOLD;
 
 use space3d_core::{App, Events, ImageData, MeshData, Plugin, Stage, SystemCtx};
 use std::any::TypeId;

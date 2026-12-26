@@ -46,7 +46,7 @@ struct Entry {
 /// exceed the memory cap or the step limit; the most recent step is always kept.
 ///
 /// ```
-/// use space3d_assets::edit::texture::{ImageEditHistory, invert};
+/// use space3d_texture_edit::{ImageEditHistory, invert};
 /// use space3d_core::ImageData;
 /// let mut h = ImageEditHistory::new(ImageData::filled(4, 4, [10, 20, 30, 255]));
 /// h.apply("invert", invert);
@@ -234,7 +234,7 @@ impl ImageEditHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::texture::{Brush, Filter, brush_dab, invert, resize, white_noise};
+    use crate::{Brush, Filter, brush_dab, invert, resize, white_noise};
 
     #[test]
     fn undo_redo_roundtrip() {

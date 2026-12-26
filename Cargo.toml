@@ -37,6 +37,8 @@ space3d-render-post = { path = "src/crates/space3d-render-post" }
 space3d-render-extract = { path = "src/crates/space3d-render-extract" }
 space3d-render-backend = { path = "src/crates/space3d-render-backend" }
 space3d-render = { path = "src/crates/space3d-render" }
+space3d-mesh-edit = { path = "src/crates/space3d-mesh-edit" }
+space3d-texture-edit = { path = "src/crates/space3d-texture-edit" }
 space3d-assets = { path = "src/crates/space3d-assets" }
 space3d-net = { path = "src/crates/space3d-net" }
 space3d-db = { path = "src/crates/space3d-db" }
