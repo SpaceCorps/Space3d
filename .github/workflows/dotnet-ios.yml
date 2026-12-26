@@ -5,7 +5,9 @@ name: C# games on iOS
 # signature, which shows only that it compiles and links: no Apple account and no certificate is used.
 on:
   push:
-    branches: [main]
+    # The second branch is the spike's, for now: GitHub offers workflow_dispatch only for a file that is on main, so
+    # until then its pushes start this. Take it out with the pull request, which starts it by itself.
+    branches: [main, feat/csharp-ios-spike]
     paths: ["crates/**", "third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
             "dotnet/src/Space3d/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Hosting.iOS/**",
             "dotnet/src/Space3d.iOS/**", "dotnet/templates/basic/**", "dotnet/tools/build-engine.sh",
