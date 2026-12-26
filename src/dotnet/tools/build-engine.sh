@@ -84,6 +84,35 @@ android)
   fi
   bin="$(echo "$ndk"/toolchains/llvm/prebuilt/*/bin)"
   export ANDROID_NDK_HOME="$ndk" ANDROID_NDK_ROOT="$ndk"
+  # What a game's app and Google Play ask of the library. Here, so that no build of it, a release's too, goes without.
+  check_library() { # <library> <target>
+    local dynamic needed functions exports aligns name align missing=0
+    # It may need only libraries of Android 9 itself: the app brings no other with it. A C++ dependency would ask for
+    # libc++_shared.so, which links here and is missing on the phone.
+    dynamic="$("$bin/llvm-readelf" -dW "$1")"
+    needed="$(sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' <<< "$dynamic")"
+    [ -n "$needed" ] || { echo "$1: what it needs cannot be read" >&2; return 1; }
+    for name in $needed; do
+      [ -f "$bin/../sysroot/usr/lib/$2/28/$name" ] || { echo "$1 needs $name, not of Android 9" >&2; return 1; }
+    done
+    # Android expects a library to say its own name (the crate's build.rs does).
+    grep -qF 'soname: [libspace3d_dotnet_native.so]' <<< "$dynamic" || { echo "$1 has no SONAME" >&2; return 1; }
+    # NativeActivity looks for ANativeActivity_onCreate, C# for the s3d_ functions: all that the source has.
+    functions="$(grep -rhoE 'extern "C" fn s3d_[a-z0-9_]+' crates/space3d-dotnet-native/src | awk '{print $NF}')"
+    grep -qx s3d_android_open <<< "$functions" || { echo "the source was not searched rightly" >&2; return 1; }
+    exports="$("$bin/llvm-nm" --dynamic --defined-only --format=just-symbols "$1")"
+    for name in ANativeActivity_onCreate $functions; do
+      grep -qx "$name" <<< "$exports" || { echo "$1 does not export $name" >&2; missing=1; }
+    done
+    [ "$missing" = 0 ] || return 1
+    # 16 KB pages: every part that is loaded into memory is aligned to 16384 bytes or more.
+    aligns="$("$bin/llvm-readelf" -lW "$1" | awk '$1 == "LOAD" { print $NF }')"
+    [ -n "$aligns" ] || { echo "$1: its parts cannot be read" >&2; return 1; }
+    for align in $aligns; do
+      (( align >= 16384 )) || { echo "$1: a part is aligned to $align, less than 16 KB" >&2; return 1; }
+    done
+    echo "checked: needs ${needed//$'\n'/ }; exports ANativeActivity_onCreate and $(wc -w <<< "$functions") s3d_ functions; 16 KB pages"
+  }
   shift
   if [ $# -eq 0 ]; then set -- arm64-v8a x86_64; fi
   for abi in "$@"; do
@@ -104,6 +133,7 @@ android)
     mkdir -p "$out/android/$abi"
     cp "$CARGO_TARGET_DIR/$target/release/libspace3d_dotnet_native.so" "$out/android/$abi/"
     ls -l "$out/android/$abi"
+    check_library "$out/android/$abi/libspace3d_dotnet_native.so" "$target"
   done
   ;;
 *)

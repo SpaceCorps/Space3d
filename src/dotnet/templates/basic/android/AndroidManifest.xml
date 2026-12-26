@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Written here and not as attributes in MainActivity.cs, because [Activity(ConfigurationChanges)] leaves the newer
-  names of configChanges out without a word. The build adds the package, the versions, the title and .NET's own parts.
+  How Android starts the game. The build adds the package, the versions and the title (Game.Android.csproj) and .NET's
+  own parts. Add your permissions here; leave the activity as it is, for the engine needs it so. Written here and not as
+  attributes in MainActivity.cs (of the bundle), because [Activity(ConfigurationChanges)] leaves the newer names of
+  configChanges out without a word.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <!-- Only a debug build gets this by itself. -->
