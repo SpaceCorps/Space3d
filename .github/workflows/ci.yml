@@ -61,7 +61,7 @@ jobs:
           SPACE3D_NO_GPU: "1"
       - name: Upload screenshot diffs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: screenshot-diffs-${{ matrix.os }}
           path: |
