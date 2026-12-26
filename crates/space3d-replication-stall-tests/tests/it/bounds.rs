@@ -205,6 +205,29 @@ fn what_is_read_after_the_late_tick_is_let_through_too() {
     assert!(c.net().room_stats().rate_limited_packets >= 100);
 }
 
+/// A room that stays slow after a long stall keeps the allowance of its ticks, not of the
+/// stall: otherwise a client could save that much up and send it at once, for as long as the
+/// room is slow.
+#[test]
+fn a_room_that_stays_slow_does_not_keep_the_allowance_of_its_worst_stall() {
+    let mut c = Cheat::join();
+    c.stall(Duration::from_secs(3));
+    c.tick();
+    // Every tick from here is 200 ms late.
+    for _ in 0..10 {
+        c.stall(Duration::from_millis(200));
+        c.tick();
+    }
+    for _ in 0..400 {
+        c.packet(DataWriter::new(None, None, Tick(0)).finish());
+    }
+    c.tick();
+    // What 200 ms explain on top of the burst is some 90 packets, not the 400 of the stall.
+    let dropped = c.net().room_stats().rate_limited_packets;
+    assert!(dropped >= 300, "{dropped} dropped");
+    assert!(c.link.is_open());
+}
+
 #[test]
 fn a_tick_far_ahead_gains_nothing() {
     let mut c = Cheat::join();
