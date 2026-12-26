@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Written here and not as attributes in MainActivity.cs, because [Activity(ConfigurationChanges)] leaves the newer
+  names of configChanges out without a word. The build adds the package, the versions, the title and .NET's own parts.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Only a debug build gets this by itself. -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <!--
+    game: or a large screen ignores landscape.
+    enableOnBackInvokedCallback: or Back does nothing on Android 13 to 15, where the engine gets it as a key. On 9 to
+    12 it still does nothing: C# sees Escape, and cannot close the game.
+  -->
+  <application android:appCategory="game" android:enableOnBackInvokedCallback="true">
+    <!--
+      singleTask: one of it in the process. A second would start a second thread of the engine, which cannot make a
+      window and ends the process, with the first game in it.
+      userLandscape: either way round, as the player holds the phone.
+      configChanges: a change that is not named here makes a new activity, which ends the process: so all of them
+      are, such as bold text (fontWeightAdjustment) or another theme (assetsPaths). resourcesUnused says the same of
+      those that a later Android may add (Android 17 and on: the engine draws with no Android resources).
+    -->
+    <activity android:name="org.spacecorps.space3d.MainActivity" android:exported="true"
+              android:launchMode="singleTask" android:screenOrientation="userLandscape"
+              android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender|fontWeightAdjustment|assetsPaths|resourcesUnused">
+      <meta-data android:name="android.app.lib_name" android:value="space3d_dotnet_native" />
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
