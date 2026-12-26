@@ -1,6 +1,7 @@
 /// <summary>
 /// One room of the arena, on the server: a thing for each player, which walks by <see cref="Rules.Move"/>, the
-/// greetings, which the server counts, and how often each player has joined, which it saves for them.
+/// greetings, which the server counts and puts on a leaderboard, and how often each player has joined, which it saves
+/// for them.
 /// </summary>
 public sealed class ArenaRoom : NetRoom
 {
@@ -37,7 +38,9 @@ public sealed class ArenaRoom : NetRoom
 
     public override void Left(NetPlayer player)
     {
-        things.Remove(player.Id);
+        // The board keeps the most that a player greeted in one visit. Only the server can write it.
+        if (things.Remove(player.Id, out var thing) && Get<Score>(thing).Greetings is > 0 and var greeted)
+            SubmitScore(player, "arena.greetings", greeted);
         Log.Info($"arena: {player.Name} has left");
     }
 }

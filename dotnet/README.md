@@ -138,7 +138,8 @@ public static class Rules
 
 A room has `Joined`, `Left`, `Start` and `Tick`; `Spawn`, `Despawn`, `SetPose`; `Set`, `Get` and `Remove` for
 `[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Load` and `Save` for a player's
-[saved data](#what-is-saved); `Players`, `Range` and `Below` (random).
+[saved data](#what-is-saved); `SubmitScore`, `EndMatch`, `Open` and `Close` for
+[results and leaderboards](#results-and-leaderboards); `Players`, `Range` and `Below` (random).
 `Input`, `Time`, `Ui`, `Physics` and the other parts of a single-player game do not exist on a server.
 
 ### What a player sees
@@ -237,6 +238,47 @@ public override void Left(NetPlayer player) => levels.Remove(player.Id);
 - **The address** of `Net.Load` and `Net.Save` is that of the last `Net.Connect`, else the one that it would take. A
   `ws://` address has no accounts: there they fail, and what a room saves belongs to whoever takes that name.
 
+### Results and leaderboards
+
+A room writes scores and results, its players read them. A player's program cannot write them, so a changed one
+cannot either.
+
+```csharp
+// In a NetRoom: each player's points, and the end of the match.
+readonly Dictionary<ulong, long> points = [];
+
+void Finish()
+{
+    var order = Players.OrderByDescending(player => points.GetValueOrDefault(player.Id)).ToList();
+    foreach (var player in order) SubmitScore(player, "race.best", points.GetValueOrDefault(player.Id));
+    EndMatch([.. order.Select((player, at) => new NetResult(player, points.GetValueOrDefault(player.Id), at + 1))]);
+    Close("the race is over");
+}
+```
+
+```csharp
+// The player's program, in a room or not: it signs in by itself.
+Net.Leaderboard("race.best", top => Log.Info(string.Join(", ", top.Select(row => $"{row.Rank}. {row.Name} {row.Score}"))));
+Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Score}, rank {row.Rank}" : "not on it yet"));
+```
+
+- **Boards.** A board is named as a key of saved data is (1 to 64 of `A-Z a-z 0-9 _ . -`), and keeps each player's
+  highest score: a lower one changes nothing. `Net.Leaderboard` gives the best 1 to 100 (10 unless said) as
+  `NetScore(Rank, Name, Score, Me)`, players with one score sharing a rank; `Net.MyScore` gives the player's own row,
+  or null. Like `Net.Load` they call `failed` on a `ws://` address, and on a server that takes players with only a
+  name, what a room submits for them stands under a number.
+- **The end of a match.** `EndMatch` records the results once for the room (a second call does nothing, and is logged)
+  and rates the players with accounts (Elo): the players of `winningTeam` win, or without one the player of
+  `Place` 1, or else it is a draw. `Place` 0 means none. The room takes no new players from then on; those in it stay
+  until `Close` or until they leave. For rounds in one room use `SubmitScore` instead. Results and scores go to the
+  server's player service after the tick.
+- **Open and Close.** A new room is open. While `Open` is false, quick play sends nobody there and nobody new is let
+  in; those in it stay, and come back after a broken link. `Close(why)` disconnects everyone with that reason, calls
+  `Left` for each and removes the room; their games may `Net.Connect()` again, for another one.
+- **Teams and ratings.** `TeamOf` and `RatingOf` give what matchmaking would: quick play makes no teams, so `TeamOf`
+  is -1, and `RatingOf` is the account's rating when the player came (1500 for a new one, and on `ws://`). Nothing
+  matches players by it yet.
+
 ### The server
 
 A release has it for Windows, Linux (x64) and macOS (Apple silicon): `space3d-dotnet-server-<system>.zip`, unpacked
@@ -283,7 +325,7 @@ On the web page instead (after `tools/build-engine.sh web` and `node tools/build
 `node tools/serve.mjs samples/arena`, then <http://localhost:4780/?name=alice> and `?name=bob` in two windows side by
 side. `node tools/try-multiplayer.mjs` does this without windows, with two players whose keys are scripted: two desktop
 players, or with `--web` the page in headless Chrome and a desktop player; with `--accounts` they join with guest
-accounts, and a second run loads what the first one saved.
+accounts, and a second run loads what the first one saved and reads the board that the room wrote.
 
 ### Put it online
 
@@ -360,8 +402,8 @@ docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_A
   again, empty; its players are disconnected. The third time within five minutes, the room is closed instead. Rooms
   are not saved. A loop or a recursion that never ends is another matter: the first stops the rooms of its thread, the
   second ends the server.
-- **Guest accounts only.** No passwords or recovery, and none of the player service's leaderboards, matchmaking or
-  lobbies from C# yet. Quick play puts a player into any room with a free seat.
+- **Guest accounts only.** No passwords or recovery, and no matchmaking or lobbies from C# yet, so no teams. Quick
+  play puts a player into any open room with a free seat.
 - **Not yet:** lag compensation, interest management and phones. With `--watch`, a change of what is shared asks for a
   new start of the player, a page with `?live` loads again, and the server has to be started again with the new dll in
   any case.
@@ -376,7 +418,7 @@ cargo test -p space3d-dotnet-bridge-tests                                  # lay
 cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
 cargo test -p space3d-dotnet-server-tests                                  # the multiplayer server
 cargo test -p space3d-dotnet-client-tests                                  # the client in the player
-cargo test -p space3d-dotnet-online-tests                                  # guest accounts, joining, saved data
+cargo test -p space3d-dotnet-online-tests                                  # accounts, joining, saved data, boards
 bash tools/check-drift.sh                                                  # a field moved only in Rust is noticed
 node tools/play.mjs                                                        # plays in a headless Chrome, with pictures
 node tools/try-player.mjs                                                  # the desktop player, without a window
