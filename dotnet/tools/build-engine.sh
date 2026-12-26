@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The prebuilt engine: `web` (artifacts/engine) or `native` (artifacts/native), once for all C# games; `server`
-# (artifacts/server) for multiplayer ones; `android` (artifacts/android/<abi>) for their Android apps.
+# (artifacts/server) for multiplayer ones; `android` (artifacts/android/<abi>) for their Android apps; `ios`
+# (artifacts/ios), on a Mac, for their iOS apps.
 # In release mode and in a cargo folder of its own (artifacts/cargo). The settings for the browser are
 # those of the engine's `space3d build --target web --release`; they stand here and not in a new
 # profile, which would cost everybody who builds the workspace gigabytes.
@@ -106,8 +107,24 @@ android)
     ls -l "$out/android/$abi"
   done
   ;;
+ios)
+  # For iPhones and for the simulator on Apple silicon, as static libraries in one XCFramework, which src/Space3d.iOS
+  # links into its program. `--print native-static-libs` leaves what each needs from the app in its log beside it.
+  # The deployment target is the app's minimum: it also holds for the C and assembly in the library.
+  export IPHONEOS_DEPLOYMENT_TARGET=15.0
+  rm -rf "$out/ios"
+  mkdir -p "$out/ios"
+  libraries=()
+  for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+    cargo rustc --locked --release --color never -p space3d-dotnet-native --target "$target" --crate-type staticlib \
+      -- --print native-static-libs 2>&1 | tee "$out/ios/$target.log"
+    libraries+=(-library "$CARGO_TARGET_DIR/$target/release/libspace3d_dotnet_native.a")
+  done
+  xcodebuild -create-xcframework "${libraries[@]}" -output "$out/ios/space3d_dotnet_native.xcframework"
+  ls -l "$out/ios/space3d_dotnet_native.xcframework"/*
+  ;;
 *)
-  echo "usage: $0 web|native|server|android [arm64-v8a|x86_64]" >&2
+  echo "usage: $0 web|native|server|ios|android [arm64-v8a|x86_64]" >&2
   exit 1
   ;;
 esac
