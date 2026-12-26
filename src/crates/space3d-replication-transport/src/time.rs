@@ -10,8 +10,7 @@
 //! `TickRate::hz` (so the fixed accumulator runs slightly faster/slower), while
 //! `sim::run_sim` pins `Time::fixed_delta` to the nominal step for the simulation itself.
 
-use crate::Tick;
-use crate::protocol::control::Pong;
+use space3d_replication_protocol::{Tick, protocol::control::Pong};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;

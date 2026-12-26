@@ -6205,11 +6205,25 @@ dependencies = [
  "space3d-db",
  "space3d-net",
  "space3d-replication",
+ "space3d-replication-protocol",
+ "space3d-replication-transport",
  "space3d-tasks",
  "thiserror 2.0.21",
  "tracing",
  "uuid",
  "web-time",
+]
+
+[[package]]
+name = "space3d-replication-protocol"
+version = "0.2.0"
+dependencies = [
+ "postcard",
+ "proptest",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6220,6 +6234,16 @@ dependencies = [
  "serde",
  "space3d-core",
  "space3d-replication",
+]
+
+[[package]]
+name = "space3d-replication-transport"
+version = "0.2.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "space3d-replication-protocol",
+ "thiserror 2.0.21",
+ "web-time",
 ]
 
 [[package]]
