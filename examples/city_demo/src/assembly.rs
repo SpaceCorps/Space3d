@@ -87,7 +87,19 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
         .with_metallic_roughness(0.0, 0.94);
     leaf_mat.double_sided = true;
     leaf_mat.shader = Some(assets.add_shader(CustomShader::new("city_leaves", include_str!("leaves.wgsl"))));
-    spawn_mesh(ctx.world, assets, city.ground, &road_mat);
+    for piece in city.ground {
+        let meshes = piece.meshes.map(|m| assets.add_mesh(m));
+        ctx.world.spawn((
+            Transform::IDENTITY,
+            Mesh3d(meshes[0]),
+            lod::SquareLod {
+                meshes,
+                min: piece.min,
+                max: piece.max,
+            },
+            road_mat.clone(),
+        ));
+    }
     // beyond the city: damp dark earth, rough (no mirror), and the distant skyline in the haze
     let far_mat = Material::color(Vec4::new(0.05, 0.047, 0.045, 1.0)).with_metallic_roughness(0.0, 0.85);
     spawn_mesh(ctx.world, assets, city.far_ground, &far_mat);
@@ -97,13 +109,13 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
     let mut streaks = Vec::new();
     let mut street_props = Vec::new();
     let mut walkers: Vec<people::Walker> = Vec::new();
-    let trunk = assets.add_mesh(rest.trunk);
-    let crown = assets.add_mesh(rest.crown);
+    let trunks = rest.trunks.map(|m| assets.add_mesh(m));
+    let crowns = rest.crowns.map(|m| assets.add_mesh(m));
     let bark = rest
         .bark
         .map(|set| lit_material(&upload(assets, set), 0.))
         .unwrap_or_else(|| Material::color(Vec4::new(0.154, 0.113, 0.089, 1.)).with_metallic_roughness(0., 0.86));
-    let mut groves = Vec::new();
+    let mut groves: std::collections::BTreeMap<[i32; 2], Vec<_>> = Default::default();
     for chunk in city.chunks {
         parked.extend(chunk.parked);
         walkers.extend(chunk.walkers);
@@ -137,8 +149,10 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
             ctx.world
                 .spawn((Transform::IDENTITY, Mesh3d(h), puddle_mat.clone(), Puddle));
         }
-        if !chunk.trees.is_empty() {
-            groves.push(chunk.trees);
+        for tree in chunk.trees {
+            let [x, _, z] = tree.translation;
+            let cell = [x, z].map(|v| (v / lod::SQUARE).floor() as i32);
+            groves.entry(cell).or_default().push(tree);
         }
     }
     let bus_mesh = assets.add_mesh(city.bus);
@@ -192,7 +206,7 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
                 );
             }
             (
-                assets.add_mesh(m.far),
+                [m.far, m.distant].map(|m| assets.add_mesh(m)),
                 m.near.upload(assets),
                 m.half,
                 assets.add_mesh(sb.finish()),
@@ -212,8 +226,8 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
         bus: coach,
     } in lane_cars
     {
-        let (far, near, half_len, reflection, mid) = if coach {
-            (bus_mesh, bus, 5.5, None, None)
+        let ([far, distant], near, half_len, reflection, mid) = if coach {
+            ([bus_mesh; 2], bus, 5.5, None, None)
         } else {
             let (far, near, len, reflection, mid) = fleet[rng.int(fleet.len() as u32) as usize];
             (far, near, len, Some(reflection), mid)
@@ -234,6 +248,7 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
             materials.finish(mid, true).clone(),
             VehicleLod {
                 far,
+                distant,
                 near,
                 mid,
                 driver: Some(id),
@@ -251,7 +266,7 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
     // Parked cars (no lights on).
     for (pos, yaw, seed) in parked.into_iter().take(1500) {
         let rot = Quat::from_rotation_y(yaw);
-        let (far, near, _, _, mid) = fleet[seed as usize % fleet.len()];
+        let ([far, distant], near, _, _, mid) = fleet[seed as usize % fleet.len()];
         let t = Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(rot);
         ctx.world.spawn((
             t,
@@ -259,6 +274,7 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
             materials.finish(mid, false).clone(),
             VehicleLod {
                 far,
+                distant,
                 near,
                 mid,
                 driver: None,
@@ -285,7 +301,7 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
         }
         counts[k] += 1;
         let t = Transform::from_xyz(pos.x, pos.y, pos.z).with_rotation(Quat::from_rotation_y(yaw));
-        spawn_model(ctx.world, model, t);
+        model.spawn(ctx.world, t);
     }
 
     // Pedestrians near the flythrough: the walking human (its frames shared by everyone) in
@@ -415,17 +431,25 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
         material: contact_mat,
         instances: contact,
     },));
-    for trees in groves {
+    for ([x, z], trees) in groves {
+        let min = Vec2::new(x as f32, z as f32) * lod::SQUARE;
         let instances = ctx
             .resources
             .expect_mut::<InstanceBuffers>()
             .insert(InstanceBuffer::from_vec(trees, BufferUsage::Static));
-        for (mesh, material) in [(trunk, &bark), (crown, &leaf_mat)] {
-            ctx.world.spawn((InstancedMesh {
-                mesh,
-                material: material.clone(),
-                instances,
-            },));
+        for (meshes, material) in [(trunks, &bark), (crowns, &leaf_mat)] {
+            ctx.world.spawn((
+                InstancedMesh {
+                    mesh: meshes[0],
+                    material: material.clone(),
+                    instances,
+                },
+                lod::SquareLod {
+                    meshes,
+                    min,
+                    max: min + lod::SQUARE,
+                },
+            ));
         }
     }
     let d = ctx.resources.expect_mut::<Demo>();
