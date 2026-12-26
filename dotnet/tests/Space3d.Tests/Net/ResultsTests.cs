@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
+using Space3d.Server;
 
 namespace Space3d.Tests;
 
@@ -48,9 +50,9 @@ public class ResultsTests
         public sealed class Screen : Game;
         """;
 
-    static Assembly Compile()
+    static Assembly Compile(string code = Code)
     {
-        var compiled = Play.Compile(Code);
+        var compiled = Play.Compile(code);
         return Assembly.Load(compiled.Dll ?? throw new InvalidOperationException(string.Join('\n', compiled.Messages)));
     }
 
@@ -92,9 +94,9 @@ public class ResultsTests
         Assert.Equal("refused", Ask(server, alice, "twice"));
         Assert.Empty(server.Asked());
 
-        // No player is on team 5: their places say who won. The match is the room's, 1.
+        // No player is on team 5: their places say who won. The match has a number of its own, the room is 1.
         Assert.Equal("ended", Ask(server, alice, "end 5"));
-        Assert.Equal([$"end 1 1 -1 [{a} -1 10 1, {b} -1 3 2]"], server.Asked());
+        Assert.Matches($@"^end \d+ 1 -1 \[{a} -1 10 1, {b} -1 3 2\]$", Assert.Single(server.Asked()));
         Assert.Equal("no", Ask(server, alice, "open?"));
         // A second end does nothing.
         Assert.Equal("ended", Ask(server, bob, "end -1"));
@@ -103,7 +105,7 @@ public class ResultsTests
     }
 
     [Fact]
-    public void A_room_lets_players_in_or_not_and_closes_for_good()
+    public void A_room_lets_players_in_or_not_and_stays_shut_once_closed()
     {
         using var server = NetSession.Server(Compile());
         var alice = server.Join("alice");
@@ -120,6 +122,38 @@ public class ResultsTests
         Assert.Equal(["close see you"], server.Asked());
         Tell(server, alice, "open yes");
         Assert.Equal("no", Ask(server, alice, "open?"));
+    }
+
+    /// <summary>A room that says what it knows of the player who came.</summary>
+    const string Who = """
+        public sealed class WhoRoom : NetRoom
+        {
+            public static string Came = "";
+            public override void Joined(NetPlayer player) => Came = $"{player.Name} {TeamOf(player)} {RatingOf(player)}";
+        }
+
+        public sealed class Screen : Game;
+        """;
+
+    [Fact]
+    public unsafe void The_team_and_rating_that_the_engine_tells_reach_the_room()
+    {
+        var game = Compile(Who);
+        var protocol = NetProtocol.Of(game);
+        var hosting = GCHandle.Alloc(new Hosting(protocol));
+        var name = "ann"u8;
+        var error = stackalloc byte[4096];
+        nint room = 0;
+        fixed (byte* description = protocol.Description, n = name)
+        {
+            var server = Hosting.CallbacksOf(GCHandle.ToIntPtr(hosting), description, protocol.Description.Length);
+            var info = new RoomInfo { Room = 1, TickHz = 60, MaxPlayers = 8 };
+            Assert.Equal(0u, server.RoomNew(server.Context, &info, &room, error, 4096));
+            Assert.Equal(0u, server.Joined(room, 0, 7, n, (uint)name.Length, 2, 1612, error, 4096));
+            server.RoomFree(room);
+        }
+        hosting.Free();
+        Assert.Equal("ann 2 1612", game.GetType("WhoRoom")!.GetField("Came")!.GetValue(null));
     }
 
     sealed class Plain : NetRoom;

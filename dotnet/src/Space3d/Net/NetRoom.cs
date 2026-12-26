@@ -211,9 +211,10 @@ public abstract class NetRoom
 
     /// <summary>
     /// Put a player's score on the leaderboard <paramref name="board"/>, which is named as a key of saved data is (1 to
-    /// 64 of <c>A-Z a-z 0-9 _ . -</c>). A board keeps each player's highest score, so a lower one changes nothing. It
-    /// goes to the server's player service after this tick, and players read it with <see cref="Net.Leaderboard"/> and
-    /// <see cref="Net.MyScore"/>. Only a room writes scores: a player's game cannot.
+    /// 64 of <c>A-Z a-z 0-9 _ . -</c>). A board keeps each player's highest score, so only one that is higher than those
+    /// the room submitted for them before goes to the server's player service, after this tick. Each such one is a write
+    /// of its database: submit when a round ends or a player leaves, not each time a score goes up. Players read it with
+    /// <see cref="Net.Leaderboard"/> and <see cref="Net.MyScore"/>. Only a room writes scores: a player's game cannot.
     /// </summary>
     public void SubmitScore(NetPlayer player, string board, long score)
     {
@@ -224,11 +225,13 @@ public abstract class NetRoom
 
     /// <summary>
     /// The match of this room is over. The server's player service records <paramref name="results"/> after this tick and
-    /// rates the players with accounts by them (Elo): the players of <paramref name="winningTeam"/> win, or, without a
-    /// winning team (-1), the player with <see cref="NetResult.Place"/> 1; with neither it is a draw. The room takes no
-    /// new players from then on (see <see cref="Open"/>), and those in it stay until <see cref="Close"/> or until they
-    /// leave. A room ends one match: a second call does nothing, and is logged. For rounds in one room use
-    /// <see cref="SubmitScore"/>.
+    /// rates the players with accounts by them (Elo). Name everyone who played, also those who have left: one whom the
+    /// results do not name keeps their rating, so leaving would save them from a loss. The players of
+    /// <paramref name="winningTeam"/> win. Without a winning team (-1, or one that no player of the results is on), the
+    /// players with <see cref="NetResult.Place"/> 1 who are on no team win, and several of them draw with each other; if
+    /// there is none, it is a draw. The room takes no new players from then on, and those in it stay until
+    /// <see cref="Close"/> or until they leave. A room ends one match: a second call does nothing, and is logged. For
+    /// rounds in one room use <see cref="SubmitScore"/>.
     /// </summary>
     public void EndMatch(NetResult[] results, int winningTeam = -1)
     {
@@ -267,8 +270,8 @@ public abstract class NetRoom
 
     /// <summary>
     /// Whether new players are let into the room. A room is open when it is new. While it is not, none are sent there or
-    /// let in; those in it stay, and come back after a broken link. <see cref="EndMatch"/> and a server that stops close
-    /// it, and a server that stops keeps it closed.
+    /// let in; those in it stay, and come back after a short drop (within 20 seconds). <see cref="EndMatch"/>,
+    /// <see cref="Close"/> and a server that stops close it for good: setting this to true then does nothing.
     /// </summary>
     public bool Open
     {

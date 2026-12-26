@@ -96,8 +96,8 @@ public readonly record struct NetEntity(ulong Id)
 public readonly record struct NetPlayer(ulong Id, string Name);
 
 /// <summary>
-/// How a player did in a match, for <see cref="NetRoom.EndMatch"/>: their score, and their place, where 1 is the winner
-/// and 0 is none.
+/// How a player did in a match, for <see cref="NetRoom.EndMatch"/>: their score, and their place, where 1 is first
+/// (players with one place share it) and 0 is none.
 /// </summary>
 public readonly record struct NetResult(NetPlayer Player, long Score, int Place = 0);
 

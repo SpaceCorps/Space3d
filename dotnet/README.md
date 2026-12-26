@@ -240,18 +240,25 @@ public override void Left(NetPlayer player) => levels.Remove(player.Id);
 
 ### Results and leaderboards
 
-A room writes scores and results, its players read them. A player's program cannot write them, so a changed one
-cannot either.
+Only a room writes scores and results; its players read them. A changed player's program cannot write them, but it
+can send a room any message as often as it likes, so check what you count (the arena counts one greeting a second of
+each player).
 
 ```csharp
-// In a NetRoom: each player's points, and the end of the match.
+// In a NetRoom: each player's points, everyone who raced, and the end of the match.
 readonly Dictionary<ulong, long> points = [];
+readonly Dictionary<ulong, NetPlayer> racers = [];
+
+public override void Joined(NetPlayer player) => racers[player.Id] = player;
 
 void Finish()
 {
-    var order = Players.OrderByDescending(player => points.GetValueOrDefault(player.Id)).ToList();
-    foreach (var player in order) SubmitScore(player, "race.best", points.GetValueOrDefault(player.Id));
-    EndMatch([.. order.Select((player, at) => new NetResult(player, points.GetValueOrDefault(player.Id), at + 1))]);
+    // Those who left come behind those who stayed: leaving saves nobody from a loss.
+    long Standing(ulong id) => Players.Any(player => player.Id == id) ? points.GetValueOrDefault(id) : -1;
+    foreach (var (id, player) in racers) SubmitScore(player, "race.best", points.GetValueOrDefault(id));
+    // Equal points, equal place: two players of place 1 both win.
+    EndMatch([.. racers.Values.Select(player => new NetResult(player, points.GetValueOrDefault(player.Id),
+        1 + racers.Keys.Count(other => Standing(other) > Standing(player.Id))))]);
     Close("the race is over");
 }
 ```
@@ -263,18 +270,21 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
 ```
 
 - **Boards.** A board is named as a key of saved data is (1 to 64 of `A-Z a-z 0-9 _ . -`), and keeps each player's
-  highest score: a lower one changes nothing. `Net.Leaderboard` gives the best 1 to 100 (10 unless said) as
-  `NetScore(Rank, Name, Score, Me)`, players with one score sharing a rank; `Net.MyScore` gives the player's own row,
-  or null. Like `Net.Load` they call `failed` on a `ws://` address, and on a server that takes players with only a
-  name, what a room submits for them stands under a number.
+  highest score: a lower one changes nothing. A room sends only a score higher than those it submitted for the player
+  before, and each of those is a database write: submit when a round ends or a player leaves. `Net.Leaderboard` gives
+  the best 1 to 100 (10 unless said) as `NetScore(Rank, Name, Score, Me)`, players with one score sharing a rank;
+  `Net.MyScore` gives the player's own row, or null. Like `Net.Load` they call `failed` on a `ws://` address, and on a
+  server that takes players with only a name, what a room submits for them stands under a number.
 - **The end of a match.** `EndMatch` records the results once for the room (a second call does nothing, and is logged)
-  and rates the players with accounts (Elo): the players of `winningTeam` win, or without one the player of
-  `Place` 1, or else it is a draw. `Place` 0 means none. The room takes no new players from then on; those in it stay
-  until `Close` or until they leave. For rounds in one room use `SubmitScore` instead. Results and scores go to the
-  server's player service after the tick.
+  and rates the players with accounts (Elo). Name everyone who played, also those who left, or leaving saves them from
+  a loss. The players of `winningTeam` win; without one, those of `Place` 1 who are on no team (all, with quick play;
+  several draw with each other), or else it is a draw. `Place` 0 means none. The room takes no new players from then
+  on; those in it stay until `Close` or until they leave. For rounds in one room use `SubmitScore` instead. Results and
+  scores go to the server's player service after the tick.
 - **Open and Close.** A new room is open. While `Open` is false, quick play sends nobody there and nobody new is let
-  in; those in it stay, and come back after a broken link. `Close(why)` disconnects everyone with that reason, calls
-  `Left` for each and removes the room; their games may `Net.Connect()` again, for another one.
+  in; those in it stay, and come back after a short drop (within 20 seconds). After `EndMatch`, `Close` or a server
+  stop, setting it to true does nothing. `Close(why)` disconnects everyone with that reason, calls `Left` for each and
+  removes the room; their games may `Net.Connect()` again, for another one.
 - **Teams and ratings.** `TeamOf` and `RatingOf` give what matchmaking would: quick play makes no teams, so `TeamOf`
   is -1, and `RatingOf` is the account's rating when the player came (1500 for a new one, and on `ws://`). Nothing
   matches players by it yet.

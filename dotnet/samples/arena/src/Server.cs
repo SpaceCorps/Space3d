@@ -6,6 +6,8 @@
 public sealed class ArenaRoom : NetRoom
 {
     readonly Dictionary<ulong, NetEntity> things = [];
+    // The tick of each player's last greeting that counted.
+    readonly Dictionary<ulong, uint> lastGreeting = [];
     int joined;
 
     public ArenaRoom()
@@ -13,6 +15,9 @@ public sealed class ArenaRoom : NetRoom
         On<Greet>((player, greet) =>
         {
             if (!things.TryGetValue(player.Id, out var thing)) return;
+            // One greeting a second counts: a changed program can send them as fast as it likes.
+            if (lastGreeting.TryGetValue(player.Id, out var at) && (Ticks - at) * Step < 1) return;
+            lastGreeting[player.Id] = Ticks;
             var score = Get<Score>(thing);
             score.Greetings++;
             Set(thing, score);
