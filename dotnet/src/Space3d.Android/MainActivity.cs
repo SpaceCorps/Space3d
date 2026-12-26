@@ -88,7 +88,7 @@ public sealed unsafe partial class MainActivity : NativeActivity
         while (list.ReadLine() is { } line)
         {
             var path = line.Replace('\\', '/');
-            using var from = assets.Open(path);
+            using var from = assets.Open($"game/{path}");
             using var bytes = new MemoryStream();
             from.CopyTo(bytes);
             files.Add((path, bytes.ToArray()));

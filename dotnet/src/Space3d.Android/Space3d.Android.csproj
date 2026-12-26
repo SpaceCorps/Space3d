@@ -32,8 +32,9 @@
     <Space3dAsset Include="$(Space3dGameFolder)assets/**">
       <InGame>assets/%(RecursiveDir)%(Filename)%(Extension)</InGame>
     </Space3dAsset>
+    <!-- In a folder of their own: a link that starts with `assets/` loses that on Linux and keeps it on Windows. -->
     <AndroidAsset Include="@(Space3dAsset)">
-      <Link>%(InGame)</Link>
+      <Link>game/%(InGame)</Link>
     </AndroidAsset>
     <AndroidNativeLibrary Include="$(Space3dLibraries)*/libspace3d_dotnet_native.so" />
   </ItemGroup>
