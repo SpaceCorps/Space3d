@@ -1,5 +1,5 @@
 name: C# bundle for a release
-# Adds what C# games need instead of a Rust build (dotnet/tools/bundle.sh) to a published release of the
+# Adds what C# games need instead of a Rust build (src/dotnet/tools/bundle.sh) to a published release of the
 # engine. A workflow of its own: when it fails, the release stays as it is, and it can be run again.
 on:
   # release.yml publishes with GITHUB_TOKEN, and GitHub starts no `release` workflow for that: so this
@@ -16,7 +16,7 @@ on:
         required: true
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
-    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/build-engine.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/player.mjs", "dotnet/tools/gameserver.mjs", "dotnet/tools/bundle/**", "dotnet/src/Space3d.Player/**", "dotnet/src/Space3d.Server/**", "crates/space3d-dotnet-server/**"]
+    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
 
 permissions:
   contents: read
@@ -69,24 +69,24 @@ jobs:
         with: { ref: "${{ needs.which.outputs.ref }}" }
       - uses: ./.github/actions/dotnet-tools
         with: { web: "${{ matrix.part == 'web' }}", cache: "false" }
-      - run: bash dotnet/tools/bundle.sh ${{ matrix.part }}
+      - run: bash src/dotnet/tools/bundle.sh ${{ matrix.part }}
         shell: bash
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-${{ matrix.part }}-${{ runner.os }}
           path: |
-            dotnet/artifacts/bundle/*.zst
-            dotnet/artifacts/bundle/*.zip
+            src/dotnet/artifacts/bundle/*.zst
+            src/dotnet/artifacts/bundle/*.zip
       # The server's library of the same system, built where the players' one is.
       - name: The engine library of the server
         if: matrix.part == 'native'
-        run: bash dotnet/tools/build-engine.sh server
+        run: bash src/dotnet/tools/build-engine.sh server
         shell: bash
       - uses: actions/upload-artifact@v7
         if: matrix.part == 'native'
         with:
           name: server-library-${{ runner.os }}
-          path: dotnet/artifacts/server
+          path: src/dotnet/artifacts/server
 
   # The desktop player and the server of each system, with the engine libraries of `build`, for the bundle of
   # the web part.
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/setup-dotnet@v6
-        with: { global-json-file: dotnet/global.json }
+        with: { global-json-file: src/dotnet/global.json }
       - uses: actions/download-artifact@v8
         with: { name: bundle-web-Linux, path: got }
       - uses: actions/download-artifact@v8
@@ -132,18 +132,71 @@ jobs:
           node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
           SPACE3D_BUNDLE_ID=$(tar -xOf got/web.tar page/bundle.json | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
           export SPACE3D_BUNDLE_ID
-          node dotnet/tools/player.mjs ${{ matrix.system }}
-          node dotnet/tools/pack.mjs player ${{ matrix.system }}
-          SPACE3D_SERVER_NATIVE="got/server/${{ matrix.server }}" node dotnet/tools/gameserver.mjs ${{ matrix.system }}
-          node dotnet/tools/pack.mjs server ${{ matrix.system }}
+          node src/dotnet/tools/player.mjs ${{ matrix.system }}
+          node src/dotnet/tools/pack.mjs player ${{ matrix.system }}
+          SPACE3D_SERVER_NATIVE="got/server/${{ matrix.server }}" node src/dotnet/tools/gameserver.mjs ${{ matrix.system }}
+          node src/dotnet/tools/pack.mjs server ${{ matrix.system }}
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-player-${{ runner.os }}
-          path: dotnet/artifacts/bundle/*.zip
+          path: src/dotnet/artifacts/bundle/*.zip
+
+  # What Android apps of games are built from: the engine's libraries for phones and emulators, built with the NDK of
+  # the runner (r28 or newer, for 16 KB pages) and checked by build-engine.sh, the dlls and android.props, with the id
+  # of the web part's bundle. An app is made from it before it is added.
+  android:
+    needs: [which, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml pins the toolchain: add the targets to that one, not to `stable`.
+      - run: rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-dotnet@v6
+        with: { global-json-file: src/dotnet/global.json }
+      - uses: actions/download-artifact@v8
+        with: { name: bundle-web-Linux, path: got }
+      - name: The Android libraries and their zip
+        run: |
+          node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
+          SPACE3D_BUNDLE_ID=$(tar -xOf got/web.tar page/bundle.json | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+          export SPACE3D_BUNDLE_ID
+          bash src/dotnet/tools/bundle.sh android
+      # What an author does with it, so that a release has no zip that makes no app: the game of its template, with the
+      # web part of the same release beside it, published and checked (tools/check-apk.sh).
+      - name: The .NET workload for Android, and the platform it builds for
+        working-directory: src/dotnet
+        run: |
+          dotnet workload install android --version 11.0.101.2
+          # The runner's SDK has its licences accepted: nothing to answer.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" < /dev/null > /dev/null
+      - name: An app of the template from the zip, checked
+        run: |
+          game="$RUNNER_TEMP/my-game"
+          mkdir -p "$game/space3d"
+          tar -xf got/web.tar -C "$game/space3d"
+          unzip -qo src/dotnet/artifacts/bundle/space3d-dotnet-android.zip -d "$game/space3d"
+          cp -r "$game/space3d/template/." "$game/"
+          # So that .NET takes the SDK of the workload above; the zips bring none of this.
+          cp src/dotnet/global.json "$RUNNER_TEMP/"
+          (cd "$game" && dotnet publish android -c Release \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME_21_X64")
+          JAVA_HOME="$JAVA_HOME_21_X64" bash src/dotnet/tools/check-apk.sh \
+            "$game/android/bin/Release/net11.0-android/publish/com.example.gemhunt-Signed.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-android
+          path: src/dotnet/artifacts/bundle/*.zip
 
   # Everything or nothing: a half bundle would be found by somebody.
   upload:
-    needs: [which, build, player]
+    needs: [which, build, player, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -153,11 +206,11 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/download-artifact@v8
-        with: { path: dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
-      - run: node dotnet/tools/pack.mjs sums
+        with: { path: src/dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
+      - run: node src/dotnet/tools/pack.mjs sums
       - name: Add the files to the release
         if: needs.which.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.which.outputs.tag }}
-        run: gh release upload "$TAG" dotnet/artifacts/bundle/space3d-dotnet-* --clobber
+        run: gh release upload "$TAG" src/dotnet/artifacts/bundle/space3d-dotnet-* --clobber
