@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The game as an Android app: `dotnet publish android -c Release` in the game's folder makes the APK (README.md).
+    The bundle says how: android.props of space3d-dotnet-android.zip, unpacked beside the rest of the bundle.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <!-- Yours, such as com.yourname.yourgame. A phone takes another id for another app. -->
+    <ApplicationId>com.example.gemhunt</ApplicationId>
+    <!-- The name under the icon. -->
+    <ApplicationTitle>Gem Hunt</ApplicationTitle>
+    <!-- A whole number that grows with each version you hand out. -->
+    <ApplicationVersion>1</ApplicationVersion>
+  </PropertyGroup>
+  <Import Project="$(Space3dBundle)/android.props" />
+</Project>

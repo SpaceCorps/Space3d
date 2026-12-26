@@ -1,0 +1,93 @@
+<Project>
+  <!--
+    How a game in C# becomes an Android app. The game's android/Game.Android.csproj imports this, and
+    `dotnet publish android -c Release` in the game's folder makes the APK, signed with this computer's debug key.
+    It needs the .NET workload `android`, a JDK 21 and an Android SDK; no Rust and no NDK.
+
+    The app is the game's code (src/), the files of assets/, the engine's library for each processor, and
+    MainActivity.cs, which starts the engine and gives it the game. The game's own AndroidManifest.xml, beside
+    its project, says how Android starts it.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Android 9: the engine's library is built for it. -->
+    <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+    <!-- Phones (arm64) and the emulators of a PC (x64). `-r android-arm64` makes an app for phones only. -->
+    <RuntimeIdentifiers Condition="'$(RuntimeIdentifiers)' == '' And '$(RuntimeIdentifier)' == ''">android-arm64;android-x64</RuntimeIdentifiers>
+    <!-- An APK, to install or to hand out. `-p:AndroidPackageFormats=aab` makes the bundle that Google Play wants. -->
+    <AndroidPackageFormats Condition="'$(AndroidPackageFormats)' == ''">apk</AndroidPackageFormats>
+    <!-- Not under Game or Space3d: Android's build makes a namespace of this name, which would hide those. -->
+    <RootNamespace>Space3dApp</RootNamespace>
+    <!-- The game's code is compiled as game.props compiles it. -->
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS8618</NoWarn>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- MainActivity.cs hands the engine a function of C#. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- So that the trace of what the game throws names the file and the line, as on a desktop. -->
+    <DebugType>embedded</DebugType>
+    <!--
+      For others (-c Release), the symbols name the sources from the game's folder, and say nothing of where that
+      lies: not by Source Link either, which names the folder of the game's repository.
+    -->
+    <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)=space3d/,$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/..'))=.</PathMap>
+    <EnableSourceLink Condition="'$(Configuration)' == 'Release'">false</EnableSourceLink>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(MSBuildThisFileDirectory)android/Space3d.dll;$(MSBuildThisFileDirectory)android/Space3d.Hosting.dll" />
+    <!-- Classes of a game are found by name, so the library that does it stays whole. -->
+    <TrimmerRootAssembly Include="Space3d" />
+    <Using Include="System;System.Collections.Generic;System.Linq;System.Numerics;Space3d" />
+    <Compile Include="../src/**/*.cs" LinkBase="game" />
+    <Compile Include="$(MSBuildThisFileDirectory)android/MainActivity.cs" Link="space3d/MainActivity.cs" />
+    <!-- Only for the processors of this build: a library for another would say that the app runs there. -->
+    <AndroidNativeLibrary Include="$(MSBuildThisFileDirectory)android/lib/arm64-v8a/libspace3d_dotnet_native.so"
+                          Condition="$([System.String]::Copy(';$(RuntimeIdentifiers);$(RuntimeIdentifier);').Contains(';android-arm64;'))" />
+    <AndroidNativeLibrary Include="$(MSBuildThisFileDirectory)android/lib/x86_64/libspace3d_dotnet_native.so"
+                          Condition="$([System.String]::Copy(';$(RuntimeIdentifiers);$(RuntimeIdentifier);').Contains(';android-x64;'))" />
+  </ItemGroup>
+
+  <!--
+    The game's files, packed into one asset that MainActivity unpacks. As assets of their own, a name that starts with
+    a dot would be left out of the APK, and on Windows one outside ASCII would fail the build.
+  -->
+  <Target Name="Space3dPackGame" BeforeTargets="_ComputeAndroidAssetsPaths">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <ZipDirectory SourceDirectory="$(MSBuildProjectDirectory)/../assets" DestinationFile="$(IntermediateOutputPath)space3d-game.zip"
+                  Overwrite="true" />
+    <ItemGroup>
+      <AndroidAsset Include="$(IntermediateOutputPath)space3d-game.zip" Link="space3d-game.zip" />
+      <FileWrites Include="$(IntermediateOutputPath)space3d-game.zip" />
+    </ItemGroup>
+  </Target>
+
+  <!-- What would build and then end on the device, or leave a part of the app out, is an error here. -->
+  <Target Name="Space3dCheck" BeforeTargets="BeforeBuild">
+    <PropertyGroup>
+      <Space3dFor>;$(RuntimeIdentifiers);$(RuntimeIdentifier);</Space3dFor>
+    </PropertyGroup>
+    <Error Condition="'$(AndroidManifest)' == ''"
+           Text="There is no AndroidManifest.xml beside $(MSBuildProjectFile): copy the one of space3d/template/android." />
+    <Error Condition="$(Space3dFor.Contains(';android-arm;')) Or $(Space3dFor.Contains(';android-x86;'))"
+           Text="The engine runs on 64-bit processors only: android-arm64 (phones) and android-x64 (emulators)." />
+    <Error Condition="$(Space3dFor.Contains(';android-arm64;')) And !Exists('$(MSBuildThisFileDirectory)android/lib/arm64-v8a/libspace3d_dotnet_native.so')"
+           Text="There is no engine library for arm64 in $(MSBuildThisFileDirectory)android: unpack space3d-dotnet-android.zip there." />
+    <Error Condition="$(Space3dFor.Contains(';android-x64;')) And !Exists('$(MSBuildThisFileDirectory)android/lib/x86_64/libspace3d_dotnet_native.so')"
+           Text="There is no engine library for x86_64 in $(MSBuildThisFileDirectory)android: unpack space3d-dotnet-android.zip there." />
+  </Target>
+
+  <!-- Files of different releases do not belong together: the web part, where it is unpacked too, says its own. -->
+  <Target Name="Space3dOneRelease" BeforeTargets="BeforeBuild"
+          Condition="Exists('$(MSBuildThisFileDirectory)page/bundle.json') And Exists('$(MSBuildThisFileDirectory)android/bundle.json')">
+    <PropertyGroup>
+      <Space3dPageAbout>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)page/bundle.json'))</Space3dPageAbout>
+      <Space3dPageId>$([System.Text.RegularExpressions.Regex]::Match($(Space3dPageAbout), '&quot;id&quot;:\s*&quot;(\w+)&quot;').Groups[1].Value)</Space3dPageId>
+      <Space3dAndroidAbout>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)android/bundle.json'))</Space3dAndroidAbout>
+      <Space3dAndroidId>$([System.Text.RegularExpressions.Regex]::Match($(Space3dAndroidAbout), '&quot;id&quot;:\s*&quot;(\w+)&quot;').Groups[1].Value)</Space3dAndroidId>
+    </PropertyGroup>
+    <Error Condition="'$(Space3dAndroidId)' != '' And '$(Space3dAndroidId)' != '$(Space3dPageId)'"
+           Text="The Android part in $(MSBuildThisFileDirectory)android is not of this release of the bundle: unpack space3d-dotnet-android.zip of the same release there." />
+  </Target>
+</Project>
