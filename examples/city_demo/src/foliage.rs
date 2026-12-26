@@ -124,7 +124,23 @@ pub fn jacaranda() -> ImageData {
     img
 }
 
+/// [`trunk`] for trees far away.
+pub fn trunk_far() -> MeshData {
+    space3d::render::lod::simplify_to(&trunk(), &Default::default(), 0.25).0
+}
+
 pub fn crown() -> MeshData {
+    sprays(9, 1.0, true)
+}
+
+/// [`crown`] for trees far away: a third of the sprays, larger and flat.
+pub fn crown_far() -> MeshData {
+    sprays(3, 1.6, false)
+}
+
+/// The leaves: 15 whorls of `per_whorl` sprays, `scale` times the size of the near ones and
+/// folded along the stem or flat.
+fn sprays(per_whorl: usize, scale: f32, folded: bool) -> MeshData {
     let mut leaves = MeshBuilder::new();
     let mut rng = Rng::new(67);
     // Graduated, asymmetric whorls. Each fork carries several tilted sprays.
@@ -136,7 +152,7 @@ pub fn crown() -> MeshData {
         let height = 3.28 + 3.46 * t;
         let length = (1.0 - t * t) * rng.range(1.48, 2.52);
         let center = Vec3::Y * height + dir * length;
-        for j in 0..9 {
+        for j in 0..per_whorl {
             let turn = a + rng.range(-1.5, 1.5);
             let across = Vec3::new(turn.cos(), rng.range(-0.15, 0.4), turn.sin()).normalize();
             let up = (Vec3::Y + across.cross(Vec3::Y) * rng.range(-1.35, 1.35)).normalize();
@@ -144,14 +160,15 @@ pub fn crown() -> MeshData {
                 + side * rng.range(-0.69, 0.69)
                 + dir * rng.range(-0.86, 0.48)
                 + Vec3::Y * rng.range(-0.55, 0.44);
-            let size = rng.range(0.82, 1.32);
+            let size = scale * rng.range(0.82, 1.32);
             let k = rng.range(0.74, 1.22) * (0.82 + t * 0.80);
             let tint = Vec4::new(k * rng.range(0.8, 1.2), k, k * 0.84, 1.0);
             let base = leaves.m.positions.len() as u32;
             // Fold each spray along the stem. The two halves catch light
             // independently and retain some depth from the side.
             let bend = across.cross(up) * rng.range(-0.49, 0.49);
-            for x in [-1.0_f32, 0., 1.] {
+            let columns: &[f32] = if folded { &[-1., 0., 1.] } else { &[-1., 1.] };
+            for &x in columns {
                 for y in [-1., 1.] {
                     let p = c + size * (across * x + up * y + bend * x.abs() - Vec3::Y * (0.15 * x.abs()));
                     let normal = (p - center + dir * 0.56 + Vec3::Y * 0.94).normalize_or(Vec3::Y);
@@ -159,7 +176,7 @@ pub fn crown() -> MeshData {
                     leaves.push_vertex(p, normal, [0.5 + 0.5 * u, 0.5 - 0.5 * y], tint);
                 }
             }
-            for b in [base, base + 2] {
+            for b in (base..).step_by(2).take(columns.len() - 1) {
                 leaves.m.indices.extend([b, b + 2, b + 3, b, b + 3, b + 1]);
             }
         }

@@ -28,6 +28,7 @@ mod coachwork;
 mod effects;
 mod flight;
 mod foliage;
+mod lod;
 mod mesh;
 mod people;
 mod procgen;
@@ -40,7 +41,6 @@ mod vehicles;
 use city::{CityData, LightSpot};
 use mesh::MeshBuilder;
 use procgen::{Facade, TextureSet};
-use space3d::assets::render::spawn_model;
 use space3d::particles::prelude::*;
 use space3d::prelude::*;
 use space3d::render::InstanceTransform;
@@ -76,9 +76,9 @@ struct Rest {
     walls: [Option<(TextureSet, f32)>; 4],
     glow: ImageData,
     leaf: ImageData,
-    trunk: MeshData,
+    trunks: [MeshData; 2],
     bark: Option<TextureSet>,
-    crown: MeshData,
+    crowns: [MeshData; 2],
     ripples: Vec<ImageData>,
 }
 
@@ -119,6 +119,8 @@ struct Car {
 /// Meshes and material handles shared across all traffic with the same paint.
 struct VehicleLod {
     far: MeshHandle,
+    /// [`Self::far`] with a fifth of its triangles, from [`lod::CARS_DISTANT`] on.
+    distant: MeshHandle,
     near: Rolling<MeshHandle>,
     mid: Option<(MeshHandle, usize)>,
     driver: Option<usize>,
@@ -285,6 +287,7 @@ fn add_game(app: &mut App, headless: bool) {
     app.add_system(Stage::Update, traffic);
     app.add_system(Stage::Update, pedestrians);
     app.add_system(Stage::Update, ripples);
+    app.add_system(Stage::PostUpdate, lod::squares);
     app.add_system(Stage::PostUpdate, street_lights);
     app.add_system(Stage::Last, screenshots);
     app.add_system(Stage::Last, report);
@@ -310,6 +313,18 @@ fn set_quality(ctx: &mut SystemCtx, q: GraphicsQuality) {
         None => ParticleSettings::for_quality(q),
     };
     *ctx.resources.expect_mut::<ParticleSettings>() = particles;
+    // Low: shadows near the camera only (the far ones cost another pass over most of the city) and
+    // fewer pixels than the tier's own 0.75, for integrated GPUs.
+    let low = q == GraphicsQuality::Low;
+    if low {
+        ctx.resources.expect_mut::<FrameSettings>().render_scale = 0.6;
+    }
+    let reach = knob("CITY_SHADOW_DISTANCE", if low { 120.0 } else { 360.0 });
+    for shadow in ctx.world.query_mut::<&mut DirectionalShadow>() {
+        if let ShadowFit::Camera { max_distance, .. } = &mut shadow.fit {
+            *max_distance = reach;
+        }
+    }
     ctx.resources.expect_mut::<Demo>().quality = Some(q);
 }
 
@@ -337,7 +352,7 @@ fn setup(ctx: &mut SystemCtx) {
         },
         DirectionalShadow::new().with_fit(ShadowFit::Camera {
             camera: None,
-            max_distance: knob("CITY_SHADOW_DISTANCE", 360.0),
+            max_distance: 360.0,
             receivers: None,
         }),
     ));
@@ -532,9 +547,9 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
             ],
             glow: procgen::glow_texture(),
             leaf: foliage::jacaranda(),
-            trunk: foliage::trunk(),
+            trunks: [foliage::trunk(), foliage::trunk_far()],
             bark: real::bark(low),
-            crown: foliage::crown(),
+            crowns: [foliage::crown(), foliage::crown_far()],
             ripples: foliage::ripple_frames(24, if low { 192 } else { 384 }),
         })),
         city: Some(space3d::tasks::spawn_compute(city::generate)),

@@ -8,6 +8,8 @@ use std::f32::consts::TAU;
 
 pub struct Model {
     pub far: MeshData,
+    /// `far` for cars a few pixels wide.
+    pub distant: MeshData,
     pub near: Rolling<MeshData>,
     pub half: f32,
     pub mid: Option<(usize, MeshData)>,
@@ -131,12 +133,14 @@ pub fn fleet(shells: &[Option<crate::coachwork::Shell>; 4]) -> Vec<Model> {
                 return Model {
                     near,
                     mid: Some((body, mid)),
+                    distant: crate::lod::distant_car(&far),
                     far,
                     half: length,
                 };
             }
             Model {
                 mid: None,
+                distant: crate::lod::distant_car(&car.build(false)),
                 far: car.build(false),
                 near: {
                     let [left, right] = [-1., 1.].map(|side| {
