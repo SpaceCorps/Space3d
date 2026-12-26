@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Space3d.Hosting for iOS: the same sources in a net11.0-ios library, so that IOS is defined and the calls of
+    Native.cs name the app's own program ("__Internal"), which has the engine in it. A net11.0 library cannot tell
+    that it is part of an iOS app. It is a project of its own, so that the .NET workload `ios`, which it needs, is
+    asked only of whoever builds the iOS app.
+  -->
+  <PropertyGroup>
+    <!-- Named: a library without a version gets an older iOS SDK (27.2) than an app (27.3). -->
+    <Space3dIosVersion Condition="'$(Space3dIosVersion)' == ''">27.3</Space3dIosVersion>
+    <TargetFramework>net11.0-ios$(Space3dIosVersion)</TargetFramework>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <!-- Space3d shows its internals to an assembly of this name. -->
+    <AssemblyName>Space3d.Hosting</AssemblyName>
+    <RootNamespace>Space3d.Hosting</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Space3d/Space3d.csproj" />
+    <Compile Include="../Space3d.Hosting/*.cs" />
+  </ItemGroup>
+</Project>
