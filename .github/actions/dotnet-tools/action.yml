@@ -1,5 +1,5 @@
 name: Tools for the C# bundle
-description: What dotnet/tools/bundle.sh needs. The versions come from the files that already name them.
+description: What src/dotnet/tools/bundle.sh needs. The versions come from the files that already name them.
 inputs:
   web:
     description: Also what the engine for the browser needs (wasm-bindgen, wasm-opt).
@@ -16,12 +16,12 @@ runs:
     - uses: Swatinem/rust-cache@v2
       if: inputs.cache == 'true'
       with:
-        workspaces: ". -> dotnet/artifacts/cargo"
+        workspaces: ". -> src/dotnet/artifacts/cargo"
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - uses: actions/setup-node@v7
       with: { node-version: 24 }
     - uses: actions/setup-dotnet@v6
-      with: { global-json-file: dotnet/global.json }
+      with: { global-json-file: src/dotnet/global.json }
     - name: System deps
       if: runner.os == 'Linux'
       shell: bash
@@ -35,7 +35,7 @@ runs:
       shell: bash
       run: |
         echo "bindgen=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}' Cargo.lock)" >> "$GITHUB_OUTPUT"
-        echo "binaryen=$(sed -n 's/^pub const BINARYEN_VERSION: &str = "\(.*\)";/\1/p' crates/space3d-cli/src/tools.rs)" >> "$GITHUB_OUTPUT"
+        echo "binaryen=$(sed -n 's/^pub const BINARYEN_VERSION: &str = "\(.*\)";/\1/p' src/crates/space3d-cli/src/tools.rs)" >> "$GITHUB_OUTPUT"
     - uses: taiki-e/install-action@v2
       if: inputs.web == 'true'
       with: { tool: "wasm-bindgen@${{ steps.wasm.outputs.bindgen }}" }

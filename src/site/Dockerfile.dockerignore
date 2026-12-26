@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+target
+.git
+.claude
+src/site/public/play
+src/site/dist
+src/dotnet/artifacts
+src/site/docs
