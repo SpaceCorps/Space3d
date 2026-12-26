@@ -230,3 +230,40 @@ to check batch ordering, material interning and mask iteration without the
 backend or a GPU. To time an executable rebuild after changing the parallel
 matrix gather threshold (31,744, 33,792 and the original 32,768 instances),
 run `python src/scripts/bench-shadow-edit.py --gather`.
+
+## Editing assets and multiplayer code
+
+Games can keep their existing imports. For example, `space3d_assets::edit::mesh::subdivide`
+calls the same function that the mesh crate tests. To iterate on one algorithm, run
+`cargo test --locked --profile iterate -p space3d-mesh-edit` or substitute the relevant
+package below.
+
+| Edit | Focused package | Also test before shipping |
+|---|---|---|
+| Mesh topology, normals, tangents, OBJ and glTF export | `space3d-mesh-edit` | `space3d-assets` for importer round trips and undo |
+| Image filters, painting, resampling, image history | `space3d-texture-edit` | `space3d-assets` for encoding, decoding and loading |
+| IDs, wire encoding, packet formats and delivery lanes | `space3d-replication-protocol` | `space3d-replication` for client and server interoperability |
+| Clocks, tick pacing, latency, packet loss and in-memory links | `space3d-replication-transport` | `space3d-replication` for WebSockets and game simulation |
+
+The editing libraries share `space3d-core` data types and build independently of each other.
+The transport library uses the protocol's tick, link ID and lane types. Neither network
+library depends on the ECS, HTTP, WebSockets or the database. Register plugins in the
+runtime crates, where the engine owns the resources. Keep tests that need two layers in
+the crate that already depends on both.
+
+### Reproduce a warm edit
+
+Use a disposable checkout with an idle Cargo cache. From the repository root, run
+`python src/scripts/bench-crate-edits.py` and then
+`python src/scripts/bench-crate-edits.py --parents`. The first run selects each small
+crate. The second rebuilds the corresponding asset or replication test binary.
+For a baseline, run the same script by absolute path from a checkout at `2140b2cd`.
+It detects the old source locations and builds the original packages.
+
+Each case warms `cargo test --locked --profile iterate -p PACKAGE --lib --no-run`.
+It varies the weld attribute tolerance, contrast clamp, packet block limit or tick
+slew rate twice, then restores the original value for the third sample. The times
+include Cargo startup, compilation and linking. Inspect the compiler output for
+unrelated rebuilds and repeat if any samples were discarded for lock contention.
+These measurements exclude test execution. Full builds can recompile dependent
+crates and relink games, so measure a game separately before making claims about it.
