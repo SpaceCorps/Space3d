@@ -16,6 +16,11 @@
     <RuntimeIdentifiers Condition="'$(RuntimeIdentifiers)' == '' And '$(RuntimeIdentifier)' == ''">android-arm64;android-x64</RuntimeIdentifiers>
     <!-- An APK, to install or to hand out. `-p:AndroidPackageFormats=aab` makes the bundle that Google Play wants. -->
     <AndroidPackageFormats Condition="'$(AndroidPackageFormats)' == ''">apk</AndroidPackageFormats>
+    <!--
+      The C# is in the APK in a Debug build too. .NET would else send it to the device beside the APK, and an APK
+      installed by itself would have none and end at its start.
+    -->
+    <EmbedAssembliesIntoApk Condition="'$(EmbedAssembliesIntoApk)' == ''">true</EmbedAssembliesIntoApk>
     <!-- Not under Game or Space3d: Android's build makes a namespace of this name, which would hide those. -->
     <RootNamespace>Space3dApp</RootNamespace>
     <!-- The game's code is compiled as game.props compiles it. -->
@@ -61,6 +66,32 @@
       <AndroidAsset Include="$(IntermediateOutputPath)space3d-game.zip" Link="space3d-game.zip" />
       <FileWrites Include="$(IntermediateOutputPath)space3d-game.zip" />
     </ItemGroup>
+  </Target>
+
+  <!--
+    MainActivity.cs writes Android's and Java's names with this alias of Mono.Android: with global::, a class of the
+    game named Android or Java would be found first, and the app would not build.
+  -->
+  <Target Name="Space3dAndroidNames" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferencePath Condition="'%(Filename)' == 'Mono.Android'">
+        <Aliases>global,space3d_android</Aliases>
+      </ReferencePath>
+    </ItemGroup>
+  </Target>
+
+  <!--
+    The zip dates every file 1980. A newer release, unpacked over an older one, would so look older than what was
+    built from that one, and MSBuild would keep the old C# beside the new engine library (the linker even keeps the
+    date on what it copies). So a file dated like that gets the date of now before a build, once, and all that is
+    made from it is made again.
+  -->
+  <Target Name="Space3dNewFiles" BeforeTargets="BeforeBuild">
+    <ItemGroup>
+      <Space3dAndroidPart Include="$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)android/**" />
+      <Space3dUnpacked Include="@(Space3dAndroidPart)" Condition="$([System.String]::Copy('%(ModifiedTime)').StartsWith('19'))" />
+    </ItemGroup>
+    <Touch Files="@(Space3dUnpacked)" ContinueOnError="true" />
   </Target>
 
   <!-- What would build and then end on the device, or leave a part of the app out, is an error here. -->

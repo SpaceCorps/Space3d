@@ -12,5 +12,8 @@
     <!-- A whole number that grows with each version you hand out. -->
     <ApplicationVersion>1</ApplicationVersion>
   </PropertyGroup>
-  <Import Project="$(Space3dBundle)/android.props" />
+  <Import Project="$(Space3dBundle)/android.props" Condition="Exists('$(Space3dBundle)/android.props')" />
+  <Target Name="Space3dNoAndroidPart" BeforeTargets="Restore;BeforeBuild" Condition="!Exists('$(Space3dBundle)/android.props')">
+    <Error Text="There is no android.props in $(Space3dBundle): unpack space3d-dotnet-android.zip of the release into that folder." />
+  </Target>
 </Project>
