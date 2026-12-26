@@ -44,10 +44,10 @@ jobs:
         shell: bash
         run: command -v clang >/dev/null || choco install llvm -y --no-progress
       - run: cargo build --release --locked -p space3d-cli --target ${{ matrix.target }}
-      - name: Package (scripts/package-cli.sh; the same script packages a local build)
+      - name: Package (src/scripts/package-cli.sh; the same script packages a local build)
         shell: bash
         run: |
-          asset=$(scripts/package-cli.sh "${{ matrix.target }}" "$VERSION")
+          asset=$(src/scripts/package-cli.sh "${{ matrix.target }}" "$VERSION")
           echo "ASSET=$(basename "$asset")" >> "$GITHUB_ENV"
       - name: Smoke test the packaged binary
         # x86_64-apple-darwin is cross-compiled on an Apple silicon runner.

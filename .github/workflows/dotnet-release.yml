@@ -1,5 +1,5 @@
 name: C# bundle for a release
-# Adds what C# games need instead of a Rust build (dotnet/tools/bundle.sh) to a published release of the
+# Adds what C# games need instead of a Rust build (src/dotnet/tools/bundle.sh) to a published release of the
 # engine. A workflow of its own: when it fails, the release stays as it is, and it can be run again.
 on:
   # release.yml publishes with GITHUB_TOKEN, and GitHub starts no `release` workflow for that: so this
@@ -16,7 +16,7 @@ on:
         required: true
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
-    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "dotnet/tools/bundle.sh", "dotnet/tools/build-engine.sh", "dotnet/tools/pack.mjs", "dotnet/tools/archive.mjs", "dotnet/tools/player.mjs", "dotnet/tools/gameserver.mjs", "dotnet/tools/bundle/**", "dotnet/src/Space3d.Hosting/**", "dotnet/src/Space3d.Player/**", "dotnet/src/Space3d.Server/**", "crates/space3d-dotnet-server/**"]
+    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
 
 permissions:
   contents: read
@@ -69,24 +69,24 @@ jobs:
         with: { ref: "${{ needs.which.outputs.ref }}" }
       - uses: ./.github/actions/dotnet-tools
         with: { web: "${{ matrix.part == 'web' }}", cache: "false" }
-      - run: bash dotnet/tools/bundle.sh ${{ matrix.part }}
+      - run: bash src/dotnet/tools/bundle.sh ${{ matrix.part }}
         shell: bash
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-${{ matrix.part }}-${{ runner.os }}
           path: |
-            dotnet/artifacts/bundle/*.zst
-            dotnet/artifacts/bundle/*.zip
+            src/dotnet/artifacts/bundle/*.zst
+            src/dotnet/artifacts/bundle/*.zip
       # The server's library of the same system, built where the players' one is.
       - name: The engine library of the server
         if: matrix.part == 'native'
-        run: bash dotnet/tools/build-engine.sh server
+        run: bash src/dotnet/tools/build-engine.sh server
         shell: bash
       - uses: actions/upload-artifact@v7
         if: matrix.part == 'native'
         with:
           name: server-library-${{ runner.os }}
-          path: dotnet/artifacts/server
+          path: src/dotnet/artifacts/server
 
   # The desktop player and the server of each system, with the engine libraries of `build`, for the bundle of
   # the web part.
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/setup-dotnet@v6
-        with: { global-json-file: dotnet/global.json }
+        with: { global-json-file: src/dotnet/global.json }
       - uses: actions/download-artifact@v8
         with: { name: bundle-web-Linux, path: got }
       - uses: actions/download-artifact@v8
@@ -132,14 +132,14 @@ jobs:
           node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
           SPACE3D_BUNDLE_ID=$(tar -xOf got/web.tar page/bundle.json | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
           export SPACE3D_BUNDLE_ID
-          node dotnet/tools/player.mjs ${{ matrix.system }}
-          node dotnet/tools/pack.mjs player ${{ matrix.system }}
-          SPACE3D_SERVER_NATIVE="got/server/${{ matrix.server }}" node dotnet/tools/gameserver.mjs ${{ matrix.system }}
-          node dotnet/tools/pack.mjs server ${{ matrix.system }}
+          node src/dotnet/tools/player.mjs ${{ matrix.system }}
+          node src/dotnet/tools/pack.mjs player ${{ matrix.system }}
+          SPACE3D_SERVER_NATIVE="got/server/${{ matrix.server }}" node src/dotnet/tools/gameserver.mjs ${{ matrix.system }}
+          node src/dotnet/tools/pack.mjs server ${{ matrix.system }}
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-player-${{ runner.os }}
-          path: dotnet/artifacts/bundle/*.zip
+          path: src/dotnet/artifacts/bundle/*.zip
 
   # Everything or nothing: a half bundle would be found by somebody.
   upload:
@@ -153,11 +153,11 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/download-artifact@v8
-        with: { path: dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
-      - run: node dotnet/tools/pack.mjs sums
+        with: { path: src/dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
+      - run: node src/dotnet/tools/pack.mjs sums
       - name: Add the files to the release
         if: needs.which.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.which.outputs.tag }}
-        run: gh release upload "$TAG" dotnet/artifacts/bundle/space3d-dotnet-* --clobber
+        run: gh release upload "$TAG" src/dotnet/artifacts/bundle/space3d-dotnet-* --clobber

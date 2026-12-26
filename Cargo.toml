@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*"]
-# third_party/: patched copies of crates.io crates (third_party/README.md), not members.
-exclude = ["target", "third_party"]
+members = ["src/crates/*", "src/examples/*"]
+# src/third_party/: patched copies of crates.io crates (src/third_party/README.md), not members.
+exclude = ["target", "src/third_party"]
 
 [workspace.package]
 version = "0.2.0"
@@ -18,75 +18,75 @@ authors = ["SpaceCorps"]
 # `cargo xtask`-style check lives in CI (see .github/workflows/deps.yml).
 [workspace.dependencies]
 # internal
-space3d = { path = "crates/space3d" }
-space3d-core = { path = "crates/space3d-core" }
-space3d-tasks = { path = "crates/space3d-tasks" }
-space3d-render-math = { path = "crates/space3d-render-math" }
-space3d-mesh-lod = { path = "crates/space3d-mesh-lod" }
-space3d-instance-layout = { path = "crates/space3d-instance-layout" }
-space3d-gpu = { path = "crates/space3d-gpu" }
-space3d-render-settings = { path = "crates/space3d-render-settings" }
-space3d-rt = { path = "crates/space3d-rt" }
-space3d-render-data = { path = "crates/space3d-render-data" }
-space3d-render-geometry = { path = "crates/space3d-render-geometry" }
-space3d-ibl = { path = "crates/space3d-ibl" }
-space3d-render-pipeline = { path = "crates/space3d-render-pipeline" }
-space3d-render-resources = { path = "crates/space3d-render-resources" }
-space3d-render-lighting = { path = "crates/space3d-render-lighting" }
-space3d-render-post = { path = "crates/space3d-render-post" }
-space3d-render-extract = { path = "crates/space3d-render-extract" }
-space3d-render-backend = { path = "crates/space3d-render-backend" }
-space3d-render = { path = "crates/space3d-render" }
-space3d-assets = { path = "crates/space3d-assets" }
-space3d-net = { path = "crates/space3d-net" }
-space3d-db = { path = "crates/space3d-db" }
-space3d-github = { path = "crates/space3d-github" }
-space3d-audio = { path = "crates/space3d-audio" }
-space3d-physics = { path = "crates/space3d-physics" }
-space3d-scene = { path = "crates/space3d-scene" }
-space3d-level = { path = "crates/space3d-level" }
-space3d-level-assets = { path = "crates/space3d-level-assets" }
-space3d-component-values = { path = "crates/space3d-component-values" }
-space3d-scene-ids = { path = "crates/space3d-scene-ids" }
-space3d-scene-loss = { path = "crates/space3d-scene-loss" }
-space3d-scene-outline = { path = "crates/space3d-scene-outline" }
-space3d-placement = { path = "crates/space3d-placement" }
-space3d-view-fit = { path = "crates/space3d-view-fit" }
-space3d-ground-grid = { path = "crates/space3d-ground-grid" }
-space3d-selection-outline = { path = "crates/space3d-selection-outline" }
-space3d-box-select = { path = "crates/space3d-box-select" }
-space3d-axis-widget = { path = "crates/space3d-axis-widget" }
-space3d-view-icons = { path = "crates/space3d-view-icons" }
-space3d-view-guides = { path = "crates/space3d-view-guides" }
-space3d-host-bridge = { path = "crates/space3d-host-bridge" }
-space3d-editor-protocol = { path = "crates/space3d-editor-protocol" }
-space3d-editor-reports = { path = "crates/space3d-editor-reports" }
-space3d-dotnet-wire = { path = "crates/space3d-dotnet-wire" }
-space3d-dotnet-bounds = { path = "crates/space3d-dotnet-bounds" }
-space3d-dotnet-files = { path = "crates/space3d-dotnet-files" }
-space3d-dotnet-gen = { path = "crates/space3d-dotnet-gen" }
-space3d-dotnet-rows = { path = "crates/space3d-dotnet-rows" }
-space3d-dotnet-scenes = { path = "crates/space3d-dotnet-scenes" }
-space3d-dotnet-steer-bench = { path = "crates/space3d-dotnet-steer-bench" }
-space3d-dotnet-host = { path = "crates/space3d-dotnet-host" }
-space3d-dotnet-window = { path = "crates/space3d-dotnet-window" }
-space3d-dotnet-schema = { path = "crates/space3d-dotnet-schema" }
-space3d-dotnet-server = { path = "crates/space3d-dotnet-server" }
-space3d-dotnet-client = { path = "crates/space3d-dotnet-client" }
-space3d-dotnet-online = { path = "crates/space3d-dotnet-online" }
-space3d-platform = { path = "crates/space3d-platform" }
-space3d-ui = { path = "crates/space3d-ui" }
-space3d-editor = { path = "crates/space3d-editor" }
-space3d-stories = { path = "crates/space3d-stories" }
-space3d-test-image = { path = "crates/space3d-test-image" }
-space3d-test = { path = "crates/space3d-test" }
-space3d-replication = { path = "crates/space3d-replication" }
-space3d-server = { path = "crates/space3d-server" }
-space3d-server-ops = { path = "crates/space3d-server-ops" }
-space3d-particle-data = { path = "crates/space3d-particle-data" }
-space3d-particles = { path = "crates/space3d-particles" }
-space3d-graph = { path = "crates/space3d-graph" }
-space3d-xr = { path = "crates/space3d-xr" }
+space3d = { path = "src/crates/space3d" }
+space3d-core = { path = "src/crates/space3d-core" }
+space3d-tasks = { path = "src/crates/space3d-tasks" }
+space3d-render-math = { path = "src/crates/space3d-render-math" }
+space3d-mesh-lod = { path = "src/crates/space3d-mesh-lod" }
+space3d-instance-layout = { path = "src/crates/space3d-instance-layout" }
+space3d-gpu = { path = "src/crates/space3d-gpu" }
+space3d-render-settings = { path = "src/crates/space3d-render-settings" }
+space3d-rt = { path = "src/crates/space3d-rt" }
+space3d-render-data = { path = "src/crates/space3d-render-data" }
+space3d-render-geometry = { path = "src/crates/space3d-render-geometry" }
+space3d-ibl = { path = "src/crates/space3d-ibl" }
+space3d-render-pipeline = { path = "src/crates/space3d-render-pipeline" }
+space3d-render-resources = { path = "src/crates/space3d-render-resources" }
+space3d-render-lighting = { path = "src/crates/space3d-render-lighting" }
+space3d-render-post = { path = "src/crates/space3d-render-post" }
+space3d-render-extract = { path = "src/crates/space3d-render-extract" }
+space3d-render-backend = { path = "src/crates/space3d-render-backend" }
+space3d-render = { path = "src/crates/space3d-render" }
+space3d-assets = { path = "src/crates/space3d-assets" }
+space3d-net = { path = "src/crates/space3d-net" }
+space3d-db = { path = "src/crates/space3d-db" }
+space3d-github = { path = "src/crates/space3d-github" }
+space3d-audio = { path = "src/crates/space3d-audio" }
+space3d-physics = { path = "src/crates/space3d-physics" }
+space3d-scene = { path = "src/crates/space3d-scene" }
+space3d-level = { path = "src/crates/space3d-level" }
+space3d-level-assets = { path = "src/crates/space3d-level-assets" }
+space3d-component-values = { path = "src/crates/space3d-component-values" }
+space3d-scene-ids = { path = "src/crates/space3d-scene-ids" }
+space3d-scene-loss = { path = "src/crates/space3d-scene-loss" }
+space3d-scene-outline = { path = "src/crates/space3d-scene-outline" }
+space3d-placement = { path = "src/crates/space3d-placement" }
+space3d-view-fit = { path = "src/crates/space3d-view-fit" }
+space3d-ground-grid = { path = "src/crates/space3d-ground-grid" }
+space3d-selection-outline = { path = "src/crates/space3d-selection-outline" }
+space3d-box-select = { path = "src/crates/space3d-box-select" }
+space3d-axis-widget = { path = "src/crates/space3d-axis-widget" }
+space3d-view-icons = { path = "src/crates/space3d-view-icons" }
+space3d-view-guides = { path = "src/crates/space3d-view-guides" }
+space3d-host-bridge = { path = "src/crates/space3d-host-bridge" }
+space3d-editor-protocol = { path = "src/crates/space3d-editor-protocol" }
+space3d-editor-reports = { path = "src/crates/space3d-editor-reports" }
+space3d-dotnet-wire = { path = "src/crates/space3d-dotnet-wire" }
+space3d-dotnet-bounds = { path = "src/crates/space3d-dotnet-bounds" }
+space3d-dotnet-files = { path = "src/crates/space3d-dotnet-files" }
+space3d-dotnet-gen = { path = "src/crates/space3d-dotnet-gen" }
+space3d-dotnet-rows = { path = "src/crates/space3d-dotnet-rows" }
+space3d-dotnet-scenes = { path = "src/crates/space3d-dotnet-scenes" }
+space3d-dotnet-steer-bench = { path = "src/crates/space3d-dotnet-steer-bench" }
+space3d-dotnet-host = { path = "src/crates/space3d-dotnet-host" }
+space3d-dotnet-window = { path = "src/crates/space3d-dotnet-window" }
+space3d-dotnet-schema = { path = "src/crates/space3d-dotnet-schema" }
+space3d-dotnet-server = { path = "src/crates/space3d-dotnet-server" }
+space3d-dotnet-client = { path = "src/crates/space3d-dotnet-client" }
+space3d-dotnet-online = { path = "src/crates/space3d-dotnet-online" }
+space3d-platform = { path = "src/crates/space3d-platform" }
+space3d-ui = { path = "src/crates/space3d-ui" }
+space3d-editor = { path = "src/crates/space3d-editor" }
+space3d-stories = { path = "src/crates/space3d-stories" }
+space3d-test-image = { path = "src/crates/space3d-test-image" }
+space3d-test = { path = "src/crates/space3d-test" }
+space3d-replication = { path = "src/crates/space3d-replication" }
+space3d-server = { path = "src/crates/space3d-server" }
+space3d-server-ops = { path = "src/crates/space3d-server-ops" }
+space3d-particle-data = { path = "src/crates/space3d-particle-data" }
+space3d-particles = { path = "src/crates/space3d-particles" }
+space3d-graph = { path = "src/crates/space3d-graph" }
+space3d-xr = { path = "src/crates/space3d-xr" }
 
 # core / ecs / math
 hecs = "0.11.4"
@@ -115,7 +115,7 @@ naga = "31.0.1"
 winit = "0.30.13"          # latest stable; 0.31 is still beta and egui 0.38 targets 0.30
 gilrs = "0.11.2"           # gamepads on desktop (Windows.Gaming.Input, evdev, IOKit); Apache-2.0/MIT
 egui = "0.38.1"
-egui-wgpu = { path = "third_party/egui-wgpu", features = ["winit"] }
+egui-wgpu = { path = "src/third_party/egui-wgpu", features = ["winit"] }
 egui-winit = "0.38.1"
 egui_extras = "0.38.1"
 raw-window-handle = "0.6.2"
@@ -179,7 +179,7 @@ argon2 = "0.6.0"
 clap = { version = "4.6.10", features = ["derive"] }
 include_dir = "0.7.4"
 tempfile = "3.27.0"
-# `space3d build --target web --release` writes .br / .gz copies (docs/web-size.md).
+# `space3d build --target web --release` writes .br / .gz copies (src/docs/web-size.md).
 brotli = "9.1.6"
 flate2 = "1.1.11"
 
@@ -230,10 +230,10 @@ inherits = "release"
 panic = "unwind"
 
 # egui's text layout with kinsoku (禁則処理) line breaking for Chinese and Japanese: a copy of
-# epaint with a small patch (third_party/README.md, third_party/epaint.kinsoku.patch). Every
+# epaint with a small patch (src/third_party/README.md, src/third_party/epaint.kinsoku.patch). Every
 # Space3d app, test and example lays text out with it; games add the same line, see
-# docs/ui.md "Chinese and Japanese line breaking". Keep its version equal to `egui` above:
-# after an egui bump run scripts/update-epaint.py (cargo only warns about an unused patch;
+# src/docs/ui.md "Chinese and Japanese line breaking". Keep its version equal to `egui` above:
+# after an egui bump run src/scripts/update-epaint.py (cargo only warns about an unused patch;
 # `epaint_resolves_to_the_vendored_kinsoku_copy` in space3d-ui fails).
 [patch.crates-io]
-epaint = { path = "third_party/epaint" }
+epaint = { path = "src/third_party/epaint" }

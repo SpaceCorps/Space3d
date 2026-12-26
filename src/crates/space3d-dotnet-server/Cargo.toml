@@ -1,0 +1,21 @@
+[package]
+name = "space3d-dotnet-server"
+description = "The game server of multiplayer games written in C#: the engine's server around the game's C# rooms"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib: `src/dotnet/src/Space3d.Server` loads it. rlib: its tests.
+crate-type = ["cdylib", "rlib"]
+
+# Native only: a server does not run in a browser.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+space3d-core.workspace = true
+space3d-dotnet-schema.workspace = true
+space3d-replication.workspace = true
+space3d-server.workspace = true
+tracing.workspace = true
+url.workspace = true
