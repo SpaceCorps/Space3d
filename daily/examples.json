@@ -1116,6 +1116,46 @@
     "examples/city_demo/src/windows.wgsl"
    ],
    "capture": "city_demo SPACE3D_SHOTS with CITY_CAM street views"
+  },
+  {
+   "id": "mesh-level-of-detail",
+   "example": "city_demo",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Mesh LOD in Rust: levels of detail for city traffic",
+   "tags": [
+    "performance",
+    "lod",
+    "mesh",
+    "examples"
+   ],
+   "blurb": "city_demo cars switch between rolling, mid and far meshes by camera distance with hysteresis; the engine's MeshLod and simplify functions do it for any mesh.",
+   "sources": [
+    "examples/city_demo/src/animation.rs",
+    "examples/city_demo/src/coachwork.rs",
+    "crates/space3d-render-backend/src/lod.rs",
+    "docs/graphics/frame.md"
+   ],
+   "capture": "city_demo SPACE3D_SHOTS and CITY_CAM street views"
+  },
+  {
+   "id": "procedural-vegetation",
+   "example": "jungle_shooter",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Procedural vegetation in Rust: an instanced jungle",
+   "tags": [
+    "procedural",
+    "vegetation",
+    "instancing",
+    "examples"
+   ],
+   "blurb": "jungle_shooter/src/flora.rs: jittered-grid scattering of trees, palms, ferns and grass as instances, with clearance rules and a fixed seed.",
+   "sources": [
+    "examples/jungle_shooter/src/flora.rs",
+    "examples/jungle_shooter/src/world.rs"
+   ],
+   "capture": "jungle_shooter JUNGLE_SHOTS=trail,jungle,above"
   }
  ]
 }
