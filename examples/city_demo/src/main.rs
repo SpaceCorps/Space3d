@@ -30,6 +30,7 @@ mod flight;
 mod foliage;
 mod lod;
 mod mesh;
+mod pace;
 mod people;
 mod procgen;
 mod props;
@@ -196,6 +197,7 @@ struct Demo {
     /// The rain-ripple normal maps of the puddles and the one showing.
     ripples: Vec<TextureHandle>,
     ripple_frame: usize,
+    pace: pace::Pace,
 }
 
 /// Marks a puddle mesh (its normal map plays the ripple frames).
@@ -278,10 +280,16 @@ fn add_game(app: &mut App, headless: bool) {
         timings: knob("CITY_REPORT", 0.0) > 0.5,
         ripples: Vec::new(),
         ripple_frame: 0,
+        pace: if headless || shots_from_env().is_some() || quality_from_env().is_some() {
+            pace::Pace::default()
+        } else {
+            pace::Pace::new()
+        },
     });
     app.add_system(Stage::Startup, setup);
     app.add_system(Stage::PreUpdate, choose_quality);
     app.add_system(Stage::Update, load_content);
+    app.add_system(Stage::Update, keep_pace);
     app.add_system(Stage::Update, controls);
     app.add_system(Stage::Update, drive_camera);
     app.add_system(Stage::Update, traffic);
@@ -510,6 +518,26 @@ fn choose_quality(ctx: &mut SystemCtx) {
     }
 }
 
+/// Once the city is there: a tier down while it runs too slowly.
+fn keep_pace(ctx: &mut SystemCtx) {
+    let dt = ctx.time().delta_secs();
+    let d = ctx.resources.expect_mut::<Demo>();
+    if d.sky.is_none() || !d.pace.frame(dt) {
+        return;
+    }
+    let lower = match d.quality {
+        Some(GraphicsQuality::Ultra) => GraphicsQuality::High,
+        Some(GraphicsQuality::High) => GraphicsQuality::Medium,
+        Some(GraphicsQuality::Medium) => GraphicsQuality::Low,
+        _ => {
+            d.pace.on = false;
+            return;
+        }
+    };
+    println!("city_demo: too slow, quality: {lower}");
+    set_quality(ctx, lower);
+}
+
 /// The assets are in (or embedded): generate the city off the frame.
 fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
     let facades = |kinds: [Facade; 2]| Textures {
@@ -692,6 +720,7 @@ fn controls(ctx: &mut SystemCtx) {
     if tier && let Some(q) = ctx.resources.expect::<Demo>().quality {
         let next = GraphicsQuality::ALL[(GraphicsQuality::ALL.iter().position(|&t| t == q).unwrap_or(0) + 1) % 4];
         println!("quality: {next}");
+        ctx.resources.expect_mut::<Demo>().pace.on = false;
         set_quality(ctx, next);
     }
     let cam = ctx.resources.expect::<Demo>().camera;
