@@ -496,7 +496,9 @@ impl RenderNode for ParticlesNode {
             crate::runtime::reserve_to(&mut self.sorted_uploaded, n);
             crate::runtime::reserve_to(&mut self.sort_keys, n);
         }
-        self.enabled = sim.settings.enabled;
+        // Device lost: nothing is uploaded below, so the buffers may be smaller than this frame's
+        // draws; no view draws particles until the renderer is recreated.
+        self.enabled = sim.settings.enabled && !ctx.frame.device_lost;
         self.plan_views(ctx, &sim.settings);
         let (bytes, created) = if ctx.frame.device_lost {
             (0, 0)

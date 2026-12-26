@@ -146,3 +146,38 @@ fn idle_plugin_changes_nothing() {
     assert_eq!(sw.bytes_uploaded, 0);
     assert_eq!(stats(&with).draw_calls, 0);
 }
+
+/// After a lost device nothing is uploaded any more, so the buffers keep the size of the last
+/// good frame while the simulation goes on: a frame with more particles than that must be
+/// dropped, not drawn past the end of the instance buffer.
+#[test]
+fn a_lost_device_drops_the_particles_instead_of_panicking() {
+    for backend in [ParticleBackend::Cpu, ParticleBackend::Gpu] {
+        let settings = ParticleSettings {
+            backend,
+            ..ParticleSettings::default()
+        };
+        let Some(mut app) = app_with(160, 90, settings) else {
+            return;
+        };
+        camera(&mut app, Vec3::new(0.0, 160.0, 220.0), Vec3::ZERO, SPACE);
+        app.spawn_effect(builtin::HIT_SPARK, EffectSpawn::at(Vec3::ZERO).seed(3));
+        app.step_ticks(2);
+        render(&mut app);
+        assert!(stats(&app).draw_calls > 0, "{backend:?}: drawn before the loss");
+
+        app.resources.expect::<space3d_render::Renderer>().device().destroy();
+        // The renderer learns of the loss in one of these frames.
+        app.step_ticks(3);
+        for i in 0..8 {
+            app.spawn_effect(builtin::EXPLOSION, EffectSpawn::at(Vec3::ZERO).seed(i));
+        }
+        app.step_ticks(12);
+        assert!(space3d_render::render_to_image(&mut app).is_none(), "{backend:?}");
+        assert_eq!(
+            stats(&app).backend,
+            Some(ParticleBackend::Cpu),
+            "{backend:?}: the CPU carries on"
+        );
+    }
+}
