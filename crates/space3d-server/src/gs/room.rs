@@ -434,8 +434,13 @@ impl RoomControl {
 pub struct PlayerDataLoaded {
     /// Player.
     pub player: PlayerId,
+    /// The keys that were asked for.
+    pub keys: Vec<String>,
     /// Entries (missing keys are absent).
     pub entries: Vec<space3d_replication::api::PlayerDataEntry>,
+    /// The fetch did not work (the store, the link to the player service, or no answer in time): `entries` is
+    /// empty and says nothing about what is saved.
+    pub failed: bool,
 }
 
 /// Drain handoff of a persistent room.

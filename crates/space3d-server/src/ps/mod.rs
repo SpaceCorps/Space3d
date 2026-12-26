@@ -792,17 +792,20 @@ fn apply_op(svc: Arc<PlayerService>, server: String, op: FleetUp) {
                 player,
                 keys,
             } => {
-                let entries = svc
-                    .store
-                    .get_data(player, keys)
-                    .wait()
-                    .await
-                    .and_then(Result::ok)
-                    .unwrap_or_default();
+                let read = match svc.store.get_data(player, keys).wait().await {
+                    Some(Ok(entries)) => Some(entries),
+                    Some(Err(e)) => {
+                        tracing::warn!(%player, error = %e, "reading player data failed");
+                        None
+                    }
+                    None => None,
+                };
+                let failed = read.is_none();
                 Some(FleetDown::PlayerData {
                     request_id,
                     player,
-                    entries,
+                    entries: read.unwrap_or_default(),
+                    failed,
                 })
             }
             _ => None,

@@ -124,9 +124,18 @@ fn apply_command(
                 entities,
             });
         }
-        RoomCommand::PlayerData { player, entries } => {
-            res.init::<Events<PlayerDataLoaded>>()
-                .send(PlayerDataLoaded { player, entries });
+        RoomCommand::PlayerData {
+            player,
+            keys,
+            entries,
+            failed,
+        } => {
+            res.init::<Events<PlayerDataLoaded>>().send(PlayerDataLoaded {
+                player,
+                keys,
+                entries,
+                failed,
+            });
         }
     }
 }
