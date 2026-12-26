@@ -55,6 +55,7 @@ function start() {
   rmSync(stdout, { force: true });
   rmSync(stderr, { force: true });
   // .NET's Console goes to NSLog, which writes to stderr too when that is a file; CFLOG_FORCE_STDERR says so again.
+  // The simulator opens both files itself and has a /tmp and a /var/folders of its own: the repository must be elsewhere.
   const said = simctl(180, ["launch", `--stdout=${stdout}`, `--stderr=${stderr}`, device, id],
     { SIMCTL_CHILD_CFLOG_FORCE_STDERR: "1" });
   pid = Number(/:\s*(\d+)/.exec(said)?.[1]);
