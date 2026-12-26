@@ -2,7 +2,7 @@
 
 use crate::abi::{Callbacks, LOADED_FAILED, LOADED_NOTHING, LOADED_VALUE, RoomInfo};
 use crate::data::{Answer, Data, Found};
-use crate::room::{CsThing, MatchInfo, Outbox, RoomCtx, here};
+use crate::room::{CsThing, Outbox, Results, RoomCtx, here};
 use space3d_core::{App, Entity, EventReader, Events, Resources, Stage, SystemCtx, TickRate};
 use space3d_dotnet_schema::{MessageSlot, MovementHost, MovementProblem, Protocol, install, message_slot};
 use space3d_replication::protocol::handshake::DisconnectCode;
@@ -11,6 +11,8 @@ use space3d_replication::{FromClient, MatchId, PlayerId, Replicated};
 use space3d_server::clock::{SystemUnixClock, UnixClock};
 use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
 use space3d_server::gs::room::{PlayerDataLoaded, RoomContext, RoomControl};
+use space3d_server::security::random_bytes;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -82,11 +84,17 @@ impl GameDefinition for CsGame {
         app.init_resource::<RoomControl>();
         app.add_event::<PlayerDataLoaded>();
         let created = app.resources.get::<RoomContext>().map(|c| c.created_ms);
-        let match_info = MatchInfo {
-            match_id: spec.match_id.unwrap_or(MatchId(spec.room_id.0)),
+        let results = Results {
+            // Without one of matchmaking, a random one. Not the room's number: a room that closed can be made again
+            // under it (by a ticket from before), and its match would count as recorded already.
+            match_id: spec
+                .match_id
+                .unwrap_or_else(|| MatchId(u64::from_le_bytes(random_bytes()))),
             room_id: spec.room_id,
             mode: spec.mode.clone(),
             started_ms: created.unwrap_or_else(|| SystemUnixClock.now_ms()),
+            ended: false,
+            best: HashMap::new(),
         };
         let mut rules = Rules {
             messages: vec![EventReader::default(); self.schema.messages.len()],
@@ -97,7 +105,7 @@ impl GameDefinition for CsGame {
             loaded: EventReader::default(),
             outbox: Outbox::default(),
             data: Data::new(info.tick_hz),
-            match_info,
+            results,
             started: false,
         };
         app.add_system_named(Stage::Update, "cs::room", move |ctx| rules.run(ctx));
@@ -194,7 +202,7 @@ struct Rules {
     loaded: EventReader,
     outbox: Outbox,
     data: Data,
-    match_info: MatchInfo,
+    results: Results,
     started: bool,
 }
 
@@ -232,7 +240,7 @@ impl Rules {
             outbox: &mut self.outbox,
             data: &mut self.data,
             control: &mut control,
-            info: &self.match_info,
+            results: &mut self.results,
             draining,
         };
         let result = tell(&self.room, &mut cx, tick, &mut self.started, calls);

@@ -11,7 +11,7 @@ use space3d_replication::server::NetServer;
 use space3d_replication::{ControlledBy, MatchId, NetId, PlayerId, Replicated, RoomId, Simulated, Target};
 use space3d_server::clock::{SystemUnixClock, UnixClock};
 use space3d_server::gs::room::{MatchResult, PlayerResult, RoomControl};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// The most bytes of the scene file that a thing is drawn as.
 const MOST_LOOK: usize = 128;
@@ -24,14 +24,18 @@ const MOST_WAIT: u32 = 10;
 /// On every thing that C# made. A room that is restored after a crash keeps no others.
 pub(crate) struct CsThing;
 
-/// What the results of a room's match say of it.
-pub(crate) struct MatchInfo {
-    /// Matchmaking's, else one made of the room's: the same however often the match ends, so that the player service
+/// What a room tells the player service of its match and its scores, and remembers of that.
+pub(crate) struct Results {
+    /// Matchmaking's, else one of this room's own: the same however often the match ends, so that the player service
     /// records it once.
     pub match_id: MatchId,
     pub room_id: RoomId,
     pub mode: String,
     pub started_ms: i64,
+    /// The match ended: the room takes no new players any more.
+    pub ended: bool,
+    /// The best score that went out, by player and board.
+    pub best: HashMap<(u64, String), i64>,
 }
 
 /// What the `s3ds_*` functions act on.
@@ -42,7 +46,7 @@ pub(crate) struct RoomCtx<'a> {
     pub(crate) outbox: &'a mut Outbox,
     pub(crate) data: &'a mut Data,
     pub(crate) control: &'a mut RoomControl,
-    pub(crate) info: &'a MatchInfo,
+    pub(crate) results: &'a mut Results,
     /// The server stops: the room takes no new players any more.
     pub(crate) draining: bool,
 }
@@ -178,7 +182,13 @@ impl RoomCtx<'_> {
         let Some(board) = key_of(board).filter(|_| player != 0) else {
             return false;
         };
-        self.control.submit_score(&board, PlayerId(player), score);
+        // A board keeps each player's highest, so only a higher score goes out: each one is a write of the player
+        // service's database.
+        let key = (player, board);
+        if self.results.best.get(&key).is_none_or(|best| score > *best) {
+            self.control.submit_score(&key.1, PlayerId(player), score);
+            self.results.best.insert(key, score);
+        }
         true
     }
 
@@ -192,16 +202,17 @@ impl RoomCtx<'_> {
             return false;
         }
         self.control.end_match(MatchResult {
-            match_id: self.info.match_id,
-            room_id: self.info.room_id,
-            mode: self.info.mode.clone(),
-            started_ms: self.info.started_ms,
+            match_id: self.results.match_id,
+            room_id: self.results.room_id,
+            mode: self.results.mode.clone(),
+            started_ms: self.results.started_ms,
             ended_ms: SystemUnixClock.now_ms(),
             winner_team,
             players,
             scores: Vec::new(),
             data: serde_json::Value::Null,
         });
+        self.results.ended = true;
         self.server.set_joinable(false);
         true
     }
@@ -217,10 +228,11 @@ impl RoomCtx<'_> {
     }
 
     pub(crate) fn set_open(&mut self, open: bool) {
-        // A server that stops closed its rooms, and they stay closed.
-        if !self.draining {
-            self.server.set_joinable(open);
+        // A server that stops closed its rooms, and a match that ended closed its own: they stay closed.
+        if self.draining || (open && self.results.ended) {
+            return;
         }
+        self.server.set_joinable(open);
     }
 
     pub(crate) fn kick(&mut self, player: u64, reason: &[u8]) -> bool {

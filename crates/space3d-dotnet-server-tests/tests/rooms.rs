@@ -6,7 +6,7 @@ use space3d_core::{App, Entity, EventReader, Events};
 use space3d_dotnet_schema::{CsInput, Look, MessageSlot, MovementHost, Pose, Protocol, StateSlot, install};
 use space3d_dotnet_server::CsGame;
 use space3d_dotnet_server::abi::{self, Callbacks, RoomInfo};
-use space3d_replication::api::{Assignment, LeaderboardRow, PlayerDataEntry};
+use space3d_replication::api::{Assignment, LeaderboardRow, PlayerDataEntry, SessionTokens};
 use space3d_replication::client::{ConnectionState, FailReason, Mispredicted, NetClient};
 use space3d_replication::harness::{ClientHandle, ClientSpec, HarnessConfig, NetHarness};
 use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
@@ -14,6 +14,7 @@ use space3d_replication::server::{PlayerJoined, PlayerLeft};
 use space3d_replication::{AppReplicationExt, ControlledBy, FromServer, MatchId, NetId, PlayerId, Simulated};
 use space3d_server::game::GameDefinition;
 use space3d_server::gs::room::{MatchResult, PlayerDataLoaded, RoomControl, RoomRequest};
+use space3d_server::lifecycle::LifecycleHandle;
 use space3d_server::testing::{TestCluster, TestClusterConfig};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -87,8 +88,9 @@ fn description(changed: bool, aim: bool) -> Vec<u8> {
 
 /// The C# room of these tests: each player has a runner; what a player says, everyone hears. `load <key>` and
 /// `save <key> <value>` ask for the player's saved data; `score <board> <score>` submits a score of the sender; `end`
-/// (or `end <winning team>`) ends the match with the sender first and the others second; `shut`, `open` and `open?` are
-/// whether newcomers are let in; `close <why>` closes the room; `who` tells the sender's team and rating.
+/// (or `end <winning team>`) ends the match with the sender first and the others second, `end-tie` with the others
+/// first and the sender second; `shut`, `open` and `open?` are whether newcomers are let in; `close <why>` closes the
+/// room; `who` tells the sender's team and rating.
 #[derive(Default)]
 struct Room {
     runners: Vec<(u64, u64)>,
@@ -328,6 +330,9 @@ unsafe fn results(room: *mut c_void, ctx: *mut c_void, player: u64, words: &str)
             .collect();
         if winning == "-bad" {
             players[0].player = 0;
+        }
+        if winning == "-tie" {
+            players.iter_mut().for_each(|line| line.place = 3 - line.place);
         }
         let (count, winning) = (players.len() as u32, winning.trim().parse().unwrap_or(-1));
         // SAFETY: the context is that of the call that runs, and `players` has `count` lines.
@@ -937,10 +942,15 @@ fn a_room_submits_scores_and_lets_newcomers_in_or_not() {
     joined_up(&mut h, &[alice]);
     let player = h.player(alice);
     let mut reader = EventReader::default();
+    // A board keeps each player's highest, so a score that is not higher than an earlier one does not go out.
     let words = [
         "score arena.points 12",
         "score bad/board 1",
         "score .. 2",
+        "score arena.points 12",
+        "score arena.points 5",
+        "score arena.points 13",
+        "score arena.wins 1",
         "who",
         "open?",
     ];
@@ -948,7 +958,8 @@ fn a_room_submits_scores_and_lets_newcomers_in_or_not() {
         exchange(&mut h, alice, &mut reader, &words),
         ["refused", "refused", "-1 1500", "open 1"]
     );
-    assert_eq!(asked(&mut h), [(player, "score arena.points 12".to_owned())]);
+    let sent = ["score arena.points 12", "score arena.points 13", "score arena.wins 1"];
+    assert_eq!(asked(&mut h), sent.map(|score| (player, score.to_owned())));
 
     assert_eq!(exchange(&mut h, alice, &mut reader, &["shut", "open?"]), ["open 0"]);
     let bob = join(&mut h, game.schema(), "bob");
@@ -956,6 +967,10 @@ fn a_room_submits_scores_and_lets_newcomers_in_or_not() {
     assert_eq!(exchange(&mut h, alice, &mut reader, &["open", "open?"]), ["open 1"]);
     let carol = join(&mut h, game.schema(), "carol");
     joined_up(&mut h, &[alice, carol]);
+    // Each player has their own best.
+    let mut other = EventReader::default();
+    assert!(exchange(&mut h, carol, &mut other, &["score arena.points 5"]).is_empty());
+    assert_eq!(asked(&mut h), [(h.player(carol), "score arena.points 5".to_owned())]);
 
     assert_eq!(
         exchange(&mut h, alice, &mut reader, &["close bye", "close "]),
@@ -985,11 +1000,10 @@ fn the_result_of_a_match_names_the_room_and_its_players_and_shuts_the_room() {
     assert_eq!(exchange(&mut h, alice, &mut reader, &["end 3"]), ["ended 1"]);
     let spec = game.dev_room_spec();
     let result = result(&mut h);
-    // Without one of matchmaking, the match is the room's: the player service records it once.
-    assert_eq!(
-        (result.match_id, result.room_id, result.mode.as_str()),
-        (MatchId(spec.room_id.0), spec.room_id, "dev")
-    );
+    // Without one of matchmaking, the match gets a number of its own, not the room's: the player service records a
+    // number once, and a room can be made again under its number.
+    assert_ne!(result.match_id, MatchId(spec.room_id.0));
+    assert_eq!((result.room_id, result.mode.as_str()), (spec.room_id, "dev"));
     assert!(result.started_ms > 0 && result.ended_ms >= result.started_ms);
     assert_eq!(result.winner_team, Some(3));
     let lines: Vec<_> = result
@@ -1002,6 +1016,10 @@ fn the_result_of_a_match_names_the_room_and_its_players_and_shuts_the_room() {
     assert_eq!(exchange(&mut h, alice, &mut reader, &["open?"]), ["open 0"]);
     let carol = join(&mut h, game.schema(), "carol");
     is_refused(&mut h, carol);
+    // Opening again lets nobody into a match that ended.
+    assert_eq!(exchange(&mut h, alice, &mut reader, &["open", "open?"]), ["open 0"]);
+    let dora = join(&mut h, game.schema(), "dora");
+    is_refused(&mut h, dora);
     assert!(h.client_net(alice).is_connected() && h.client_net(bob).is_connected());
 }
 
@@ -1046,6 +1064,21 @@ fn hears(cluster: &mut TestCluster, c: ClientHandle, words: &str) -> String {
     panic!("no answer to {words}");
 }
 
+/// The rating of a player, as the player service has it now.
+fn rating(cluster: &TestCluster, tokens: &SessionTokens) -> f64 {
+    let profile = cluster.api(tokens).me().block().expect("an answer");
+    profile.expect("a profile").rating
+}
+
+fn ratings_are(cluster: &mut TestCluster, players: &[SessionTokens], wanted: &[f64]) {
+    let mut now = Vec::new();
+    let settled = cluster.settle(Duration::from_secs(20), |c| {
+        now = players.iter().map(|tokens| rating(c, tokens)).collect();
+        now.iter().zip(wanted).all(|(now, wanted)| (now - wanted).abs() < 1e-6)
+    });
+    assert!(settled, "{now:?}, not {wanted:?}");
+}
+
 #[test]
 fn a_real_player_service_keeps_the_best_scores_and_rates_a_match_once() {
     let protocol = game().schema().clone();
@@ -1061,8 +1094,8 @@ fn a_real_player_service_keeps_the_best_scores_and_rates_a_match_once() {
     assert_eq!(hears(&mut cluster, a, "who"), "-1 1500");
 
     for (client, words) in [
-        (a, "score arena.points 10"),
         (a, "score arena.points 5"),
+        (a, "score arena.points 10"),
         (b, "score arena.points 7"),
     ] {
         send(cluster.client_mut(client), text(words));
@@ -1072,22 +1105,31 @@ fn a_real_player_service_keeps_the_best_scores_and_rates_a_match_once() {
     for _ in 0..2 {
         assert_eq!(hears(&mut cluster, a, "end"), "ended 1");
     }
-    send(cluster.client_mut(a), text("score arena.after 1"));
     cluster.step_ticks(30);
+    // The player service takes them in any order: wait for what they come to.
     let api = cluster.api(&players[0]);
-    let board = |name: &str| api.leaderboard(name, 10).block().expect("an answer").expect("a board");
-    // Sent in order: once this one is there, those before are done.
-    assert!(cluster.settle(Duration::from_secs(20), |_| !board("arena.after").is_empty()));
-    let rows: Vec<_> = board("arena.points")
-        .iter()
-        .map(|row: &LeaderboardRow| (row.rank, row.display_name.clone(), row.score))
-        .collect();
-    assert_eq!(rows, [(1, "alice".to_owned(), 10), (2, "bob".to_owned(), 7)]);
-    let rating = |cluster: &TestCluster, who: usize| {
-        let profile = cluster.api(&players[who]).me().block().expect("an answer");
-        profile.expect("a profile").rating
+    let rows = || -> Vec<_> {
+        let board = api
+            .leaderboard("arena.points", 10)
+            .block()
+            .expect("an answer")
+            .expect("a board");
+        board
+            .iter()
+            .map(|row: &LeaderboardRow| (row.rank, row.display_name.clone(), row.score))
+            .collect()
     };
-    let (won, lost) = (rating(&cluster, 0), rating(&cluster, 1));
+    let best = [(1, "alice".to_owned(), 10), (2, "bob".to_owned(), 7)];
+    assert!(
+        cluster.settle(Duration::from_secs(20), |c| rows() == best
+            && rating(c, &players[0]) != 1500.0),
+        "{:?}",
+        rows()
+    );
+    // And a moment for the second end, which changes nothing.
+    cluster.settle(Duration::from_millis(300), |_| false);
+    assert_eq!(rows(), best);
+    let (won, lost) = (rating(&cluster, &players[0]), rating(&cluster, &players[1]));
     assert!(
         (won - 1516.0).abs() < 1e-6 && (lost - 1484.0).abs() < 1e-6,
         "{won} {lost}"
@@ -1124,4 +1166,54 @@ fn a_real_player_service_keeps_the_best_scores_and_rates_a_match_once() {
         matches!(state, ConnectionState::Failed(FailReason::Disconnected(DisconnectCode::RoomClosed, why)) if why == "done for today"),
         "{state:?}"
     );
+}
+
+#[test]
+fn a_tie_for_first_place_is_a_draw_between_the_winners() {
+    let protocol = game().schema().clone();
+    let mut cluster = TestCluster::new(game(), TestClusterConfig::default());
+    let players = ["alice", "bob", "carol"].map(|name| cluster.guest(name));
+    let tickets = [0, 1, 2].map(|i| cluster.quick_play(&players[i], "play").expect("a room"));
+    let clients = tickets.map(|ticket| enter(&mut cluster, &protocol, &ticket));
+    connected(&mut cluster, &clients);
+    // Carol, who says it, is second; the two others are both first.
+    assert_eq!(hears(&mut cluster, clients[2], "end-tie"), "ended 1");
+    ratings_are(&mut cluster, &players, &[1508.0, 1508.0, 1484.0]);
+}
+
+#[test]
+fn a_room_that_is_made_again_under_its_number_rates_its_match_too() {
+    let protocol = game().schema().clone();
+    let mut cluster = TestCluster::new(game(), TestClusterConfig::default());
+    let players = ["alice", "bob", "carol", "dan"].map(|name| cluster.guest(name));
+    // Four tickets for one room: two are used before it closes, two after.
+    let tickets = [0, 1, 2, 3].map(|i| cluster.quick_play(&players[i], "play").expect("a room"));
+    assert!(tickets.iter().all(|ticket| ticket.room_id == tickets[0].room_id));
+    for pair in tickets.chunks(2) {
+        let [a, b] = [0, 1].map(|i| enter(&mut cluster, &protocol, &pair[i]));
+        connected(&mut cluster, &[a, b]);
+        assert_eq!(hears(&mut cluster, a, "end"), "ended 1");
+        send(cluster.client_mut(a), text("close over"));
+        assert!(cluster.run_until(600, |c| matches!(c.client_net(a).state(), ConnectionState::Failed(_))));
+        cluster.step_ticks(30);
+    }
+    ratings_are(&mut cluster, &players, &[1516.0, 1484.0, 1516.0, 1484.0]);
+}
+
+#[test]
+fn a_server_that_stops_keeps_its_rooms_closed() {
+    let protocol = game().schema().clone();
+    let mut cluster = TestCluster::new(game(), TestClusterConfig::default());
+    let alice = cluster.guest("alice");
+    let ticket = cluster.quick_play(&alice, "play").expect("a room");
+    let a = enter(&mut cluster, &protocol, &ticket);
+    connected(&mut cluster, &[a]);
+    assert_eq!(hears(&mut cluster, a, "open?"), "open 1");
+    let server = cluster.game_server_app("gs-1").expect("the game server");
+    server.resources.expect::<LifecycleHandle>().drain();
+    cluster.step_ticks(30);
+    assert_eq!(hears(&mut cluster, a, "open?"), "open 0");
+    send(cluster.client_mut(a), text("open"));
+    cluster.step_ticks(5);
+    assert_eq!(hears(&mut cluster, a, "open?"), "open 0");
 }

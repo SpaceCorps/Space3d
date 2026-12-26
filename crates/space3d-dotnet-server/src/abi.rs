@@ -366,8 +366,8 @@ pub unsafe extern "C" fn s3ds_kick(ctx: *mut c_void, player: u64, reason: *const
     }
 }
 
-/// Put a player's score on the leaderboard `board`, after this tick; a board keeps each player's highest. 1 if it is a
-/// player and a key.
+/// Put a player's score on the leaderboard `board`, after this tick; a board keeps each player's highest, so only one
+/// that is higher than the room's earlier ones goes out. 1 if it is a player and a key.
 ///
 /// # Safety
 ///
@@ -441,7 +441,8 @@ pub unsafe extern "C" fn s3ds_is_open(ctx: *mut c_void) -> u32 {
     unsafe { on(ctx, 0, |room| u32::from(room.is_open())) }
 }
 
-/// Whether new players are let into the room (0: not). A server that stops keeps its rooms closed.
+/// Whether new players are let into the room (0: not). A server that stops keeps its rooms closed, and a room whose
+/// match ended stays closed.
 ///
 /// # Safety
 ///
