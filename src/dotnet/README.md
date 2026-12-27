@@ -248,8 +248,8 @@ public override void Tick()
 - **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
   `"server"` in `game.json`, else `http://127.0.0.1:7777`. With `https://host` (or `https://host:port`) the player gets
   a guest account and joins a room by quick play, a match or a lobby; `http://` is only for this computer (`localhost`,
-  `127.0.0.1`, `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which the server
-  allows only when it listens on this computer alone.
+  `127.0.0.1`, `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which
+  the server allows only when it listens on this computer alone.
 - **Accounts.** One guest account for each device and server, made at the first join. All that is kept on the device is
   a random secret: on the desktop in `online.db` in the folder `Space3d` of the local application data
   (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
