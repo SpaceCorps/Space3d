@@ -339,3 +339,53 @@ include Cargo startup, compilation and linking. Inspect the compiler output for
 unrelated rebuilds and repeat if any samples were discarded for lock contention.
 These measurements exclude test execution. Full builds can recompile dependent
 crates and relink games, so measure a game separately before making claims about it.
+
+## Editing controller events and the asset browser
+
+* Run `cargo test -p space3d-gamepad` to change the stick dead zone, trigger thresholds,
+  device events or Android key and touch mapping. Tests inject `PadEvent` values
+  into `Pads` and inspect the same `space3d_input::Input` used by the game. The window
+  runner still owns device polling, focus and the decision to start gilrs.
+  Existing `space3d_platform::gamepad` imports work.
+* Run `cargo test -p space3d-editor-browser` for folder scans, the thumbnail cache,
+  tile selection and drag payloads. Keep an `AssetBrowser` across frames and handle
+  the returned `AssetAction` values in the host. The scene, prefab jobs, spawning
+  and undo history stay there. Games and editor extensions can keep importing
+  `space3d_editor::AssetBrowser`.
+
+These Windows timings cover warm rebuilds of the library test binary after a
+stick dead zone or tile width change. Package counts include the root, build and
+dev dependencies. The parent column includes rebuilding the changed dependency.
+
+| Edit | Packages before / focused / parent | Before | Focused | Parent |
+|---|---|---:|---:|---:|
+| Gamepad | 226 / 40 / 227 | 2.93 s | 1.45 s | 3.16 s |
+| Asset browser | 308 / 159 / 310 | 4.42 s | 2.32 s | 5.62 s |
+
+Each cell is the median of nine samples over three rounds for gamepad edits or
+six samples over two rounds for the browser. Seven attempts waited for a Cargo
+lock and were discarded. Both parent builds were slower overall. The platform
+parent alone ranged from 2.45 to 8.99 s under shared load. These measurements
+support running focused tests during edits. They do not predict launch times.
+
+We also tried putting the browser in `space3d-editor-tools`. Its two rounds gave
+5.24 / 2.25 / 5.81 s for 308 / 158 / 309 packages, with three lock waits excluded.
+The model editor depends on those tools, so changing one tile also recompiled
+the model editor. The standalone browser uses the same file helpers and avoids
+that rebuild. The small timing difference between layouts is within the observed
+variation. Both editor parent counts include the new gamepad dependency.
+
+To repeat on a primed shared cache, run the commands below from a disposable checkout
+of this change. Place a clean checkout of `4a69d987` at `../story-before`. Use the
+script from `1b00564` in a checkout of that revision to reproduce the intermediate
+editor tools layout with `--asset-browser`.
+
+```bash
+export CARGO_BUILD_JOBS=5 CARGO_NET_OFFLINE=true
+bench="$PWD/src/scripts/bench-crate-edits.py"
+for edit in --asset-browser --gamepad; do
+    (cd ../story-before && python "$bench" "$edit")
+    python "$bench" "$edit"
+    python "$bench" "$edit" --parents
+done
+```
