@@ -346,3 +346,70 @@ fn draw_compaction_is_order_preserving() {
         }
     }
 }
+
+/// Three distinct materials force three independent jobs. Turning the camera around
+/// must bring the rear cube back immediately. Compare actual GPU pixels with CpuDirect.
+#[test]
+fn offscreen_sources_skip_gpu_jobs_and_reenter_after_a_turn() {
+    use crate::{Camera3d, Mesh3d};
+    use space3d_core::{MeshData, Transform};
+    let Some(mut app) = headless_app(128, 96) else { return };
+    let best = app.resources.expect::<Renderer>().capabilities().best_draw_path;
+    if best == DrawPath::CpuDirect {
+        return;
+    }
+    let mesh = app.resources.expect_mut::<RenderAssets>().add_mesh(MeshData::cube(0.8));
+    for (p, color) in [
+        (Vec3::new(0.0, 0.0, -4.0), Vec4::new(1.0, 0.0, 0.0, 1.0)),
+        (Vec3::new(0.0, 0.0, 4.0), Vec4::new(0.0, 1.0, 0.0, 1.0)),
+        (Vec3::new(100.0, 0.0, -4.0), Vec4::ONE),
+    ] {
+        app.world
+            .spawn((Transform::from_xyz(p.x, p.y, p.z), Mesh3d(mesh), Material::unlit(color)));
+    }
+    let camera = app.world.spawn((Transform::default(), Camera3d::default()));
+    // Turning off frustum culling must also bypass the early-out.
+    set_path(&mut app, best);
+    app.resources.expect_mut::<RenderSettings>().frustum_culling = false;
+    let uncropped = crate::render_to_image(&mut app).expect("no culling");
+    assert_eq!(app.resources.expect::<Renderer>().frame.jobs.len(), 3);
+    app.resources.expect_mut::<RenderSettings>().frustum_culling = true;
+    let mut previous = None;
+    for angle in [0.0, std::f32::consts::PI, 0.0] {
+        app.world.get::<&mut Transform>(camera).unwrap().rotation = glam::Quat::from_rotation_y(angle);
+        set_path(&mut app, DrawPath::CpuDirect);
+        let reference = crate::render_to_image(&mut app).expect("CPU culling");
+        set_path(&mut app, best);
+        let actual = crate::render_to_image(&mut app).expect("GPU culling");
+        assert_eq!(differing_px(&reference, &actual), 0);
+        if let Some(last) = previous {
+            assert!(differing_px(&last, &actual) > 0);
+        }
+        if angle == 0.0 {
+            assert_eq!(differing_px(&uncropped, &actual), 0);
+        }
+        previous = Some(actual);
+        let renderer = app.resources.expect::<Renderer>();
+        assert_eq!(renderer.frame.jobs.len(), 1);
+        assert_eq!(renderer.gpu_error_count(), 0);
+    }
+
+    // A second view looking the other way still needs the rear cube.
+    app.world.get::<&mut Camera3d>(camera).unwrap().viewport = Some([0.0, 0.0, 0.5, 1.0]);
+    app.world.spawn((
+        Transform::default().with_rotation(glam::Quat::from_rotation_y(std::f32::consts::PI)),
+        Camera3d {
+            viewport: Some([0.5, 0.0, 0.5, 1.0]),
+            order: 1,
+            ..Camera3d::default()
+        },
+    ));
+    set_path(&mut app, DrawPath::CpuDirect);
+    let reference = crate::render_to_image(&mut app).expect("CPU split screen");
+    for path in paths_up_to(best).skip(1) {
+        set_path(&mut app, path);
+        let actual = crate::render_to_image(&mut app).expect("GPU split screen");
+        assert_eq!(differing_px(&reference, &actual), 0, "{path:?}");
+        assert_eq!(app.resources.expect::<Renderer>().frame.jobs.len(), 2, "{path:?}");
+    }
+}

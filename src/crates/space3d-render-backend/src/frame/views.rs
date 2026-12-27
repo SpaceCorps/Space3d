@@ -137,6 +137,24 @@ pub(crate) struct ViewData {
     pub(super) bind_group: usize,
 }
 
+/// Don't set up an indirect draw and compute job for a tiny ECS batch if every
+/// mesh is clearly outside this particular view. Large batches stay on the GPU.
+/// Test the full transformed sphere (including shear and an offset mesh origin).
+/// Ignore shadow size thresholds here and leave borderline cases to the shader.
+fn outside_view(matrices: &[[f32; 16]], order: &[u32], sphere: Sphere, frustum: &Frustum) -> bool {
+    order.iter().all(|&index| {
+        let m = Mat4::from_cols_array(&matrices[index as usize]);
+        let s = sphere.transformed(&m);
+        let point = s.center.extend(1.0);
+        // Include transform and plane magnitudes in the margin for large translated worlds.
+        let scale = m.w_axis.abs().max_element() + s.center.abs().max_element() + s.radius + 1.0;
+        frustum.planes.iter().any(|plane| {
+            let margin = 32.0 * f32::EPSILON * (scale + plane.w.abs());
+            plane.dot(point) < -s.radius - margin
+        })
+    })
+}
+
 /// ECS batches at or above this many instances are frustum-tested on all rayon workers.
 #[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_CULL: usize = 16_384;
@@ -196,6 +214,23 @@ pub(super) fn cull_mask(
         .zip(order.chunks(64))
         .map(|(w, items)| word(w, items))
         .sum()
+}
+
+#[test]
+fn early_rejection_keeps_edge_cases_and_mixed_batches() {
+    let frustum = Frustum::from_view_proj(&Mat4::IDENTITY);
+    let sphere = Sphere {
+        center: Vec3::new(-1.0, 0.0, 0.0),
+        radius: 0.5,
+    };
+    let matrices = [5.0, 2.5, 0.0, -4.0].map(|x| Mat4::from_translation(Vec3::new(x, 0.0, 0.5)).to_cols_array());
+    let outside = |indices: &[u32]| outside_view(&matrices, indices, sphere, &frustum);
+    assert!(outside(&[0, 3]));
+    assert!(!outside(&[0, 1])); // Tangent.
+    assert!(!outside(&[3, 0, 2])); // Last member overlaps.
+    let mut shear = Mat4::from_translation(Vec3::new(3.0, 0.0, 0.5));
+    shear.y_axis.x = 4.0;
+    assert!(!outside_view(&[shear.to_cols_array()], &[0], sphere, &frustum));
 }
 
 #[test]
@@ -421,6 +456,20 @@ impl FrameState {
             // culled and ordered on the CPU on every path.
             let sort = camera_view.filter(|_| f.scene.materials.sorts(&s));
             if gpu && s.cull != CullSource::None && fits && sort.is_none() {
+                // A source can be behind the player and still cast a shadow or be
+                // visible through a second camera. Never mark it hidden in the scene.
+                if culling && s.count <= 4 && matches!(s.buffer, SourceBuffer::Ecs) {
+                    let order = if f.scene.ecs_overflow {
+                        &f.scene.ecs_cut
+                    } else {
+                        &f.scene.ecs_order
+                    };
+                    let range = s.first as usize..(s.first + s.count) as usize;
+                    if outside_view(&f.scene.ecs_matrices, &order[range], s.mesh.sphere, frustum) {
+                        counts.culled += u64::from(s.count);
+                        continue;
+                    }
+                }
                 // GPU culling: reserve an output region, emit a job and an indirect draw.
                 if multi && !same_run {
                     *out_cursor = region_start;
