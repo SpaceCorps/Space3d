@@ -31,9 +31,11 @@ space3d-render-data = { path = "src/crates/space3d-render-data" }
 space3d-render-geometry = { path = "src/crates/space3d-render-geometry" }
 space3d-ibl = { path = "src/crates/space3d-ibl" }
 space3d-render-pipeline = { path = "src/crates/space3d-render-pipeline" }
+space3d-render-lod = { path = "src/crates/space3d-render-lod" }
 space3d-render-resources = { path = "src/crates/space3d-render-resources" }
 space3d-render-lighting = { path = "src/crates/space3d-render-lighting" }
 space3d-render-post = { path = "src/crates/space3d-render-post" }
+space3d-render-presentation = { path = "src/crates/space3d-render-presentation" }
 space3d-render-extract = { path = "src/crates/space3d-render-extract" }
 space3d-render-backend = { path = "src/crates/space3d-render-backend" }
 space3d-render = { path = "src/crates/space3d-render" }
@@ -76,8 +78,12 @@ space3d-dotnet-schema = { path = "src/crates/space3d-dotnet-schema" }
 space3d-dotnet-server = { path = "src/crates/space3d-dotnet-server" }
 space3d-dotnet-client = { path = "src/crates/space3d-dotnet-client" }
 space3d-dotnet-online = { path = "src/crates/space3d-dotnet-online" }
+space3d-input = { path = "src/crates/space3d-input" }
 space3d-platform = { path = "src/crates/space3d-platform" }
+space3d-ui-theme = { path = "src/crates/space3d-ui-theme" }
 space3d-ui = { path = "src/crates/space3d-ui" }
+space3d-editor-scene = { path = "src/crates/space3d-editor-scene" }
+space3d-editor-tools = { path = "src/crates/space3d-editor-tools" }
 space3d-editor = { path = "src/crates/space3d-editor" }
 space3d-stories = { path = "src/crates/space3d-stories" }
 space3d-test-image = { path = "src/crates/space3d-test-image" }
@@ -87,7 +93,9 @@ space3d-replication-transport = { path = "src/crates/space3d-replication-transpo
 space3d-replication = { path = "src/crates/space3d-replication" }
 space3d-server = { path = "src/crates/space3d-server" }
 space3d-server-ops = { path = "src/crates/space3d-server-ops" }
+space3d-server-security = { path = "src/crates/space3d-server-security", default-features = false }
 space3d-particle-data = { path = "src/crates/space3d-particle-data" }
+space3d-particle-sim = { path = "src/crates/space3d-particle-sim" }
 space3d-particles = { path = "src/crates/space3d-particles" }
 space3d-graph = { path = "src/crates/space3d-graph" }
 space3d-graph-editor = { path = "src/crates/space3d-graph-editor" }

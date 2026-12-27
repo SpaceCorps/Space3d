@@ -44,6 +44,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-tasks` | async runtime bridge (tokio native / wasm-bindgen-futures web), `Task`, `AsyncQueue` |
 | `space3d-render` | wgpu renderer: meshes, materials, cameras, lights, instancing, HDR frame modes + tonemapping, post (bloom, FXAA, vignette, CA, grain), RenderNode extension API, overlay stages, headless capture; see src/docs/graphics/ |
 | `space3d-particle-data` | Particle definitions, curve sampling, RON parsing and validation |
+| `space3d-particle-sim` | Spawn scheduling, layer sizing, deterministic tick replay and CPU particle kernels |
 | `space3d-particles` | GPU/CPU particle system: emitters, effect prefabs (RON), curves, flipbooks, soft particles, bridges; see src/docs/graphics/particles.md |
 | `space3d-mesh-edit` | CPU mesh operations, tangents and OBJ/glTF export |
 | `space3d-texture-edit` | RGBA8 image operations, brushes and image history without file codecs |
@@ -54,6 +55,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-replication` | multiplayer netcode shared by client + server (wasm-clean): transports, protocol, delta snapshots, interest, prediction/reconciliation, interpolation, test harness |
 | `space3d-replication-stall-tests` | tests of a server that falls behind its clients: nobody punished, everyone back in step |
 | `space3d-server-ops` | Native process lifecycle, clocks, health probes and metrics |
+| `space3d-server-security` | Native server configuration, secrets, room tickets, passwords, rate limits and bans |
 | `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see src/docs/server.md |
 | `space3d-db` | SQLite (rusqlite, native), KV + save slots + migrations, web fallback |
 | `space3d-github` | GitHub REST: releases, issues (crash reports), CI templates |
@@ -63,8 +65,12 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-level` | what a game needs to load `assets/scene.ron`: render component reprs, `MeshSource`, `Tags`, `RuntimeOnly`, `load_level` (re-exported as `space3d::level`) |
 | `space3d-level-assets` | shows the models and pictures that a level names by path (re-exported as `space3d::level_assets`); see src/docs/level-assets.md |
 | `space3d-graph` | visual scripting: node graphs (RON) on entities, deterministic fixed-tick interpreter with a step budget, node library, `graph_node!`; see src/docs/visual-scripting.md |
+| `space3d-input` | InputPlugin, injectable state and actions, keyboard layouts and touch gestures |
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
+| `space3d-ui-theme` | egui density presets, style synchronization and theme previews without the renderer |
 | `space3d-ui` | egui integration, debug overlay, profiler |
+| `space3d-editor-scene` | Editor scene operations, component access and undo history without the editor host |
+| `space3d-editor-tools` | Texture and project panels, egui widgets and file jobs without the editor host |
 | `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see src/docs/editor.md |
 | `space3d-editor-protocol` | the JSON messages between a framed editor and its page (Studio) |
 | `space3d-host-bridge` | web only: the parent page's messages in, JSON posts out |
@@ -82,6 +88,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-view-icons` | for editors: icons of lights, cameras and empty things |
 | `space3d-view-guides` | for editors: lines of a light's direction or range and a camera's view |
 | `space3d-stories` | storybook: registry + viewer + batch screenshotting |
+| `space3d-render-lod` | Camera-driven mesh level selection and fallback while meshes upload |
 | `space3d-render-resources` | GPU assets, node contracts, device capabilities and ray tracing |
 | `space3d-render-extract` | ECS batching, material caching and instance uploads |
 | `space3d-render-post` | post-processing, screen effects and transient texture pool |

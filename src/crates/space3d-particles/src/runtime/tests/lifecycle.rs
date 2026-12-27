@@ -216,7 +216,7 @@ fn catch_up_reset_equals_full_replay() {
         assert!(once.rt.log.frames.len() <= window as usize + 1, "bounded log");
     }
     assert!(once.rt.log.reset, "the log was trimmed");
-    once.sim.replay(&mut once.rt, 1200);
+    once.sim.replay(once.rt.replay_input(), 1200);
     assert_eq!(once.sim.resets, 1);
     // Entry indices (`misc[2]`) are internal handles whose reuse follows the replays; the
     // particles themselves are identical.

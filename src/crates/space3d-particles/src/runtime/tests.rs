@@ -70,7 +70,7 @@ impl Harness {
     /// Tick and replay (a renderer drawing every tick).
     fn step(&mut self) {
         self.tick();
-        self.sim.replay(&mut self.rt, self.settings.max_catchup_ticks);
+        self.sim.replay(self.rt.replay_input(), self.settings.max_catchup_ticks);
     }
     fn alive(&self) -> Vec<(usize, Particle)> {
         self.sim
@@ -396,7 +396,7 @@ fn cpu_backend_16k_within_budget() {
     let mut alive = 0;
     let ms = median_ms(60, || {
         h.tick();
-        h.sim.replay(&mut h.rt, 1200);
+        h.sim.replay(h.rt.replay_input(), 1200);
         crate::cpu::pack(
             &crate::cpu::PackInput {
                 rt: &h.rt,

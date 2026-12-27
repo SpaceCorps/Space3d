@@ -198,9 +198,20 @@ on the frame driver.
 | `space3d-ibl` | Environment baking, lighting compute shaders and BRDF lookup table |
 | `space3d-render-pipeline` | Pipeline cache, shader generation and validation, forward and depth WGSL |
 | `space3d-render-resources` | GPU assets and textures, cubemap uploads, device capabilities, render-node contracts, output and ray tracing |
+| `space3d-render-lod` | Runtime level selection, projected size, hysteresis and fallback to uploaded meshes |
 | `space3d-render-extract` | Instance uploads, ECS sorting and batching, material caching |
 | `space3d-render-post` | Bloom, exposure, grading, distortion, FXAA, screen effects and pooled textures |
+| `space3d-render-presentation` | HDR output policy and calibration, presentation shader, overlay registration and ordering |
 | `space3d-render-lighting` | Lighting, shadows, skybox and environment bindings |
+
+Run `cargo test --locked --profile iterate -p space3d-render-lod --lib` for camera-driven
+mesh selection. To check the actual GPU fallback and draw paths too, run
+`cargo test --locked --profile iterate -p space3d-render-backend --lib -- lod::tests a_level_without_a_mesh --test-threads=1`.
+
+Run `cargo test --locked --profile iterate -p space3d-render-presentation --lib`
+to check HDR settings, shader validation and overlay ordering without building the frame driver.
+For headless GPU coverage, run `cargo test --locked --profile iterate -p space3d-render --test hdr_output`
+and `cargo test --locked --profile iterate -p space3d-render --test it -- overlay:: overlay_stages:: capture_hdr::`.
 
 For example, after a shader change run
 `cargo test --locked --profile iterate -p space3d-render-pipeline --lib`.
@@ -230,6 +241,67 @@ to check batch ordering, material interning and mask iteration without the
 backend or a GPU. To time an executable rebuild after changing the parallel
 matrix gather threshold (31,744, 33,792 and the original 32,768 instances),
 run `python src/scripts/bench-shadow-edit.py --gather`.
+
+## Editing input, particles and editor tools
+
+Keep existing game imports. For a quick feedback loop, run
+`cargo test --locked --profile iterate -p space3d-input` or select another package below.
+
+| Edit | Focused package | Integration package |
+|---|---|---|
+| Action bindings, keyboard layout, pointer gestures and input events | `space3d-input` | `space3d-platform` owns windows and event dispatch |
+| Spawn scheduling, forces, CPU tick replay and packing math | `space3d-particle-sim` | `space3d-particles` owns effect handles, ECS and GPU resources |
+| Scene operations, component access and undo history | `space3d-editor-scene` | `space3d-editor` and `space3d-editor-host-tests` exercise the editor and its host bridge |
+| Texture panel, project files and shared editor widgets | `space3d-editor-tools` | `space3d-editor` hosts the tools |
+| Colors, spacing and egui styles | `space3d-ui-theme` | `space3d-ui` installs the theme |
+
+Run `cargo test --locked --profile iterate -p space3d-editor-scene --lib` to check scene edits.
+The editor still exports `components`, `history` and `scene_ops` at their original paths.
+
+For example, the simulation accepts an effect handle as a type parameter. A unit test
+can pass `()` and compare two ticks replayed together with the same ticks over two
+frames. The engine supplies its real handle and tests rendering in the integration
+package. The texture panel and the UI plugin share a theme without either owning
+the other's initialization code.
+
+### Timing these edits
+
+Use two disposable checkouts and the same toolchain and shared Cargo cache. From the
+checkout containing the split, save the absolute path to the benchmark. In Bash, run
+
+```bash
+bench="$PWD/src/scripts/bench-crate-edits.py"
+export CARGO_BUILD_JOBS=5
+(cd /path/to/checkout-at-13de66f7 && python "$bench" --tools)
+python "$bench" --tools
+python "$bench" --tools --parents
+```
+
+The script edits the long-press delay, pre-age series threshold, texture noise scale
+and tooltip delay. Each case warms the selected library test binary, then measures
+three rebuilds with `cargo test --locked --profile iterate -p PACKAGE --lib --no-run`.
+The last command measures the cost of rebuilding the original package after the split.
+Times include Cargo startup, compilation and linking. They exclude test execution,
+cold builds and game linking. Run on an idle machine. If Cargo reports a lock wait,
+the script discards that sample and retries for up to nine attempts per case. Check
+the sample counts and compiler output before comparing medians.
+
+To compare scene editing, run the same script with `--editor-scene` in checkouts
+before and after the split. This changes a label in the Add menu and then the
+editor's default window title. Run with `--editor-scene --parents` to include
+rebuilding the editor host after the label change.
+
+## Editing dedicated server configuration and security
+
+Use `cargo test --locked --profile iterate -p space3d-server-security --lib` for settings,
+room tickets, passwords, bans and rate limits. Add `--no-default-features` to check the
+build without password authentication. For the eight secret-loading scenarios, run
+`cargo test --locked --profile iterate -p space3d-server-secrets-tests --test it`.
+Both targets build independently of the server executable and database.
+
+The server still exposes `space3d_server::config`, `space3d_server::security` and
+`space3d_server::game::RoomSpec`. Run `cargo test --locked --profile iterate -p space3d-server`
+to check the integration with the room manager and player service.
 
 ## Editing assets and multiplayer code
 

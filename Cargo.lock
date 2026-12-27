@@ -543,7 +543,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.5",
  "shlex",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -5616,9 +5616,7 @@ version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "egui",
- "js-sys",
  "pollster",
- "ron",
  "serde",
  "serde_json",
  "space3d-assets",
@@ -5628,6 +5626,8 @@ dependencies = [
  "space3d-core",
  "space3d-editor-protocol",
  "space3d-editor-reports",
+ "space3d-editor-scene",
+ "space3d-editor-tools",
  "space3d-graph",
  "space3d-graph-editor",
  "space3d-ground-grid",
@@ -5706,6 +5706,38 @@ dependencies = [
  "serde_json",
  "space3d-editor-protocol",
  "space3d-editor-reports",
+]
+
+[[package]]
+name = "space3d-editor-scene"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d-core",
+ "space3d-level",
+ "space3d-level-assets",
+ "space3d-render",
+ "space3d-scene",
+ "space3d-scene-ids",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-editor-tools"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "js-sys",
+ "ron",
+ "serde",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-tasks",
+ "space3d-ui-theme",
+ "tempfile",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5801,6 +5833,22 @@ dependencies = [
  "space3d-instance-layout",
  "space3d-render-data",
  "wgpu",
+]
+
+[[package]]
+name = "space3d-input"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "js-sys",
+ "space3d-core",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "windows-sys 0.101.0",
+ "winit",
 ]
 
 [[package]]
@@ -5933,6 +5981,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-particle-sim"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "space3d-core",
+ "space3d-particle-data",
+ "tracing",
+]
+
+[[package]]
 name = "space3d-particles"
 version = "0.2.0"
 dependencies = [
@@ -5945,6 +6003,7 @@ dependencies = [
  "space3d-assets",
  "space3d-core",
  "space3d-particle-data",
+ "space3d-particle-sim",
  "space3d-render",
  "space3d-test",
  "tracing",
@@ -5993,6 +6052,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "pollster",
  "space3d-core",
+ "space3d-input",
  "space3d-render",
  "space3d-tasks",
  "tracing",
@@ -6049,9 +6109,11 @@ dependencies = [
  "space3d-render-extract",
  "space3d-render-geometry",
  "space3d-render-lighting",
+ "space3d-render-lod",
  "space3d-render-math",
  "space3d-render-pipeline",
  "space3d-render-post",
+ "space3d-render-presentation",
  "space3d-render-resources",
  "space3d-render-settings",
  "space3d-tasks",
@@ -6129,6 +6191,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-render-lod"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-core",
+ "space3d-render-data",
+ "space3d-render-math",
+ "space3d-render-resources",
+]
+
+[[package]]
 name = "space3d-render-math"
 version = "0.2.0"
 dependencies = [
@@ -6169,6 +6242,17 @@ dependencies = [
  "space3d-rt",
  "space3d-tasks",
  "thiserror 2.0.21",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-render-presentation"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "space3d-render-pipeline",
+ "space3d-render-resources",
  "tracing",
  "wgpu",
 ]
@@ -6367,14 +6451,11 @@ dependencies = [
 name = "space3d-server"
 version = "0.2.0"
 dependencies = [
- "argon2",
  "async-channel",
  "base64 0.23.1",
  "clap",
  "crossbeam-channel",
  "futures",
- "getrandom 0.4.4",
- "hmac",
  "parking_lot 0.13.0",
  "postcard",
  "proptest",
@@ -6388,6 +6469,7 @@ dependencies = [
  "space3d-scene",
  "space3d-server",
  "space3d-server-ops",
+ "space3d-server-security",
  "space3d-tasks",
  "tempfile",
  "thiserror 2.0.21",
@@ -6414,7 +6496,28 @@ dependencies = [
 name = "space3d-server-secrets-tests"
 version = "0.2.0"
 dependencies = [
- "space3d-server",
+ "space3d-server-security",
+]
+
+[[package]]
+name = "space3d-server-security"
+version = "0.2.0"
+dependencies = [
+ "argon2",
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "hmac",
+ "parking_lot 0.13.0",
+ "postcard",
+ "serde",
+ "serde_json",
+ "sha2",
+ "space3d-replication",
+ "space3d-tasks",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
@@ -6501,6 +6604,7 @@ dependencies = [
  "space3d-platform",
  "space3d-render",
  "space3d-stories",
+ "space3d-ui-theme",
  "toml",
  "tracing",
  "tracing-subscriber",
@@ -6515,6 +6619,13 @@ dependencies = [
  "space3d-core",
  "space3d-platform",
  "space3d-ui",
+]
+
+[[package]]
+name = "space3d-ui-theme"
+version = "0.2.0"
+dependencies = [
+ "egui",
 ]
 
 [[package]]
