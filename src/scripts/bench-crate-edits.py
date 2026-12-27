@@ -124,8 +124,13 @@ if __name__ == "__main__":
                        help="measure a model panel edit and a host edit")
     group.add_argument("--jungle-world", action="store_true", help="measure collision tests for a step height edit")
     group.add_argument("--jungle-build", action="store_true", help="measure the playable game for the same edit")
+    group.add_argument("--jungle-player", action="store_true", help="measure a player radius edit in the game binary")
     args = parser.parse_args()
-    if args.jungle_world or args.jungle_build:
+    if args.jungle_player:
+        measure_target("jungle_shooter", Path("src/examples/jungle_shooter/src/player.rs"),
+                       "RADIUS: f32 = 0.36", "RADIUS: f32 = 0.35", "RADIUS: f32 = 0.37",
+                       ["--bin", "jungle_shooter"], build=True)
+    elif args.jungle_world or args.jungle_build:
         measure_jungle(parents=args.parents, build=args.jungle_build)
     else:
         for case in args.cases:
