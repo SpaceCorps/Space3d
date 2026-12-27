@@ -392,6 +392,12 @@ impl PlayerServiceClient {
         self.authed(Method::POST, path, None::<&()>)
     }
 
+    /// Say whether this player is ready in the lobby; [`Self::lobby_action`] can only say that they are.
+    pub fn lobby_ready(&self, lobby_id: &str, ready: bool) -> Task<Result<LobbyState, OnlineError>> {
+        let path = format!("/v1/lobbies/{}/ready", encode(lobby_id));
+        self.authed(Method::POST, path, Some(&serde_json::json!({ "ready": ready })))
+    }
+
     /// Leaderboard top N (no auth).
     pub fn leaderboard(&self, board: &str, top: u16) -> Task<Result<Vec<LeaderboardRow>, OnlineError>> {
         let path = format!("/v1/leaderboards/{}?top={}", encode(board), top.max(1));

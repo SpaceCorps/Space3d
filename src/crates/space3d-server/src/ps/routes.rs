@@ -736,6 +736,7 @@ async fn lobby_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, 
         svc.now_ms(),
     );
     lobbies.set_build(&state.lobby_id, Build::new(&req.game_id, req.schema_hash));
+    lobbies.set_rating(&state.lobby_id, account.id, account.rating);
     drop(lobbies);
     Ok(Json(state))
 }
@@ -744,11 +745,12 @@ async fn lobby_join(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bo
     let who = require(&svc, &meta)?;
     let req: JoinLobbyRequest = parse_json(&body)?;
     let account = account_of(&svc, who.player()).await?;
-    svc.lobbies
-        .lock()
+    let mut lobbies = svc.lobbies.lock();
+    let state = lobbies
         .join(&req.code, account.id, &account.display_name, svc.now_ms())
-        .map(Json)
-        .map_err(lobby_err)
+        .map_err(lobby_err)?;
+    lobbies.set_rating(&state.lobby_id, account.id, account.rating);
+    Ok(Json(state))
 }
 
 async fn lobby_get(
@@ -795,6 +797,13 @@ async fn lobby_action(
 ) -> Res<LobbyState> {
     let who = require(&svc, &meta)?;
     let now = svc.now_ms();
+    let player = who.player();
+    // A start makes a room: it is of the account's budget of new rooms, which quick play draws on too. One that is
+    // refused costs nothing.
+    let start = action == "start";
+    if start && !svc.limits.lock().room_create.check(&player, svc.limiter_now()) {
+        return Err(limited(10_000, "too many new rooms"));
+    }
     let mut lobbies = svc.lobbies.lock();
     let result = match action.as_str() {
         "ready" => {
@@ -803,22 +812,28 @@ async fn lobby_action(
             } else {
                 parse_json::<ReadyBody>(&body)?.ready
             };
-            lobbies.ready(&id, who.player(), ready, now)
+            lobbies.ready(&id, player, ready, now)
         }
-        "start" => lobbies.start(&id, who.player(), now),
-        "leave" => lobbies.leave(&id, who.player(), now).and_then(|()| {
+        "start" => lobbies.start(&id, player, now),
+        "leave" => lobbies.leave(&id, player, now).and_then(|()| {
             lobbies
-                .view(&id, who.player())
+                .view(&id, player)
                 .map(|(_, s)| s)
                 // Left: the caller is no longer a member (answered as 404 below).
                 .ok_or_else(|| "left".to_owned())
         }),
         _ => return Err(api_err(404, "not_found", "unknown lobby action")),
     };
+    drop(lobbies);
     match result {
         Ok(state) => Ok(Json(state)),
         Err(e) if e == "left" => Err(api_err(404, "not_found", "left the lobby")),
-        Err(e) => Err(lobby_err(e)),
+        Err(e) => {
+            if start {
+                svc.limits.lock().room_create.refund(&player);
+            }
+            Err(lobby_err(e))
+        }
     }
 }
 

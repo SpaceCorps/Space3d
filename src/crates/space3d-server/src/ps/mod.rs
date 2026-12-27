@@ -54,7 +54,8 @@ pub struct Limiters {
     pub guest_ip: KeyedLimiter<IpAddr>,
     /// Quick-play requests per account.
     pub quick_play: KeyedLimiter<PlayerId>,
-    /// Rooms quick play may open per account (joining an open room is not limited by it).
+    /// Rooms an account may have made, by quick play and by starting a lobby (joining an open room is not limited by
+    /// it).
     pub room_create: KeyedLimiter<PlayerId>,
     /// Searches for a match per account: each can end in a room of its own.
     pub matchmaking: KeyedLimiter<PlayerId>,
@@ -64,8 +65,8 @@ pub struct Limiters {
 pub const QUICK_PLAY_PER_SEC: f64 = 1.0;
 /// See [`QUICK_PLAY_PER_SEC`].
 pub const QUICK_PLAY_BURST: f64 = 10.0;
-/// New rooms one account may open through quick play per minute (burst
-/// [`QUICK_PLAY_ROOMS_BURST`]): drop-in rooms outlive their creator by `empty_room_ttl`.
+/// New rooms one account may open per minute, through quick play and by starting lobbies (burst
+/// [`QUICK_PLAY_ROOMS_BURST`]): such rooms outlive their creator by `empty_room_ttl`.
 pub const QUICK_PLAY_ROOMS_PER_MIN: f64 = 6.0;
 /// See [`QUICK_PLAY_ROOMS_PER_MIN`].
 pub const QUICK_PLAY_ROOMS_BURST: f64 = 3.0;

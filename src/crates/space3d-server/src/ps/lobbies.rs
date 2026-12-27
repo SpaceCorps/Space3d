@@ -1,7 +1,8 @@
 //! Custom lobbies: joined only by their 6-character code (there is no lobby browser), host
-//! starts, allocated like a fixed-composition match (one team with every member). Long-poll
-//! friendly (`GET /v1/lobbies/{id}?wait=20` via a version counter that changes on every
-//! mutation).
+//! starts, allocated like a fixed-composition match (the room's spec has one team with every
+//! member, so quick play leaves it alone; the tickets name no team and carry each member's
+//! rating). Long-poll friendly (`GET /v1/lobbies/{id}?wait=20` via a version counter that
+//! changes on every mutation).
 //!
 //! Bounded: a host has at most one open lobby (creating another closes the previous one),
 //! lobbies idle for [`IDLE_OPEN_TTL_MS`] are closed, and codes are indexed (create/join are
@@ -29,6 +30,8 @@ struct Lobby {
     version: u64,
     state: LobbyState,
     assignments: BTreeMap<PlayerId, Assignment>,
+    /// The rating of each member as they came, for their ticket.
+    ratings: BTreeMap<PlayerId, f64>,
     updated_ms: i64,
 }
 
@@ -125,6 +128,7 @@ impl Lobbies {
                 version: 1,
                 state: state.clone(),
                 assignments: BTreeMap::new(),
+                ratings: BTreeMap::new(),
                 updated_ms: now_ms,
             },
         );
@@ -202,9 +206,29 @@ impl Lobbies {
             self.close(lobby_id, now_ms);
         } else {
             lobby.state.members.retain(|m| m.player_id != player);
+            lobby.ratings.remove(&player);
             Self::bump(lobby, now_ms);
         }
         Ok(())
+    }
+
+    /// Keep the rating of a member for their ticket: not part of what members see of each other.
+    pub fn set_rating(&mut self, lobby_id: &str, player: PlayerId, rating: f64) {
+        if let Some(lobby) = self.lobbies.get_mut(lobby_id)
+            && lobby.state.members.iter().any(|m| m.player_id == player)
+        {
+            lobby.ratings.insert(player, rating);
+        }
+    }
+
+    /// The rating that [`Self::set_rating`] kept.
+    pub fn rating(&self, lobby_id: &str, player: PlayerId) -> Option<f64> {
+        self.lobbies.get(lobby_id)?.ratings.get(&player).copied()
+    }
+
+    /// Who made the lobby.
+    pub fn host_of(&self, lobby_id: &str) -> Option<PlayerId> {
+        self.lobbies.get(lobby_id).map(|lobby| lobby.state.host)
     }
 
     /// Lobby view for `player` (members only; their own assignment only).
