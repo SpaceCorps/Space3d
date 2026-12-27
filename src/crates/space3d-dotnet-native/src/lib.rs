@@ -153,6 +153,29 @@ pub unsafe extern "C" fn s3d_finger(app: *mut App, what: u32, x: f32, y: f32) {
     input.inject_touch(1, phase, Vec2::new(x, y));
 }
 
+/// Pretend that the app left the screen (1) or came back (0), as on a phone, for the C# tests.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3d_background(app: *mut App, away: u32) {
+    // SAFETY: see the top.
+    let app = unsafe { &mut *app };
+    space3d::core::BackgroundHooks::run_all(&mut app.world, &mut app.resources, away != 0);
+}
+
+/// Where the button on the screen of `action` is: its middle, x then y in pixels, to `to`. 0 when it has none that
+/// a frame has placed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3d_button(app: *mut App, action: u32, to: *mut f32) -> u32 {
+    // SAFETY: see the top.
+    let buttons = &bridge(unsafe { &mut *app }).buttons;
+    let Some([min, max]) = buttons.of(action).map(|button| button.rect()).filter(|[min, max]| min != max) else {
+        return 0;
+    };
+    let middle = (min + max) / 2.0;
+    // SAFETY: C# has room for two numbers.
+    unsafe { to.cast::<[f32; 2]>().write_unaligned(middle.to_array()) };
+    1
+}
+
 /// A direct call from C#, see `space3d_dotnet_host::call`.
 #[unsafe(no_mangle)]
 pub extern "C" fn s3d_call(op: u32, length: u32) -> i32 {
