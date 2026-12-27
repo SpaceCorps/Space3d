@@ -19,6 +19,14 @@ CASES = [
      "SLEW_TICKS_PER_SEC: f64 = 1.0", "SLEW_TICKS_PER_SEC: f64 = 1.1", "SLEW_TICKS_PER_SEC: f64 = 1.2"),
 ]
 
+EDITOR_SCENE = [
+    ("editor", "scene_ops.rs", "editor-scene", "scene_ops.rs",
+     'AddKind::DirectionalLight => "Directional light"', 'AddKind::DirectionalLight => "Directional lamp"',
+     'AddKind::DirectionalLight => "Sun light"'),
+    ("editor", "lib.rs", "editor", "lib.rs",
+     'title: "Space3d Editor".into()', 'title: "Space3d Studio".into()', 'title: "Space3d Author".into()'),
+]
+
 TOOLS = [
     ("platform", "touch_pointer.rs", "input", "touch_pointer.rs",
      "long_press: 0.5,", "long_press: 0.6,", "long_press: 0.7,"),
@@ -78,7 +86,12 @@ def measure(parent, old_path, package, new_path, original, first, second, *, par
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parents", action="store_true", help="build the original package even after extraction")
-    parser.add_argument("--tools", action="store_true", help="measure input, particle simulation, editor tools and UI theme")
+    parser.set_defaults(cases=CASES)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--tools", action="store_const", const=TOOLS, dest="cases",
+                       help="measure input, particle simulation, editor tools and UI theme")
+    group.add_argument("--editor-scene", action="store_const", const=EDITOR_SCENE, dest="cases",
+                       help="measure a scene edit and a host edit")
     args = parser.parse_args()
-    for case in TOOLS if args.tools else CASES:
+    for case in args.cases:
         measure(*case, parents=args.parents)

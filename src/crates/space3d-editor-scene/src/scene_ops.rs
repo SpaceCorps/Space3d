@@ -83,7 +83,7 @@ impl AddKind {
 
     /// Where one goes when nobody says: the middle of the world, and what shines or looks at it a
     /// little off.
-    pub(crate) fn starting_place(self) -> Transform {
+    pub fn starting_place(self) -> Transform {
         match self {
             AddKind::DirectionalLight => {
                 Transform::from_xyz(0.0, 4.0, 0.0).looking_at(Vec3::new(-0.4, -1.0, -0.6), Vec3::Y)
@@ -95,7 +95,7 @@ impl AddKind {
     }
 
     /// Spawn one at `at` (not undoable).
-    pub(crate) fn spawn(self, world: &mut World, name: &str, at: Transform) -> Entity {
+    pub fn spawn(self, world: &mut World, name: &str, at: Transform) -> Entity {
         let e = world.spawn((Name(name.to_owned()), at));
         if let Some(mesh) = self.mesh() {
             let _ = world.insert(e, (mesh, new_material()));
@@ -125,7 +125,7 @@ pub fn add_entity(sys: &mut SystemCtx, history: &mut EditorHistory, kind: AddKin
 
 /// The colour of new things: a gray that shows their shape in the light of a lamp nearby too, where a
 /// bright one would be white all over.
-pub(crate) fn new_material() -> Material {
+pub fn new_material() -> Material {
     Material::srgb(0.55, 0.55, 0.55)
 }
 
@@ -148,7 +148,7 @@ pub fn subtree(world: &World, e: Entity) -> Vec<Entity> {
 
 /// `roots` and all their descendants, each once (parents first). Not what draws a model from a file:
 /// that comes and goes with the model by itself.
-pub(crate) fn subtrees(world: &World, roots: &[Entity]) -> Vec<Entity> {
+pub fn subtrees(world: &World, roots: &[Entity]) -> Vec<Entity> {
     if roots.is_empty() {
         return Vec::new();
     }
@@ -173,7 +173,7 @@ pub fn delete_entity(sys: &mut SystemCtx, history: &mut EditorHistory, e: Entity
 }
 
 /// Delete entities and everything below them, as one undo step. Those that are gone are passed over.
-pub(crate) fn delete_entities(sys: &mut SystemCtx, history: &mut EditorHistory, entities: &[Entity]) {
+pub fn delete_entities(sys: &mut SystemCtx, history: &mut EditorHistory, entities: &[Entity]) {
     let roots: Vec<Entity> = entities.iter().copied().filter(|&e| sys.world.contains(e)).collect();
     let Some(registry) = sys.resources.get::<ComponentRegistry>() else {
         return;
@@ -195,7 +195,7 @@ pub fn duplicate_entity(sys: &mut SystemCtx, history: &mut EditorHistory, e: Ent
 }
 
 /// [`duplicate_entity`] for several entities, as one undo step. Returns the copies of those given.
-pub(crate) fn duplicate_entities(sys: &mut SystemCtx, history: &mut EditorHistory, entities: &[Entity]) -> Vec<Entity> {
+pub fn duplicate_entities(sys: &mut SystemCtx, history: &mut EditorHistory, entities: &[Entity]) -> Vec<Entity> {
     let label = format!("Duplicate {}", names_of(sys.world, entities));
     let copies: Vec<Vec<Entity>> = entities.iter().filter_map(|&e| copy_with_children(sys, e)).collect();
     if !copies.is_empty() {
@@ -268,7 +268,7 @@ pub fn scene_entities(world: &mut World, registry: &ComponentRegistry) -> Vec<En
 
 /// The scene's entity that a click on `e` means: `e` itself, or the nearest one above what only
 /// exists while the game runs. `None` when nothing above it is of the scene.
-pub(crate) fn scene_ancestor(world: &World, e: Entity) -> Option<Entity> {
+pub fn scene_ancestor(world: &World, e: Entity) -> Option<Entity> {
     let mut found = Some(e);
     let mut seen = HashSet::new();
     let mut at = Some(e);
@@ -399,7 +399,7 @@ fn check_loads(world: &mut World, registry: &ComponentRegistry, scene: &Scene) -
 
 /// What [`mended`] says of a scene that is in `world` already, because the game loaded it. Nothing when
 /// it is another one that is there. An error when the scene cannot be loaded.
-pub(crate) fn mended_by_the_game(
+pub fn mended_by_the_game(
     world: &World,
     registry: &ComponentRegistry,
     scene: &Scene,
@@ -425,7 +425,7 @@ pub(crate) fn mended_by_the_game(
 
 /// Give entities of the world new ids until no two have the same, as [`space3d_scene_ids`] does for a
 /// file: the last one keeps it. Returns what to tell of it.
-pub(crate) fn renew_repeated_in(world: &mut World) -> Vec<String> {
+pub fn renew_repeated_in(world: &mut World) -> Vec<String> {
     let mut all: Vec<(Entity, StableId)> = world
         .query::<(Entity, &StableId)>()
         .iter()
@@ -495,7 +495,7 @@ pub fn load_scene(
 /// What is not as the file of `scene` says, now that it was loaded, and what the next save changes in
 /// it: ids that were there twice, parents that are not there, and components that did not come along
 /// because what they refer to is not there. `spawned` are its entities.
-pub(crate) fn mended(
+pub fn mended(
     world: &World,
     registry: &ComponentRegistry,
     scene: &Scene,

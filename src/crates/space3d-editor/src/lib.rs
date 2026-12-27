@@ -47,12 +47,10 @@
 
 mod asset_browser;
 pub mod camera;
-pub mod components;
 mod editor;
 pub mod graph_editor;
 mod graph_stories;
 mod hierarchy;
-pub mod history;
 mod host;
 mod inspector;
 mod model_editor;
@@ -60,7 +58,6 @@ pub mod panels;
 mod picking;
 mod prefab;
 mod scene_file;
-pub mod scene_ops;
 pub mod sim;
 mod storybook;
 mod sub_app;
@@ -68,6 +65,33 @@ mod view_tools;
 pub mod viewport;
 
 use space3d_editor_tools::{files, project, texture_editor, widgets};
+
+/// Registered component access and the components used by the editor.
+pub mod components {
+    pub use space3d_editor_scene::components::{
+        EditorInternal, MeshSource, TextureSource, can_remove, component_values, display_name, ensure_stable_id,
+        find_by_id, names, register_editor_components, remove_component, set_component_value,
+    };
+    pub(crate) use space3d_editor_scene::components::{find_all_by_id, names_of, short_name, shortened};
+}
+
+/// Undo and redo commands addressed by stable scene IDs.
+pub mod history {
+    pub use space3d_editor_scene::history::{EditCommand, EditorHistory, EntitySnapshot};
+    pub(crate) use space3d_editor_scene::history::{HistoryMark, Move, Under};
+}
+
+/// Create, duplicate and delete entities, and save and load scenes.
+pub mod scene_ops {
+    pub use space3d_editor_scene::scene_ops::{
+        AddKind, add_entity, clear_scene, delete_entity, duplicate_entity, load_scene, record_spawn,
+        resolve_mesh_sources, save_scene, scene_entities, session_only_render_state, subtree,
+    };
+    pub(crate) use space3d_editor_scene::scene_ops::{
+        delete_entities, duplicate_entities, mended, mended_by_the_game, new_material, renew_repeated_in,
+        scene_ancestor, subtrees,
+    };
+}
 
 pub use asset_browser::{
     AssetAction, AssetBrowser, AssetDrag, AssetEntry, AssetJobs, AssetKind, EditorAssetsPlugin, THUMBNAIL_SIZE,

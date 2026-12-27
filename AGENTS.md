@@ -69,6 +69,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
 | `space3d-ui-theme` | egui density presets, style synchronization and theme previews without the renderer |
 | `space3d-ui` | egui integration, debug overlay, profiler |
+| `space3d-editor-scene` | Editor scene operations, component access and undo history without the editor host |
 | `space3d-editor-tools` | Texture and project panels, egui widgets and file jobs without the editor host |
 | `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see src/docs/editor.md |
 | `space3d-editor-protocol` | the JSON messages between a framed editor and its page (Studio) |
