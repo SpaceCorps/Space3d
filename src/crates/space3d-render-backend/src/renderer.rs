@@ -324,7 +324,7 @@ pub struct Renderer {
 pub struct PrewarmRequest {
     /// Materials whose forward pipelines to build.
     pub materials: Vec<crate::Material>,
-    /// Instance layouts to build them for (the ECS layout is always included).
+    /// Instance layouts to build them for ([`Renderer::prewarm`] adds the ECS layout).
     pub layouts: Vec<&'static crate::InstanceLayout>,
     /// Extra color formats to build for (e.g. the capture format when windowed).
     pub formats: Vec<wgpu::TextureFormat>,
@@ -784,7 +784,15 @@ impl Renderer {
     /// frame's frame-wide overrides (shading model, normal maps, the casting light's filter);
     /// casters also get their depth pipeline when the last frame drew a shadow.
     pub fn prewarm(&mut self, request: &PrewarmRequest) {
-        self.prewarm_pipelines(request);
+        self.prewarm_pipelines(request, None);
+    }
+
+    /// Build pipelines for explicitly instanced materials before the first visible batch.
+    /// Uses only the requested layouts and the last frame's views (the primary display
+    /// before the first view). Resolves custom shaders directly from the asset store.
+    /// As with [`Self::prewarm`], unseen textures are assumed single-layer.
+    pub fn prewarm_instances(&mut self, request: &PrewarmRequest, assets: &crate::RenderAssets) {
+        self.prewarm_pipelines(request, Some(assets));
     }
 
     /// Where a cubemap is on its way to being usable as an environment, as of the last rendered
