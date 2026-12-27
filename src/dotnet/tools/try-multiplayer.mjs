@@ -277,6 +277,9 @@ try {
     const joins = (name) => Math.max(0, ...[...server.said().matchAll(new RegExp(`arena: ${name} has joined (\\d+) times`, "g"))].map((found) => Number(found[1])));
     const counted = names.map(joins);
     if (counted.includes(0)) throw new Error("the room counted no joins");
+    // The room's scores go to the player service after its tick, and the next run reads the board at once: give them
+    // the time to arrive.
+    await sleep(3000);
     const again = [];
     if (chrome) {
       const mark = chrome.lines.length;
