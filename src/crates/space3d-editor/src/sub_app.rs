@@ -14,7 +14,7 @@ use space3d_core::ImageData;
 use space3d_core::glam::Vec2;
 use space3d_platform::{Input, MouseButton};
 use space3d_render::{RenderError, Renderer};
-use space3d_tasks::Task;
+use space3d_tasks::{JoinOnDrop, Task};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
@@ -131,6 +131,20 @@ async fn web_renderer(width: u32, height: u32) -> Result<Renderer, RenderError> 
         })
 }
 
+/// A story renderer being created on a background thread, which is inside the graphics driver
+/// until it is done. Dropping this waits for it: a process that exits while the driver is still
+/// loading or unloading on another thread can abort (Linux: "pure virtual method called").
+pub(crate) type PendingRenderer = JoinOnDrop<Result<Renderer, RenderError>>;
+
+/// Why a [`LiveView`] has no (more) frames.
+#[derive(Debug)]
+enum Failure {
+    /// The sub-app panicked, or is gone: it is not run again.
+    App(String),
+    /// No renderer could be created: the sub-app runs on, unseen.
+    Renderer(String),
+}
+
 /// A sub-app with its own headless renderer whose frames are read back asynchronously and
 /// shown as an egui texture (used by the storybook viewer).
 ///
@@ -138,14 +152,16 @@ async fn web_renderer(width: u32, height: u32) -> Result<Renderer, RenderError> 
 /// canvas), frames are captured with `Renderer::capture` (never blocking the host frame) and
 /// the newest finished capture is displayed. Panics inside the sub-app are reported via
 /// [`LiveView::error`] when panics unwind — see [`panics_are_isolated`].
+///
+/// Dropping a view whose renderer is still being created waits for it (native).
 pub struct LiveView {
     app: SubApp,
     size: (u32, u32),
-    renderer: Option<Task<Result<Renderer, RenderError>>>,
+    renderer: Option<PendingRenderer>,
     capture: Option<Task<Result<ImageData, RenderError>>>,
     texture: Option<egui::TextureHandle>,
     image: Option<ImageData>,
-    error: Option<String>,
+    error: Option<Failure>,
     frames: u64,
     hovered: bool,
 }
@@ -167,7 +183,7 @@ impl LiveView {
         Self {
             app: SubApp::new(app),
             size: (width.max(1), height.max(1)),
-            renderer: Some(create_renderer(width.max(1), height.max(1))),
+            renderer: Some(JoinOnDrop::new(create_renderer(width.max(1), height.max(1)))),
             capture: None,
             texture: None,
             image: None,
@@ -175,6 +191,12 @@ impl LiveView {
             frames: 0,
             hovered: false,
         }
+    }
+
+    /// Close the view, handing back the renderer still being created for it (if any), so that
+    /// the caller chooses when to wait for it.
+    pub(crate) fn into_pending_renderer(self) -> Option<PendingRenderer> {
+        self.renderer
     }
 
     /// Render size in pixels.
@@ -189,7 +211,9 @@ impl LiveView {
 
     /// Error (panic in the sub-app, renderer creation failure...).
     pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        self.error.as_ref().map(|e| match e {
+            Failure::App(message) | Failure::Renderer(message) => message.as_str(),
+        })
     }
 
     /// Whether the renderer exists.
@@ -214,7 +238,7 @@ impl LiveView {
 
     /// Run `f` on the sub-app, catching panics.
     pub fn run(&mut self, f: impl FnOnce(&mut App)) {
-        if self.error.is_some() {
+        if matches!(self.error, Some(Failure::App(_))) {
             return;
         }
         let result = self
@@ -222,8 +246,8 @@ impl LiveView {
             .with(|app| std::panic::catch_unwind(AssertUnwindSafe(|| f(app))));
         match result {
             Some(Ok(())) => {}
-            Some(Err(payload)) => self.error = Some(panic_message(payload.as_ref())),
-            None => self.error = Some("app unavailable".into()),
+            Some(Err(payload)) => self.error = Some(Failure::App(panic_message(payload.as_ref()))),
+            None => self.error = Some(Failure::App("app unavailable".into())),
         }
     }
 
@@ -278,7 +302,10 @@ impl LiveView {
                         a.insert_resource(r);
                     });
                 }
-                Err(e) => self.error = Some(format!("renderer: {e}")),
+                Err(e) => {
+                    // A panic message stays: it says more.
+                    self.error.get_or_insert(Failure::Renderer(format!("renderer: {e}")));
+                }
             }
         }
         if let Some(task) = &mut self.capture
@@ -335,8 +362,8 @@ impl LiveView {
             None => {
                 let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
                 ui.painter().rect_filled(rect, 0.0, egui::Color32::from_gray(20));
-                let msg = match (&self.error, self.renderer.is_some()) {
-                    (Some(e), _) => e.clone(),
+                let msg = match (self.error(), self.renderer.is_some()) {
+                    (Some(e), _) => e.to_owned(),
                     (None, true) => "creating renderer...".to_owned(),
                     (None, false) => "waiting for first frame...".to_owned(),
                 };
