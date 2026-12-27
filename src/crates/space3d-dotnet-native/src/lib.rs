@@ -167,7 +167,11 @@ pub unsafe extern "C" fn s3d_background(app: *mut App, away: u32) {
 pub unsafe extern "C" fn s3d_button(app: *mut App, action: u32, to: *mut f32) -> u32 {
     // SAFETY: see the top.
     let buttons = &bridge(unsafe { &mut *app }).buttons;
-    let Some([min, max]) = buttons.of(action).map(|button| button.rect()).filter(|[min, max]| min != max) else {
+    let Some([min, max]) = buttons
+        .of(action)
+        .map(|button| button.rect())
+        .filter(|[min, max]| min != max)
+    else {
         return 0;
     };
     let middle = (min + max) / 2.0;
