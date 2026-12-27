@@ -1,5 +1,5 @@
-//! The way into a room, matches, the player's saved data and the leaderboards: a real server on this machine, and
-//! players whose C# is played by Rust.
+//! The way into a room, matches, lobbies, the player's saved data and the leaderboards: a real server on this
+//! machine, and players whose C# is played by Rust.
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
@@ -163,9 +163,46 @@ struct Game {
     name: String,
     /// How long the search for a match has been, as `Net.Waited` has it.
     waited: f32,
+    /// The number that the lobby had when it was last asked about, and what it said, as `Net.Lobby` has it.
+    lobby_number: u32,
+    lobby: Option<Roster>,
     player: u64,
     /// The answers of loads, saves and leaderboards, by their numbers: the outcome, and its text or rows.
     answers: Vec<(u32, u32, String)>,
+}
+
+/// A lobby: its code, whether the player hosts it, and who is in it: the account, whether ready, and whether host.
+#[derive(Debug)]
+struct Roster {
+    code: String,
+    hosting: bool,
+    me: u64,
+    members: Vec<(u64, bool, bool)>,
+}
+
+/// What `NET_LOBBY_STATE` answered.
+fn roster(answer: &[u8]) -> Option<Roster> {
+    let mut reply = Reader(answer);
+    if reply.u32().unwrap() == 0 {
+        return None;
+    }
+    let code = reply.text().unwrap().to_owned();
+    let hosting = reply.u32().unwrap() != 0;
+    let _most = reply.u32().unwrap();
+    let long = |reply: &mut Reader| u64::from(reply.u32().unwrap()) | u64::from(reply.u32().unwrap()) << 32;
+    let me = long(&mut reply);
+    let members = (0..reply.u32().unwrap()).map(|_| {
+        let account = long(&mut reply);
+        let (ready, host) = (reply.u32().unwrap() != 0, reply.u32().unwrap() != 0);
+        assert!(!reply.text().unwrap().is_empty(), "a member has a name");
+        (account, ready, host)
+    });
+    Some(Roster {
+        code,
+        hosting,
+        me,
+        members: members.collect(),
+    })
 }
 
 struct Csharp {
@@ -205,8 +242,15 @@ impl Csharp {
         let (own_status, own_why) = (reply.u32().unwrap(), reply.text().unwrap());
         game.name = reply.text().unwrap().to_owned();
         game.waited = reply.f32().unwrap();
+        let lobby = reply.u32().unwrap();
         if game.owns {
             (status, why) = (own_status, own_why.to_owned());
+        }
+        if lobby != game.lobby_number {
+            game.lobby_number = lobby;
+            game.lobby = (lobby != 0)
+                .then(|| roster(&ask(region, wire::NET_LOBBY_STATE)))
+                .flatten();
         }
         loop {
             let reply = ask(region, wire::NET_DATA);
@@ -321,6 +365,37 @@ impl Player {
     fn look_for(&self, url: &str, profile: &str, folder: &Path, mode: &str) {
         let folder = folder.to_str().unwrap();
         self.command(wire::NET_MATCH, &[url, "", profile, folder, mode]);
+    }
+
+    /// Make a lobby of at most `most` players, as `Net.Host` does.
+    fn host(&self, url: &str, folder: &Path, mode: &str, most: u32) {
+        let mut words = Writer::default();
+        for text in [url, "", "", folder.to_str().unwrap(), mode] {
+            words.text(text);
+        }
+        words.u32(most);
+        self.game().commands.push((wire::NET_HOST, words.0));
+    }
+
+    /// Go into a lobby, as `Net.Join` does.
+    fn join(&self, url: &str, folder: &Path, code: &str) {
+        let folder = folder.to_str().unwrap();
+        self.command(wire::NET_JOIN, &[url, "", "", folder, code]);
+    }
+
+    fn ready(&self, ready: bool) {
+        let mut words = Writer::default();
+        words.u32(ready.into());
+        self.game().commands.push((wire::NET_READY, words.0));
+    }
+
+    fn start_lobby(&self) {
+        self.command(wire::NET_START_LOBBY, &[]);
+    }
+
+    /// The code of the lobby that the player is in.
+    fn code(&self) -> String {
+        self.game().lobby.as_ref().expect("in a lobby").code.clone()
     }
 
     /// A load, a save (`id`, then `texts`) or a new name (`id` 0): who it is for, as `Net` writes it.
@@ -591,6 +666,110 @@ fn a_match_that_is_lost_is_over() {
         drop(game);
         assert!(matches!(player.client().state(), ConnectionState::Failed(_)));
     }
+}
+
+/// The player is in a lobby with so many in it.
+fn gathered(game: &Game, count: usize) -> bool {
+    game.status == wire::NET_LOBBY && game.lobby.as_ref().is_some_and(|lobby| lobby.members.len() == count)
+}
+
+fn all_online(games: &[&Game]) -> bool {
+    games.iter().all(|g| g.status == wire::NET_ONLINE)
+}
+
+#[test]
+fn two_gather_in_a_lobby_by_its_code_and_get_a_room_that_is_theirs_alone() {
+    let (port, db, seats) = (free_port(), Db::open_in_memory(), Seats::default());
+    let first = Server::start(Arena(protocol(false), None, seats.clone()), port, db.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.host(&first.url, folder.path(), "play", 4);
+    run_until(&mut [&mut one], "hosting", SOON, |g| gathered(g[0], 1));
+    // A code counts in small letters too.
+    two.join(&first.url, folder.path(), &one.code().to_lowercase());
+    run_until(&mut [&mut one, &mut two], "gathered", SOON, |g| {
+        gathered(g[0], 2) && gathered(g[1], 2)
+    });
+    {
+        let (host, guest) = (one.game(), two.game());
+        let (host, guest) = (host.lobby.as_ref().unwrap(), guest.lobby.as_ref().unwrap());
+        assert!(host.hosting && !guest.hosting);
+        assert_eq!(host.members, guest.members);
+        assert_eq!(host.members, [(host.me, false, true), (guest.me, false, false)]);
+    }
+    let ready = |games: &[&Game], ready: bool| {
+        let lobbies = games.iter().map(|g| g.lobby.as_ref().unwrap());
+        lobbies.into_iter().all(|lobby| lobby.members[1].1 == ready)
+    };
+    two.ready(true);
+    run_until(&mut [&mut one, &mut two], "ready", SOON, |g| ready(g, true));
+    two.ready(false);
+    run_until(&mut [&mut one, &mut two], "not ready", SOON, |g| ready(g, false));
+    // Only the host starts it.
+    two.start_lobby();
+    run_for(&mut [&mut one, &mut two], Duration::from_secs(2));
+    assert!(gathered(&one.game(), 2) && gathered(&two.game(), 2));
+
+    one.start_lobby();
+    run_until(&mut [&mut one, &mut two], "in the room", SOON, all_online);
+    assert_eq!(one.client().room_id(), two.client().room_id());
+    for player in [&one, &two] {
+        let game = player.game();
+        assert!(!game.owns && game.lobby.is_none(), "{:?}", game.lobby);
+        let way = [wire::NET_LOBBY, wire::NET_CONNECTING, wire::NET_ONLINE];
+        assert!(game.statuses.ends_with(&way), "{:?}", game.statuses);
+    }
+    run_until(&mut [&mut one, &mut two], "seated", SOON, |_| {
+        seats.lock().unwrap().len() == 2
+    });
+    assert!(seats.lock().unwrap().iter().all(|(_, team)| team.is_none()));
+
+    // The room is the lobby's: once it is lost, there is no other one like it.
+    drop(first);
+    let _second = server(port, db);
+    let over = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_OFFLINE && !g.why.is_empty());
+    run_until(&mut [&mut one, &mut two], "over", Duration::from_secs(60), over);
+    run_for(&mut [&mut one, &mut two], Duration::from_secs(5));
+    for player in [&one, &two] {
+        assert_eq!(player.game().status, wire::NET_OFFLINE);
+        assert!(matches!(player.client().state(), ConnectionState::Failed(_)));
+    }
+}
+
+#[test]
+fn a_lobby_is_left_and_closed_and_says_why_one_cannot_get_in() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let [mut one, mut two, mut three] = [(); 3].map(|()| Player::new(protocol(false)));
+    one.host(&server.url, folder.path(), "play", 2);
+    run_until(&mut [&mut one], "hosting", SOON, |g| gathered(g[0], 1));
+    let code = one.code();
+    two.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut one, &mut two], "gathered", SOON, |g| gathered(g[0], 2));
+    three.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut one, &mut two, &mut three], "full", SOON, |g| gave_up(g[2]));
+    assert_eq!(three.game().why, "lobby full");
+
+    // A guest leaves, and the host has the lobby to themselves again.
+    two.command(wire::NET_SIGN_OUT, &[]);
+    run_until(&mut [&mut one, &mut two], "left", SOON, |g| {
+        gathered(g[0], 1) && !g[1].owns
+    });
+    assert!(two.game().lobby.is_none() && two.game().why.is_empty());
+
+    // The host leaves, and it closes.
+    two.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut one, &mut two], "back", SOON, |g| {
+        gathered(g[0], 2) && gathered(g[1], 2)
+    });
+    one.command(wire::NET_SIGN_OUT, &[]);
+    run_until(&mut [&mut one, &mut two], "closed", SOON, |g| gave_up(g[1]));
+    assert_eq!(two.game().why, "the lobby was closed");
+    assert!(two.game().lobby.is_none());
+    three.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut three], "refused", SOON, |g| {
+        gave_up(g[0]) && g[0].why == "lobby not found"
+    });
 }
 
 #[test]

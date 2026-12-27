@@ -40,7 +40,7 @@ public unsafe class ModeTests
     /// <summary>The engine says this of the sign-in, and nothing of a room.</summary>
     static void Says(NetStatus status, string why, float waited)
     {
-        account = Words(1, (int)status, why, "Ann", waited);
+        account = Words(1, (int)status, why, "Ann", waited, 0);
         connection = Words((int)NetStatus.Offline, 0, 0, 0, "");
     }
 
