@@ -19,6 +19,8 @@ public enum NetStatus
     /// The connection broke and comes back. The things stay where they were, unless the way back leads into a new room.
     /// </summary>
     Reconnecting = Wire.NetReconnecting,
+    /// <summary>Waiting for other players of a match (<see cref="Net.Match"/>); <see cref="Net.Waited"/> says how long.</summary>
+    Searching = Wire.NetSearching,
 }
 
 /// <summary>
@@ -38,16 +40,32 @@ public static class Net
     /// computer): the player is a guest account, kept on this device, and the server gives it a room. <c>ws://</c> or
     /// <c>wss://</c> with <c>/play</c> is the developer's way, with just a name, which a server allows only on this
     /// computer. The name is <c>--name</c>, or else <paramref name="name"/>, or else the account's own (on the
-    /// developer's way a made one), at most 32 characters (32 bytes on the developer's way). Asking for the same
-    /// again while on the way or in the room does nothing, so <c>if (!Net.Online) Net.Connect();</c> in <c>Tick</c>
-    /// is fine: tries start at least two seconds apart, and <see cref="Why"/> says meanwhile why the last one failed.
-    /// Written so, a game comes back after a <see cref="NetRoom.Kick"/> too, and after the same account joined from
-    /// elsewhere (two copies with one <c>--name</c> then push each other out in turn): connect once in <c>Start</c>
-    /// where that is not wanted.
+    /// developer's way a made one), at most 32 characters (32 bytes on the developer's way). A server with accounts
+    /// gives a room of <paramref name="mode"/>, one of the game's <see cref="NetModeAttribute"/>s ("play" for a game
+    /// without any); the developer's way has one room of its own. Asking for the same again while on the way or in
+    /// the room does nothing, so <c>if (!Net.Online) Net.Connect();</c> in <c>Tick</c> is fine: tries start at least
+    /// two seconds apart, and <see cref="Why"/> says meanwhile why the last one failed. Written so, a game comes back
+    /// after a <see cref="NetRoom.Kick"/> too, and after the same account joined from elsewhere (two copies with one
+    /// <c>--name</c> then push each other out in turn): connect once in <c>Start</c> where that is not wanted.
     /// </summary>
-    public static void Connect(string? url = null, string? name = null) => Play.Connect(url, name);
+    public static void Connect(string? url = null, string? name = null, string mode = "play") =>
+        Play.Connect(url, name, mode);
 
-    /// <summary>Leave the room, or stop on the way into one. Its things go.</summary>
+    /// <summary>
+    /// Look for a match of <paramref name="mode"/>, one of the game's <see cref="NetModeAttribute"/>s:
+    /// <see cref="NetStatus.Searching"/> until enough players of similar rating look for one too, then into a room of
+    /// their own, as <see cref="Connect"/> goes. The server is that of <see cref="Connect"/>, and needs accounts, and
+    /// so does the name. A search that finds nobody in time ends as <see cref="NetStatus.Offline"/> with
+    /// <see cref="Why"/> "no match found", and a match that is lost is over: nothing puts the player into another room.
+    /// <see cref="Leave"/> stops the search. Calling it again for the same mode while searching or in the match does
+    /// nothing.
+    /// </summary>
+    public static void Match(string mode, string? url = null) => Play.Match(mode, url);
+
+    /// <summary>Seconds that <see cref="Match"/> has waited for other players; 0 when not searching.</summary>
+    public static float Waited => Play.Waited;
+
+    /// <summary>Leave the room, or stop on the way into one, or looking for a match. Its things go.</summary>
     public static void Leave() => Play.Leave();
 
     public static NetStatus Status => Play.Status;
@@ -159,8 +177,6 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     /// <summary>The most bytes of a name on the developer's way (the engine's limit).</summary>
     const int MostName = 32;
     const string Local = "http://127.0.0.1:7777";
-    /// <summary>The mode that rooms of a server with accounts are asked for.</summary>
-    const string Mode = "play";
 
     sealed class Held
     {
@@ -179,8 +195,8 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     ulong me;
     string name = "";
     int connects;
-    /// <summary>The address and name that were asked for, until <see cref="Leave"/>.</summary>
-    (string Address, string? Name)? asked;
+    /// <summary>What was asked for, until <see cref="Leave"/>: a match, or else a room of quick play.</summary>
+    (string Address, string? Name, string Mode, bool Match)? asked;
     /// <summary>The name that <see cref="Net.Name"/> set; <see cref="given"/> is the last one Connect was given.</summary>
     string? renamed, given;
     /// <summary>The server of the last Connect, where saved data is too.</summary>
@@ -195,6 +211,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
 
     public NetStatus Status { get; private set; }
     public string Why { get; private set; } = "";
+    public float Waited { get; private set; }
     public NetPlayer? Me => me == 0 ? null : new NetPlayer(me, name);
     public IReadOnlyList<Entity> Things => mains;
     public Entity? Mine => mains.Find(IsMine);
@@ -252,8 +269,15 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         calls[requests] = (null, rows => got(rows.Length > 0 ? rows[0] : null), failed, "Net.MyScore");
     }
 
-    public void Connect(string? url, string? called)
+    public void Connect(string? url, string? called, string mode = "play") => Go(url, called, mode, match: false);
+
+    /// <summary>With the name of the last <see cref="Connect"/>.</summary>
+    public void Match(string mode, string? url) => Go(url, given, mode, match: true);
+
+    void Go(string? url, string? called, string mode, bool match)
     {
+        if (!NetProtocol.IsModeName(mode))
+            throw new ArgumentException($"A mode is named with 1 to 32 of A-Z a-z 0-9 _ . -: not {mode}.");
         var address = (engine.Server ?? url ?? engine.GameServer ?? Local).Trim();
         var wanted = engine.PlayerName ?? called;
         // Net.Name counts over the name given here, set before the first Connect too, until another name is given.
@@ -262,10 +286,11 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
             if (given != null) renamed = null;
             given = wanted;
         }
-        var again = asked == (address, wanted);
+        var again = asked == (address, wanted, mode, match);
         // The same again while on the way, or there, changes nothing.
         if (Status != NetStatus.Offline && again) return;
-        if (address.StartsWith("ws://", StringComparison.Ordinal) || address.StartsWith("wss://", StringComparison.Ordinal))
+        var developer = address.StartsWith("ws://", StringComparison.Ordinal) || address.StartsWith("wss://", StringComparison.Ordinal);
+        if (developer && !match)
         {
             name = Cut(renamed ?? wanted ?? $"player-{Random.Shared.Next(1000, 10000)}");
             engine.NetSignOut();
@@ -273,16 +298,19 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         }
         else
         {
-            CheckAccounts(address);
+            // A match needs accounts: the engine refuses a developer's address, and says why.
+            if (!developer) CheckAccounts(address);
             name = "";
             // An account keeps its name unless one is given; without --name a desktop copy takes a profile of its own.
-            engine.NetSignIn(address, Short(renamed ?? wanted), Short(engine.PlayerName), engine.DataFolder, Mode);
+            var who = new NetWho(address, Short(renamed ?? wanted), Short(engine.PlayerName), engine.DataFolder);
+            if (match) engine.NetMatch(who, mode);
+            else engine.NetSignIn(who, mode);
         }
-        (asked, server) = ((address, wanted), address);
+        (asked, server) = ((address, wanted, mode, match), address);
         connects++;
         // Trying the same again: why the last try failed stays said until this one ends.
-        (me, Why) = (0, again ? Why : "");
-        Set(NetStatus.Connecting);
+        (me, Why, Waited) = (0, again ? Why : "", 0);
+        Set(match ? NetStatus.Searching : NetStatus.Connecting);
     }
 
     /// <summary>
@@ -316,6 +344,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     public void Leave()
     {
         asked = null;
+        Waited = 0;
         engine.NetSignOut();
         engine.NetLeave();
     }
@@ -418,6 +447,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         var signInWhy = account.Text();
         // The developer's way has no account: its name is the one it joined with.
         if (account.Text() is { Length: > 0 } called && server?.StartsWith("ws", StringComparison.Ordinal) != true) name = called;
+        var waited = account.Float();
         NetStatus next;
         bool more;
         do
@@ -433,7 +463,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
                 if (owns) (next, why) = (signIn, signInWhy);
                 // On the way back into a room the engine knows no player yet: this one stays.
                 if (player != 0 || !(owns && next == NetStatus.Reconnecting)) me = player;
-                Why = why;
+                (Why, Waited) = (why, waited);
             }
             while (!answer.AtEnd) Record(answer);
         }

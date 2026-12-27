@@ -1,14 +1,15 @@
 //! The `GameDefinition` of a game in C#: its protocol, and rooms whose rules are C# objects.
 
-use crate::abi::{Callbacks, LOADED_FAILED, LOADED_NOTHING, LOADED_VALUE, RoomInfo};
+use crate::abi::{Callbacks, LOADED_FAILED, LOADED_NOTHING, LOADED_VALUE, ModeEntry, RoomInfo};
 use crate::data::{Answer, Data, Found};
 use crate::room::{CsThing, Outbox, Results, RoomCtx, here};
 use space3d_core::{App, Entity, EventReader, Events, Resources, Stage, SystemCtx, TickRate};
 use space3d_dotnet_schema::{MessageSlot, MovementHost, MovementProblem, Protocol, install, message_slot};
 use space3d_replication::protocol::handshake::DisconnectCode;
 use space3d_replication::server::{NetServer, PlayerIdentity, PlayerJoined, PlayerLeft};
-use space3d_replication::{FromClient, MatchId, PlayerId, Replicated};
+use space3d_replication::{FromClient, MatchId, PlayerId, Replicated, RoomId};
 use space3d_server::clock::{SystemUnixClock, UnixClock};
+use space3d_server::config::QueueConfig;
 use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
 use space3d_server::gs::room::{PlayerDataLoaded, RoomContext, RoomControl};
 use space3d_server::security::random_bytes;
@@ -22,7 +23,67 @@ const UNRATED: f64 = 1500.0;
 /// A game written in C#.
 pub struct CsGame {
     schema: Arc<Protocol>,
+    /// One at least.
+    modes: Vec<Mode>,
     callbacks: Callbacks,
+}
+
+/// A mode of the game.
+struct Mode {
+    name: String,
+    /// The teams of a room, 0 for none.
+    teams: u16,
+    /// The players of a team, or of a room without teams.
+    team_size: u16,
+}
+
+impl Mode {
+    /// How many players a room takes.
+    fn seats(&self) -> u16 {
+        self.teams.max(1) * self.team_size
+    }
+}
+
+/// The modes that C# names, or "play" with 16 players.
+///
+/// # Safety
+///
+/// `callbacks.modes` is valid for `mode_count` entries, and each name for its length.
+unsafe fn modes_of(callbacks: &Callbacks) -> Result<Vec<Mode>, String> {
+    let entries = if callbacks.mode_count == 0 || callbacks.modes.is_null() {
+        &[]
+    } else {
+        // SAFETY: promised by the caller.
+        unsafe { std::slice::from_raw_parts(callbacks.modes, callbacks.mode_count as usize) }
+    };
+    if entries.is_empty() {
+        return Ok(vec![Mode {
+            name: "play".into(),
+            teams: 0,
+            team_size: 16,
+        }]);
+    }
+    let mode = |entry: &ModeEntry| {
+        // SAFETY: promised by the caller.
+        let name = unsafe { std::slice::from_raw_parts(entry.name, entry.name_len as usize) };
+        let named = |b: &u8| b.is_ascii_alphanumeric() || b"_.-".contains(b);
+        if !(1..=32).contains(&name.len()) || !name.iter().all(named) {
+            return Err("a mode has a name that no mode can have".to_owned());
+        }
+        let number = |value: u32| u16::try_from(value).ok();
+        let (teams, team_size) = (number(entry.teams), number(entry.team_size));
+        match (teams, team_size) {
+            (Some(teams), Some(team_size)) if team_size > 0 && teams.max(1).checked_mul(team_size).is_some() => {
+                Ok(Mode {
+                    name: String::from_utf8_lossy(name).into_owned(),
+                    teams,
+                    team_size,
+                })
+            }
+            _ => Err("a mode takes no players, or too many".to_owned()),
+        }
+    };
+    entries.iter().map(mode).collect()
 }
 
 // SAFETY: `new`'s caller promises that the functions and their context may be used from any thread.
@@ -45,6 +106,8 @@ impl CsGame {
         let bytes = unsafe { std::slice::from_raw_parts(callbacks.protocol, callbacks.protocol_len as usize) };
         Ok(Self {
             schema: Protocol::parse(bytes)?,
+            // SAFETY: promised by the caller.
+            modes: unsafe { modes_of(&callbacks) }?,
             callbacks,
         })
     }
@@ -53,6 +116,24 @@ impl CsGame {
     pub fn schema(&self) -> &Arc<Protocol> {
         &self.schema
     }
+
+    /// The queues of matches that the player service has for the game: each mode is one, by its name. A match starts
+    /// when its teams are full; a mode without teams also after the longest wait, with two players or more.
+    pub fn queues(&self) -> Vec<QueueConfig> {
+        let queue = |mode: &Mode| QueueConfig {
+            name: mode.name.clone(),
+            mode: mode.name.clone(),
+            teams: mode.teams.max(1),
+            team_size: mode.team_size,
+            min_players: if mode.teams == 0 {
+                mode.team_size.min(2)
+            } else {
+                mode.seats()
+            },
+            ..Default::default()
+        };
+        self.modes.iter().map(queue).collect()
+    }
 }
 
 impl GameDefinition for CsGame {
@@ -60,9 +141,21 @@ impl GameDefinition for CsGame {
         &self.schema.game
     }
 
-    /// The mode that `Net.Connect` asks for: quick play opens no rooms of other modes that players make up.
+    /// The game's modes: quick play opens no rooms of other modes that players make up.
     fn modes(&self) -> Vec<String> {
-        vec!["play".into()]
+        self.modes.iter().map(|mode| mode.name.clone()).collect()
+    }
+
+    /// The room of the developer's `ws://` address: of the mode "play", else of the first.
+    fn dev_room_spec(&self) -> RoomSpec {
+        let mode = self.modes.iter().find(|mode| mode.name == "play");
+        let mode = mode.unwrap_or(&self.modes[0]);
+        RoomSpec {
+            room_id: RoomId(1),
+            mode: mode.name.clone(),
+            max_players: mode.seats(),
+            ..Default::default()
+        }
     }
 
     fn protocol(&self, app: &mut App) {
@@ -75,6 +168,8 @@ impl GameDefinition for CsGame {
             seed: spec.seed,
             tick_hz: app.resources.get::<TickRate>().map_or(60.0, |r| r.hz),
             max_players: spec.max_players.into(),
+            mode: spec.mode.as_ptr(),
+            mode_len: spec.mode.len() as u32,
         };
         let room = Room::new(self.callbacks, &info).unwrap_or_else(|e| fail(&format!("no room: {e}")));
         // SAFETY: promised to `new`.
@@ -107,6 +202,8 @@ impl GameDefinition for CsGame {
             data: Data::new(info.tick_hz),
             results,
             started: false,
+            // A match of a mode without teams is one team for the player service: the game is told of none.
+            teamless: self.modes.iter().any(|mode| mode.name == spec.mode && mode.teams == 0),
         };
         app.add_system_named(Stage::Update, "cs::room", move |ctx| rules.run(ctx));
     }
@@ -179,13 +276,14 @@ struct Newcomer {
     rating: f64,
 }
 
-impl From<&PlayerIdentity> for Newcomer {
-    fn from(identity: &PlayerIdentity) -> Self {
+impl Newcomer {
+    fn new(identity: &PlayerIdentity, teamless: bool) -> Self {
         let rating = identity.extra.get("rating").and_then(serde_json::Value::as_f64);
+        let team = identity.team.filter(|_| !teamless);
         Self {
             player: identity.player.0,
             name: identity.display_name.clone(),
-            team: identity.team.map_or(-1, i32::from),
+            team: team.map_or(-1, i32::from),
             rating: rating.unwrap_or(UNRATED),
         }
     }
@@ -204,6 +302,8 @@ struct Rules {
     data: Data,
     results: Results,
     started: bool,
+    /// The room's mode has no teams.
+    teamless: bool,
 }
 
 impl Rules {
@@ -258,7 +358,8 @@ impl Rules {
         let mut calls = Vec::new();
         if let Some(events) = resources.get::<Events<PlayerJoined>>() {
             let joined = self.joined.read(events);
-            calls.extend(joined.map(|j| Call::Joined(Newcomer::from(&j.identity))));
+            let teamless = self.teamless;
+            calls.extend(joined.map(|j| Call::Joined(Newcomer::new(&j.identity, teamless))));
         }
         for (index, reader) in self.messages.iter_mut().enumerate() {
             message_slot!(index, I => {

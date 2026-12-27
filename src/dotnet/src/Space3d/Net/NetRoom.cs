@@ -60,6 +60,9 @@ public abstract class NetRoom
     /// <summary>The number of this room.</summary>
     public ulong Id { get; private set; }
 
+    /// <summary>The mode of this room: one of the game's <see cref="NetModeAttribute"/>s, or "play".</summary>
+    public string Mode { get; private set; } = "play";
+
     /// <summary>The server's tick.</summary>
     public uint Ticks { get; private set; }
 
@@ -299,24 +302,27 @@ public abstract class NetRoom
     }
 
     /// <summary>
-    /// The team that matchmaking put a player on, or -1 for none. Quick play, which <see cref="Net.Connect"/> uses, makes
-    /// no teams, so without matchmaking it is -1 for everyone.
+    /// The team that a match of <see cref="Net.Match"/> put a player on, from 0, in a mode with
+    /// <see cref="NetModeAttribute.Teams"/>. Otherwise -1: after <see cref="Net.Connect"/> (quick play makes no teams), in a
+    /// mode with <see cref="NetModeAttribute.Players"/>, and on the developer's <c>ws://</c> way.
     /// </summary>
     public int TeamOf(NetPlayer player) => standings.TryGetValue(player.Id, out var found) ? found.Team : -1;
 
     /// <summary>
     /// A player's rating (Elo) when they came: 1500 for a new account, and for a player whom the player service does not
-    /// know (the developer's <c>ws://</c> way). <see cref="EndMatch"/> changes it; nothing matches players by it yet.
+    /// know (the developer's <c>ws://</c> way). <see cref="EndMatch"/> changes it, and <see cref="Net.Match"/> puts
+    /// players of similar rating together.
     /// </summary>
     public double RatingOf(NetPlayer player) => standings.TryGetValue(player.Id, out var found) ? found.Rating : Unrated;
 
     // ---- what the server calls -------------------------------------------------------------
 
-    internal void Attach(RoomHost by, NetProtocol of, ulong id, ulong seed, double tickHz)
+    internal void Attach(RoomHost by, NetProtocol of, ulong id, ulong seed, double tickHz, string mode = "play")
     {
         host = by;
         protocol = of;
         Id = id;
+        Mode = mode;
         random = new Random32((uint)(seed ^ (seed >> 32) ^ id));
         Step = (float)(1.0 / tickHz);
     }
