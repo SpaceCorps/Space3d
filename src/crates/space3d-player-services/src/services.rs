@@ -142,7 +142,7 @@ impl DeviceCredentials {
                 Ok(Some(creds)) if creds.is_well_formed() => return Ok(creds),
                 Ok(_) => {}
                 Err(space3d_db::DbError::Serde(e)) => {
-                    tracing::warn!(error = %e, "damaged device credentials; generating new ones");
+                    tracing::warn!(target: "space3d_replication::services", error = %e, "damaged device credentials; generating new ones");
                 }
                 Err(e) => return Err(OnlineError::Storage(e.to_string())),
             }
