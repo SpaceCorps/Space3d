@@ -17,8 +17,9 @@ public sealed class Arena : Game
     readonly List<string> lines = [];
     /// <summary>Whether the player asked for a duel or a lobby, and is not back in the arena since it ended.</summary>
     bool away;
-    /// <summary>Why the last duel or lobby did not come about, or ended.</summary>
-    string news = "";
+    /// <summary>Why the player is back in the arena, shown until <see cref="until"/>.</summary>
+    string back = "";
+    float until;
     /// <summary>The code that is being typed, each letter as its place in <see cref="Letters"/>, or null.</summary>
     int[]? code;
     /// <summary>The letter of it that up and down change.</summary>
@@ -59,7 +60,8 @@ public sealed class Arena : Game
             if (status == NetStatus.Offline && away)
             {
                 away = false;
-                news = Net.Why;
+                // Kept to be shown: Connect goes on at once, and Net.Why is of the way back then.
+                (back, until) = (Net.Why, Time.Now + 5);
                 Net.Connect();
             }
         });
@@ -121,7 +123,7 @@ public sealed class Arena : Game
                 Log.Info($"arena: {thing.Name} greeted {count} times");
             }
         }
-        Ui.Text("score", Top(), Corner.TopLeft, 24);
+        Ui.Text("score", Time.Now < until ? $"{back}\n{Top()}" : Top(), Corner.TopLeft, 24);
     }
 
     /// <summary>What the keys do, while no code is typed.</summary>
@@ -155,7 +157,7 @@ public sealed class Arena : Game
         }
     }
 
-    void Away() => (away, ready, news) = (true, false, "");
+    void Away() => (away, ready, until) = (true, false, 0);
 
     /// <summary>A code, typed without letter keys: up and down choose the letter, left and right the place.</summary>
     void Type(int[] typed)
@@ -203,7 +205,6 @@ public sealed class Arena : Game
             return $"lobby {lobby.Code}\n{string.Join('\n', lobby.Players.Select(Said))}\nEnter: ready   L: leave\n{Net.Why}";
         if (Net.Status == NetStatus.Searching) return $"looking for a duel, {Net.Waited:0} s";
         if (!Net.Online) return $"{Net.Status}  {Net.Why}";
-        var score = string.Join("    ", Net.Things.Select(thing => $"{thing.Name} {Greetings(thing)}"));
-        return $"{score}\n{news}";
+        return string.Join("    ", Net.Things.Select(thing => $"{thing.Name} {Greetings(thing)}"));
     }
 }

@@ -139,7 +139,8 @@ public static class Net
     /// Read what is saved for this player under <paramref name="key"/> (1 to 64 of <c>A-Z a-z 0-9 _ . -</c>).
     /// <paramref name="loaded"/> gets it in a later tick, null when nothing is saved; <paramref name="failed"/> gets
     /// why it cannot be read. It signs in by itself, no room is needed: at the address of the last
-    /// <see cref="Connect"/>, or else the one that it would take. Only a server with accounts keeps anything.
+    /// <see cref="Connect"/> or <see cref="Match"/>, or else the one that <see cref="Connect"/> would take. Only a
+    /// server with accounts keeps anything.
     /// </summary>
     public static void Load(string key, System.Action<string?> loaded, System.Action<string>? failed = null) =>
         Play.Load(key, loaded, failed);
@@ -257,10 +258,15 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     (string Address, string? Name, string Mode, Goal Goal, string Code, int Most)? asked;
     /// <summary>The name that <see cref="Net.Name"/> set; <see cref="given"/> is the last one Connect was given.</summary>
     string? renamed, given;
-    /// <summary>The server of the last Connect, where saved data is too.</summary>
+    /// <summary>The server of the last Connect or Match, where saved data is too.</summary>
     string? server;
     /// <summary>The last warning of a match that cannot be looked for: a game may ask in every tick.</summary>
     string? warned;
+    /// <summary>
+    /// Why C# refused a match or a lobby while in no room. The engine knows nothing of it, so it is said over the engine's
+    /// answer until something else is asked for.
+    /// </summary>
+    string? refused;
     /// <summary>
     /// The calls of the player service that wait for their answer, by their number: what takes the value of a load (null
     /// after a save) or the rows of a leaderboard.
@@ -272,8 +278,6 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     /// <summary>The engine's number of what <see cref="Lobby"/> says, and this player's number there.</summary>
     uint lobbySeen;
     ulong lobbyMe;
-    /// <summary>Why C# itself refused what was asked last, said while there is nothing else to say.</summary>
-    string refused = "";
 
     public NetStatus Status { get; private set; }
     public string Why { get; private set; } = "";
@@ -433,7 +437,8 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         (asked, server) = (wish, address);
         connects++;
         // Trying the same again: why the last try failed stays said until this one ends.
-        (me, Why, Waited, refused) = (0, again ? Why : "", 0, "");
+        (me, Why, Waited) = (0, again && refused == null ? Why : "", 0);
+        refused = null;
         (Lobby, lobbySeen) = (null, 0);
         Set(goal == Goal.Match ? NetStatus.Searching : NetStatus.Connecting);
     }
@@ -468,9 +473,8 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
 
     public void Leave()
     {
-        asked = null;
+        (asked, refused) = (null, null);
         Waited = 0;
-        refused = "";
         (Lobby, lobbySeen) = (null, 0);
         engine.NetSignOut();
         engine.NetLeave();
@@ -594,8 +598,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
                 // this one stays.
                 if (owns && next == NetStatus.Lobby) me = lobbyMe;
                 else if (player != 0 || !(owns && next == NetStatus.Reconnecting)) me = player;
-                if (next == NetStatus.Offline && why.Length == 0) why = refused;
-                (Why, Waited) = (why, waited);
+                (Why, Waited) = (next == NetStatus.Offline ? refused ?? why : why, waited);
             }
             while (!answer.AtEnd) Record(answer);
         }

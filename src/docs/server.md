@@ -90,10 +90,11 @@ client                 player service                        game server
 ```
 
 The ticket carries the room spec, so starting a match needs no RPC between the services. A
-dropped link resumes the same slot within 20 s using the resume token (the client stops
-trying when those 20 s are over). After a room crash
-or a server loss, the client calls `POST /v1/sessions/rejoin`. The player service may then
-restore the room on another game server from its last checkpoint.
+ticket has at most 1 KiB: in a match of many players (about 70) it carries the teams without
+their players, whom the game server has from `FleetDown::PrepareRoom`. A dropped link resumes
+the same slot within 20 s using the resume token (the client stops trying when those 20 s are
+over). After a room crash or a server loss, the client calls `POST /v1/sessions/rejoin`. The
+player service may then restore the room on another game server from its last checkpoint.
 
 ---
 
@@ -561,8 +562,8 @@ only failures.
 it: a long poll is under way, or one ended at most 5 s ago. A search that was left is matched with
 nobody, and the player's next one takes its place. Where the registered servers could never host
 it, a search is refused (`404 unknown_mode`; `503 no_capacity` when none runs the player's build),
-and a match that no server takes is tried again only while its players wait (`max_wait`). An
-account starts at most 5 searches at once, then 6 per minute (`429 rate_limited`).
+and a match that no server takes is tried again only while its players wait (`max_wait`, and 10 s
+more). An account starts at most 5 searches at once, then 6 per minute (`429 rate_limited`).
 
 ---
 

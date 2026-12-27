@@ -171,12 +171,21 @@ pub(super) fn run_matchmaking(svc: &Arc<PlayerService>, now: i64) {
             waiting.retain(|e| matchmaker.awaited(&e.ticket, now));
             waiting
         };
+        // The builds that no open room takes. Another build, as during a rolling update, may have rooms with a seat for
+        // a search behind theirs.
+        let mut without_room = Vec::new();
         for entry in waiting {
+            if without_room.contains(&entry.build) {
+                continue;
+            }
             let room = svc
                 .fleet
                 .lock()
                 .open_room_for(&cfg.mode, &entry.build, 1, now, svc.ticket_reserve_ms());
-            let Some((server, spec)) = room else { break };
+            let Some((server, spec)) = room else {
+                without_room.push(entry.build);
+                continue;
+            };
             let a = svc.issue_ticket(
                 entry.player,
                 &entry.display_name,
