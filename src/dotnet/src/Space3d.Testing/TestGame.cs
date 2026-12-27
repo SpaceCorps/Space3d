@@ -88,6 +88,30 @@ public sealed unsafe class TestGame : IDisposable
         return Native.s3d_step(App, (uint)ticks) != 0;
     }
 
+    /// <summary>The app leaves the screen, as a phone's does: <see cref="Space3d.Game.Paused"/> runs, and no tick.</summary>
+    public void Pause() => Away(1);
+    /// <summary>The app comes back: <see cref="Space3d.Game.Resumed"/> runs.</summary>
+    public void Resume() => Away(0);
+    /// <summary>The game asked to be closed with <see cref="Space3d.App.Quit"/>.</summary>
+    public bool QuitAsked => Playing.QuitAsked;
+
+    void Away(uint away)
+    {
+        using var turn = Turn.EnterScope();
+        Native.s3d_background(App, away);
+    }
+
+    /// <summary>
+    /// The middle of the button that <see cref="Space3d.Input.ScreenButton"/> put on the screen, in pixels of a
+    /// picture of 1280 by 720; null until a tick has placed it.
+    /// </summary>
+    public System.Numerics.Vector2? ButtonCentre(string name)
+    {
+        var at = stackalloc float[2];
+        if (Native.s3d_button(App, (uint)Playing.Action(name, false), at) == 0) return null;
+        return new System.Numerics.Vector2(at[0], at[1]);
+    }
+
     public void Down(Key key) => Press(key, 1);
     public void Up(Key key) => Press(key, 0);
 

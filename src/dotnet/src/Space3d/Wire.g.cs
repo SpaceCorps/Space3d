@@ -215,7 +215,7 @@ public readonly record struct Counts(
     double Stale,
     double NotFinite);
 
-/// <summary>Where a text stands on the screen.</summary>
+/// <summary>Where a text or a button stands on the screen.</summary>
 public enum Corner
 {
     TopLeft = 0,

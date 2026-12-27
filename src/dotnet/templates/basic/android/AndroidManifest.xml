@@ -11,7 +11,7 @@
   <!--
     game: or a large screen ignores landscape.
     enableOnBackInvokedCallback: or Back does nothing on Android 13 to 15, where the engine gets it as a key. On 9 to
-    12 it still does nothing: C# sees Escape, and cannot close the game.
+    12 it still does nothing: C# sees Escape, and may close the game with App.Quit().
   -->
   <application android:appCategory="game" android:enableOnBackInvokedCallback="true">
     <!--

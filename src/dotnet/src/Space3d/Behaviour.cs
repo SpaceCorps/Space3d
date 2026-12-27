@@ -103,6 +103,15 @@ public abstract class Game
     /// <summary>60 times a second, after all behaviours.</summary>
     public virtual void Tick() { }
 
+    /// <summary>
+    /// The app left the screen, as a phone's does when its player turns to another one. No tick runs until
+    /// <see cref="Resumed"/>: a game that should wait for its player pauses here. A desktop game is never told.
+    /// </summary>
+    public virtual void Paused() { }
+
+    /// <summary>The app is back after <see cref="Paused"/>.</summary>
+    public virtual void Resumed() { }
+
     protected static Entity Spawn(string scene, Vector3 at) => World.Current.Spawn(scene, true, at)[0];
     protected static Entity Find(string name) => World.Current.Find(name);
     protected static Things<T> All<T>() where T : Behaviour => World.Current.All<T>();
