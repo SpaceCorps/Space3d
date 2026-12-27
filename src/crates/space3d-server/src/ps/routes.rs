@@ -638,10 +638,14 @@ async fn rejoin(State(svc): State<Arc<PlayerService>>, meta: RequestMeta) -> Res
             .spec
             .clone()
             .ok_or_else(|| api_err(404, "not_found", "room cannot be restored"))?;
+        // The one team of a room without a match is a lobby's list of members, which keeps quick play out: they are on
+        // no team, as their first tickets say.
+        let lobby = spec.match_id.is_none() && spec.teams.len() == 1;
         let team = spec
             .teams
             .iter()
             .position(|t| t.contains(&account.id))
+            .filter(|_| !lobby)
             .map(|t| t as u16);
         // The hosting server still runs the room (it is in its heartbeat, even while it
         // drains): the rejoin goes back to that same room — a match finishes where it runs.

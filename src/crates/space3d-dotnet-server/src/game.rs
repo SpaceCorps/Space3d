@@ -225,8 +225,8 @@ impl GameDefinition for CsGame {
             data: Data::new(info.tick_hz),
             results,
             started: false,
-            // A match of a mode without teams is one team for the player service: the game is told of none. Teams
-            // that a room has all the same (a queue of a config file with several) stay.
+            // A match or a lobby of a mode without teams is one team for the player service: the game is told of
+            // none. Teams that a room has all the same (a queue of a config file with several) stay.
             teamless: spec.teams.len() == 1 && self.modes.iter().any(|mode| mode.name == spec.mode && mode.teams == 0),
         };
         app.add_system_named(Stage::Update, "cs::room", move |ctx| rules.run(ctx));
@@ -326,7 +326,7 @@ struct Rules {
     data: Data,
     results: Results,
     started: bool,
-    /// The room is a match of a mode without teams.
+    /// The room is a match's or a lobby's, of a mode without teams.
     teamless: bool,
 }
 
