@@ -1,0 +1,819 @@
+//! The way into a room, and the player's saved data: a real server on this machine, and players whose C# is played
+//! by Rust.
+#![cfg(not(target_arch = "wasm32"))]
+
+mod common;
+
+use common::{Answer, Fake, Server, free_port};
+use space3d::platform::ActionMap;
+use space3d::prelude::*;
+use space3d_db::Db;
+use space3d_dotnet_client::Hooks;
+use space3d_dotnet_host::{Bridge, BridgePlugin, Reader, Rules, Writer, call};
+use space3d_dotnet_schema::{MovementHost, Pose, Protocol, install};
+use space3d_dotnet_wire as wire;
+use space3d_replication::PlayerId;
+use space3d_replication::client::{ConnectionState, NetClient};
+use space3d_replication::server::PlayerJoined;
+use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
+use space3d_server::gs::room::{PlayerDataLoaded, RoomControl};
+use std::ffi::c_void;
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// The game's description as C# writes it: two floats of input and one replicated struct. `other` gives the struct
+/// one more field, as another build of the game has it.
+fn protocol(other: bool) -> Arc<Protocol> {
+    const U32: u8 = 7;
+    const F32: u8 = 10;
+    let mut bytes = b"S3NP\x01".to_vec();
+    let text = |bytes: &mut Vec<u8>, s: &str| {
+        bytes.push(s.len() as u8);
+        bytes.extend_from_slice(s.as_bytes());
+    };
+    let field = |bytes: &mut Vec<u8>, name: &str, kind: u8| {
+        text(bytes, name);
+        bytes.extend_from_slice(&[kind, 0]);
+    };
+    text(&mut bytes, "Demo");
+    bytes.push(2);
+    field(&mut bytes, "x", F32);
+    field(&mut bytes, "z", F32);
+    bytes.push(1);
+    text(&mut bytes, "Demo.Score");
+    bytes.extend_from_slice(&[0, 1 + u8::from(other)]);
+    field(&mut bytes, "points", U32);
+    if other {
+        field(&mut bytes, "lives", U32);
+    }
+    // No messages, no movement functions.
+    bytes.extend_from_slice(&[0, 0]);
+    Protocol::parse(&bytes).expect("a protocol")
+}
+
+unsafe extern "C" fn stand(
+    _context: *mut c_void,
+    _movement: u32,
+    _input: *const u8,
+    _input_len: u32,
+    _pose: *mut Pose,
+    _state: *mut u8,
+    _state_len: u32,
+    _dt: f32,
+    _error: *mut u8,
+    _error_room: u32,
+) -> u32 {
+    0
+}
+
+fn host() -> MovementHost {
+    // SAFETY: the function needs no context and does not unwind.
+    unsafe { MovementHost::new(stand, std::ptr::null_mut()) }
+}
+
+/// What a room was told of saved data: the keys asked for, how many of them are saved, and whether reading failed.
+type Told = Arc<Mutex<Vec<(Vec<String>, usize, bool)>>>;
+
+/// The game of the server: rooms in the mode "play", with nothing in them. With a [`Told`], a room asks for the
+/// "progress" of each player who joins.
+struct Arena(Arc<Protocol>, Option<Told>);
+
+impl GameDefinition for Arena {
+    fn game_id(&self) -> &str {
+        "Demo"
+    }
+
+    fn modes(&self) -> Vec<String> {
+        vec!["play".into()]
+    }
+
+    fn protocol(&self, app: &mut App) {
+        install(&self.0, app);
+        app.insert_resource(host());
+    }
+
+    fn build_room(&self, app: &mut App, _spec: &RoomSpec) {
+        let Some(told) = self.1.clone() else {
+            return;
+        };
+        let (mut joined, mut loaded) = (EventReader::default(), EventReader::default());
+        app.add_event::<PlayerDataLoaded>();
+        app.add_system_named(Stage::Update, "progress", move |ctx| {
+            let players: Vec<PlayerId> = joined
+                .read(ctx.resources.expect::<Events<PlayerJoined>>())
+                .map(|joined: &PlayerJoined| joined.identity.player)
+                .collect();
+            let control = ctx.resources.expect_mut::<RoomControl>();
+            for player in players {
+                control.load_player_data(player, &["progress"]);
+            }
+            let answers = loaded.read(ctx.resources.expect::<Events<PlayerDataLoaded>>());
+            let mut told = told.lock().unwrap();
+            told.extend(answers.map(|a: &PlayerDataLoaded| (a.keys.clone(), a.entries.len(), a.failed)));
+        });
+    }
+
+    fn recovery_policy(&self, _spec: &RoomSpec) -> RecoveryPolicy {
+        RecoveryPolicy::Abandon
+    }
+}
+
+fn server(port: u16, db: Db) -> Server {
+    Server::start(Arena(protocol(false), None), port, db)
+}
+
+/// What the C# side of one player knows, as `Net` puts it together.
+#[derive(Default)]
+struct Game {
+    /// Commands for the engine, done after the next tick.
+    commands: Vec<(u32, Vec<u8>)>,
+    owns: bool,
+    status: u32,
+    /// Each status after another.
+    statuses: Vec<u32>,
+    why: String,
+    name: String,
+    player: u64,
+    /// The answers of loads and saves, by their numbers: the outcome and its text.
+    answers: Vec<(u32, u32, String)>,
+}
+
+struct Csharp {
+    /// The bridge's memory, there once its plugin is.
+    region: Arc<AtomicUsize>,
+    game: Arc<Mutex<Game>>,
+}
+
+/// A direct call without a request: the answer is in the call part of the memory.
+fn ask(region: *mut u8, op: u32) -> Vec<u8> {
+    // SAFETY: the region lives as long as the app, and the engine waits while the rules run.
+    unsafe {
+        let length = call(op, 0);
+        assert!(length >= 0, "call {op}");
+        std::slice::from_raw_parts(region.add(wire::CALL_AT as usize), length as usize).to_vec()
+    }
+}
+
+impl Csharp {
+    fn step(&mut self) -> i32 {
+        let region = self.region.load(Relaxed) as *mut u8;
+        let mut game = self.game.lock().expect("not poisoned");
+        let (mut status, mut why) = loop {
+            let reply = ask(region, wire::NET_POLL);
+            let mut reply = Reader(&reply);
+            let status = reply.u32().unwrap();
+            let more = reply.u32().unwrap() != 0;
+            game.player = u64::from(reply.u32().unwrap()) | u64::from(reply.u32().unwrap()) << 32;
+            let why = reply.text().unwrap().to_owned();
+            if !more {
+                break (status, why);
+            }
+        };
+        let reply = ask(region, wire::NET_ACCOUNT);
+        let mut reply = Reader(&reply);
+        game.owns = reply.u32().unwrap() != 0;
+        let (own_status, own_why) = (reply.u32().unwrap(), reply.text().unwrap());
+        game.name = reply.text().unwrap().to_owned();
+        if game.owns {
+            (status, why) = (own_status, own_why.to_owned());
+        }
+        loop {
+            let reply = ask(region, wire::NET_DATA);
+            let mut reply = Reader(&reply);
+            if reply.u32().unwrap() == 0 {
+                break;
+            }
+            let (id, outcome) = (reply.u32().unwrap(), reply.u32().unwrap());
+            game.answers.push((id, outcome, reply.text().unwrap().to_owned()));
+        }
+        (game.status, game.why) = (status, why);
+        if game.statuses.last() != Some(&status) {
+            game.statuses.push(status);
+        }
+        for (op, words) in std::mem::take(&mut game.commands) {
+            // SAFETY: as above; a tick's commands of these tests are far from the room there is.
+            unsafe {
+                let out = &mut *region.add(wire::OUT_AT as usize).cast::<wire::Out>();
+                let at = region.add((wire::COMMANDS_AT + out.commands_used) as usize);
+                let first = op | (words.len() as u32 / 4) << 16;
+                let command = [&first.to_le_bytes()[..], &words].concat();
+                std::ptr::copy_nonoverlapping(command.as_ptr(), at, command.len());
+                out.commands_used += command.len() as u32;
+            }
+        }
+        0
+    }
+}
+
+impl Rules for Csharp {
+    fn start(&mut self) -> i32 {
+        self.step()
+    }
+
+    fn tick(&mut self) -> i32 {
+        self.step()
+    }
+}
+
+/// A player of the game, stepped in real time as the server runs.
+struct Player {
+    app: App,
+    game: Arc<Mutex<Game>>,
+    last: Instant,
+}
+
+impl Player {
+    fn new(protocol: Arc<Protocol>) -> Self {
+        let mut plugins = DefaultPlugins::headless(1, 1);
+        plugins.headless = None;
+        plugins.ui = None;
+        plugins.assets = None;
+        let mut app = App::new();
+        app.add_plugin(plugins);
+        app.resources.init::<ActionMap>();
+        let hooks = Hooks {
+            movement: host(),
+            input: Box::new(|to: &mut [u8]| {
+                to[..8].fill(0);
+                8
+            }),
+        };
+        space3d_dotnet_client::add(&mut app, protocol, hooks);
+        space3d_dotnet_online::add(&mut app);
+        let game = Arc::new(Mutex::new(Game::default()));
+        let region = Arc::new(AtomicUsize::new(0));
+        app.add_plugin(BridgePlugin::new(Csharp {
+            region: region.clone(),
+            game: game.clone(),
+        }));
+        let bridge = app.resources.expect_mut::<Bridge>();
+        region.store(bridge.region.address() as usize, Relaxed);
+        bridge.begin();
+        Self {
+            app,
+            game,
+            last: Instant::now(),
+        }
+    }
+
+    fn command(&self, op: u32, texts: &[&str]) {
+        let mut words = Writer::default();
+        for text in texts {
+            words.text(text);
+        }
+        self.game().commands.push((op, words.0));
+    }
+
+    fn sign_in(&self, url: &str, profile: &str, folder: &Path, mode: &str) {
+        let folder = folder.to_str().unwrap();
+        self.command(wire::NET_SIGN_IN, &[url, "", profile, folder, mode]);
+    }
+
+    /// A load, a save (`id`, then `texts`) or a new name (`id` 0): who it is for, as `Net` writes it.
+    fn data(&self, op: u32, url: &str, name: &str, folder: &Path, id: u32, texts: &[&str]) {
+        let mut words = Writer::default();
+        for text in [url, name, "", folder.to_str().unwrap()] {
+            words.text(text);
+        }
+        if id > 0 {
+            words.u32(id);
+        }
+        for text in texts {
+            words.text(text);
+        }
+        self.game().commands.push((op, words.0));
+    }
+
+    /// Run until `count` loads and saves are answered, and give the answers.
+    fn answers(&mut self, count: usize) -> Vec<(u32, u32, String)> {
+        run_until(&mut [self], "answered", SOON, |g| g[0].answers.len() >= count);
+        std::mem::take(&mut self.game().answers)
+    }
+
+    fn update(&mut self) {
+        let now = Instant::now();
+        self.app.update(now - self.last);
+        self.last = now;
+    }
+
+    fn game(&self) -> MutexGuard<'_, Game> {
+        self.game.lock().unwrap()
+    }
+
+    fn client(&self) -> &NetClient {
+        self.app.resources.expect::<NetClient>()
+    }
+}
+
+/// Run the players until `done`, which must happen within `limit`.
+fn run_until(players: &mut [&mut Player], what: &str, limit: Duration, done: impl Fn(&[&Game]) -> bool) {
+    let started = Instant::now();
+    loop {
+        for player in players.iter_mut() {
+            player.update();
+        }
+        let games: Vec<_> = players.iter().map(|player| player.game()).collect();
+        let games: Vec<&Game> = games.iter().map(|game| &**game).collect();
+        if done(&games) {
+            return;
+        }
+        assert!(
+            started.elapsed() < limit,
+            "not {what}: {:?}",
+            games
+                .iter()
+                .map(|g| (g.owns, g.status, &g.statuses, &g.why))
+                .collect::<Vec<_>>()
+        );
+        drop(games);
+        std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
+/// Run the players for a while.
+fn run_for(players: &mut [&mut Player], time: Duration) {
+    let started = Instant::now();
+    while started.elapsed() < time {
+        for player in players.iter_mut() {
+            player.update();
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
+const SOON: Duration = Duration::from_secs(30);
+
+fn gave_up(game: &Game) -> bool {
+    game.owns && game.status == wire::NET_OFFLINE
+}
+
+#[test]
+fn two_copies_share_a_room_and_are_back_after_the_server_restarts() {
+    let (port, db) = (free_port(), Db::open_in_memory());
+    let first = server(port, db.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.sign_in(&first.url, "", folder.path(), "play");
+    two.sign_in(&first.url, "", folder.path(), "play");
+    let online = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_ONLINE);
+    run_until(&mut [&mut one, &mut two], "both in a room", SOON, online);
+    let players = [one.game().player, two.game().player];
+    assert!(players[0] != players[1] && !players.contains(&0), "{players:?}");
+    let (name, other) = (one.game().name.clone(), two.game().name.clone());
+    assert!(name.starts_with("Guest-") && name != other, "{name} {other}");
+    assert_eq!(one.client().room_id(), two.client().room_id());
+    for player in [&one, &two] {
+        assert!(
+            !player.game().owns
+                && player
+                    .game()
+                    .statuses
+                    .ends_with(&[wire::NET_CONNECTING, wire::NET_ONLINE])
+        );
+    }
+
+    let url = first.url.clone();
+    drop(first);
+    let returning = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_RECONNECTING);
+    run_until(&mut [&mut one, &mut two], "on their way back", SOON, returning);
+    one.game().statuses.clear();
+    two.game().statuses.clear();
+    let second = server(port, db);
+    assert_eq!(second.url, url);
+    run_until(&mut [&mut one, &mut two], "both back", SOON, online);
+    assert_eq!([one.game().player, two.game().player], players);
+    assert_eq!(one.client().room_id(), two.client().room_id());
+    for player in [&one, &two] {
+        assert_eq!(player.game().statuses, [wire::NET_RECONNECTING, wire::NET_ONLINE]);
+        assert_eq!(player.game().why, "");
+    }
+
+    // Signing out leaves the room.
+    one.command(wire::NET_SIGN_OUT, &[]);
+    run_until(&mut [&mut one, &mut two], "out", SOON, |g| {
+        g[0].status == wire::NET_OFFLINE && !g[0].owns
+    });
+    assert_eq!(*one.client().state(), ConnectionState::Idle);
+    assert_eq!(one.game().why, "");
+}
+
+#[test]
+fn another_build_finds_no_room() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(true));
+    player.sign_in(&server.url, "", folder.path(), "play");
+    run_until(&mut [&mut player], "given up", Duration::from_secs(45), |g| {
+        gave_up(g[0])
+    });
+    assert_eq!(
+        player.game().why,
+        "no room on the server: it may be full, or run another version of the game"
+    );
+    assert!(
+        player
+            .game()
+            .statuses
+            .ends_with(&[wire::NET_CONNECTING, wire::NET_OFFLINE])
+    );
+}
+
+#[test]
+fn what_is_wrong_is_said_to_the_game() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let why = |url: &str, mode: &str| {
+        let mut player = Player::new(protocol(false));
+        player.sign_in(url, "", folder.path(), mode);
+        run_until(&mut [&mut player], "given up", SOON, |g| gave_up(g[0]));
+        let why = player.game().why.clone();
+        (why, player)
+    };
+    assert_eq!(why(&server.url, "duel").0, "the server has no mode 'duel'");
+    let nobody = format!("http://127.0.0.1:{}", free_port());
+    assert_eq!(why(&nobody, "play").0, format!("cannot reach {nobody}"));
+    let (said, player) = why("http://192.168.0.2", "play");
+    assert!(said.ends_with("Write https://host or https://host:port"), "{said}");
+    let problems = &player.app.resources.expect::<Bridge>().problems;
+    assert!(problems.contains(&said), "{problems:?}");
+}
+
+#[test]
+fn signing_out_while_a_request_is_out_leaves_nothing() {
+    // A server that takes the request and never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", silent.local_addr().unwrap());
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    for url in [url.as_str(), server.url.as_str()] {
+        let mut player = Player::new(protocol(false));
+        player.sign_in(url, "", folder.path(), "play");
+        run_until(&mut [&mut player], "asking", SOON, |g| {
+            g[0].owns && g[0].status == wire::NET_CONNECTING
+        });
+        // The request goes in the frame after the command.
+        run_for(&mut [&mut player], Duration::from_millis(40));
+        player.command(wire::NET_SIGN_OUT, &[]);
+        run_until(&mut [&mut player], "out", SOON, |g| !g[0].owns);
+        run_for(&mut [&mut player], Duration::from_millis(1500));
+        let game = player.game();
+        assert_eq!(
+            (game.owns, game.status, game.why.as_str()),
+            (false, wire::NET_OFFLINE, "")
+        );
+        drop(game);
+        assert_eq!(*player.client().state(), ConnectionState::Idle, "{url}");
+    }
+}
+
+#[test]
+fn the_same_profile_twice_is_connected_elsewhere() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.sign_in(&server.url, "carol", folder.path(), "play");
+    run_until(&mut [&mut one], "in a room", SOON, |g| g[0].status == wire::NET_ONLINE);
+    two.sign_in(&server.url, "carol", folder.path(), "play");
+    run_until(&mut [&mut one, &mut two], "taken over", SOON, |g| {
+        g[0].status == wire::NET_OFFLINE && g[1].status == wire::NET_ONLINE
+    });
+    // Meant by the server: the first does not ask for another place.
+    run_for(&mut [&mut one, &mut two], Duration::from_secs(3));
+    let game = one.game();
+    assert_eq!(
+        (game.owns, game.status, game.why.as_str()),
+        (false, wire::NET_OFFLINE, "Superseded: connected elsewhere")
+    );
+    assert_eq!(two.game().status, wire::NET_ONLINE);
+}
+
+const NEEDS_ACCOUNTS: &str = "this server needs accounts: connect with https://host";
+
+#[test]
+fn a_server_with_accounts_refuses_a_name_alone() {
+    // The developer's way, at a server without dev auth: the answer says what to write instead.
+    let server = server(free_port(), Db::open_in_memory());
+    let url = format!("{}/play", server.url.replace("http://", "ws://"));
+    let mut player = Player::new(protocol(false));
+    let started = Instant::now();
+    player.command(wire::NET_CONNECT, &[&url, "eve"]);
+    let refused = |g: &[&Game]| g[0].status == wire::NET_OFFLINE && !g[0].why.is_empty();
+    run_until(&mut [&mut player], "refused", SOON, refused);
+    assert_eq!(player.game().why, NEEDS_ACCOUNTS);
+    assert!(!player.game().owns);
+    // Asked again at once, as by `if (!Net.Online) Net.Connect(...)`: it waits its turn and still says why.
+    player.command(wire::NET_CONNECT, &[&url, "eve"]);
+    run_until(&mut [&mut player], "waiting", SOON, |g| {
+        g[0].status == wire::NET_CONNECTING
+    });
+    assert_eq!(player.game().why, NEEDS_ACCOUNTS);
+    run_until(&mut [&mut player], "refused again", SOON, refused);
+    assert!(
+        started.elapsed() >= Duration::from_millis(1800),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_refused_address_does_not_stand_in_the_way_of_ws() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.sign_in("https://[", "", folder.path(), "play");
+    run_until(&mut [&mut player], "refused", SOON, |g| gave_up(g[0]));
+    // The developer's way after it, as `Net` does it: the client says where things stand again.
+    let url = format!("{}/play", server.url.replace("http://", "ws://"));
+    player.command(wire::NET_SIGN_OUT, &[]);
+    player.command(wire::NET_CONNECT, &[&url, "eve"]);
+    run_until(&mut [&mut player], "answered by the room", SOON, |g| {
+        !g[0].owns && g[0].why == NEEDS_ACCOUNTS
+    });
+}
+
+#[test]
+fn trying_again_keeps_saying_why_the_last_try_failed() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    let connecting = |g: &[&Game]| g[0].status == wire::NET_CONNECTING;
+    let given_up = |g: &[&Game]| gave_up(g[0]);
+    player.sign_in(&server.url, "", folder.path(), "duel");
+    run_until(&mut [&mut player], "given up", SOON, given_up);
+    player.sign_in(&server.url, "", folder.path(), "duel");
+    run_until(&mut [&mut player], "trying again", SOON, connecting);
+    assert_eq!(player.game().why, "the server has no mode 'duel'");
+    run_until(&mut [&mut player], "given up again", SOON, given_up);
+    // Something else is a new matter.
+    player.sign_in(&server.url, "", folder.path(), "play");
+    run_until(&mut [&mut player], "trying another", SOON, connecting);
+    assert_eq!(player.game().why, "");
+}
+
+#[test]
+fn a_redirect_is_not_followed() {
+    // Where the redirect points: it would get the secret of the account.
+    let elsewhere = Fake::start(|_| Answer::json(200, ""));
+    let to = elsewhere.url.clone();
+    let server = Fake::start(move |path| Answer {
+        status: 307,
+        location: Some(format!("{to}{path}")),
+        body: String::new(),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.sign_in(&server.url, "", folder.path(), "play");
+    run_until(&mut [&mut player], "given up", SOON, |g| gave_up(g[0]));
+    assert_eq!(
+        player.game().why,
+        format!(
+            "{} redirects elsewhere (HTTP 307): write the address of the server itself",
+            server.url
+        )
+    );
+    assert_eq!(server.asked(), ["/v1/auth/guest"]);
+    assert_eq!(elsewhere.asked(), Vec::<String>::new());
+}
+
+#[test]
+fn a_server_that_says_to_ask_at_once_is_not_hammered() {
+    let server = Fake::start(|_| {
+        Answer::json(
+            429,
+            r#"{"code":"rate_limited","message":"slow down","retry_after_ms":0}"#,
+        )
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.sign_in(&server.url, "", folder.path(), "play");
+    run_for(&mut [&mut player], Duration::from_secs(3));
+    let asked = server.asked().len();
+    assert!((2..=7).contains(&asked), "{asked} requests in 3 seconds");
+}
+
+#[test]
+fn this_machine_is_reached_without_a_proxy() {
+    const SERVER: &str = "SPACE3D_TEST_SERVER";
+    if let Ok(url) = std::env::var(SERVER) {
+        let folder = tempfile::tempdir().unwrap();
+        let mut player = Player::new(protocol(false));
+        player.sign_in(&url, "", folder.path(), "play");
+        run_until(&mut [&mut player], "in a room", SOON, |g| {
+            assert!(!gave_up(g[0]), "{}", g[0].why);
+            g[0].status == wire::NET_ONLINE
+        });
+        return;
+    }
+    let server = server(free_port(), Db::open_in_memory());
+    // A program of its own, whose environment names a proxy that is not there.
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "this_machine_is_reached_without_a_proxy", "--nocapture"])
+        .env(SERVER, &server.url)
+        .env("HTTP_PROXY", format!("http://127.0.0.1:{}", free_port()))
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy");
+    // Without a window of its own on Windows.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    let run = command.output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+fn done(id: u32) -> (u32, u32, String) {
+    (id, wire::DATA_DONE, String::new())
+}
+
+fn value(id: u32, value: &str) -> (u32, u32, String) {
+    (id, wire::DATA_VALUE, value.into())
+}
+
+fn failed(id: u32, why: &str) -> (u32, u32, String) {
+    (id, wire::DATA_FAILED, why.into())
+}
+
+#[test]
+fn saved_data_is_there_in_the_next_run() {
+    let server = server(free_port(), Db::open_in_memory());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    // No room is needed, and the calls are answered in their order.
+    let data = |player: &Player, op, id, texts: &[&str]| player.data(op, url, "", folder.path(), id, texts);
+    data(&player, wire::NET_LOAD, 1, &["settings"]);
+    data(&player, wire::NET_SAVE, 2, &["settings", "dark"]);
+    data(&player, wire::NET_LOAD, 3, &["settings"]);
+    data(&player, wire::NET_SAVE, 4, &["progress", "9"]);
+    data(&player, wire::NET_SAVE, 5, &["settings", &"v".repeat(16 * 1024 + 1)]);
+    assert_eq!(
+        player.answers(5),
+        [
+            done(1),
+            done(2),
+            value(3, "dark"),
+            failed(4, "only the server writes this key"),
+            failed(5, "a value is at most 16 KiB of text"),
+        ]
+    );
+    // The same account in the next run, with the longest value.
+    drop(player);
+    let mut player = Player::new(protocol(false));
+    data(&player, wire::NET_LOAD, 1, &["settings"]);
+    assert_eq!(player.answers(1), [value(1, "dark")]);
+    let long = "é".repeat(8 * 1024);
+    data(&player, wire::NET_SAVE, 2, &["settings", &long]);
+    data(&player, wire::NET_LOAD, 3, &["settings"]);
+    assert_eq!(player.answers(2), [done(2), value(3, &long)]);
+}
+
+#[test]
+fn a_new_name_is_kept_and_saved_data_goes_with_the_sign_in() {
+    let server = server(free_port(), Db::open_in_memory());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    // Asked while the sign-in is under way: it waits for that session.
+    player.sign_in(url, "", folder.path(), "play");
+    player.data(wire::NET_SAVE, url, "", folder.path(), 1, &["settings", "mine"]);
+    assert_eq!(player.answers(1), [done(1)]);
+    run_until(&mut [&mut player], "in a room", SOON, |g| {
+        g[0].status == wire::NET_ONLINE
+    });
+    player.data(wire::NET_NAME, url, "Dana", folder.path(), 0, &[]);
+    run_until(&mut [&mut player], "renamed", SOON, |g| g[0].name == "Dana");
+    drop(player);
+
+    // Without a room too: the session of a load takes the new name.
+    let mut player = Player::new(protocol(false));
+    player.data(wire::NET_LOAD, url, "", folder.path(), 1, &["settings"]);
+    assert_eq!(player.answers(1), [value(1, "mine")]);
+    assert_eq!(player.game().name, "Dana");
+    player.data(wire::NET_NAME, url, "Eve", folder.path(), 0, &[]);
+    player.data(wire::NET_LOAD, url, "", folder.path(), 2, &["settings"]);
+    assert_eq!(player.answers(1), [value(2, "mine")]);
+    drop(player);
+
+    let mut player = Player::new(protocol(false));
+    player.sign_in(url, "", folder.path(), "play");
+    run_until(&mut [&mut player], "in a room", SOON, |g| {
+        g[0].status == wire::NET_ONLINE
+    });
+    assert_eq!(player.game().name, "Eve");
+}
+
+#[test]
+fn what_cannot_be_read_says_why() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    let nobody = format!("http://127.0.0.1:{}", free_port());
+    for (id, url) in [(1, "ws://127.0.0.1:1/play"), (2, "http://192.168.0.2"), (3, &nobody)] {
+        player.data(wire::NET_LOAD, url, "", folder.path(), id, &["settings"]);
+    }
+    let answers = player.answers(3);
+    assert_eq!(
+        answers[0],
+        failed(1, "saved data needs a server with accounts: connect with https://host")
+    );
+    assert_eq!((answers[1].0, answers[1].1), (2, wire::DATA_FAILED));
+    assert!(
+        answers[1].2.ends_with("Write https://host or https://host:port"),
+        "{}",
+        answers[1].2
+    );
+    assert_eq!(answers[2], failed(3, &format!("cannot reach {nobody}")));
+}
+
+#[test]
+fn a_reason_from_a_server_is_cut_to_what_an_answer_holds() {
+    // Longer than the 64 KiB that an answer to C# has room for.
+    let body = format!(r#"{{"code":"broken","message":"{}"}}"#, "é".repeat(50_000));
+    let server = Fake::start(move |_| Answer::json(400, body.clone()));
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.data(wire::NET_LOAD, &server.url, "", folder.path(), 1, &["settings"]);
+    assert_eq!(player.answers(1), [failed(1, &"é".repeat(512))]);
+}
+
+#[test]
+fn new_names_take_no_room_from_loads_and_saves() {
+    let server = server(free_port(), Db::open_in_memory());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    // All in one tick, as of `Net.Name` set again and again while a load is under way.
+    player.data(wire::NET_LOAD, url, "", folder.path(), 1, &["settings"]);
+    for n in 1..=100 {
+        player.data(wire::NET_NAME, url, &format!("Name{n}"), folder.path(), 0, &[]);
+    }
+    player.data(wire::NET_LOAD, url, "", folder.path(), 2, &["settings"]);
+    assert_eq!(player.answers(2), [done(1), done(2)]);
+    assert_eq!(player.game().name, "Name100");
+}
+
+/// Only the newest of the new names counts. It goes after what was asked before it, which `Net` wrote with the name of
+/// that time: a load that signs in first would else name the account as it was called then.
+#[test]
+fn a_name_set_after_a_load_is_the_one_kept() {
+    let server = server(free_port(), Db::open_in_memory());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    // All in one tick, before the first sign-in.
+    player.data(wire::NET_NAME, url, "Ann", folder.path(), 0, &[]);
+    player.data(wire::NET_LOAD, url, "Ann", folder.path(), 1, &["settings"]);
+    player.data(wire::NET_NAME, url, "Bob", folder.path(), 0, &[]);
+    player.data(wire::NET_LOAD, url, "Bob", folder.path(), 2, &["settings"]);
+    assert_eq!(player.answers(2), [done(1), done(2)]);
+    assert_eq!(player.game().name, "Bob");
+}
+
+/// Two sign-ins at once on a new device would each make a secret, so one waits for the session of the other.
+#[test]
+fn a_load_and_a_sign_in_into_a_room_sign_in_once_between_them() {
+    for load_first in [false, true] {
+        // A server that takes requests and never answers them.
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        silent.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", silent.local_addr().unwrap());
+        let folder = tempfile::tempdir().unwrap();
+        let mut player = Player::new(protocol(false));
+        for load in [load_first, !load_first] {
+            if load {
+                player.data(wire::NET_LOAD, &url, "", folder.path(), 1, &["settings"]);
+            } else {
+                player.sign_in(&url, "", folder.path(), "play");
+            }
+            run_for(&mut [&mut player], Duration::from_millis(700));
+        }
+        let requests: Vec<_> = std::iter::from_fn(|| silent.accept().ok()).collect();
+        assert_eq!(requests.len(), 1, "the load first: {load_first}");
+    }
+}
+
+/// Fault 5 of the design: what could not be read must not look like nothing saved, or a room would write its defaults
+/// over the player's progress.
+#[test]
+fn a_room_is_told_when_saved_data_cannot_be_read() {
+    let (db, told) = (Db::open_in_memory(), Told::default());
+    let server = Server::start(Arena(protocol(false), Some(told.clone())), free_port(), db.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let join = |name: &str, joins: usize| {
+        let mut player = Player::new(protocol(false));
+        player.sign_in(&server.url, name, folder.path(), "play");
+        run_until(&mut [&mut player], "answered", SOON, |g| {
+            g[0].status == wire::NET_ONLINE && told.lock().unwrap().len() == joins
+        });
+        player
+    };
+    let _one = join("one", 1);
+    let progress = vec!["progress".to_owned()];
+    assert_eq!(*told.lock().unwrap(), [(progress.clone(), 0, false)]);
+    db.blocking().execute_batch("DROP TABLE player_data").unwrap();
+    let _two = join("two", 2);
+    assert_eq!(told.lock().unwrap()[1], (progress, 0, true));
+}
