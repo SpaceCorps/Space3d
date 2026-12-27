@@ -126,11 +126,19 @@ public unsafe class ModeTests
             Assert.Equal([Op.Log], Ops());
             Assert.Equal((NetStatus.Connecting, ""), (net.Status, net.Why));
 
-            // Without a room, the game is told why.
+            // Without a room, the game is told why, also in the ticks that follow, while the engine still says why an
+            // earlier search ended.
             var other = new World(engine, game, 1).Network;
+            Says(NetStatus.Offline, "no match found", 0);
+            other.Poll();
             other.Match("duel", "ws://127.0.0.1:7777/play");
+            other.Poll();
             Assert.Equal(NetStatus.Offline, other.Status);
             Assert.Contains("has no matches", other.Why);
+            // Until the game asks for something else.
+            other.Leave();
+            other.Poll();
+            Assert.Equal("no match found", other.Why);
         }
         finally
         {
