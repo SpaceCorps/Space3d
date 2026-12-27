@@ -1,0 +1,18 @@
+[package]
+name = "space3d-render-presentation"
+description = "Space3d HDR presentation, calibration and render overlays"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-render-pipeline.workspace = true
+space3d-render-resources.workspace = true
+bytemuck.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+space3d-render-pipeline = { workspace = true, features = ["test-support"] }

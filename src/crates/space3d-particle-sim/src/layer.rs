@@ -21,17 +21,17 @@ fn throttle_factor(t: f32, exponent: f32) -> f32 {
 }
 
 /// Largest ring per layer instance.
-pub(crate) const MAX_LAYER_CAPACITY: u32 = 65_536;
+pub const MAX_LAYER_CAPACITY: u32 = 65_536;
 /// Default emitter speed `rate_per_distance` rings are sized for (world units per second):
 /// `Spawn::max_speed`'s default. A looping instance whose emitter keeps flying faster restarts
 /// with rings for its speed ([`ring_speed_for`]).
-pub(crate) const V_REF: f32 = 100.0;
+pub const V_REF: f32 = 100.0;
 /// Largest speed a looping instance's rings grow to (`V_REF × 2^6`).
 const MAX_RING_SPEED_LEVEL: u32 = 6;
 
 /// The speed rings are sized for to hold a trail laid at `speed` (units/s): the layers'
 /// `max_speed` `base` doubled until it covers 1.25 × `speed` (at most `base × 2^6`).
-pub(crate) fn ring_speed_for(base: f32, speed: f32) -> f32 {
+pub fn ring_speed_for(base: f32, speed: f32) -> f32 {
     let base = if base > 0.0 && base.is_finite() { base } else { V_REF };
     let mut v = base;
     for _ in 0..MAX_RING_SPEED_LEVEL {
@@ -45,9 +45,12 @@ pub(crate) fn ring_speed_for(base: f32, speed: f32) -> f32 {
 
 /// Simulation and per-particle attribute parameters of one sprite layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct LayerSim {
+pub struct LayerSim {
+    /// Emitter shape sampled at spawn.
     pub shape: EmitShape,
+    /// Initial velocity direction before spread.
     pub direction: EmitDirection,
+    /// Half-angle in radians of the velocity cone.
     pub spread: f32,
     /// `cos(spread)` (the spread cone's half-angle, at most π).
     pub spread_cos: f32,
@@ -56,29 +59,53 @@ pub(crate) struct LayerSim {
     /// An `EmitDirection::Fixed` direction, normalized, and a basis of its normal plane for the
     /// spread (unused otherwise).
     pub fixed_dir: (Vec3, Vec3, Vec3),
+    /// Displacement from the emitter origin before scaling.
     pub offset: Vec3,
+    /// Fraction of the axial component removed at spawn.
     pub flatten: f32,
+    /// Axis along which positions and directions are flattened.
     pub flatten_axis: Vec3,
+    /// Whether particles follow the emitter after spawning.
     pub local: bool,
+    /// Minimum and maximum lifetime in seconds.
     pub lifetime: (f32, f32),
+    /// Range of delays before a particle becomes visible, in seconds.
     pub delay: (f32, f32),
+    /// Initial speed range before scaling and inheritance.
     pub speed: (f32, f32),
+    /// Exponent applied to emitter scale when computing speed.
     pub speed_exponent: f32,
+    /// Fraction of emitter velocity inherited by world-space particles.
     pub inherit: f32,
+    /// Exponential velocity decay rate per second.
     pub drag: f32,
+    /// Constant acceleration in simulation space.
     pub gravity: Vec3,
+    /// Layer-local force fields, packed from the first slot.
     pub forces: [Option<Force>; MAX_FORCES_PER_LAYER],
+    /// Mask selecting external attractors.
     pub world_forces: u32,
+    /// Initial size range.
     pub size: (f32, f32),
+    /// Initial angle range in radians.
     pub rotation: (f32, f32),
+    /// Angular velocity range in radians per second.
     pub angular: (f32, f32),
+    /// Whether sprites may be randomly mirrored.
     pub mirror: bool,
+    /// First endpoint of the start color range.
     pub color_a: Vec4,
+    /// Second endpoint of the start color range.
     pub color_b: Vec4,
+    /// Range of initial coverage values.
     pub coverage: (f32, f32),
+    /// Optional brightness modulation.
     pub flicker: Option<Flicker>,
+    /// Orientation of the sprite plane.
     pub facing: Facing,
+    /// Blend mode used when packing sprite attributes.
     pub blend: ParticleBlend,
+    /// Whether to apply the emitter tint.
     pub tinted: bool,
     /// Longest life after emission, delay included (seconds).
     pub window: f32,
@@ -96,7 +123,7 @@ pub(crate) struct LayerSim {
 /// Whether a sprite layer's instances carry their age in seconds (a textured flipbook played at
 /// frames per second: `FlipbookMode::{Fps, RandomStartFps}`); the rotation is then a half
 /// float.
-pub(crate) fn packs_age(l: &ParticleLayer) -> bool {
+pub fn packs_age(l: &ParticleLayer) -> bool {
     use crate::effect::{FlipbookMode, SpriteShape};
     matches!(l.render.shape, SpriteShape::Texture(_))
         && matches!(
@@ -110,6 +137,7 @@ fn pair(r: FloatRange) -> (f32, f32) {
 }
 
 impl LayerSim {
+    /// Compile a sprite layer into fixed-size simulation parameters.
     pub fn new(l: &ParticleLayer) -> Self {
         let mut forces = [None; MAX_FORCES_PER_LAYER];
         for (slot, f) in forces.iter_mut().zip(&l.forces) {
@@ -194,7 +222,7 @@ impl LayerSim {
 
 /// The parts of [`LayerSim::reach`] that do not depend on the instance (computed once).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Reach {
+pub struct Reach {
     /// Spawn shape extent plus the offset (× effect scale).
     shape: f32,
     /// Largest initial speed (× `scale^speed_exponent`).
@@ -282,14 +310,14 @@ impl LayerSim {
 }
 
 /// Longest particle life after emission, delay included.
-pub(crate) fn window_secs(l: &ParticleLayer) -> f32 {
+pub fn window_secs(l: &ParticleLayer) -> f32 {
     l.lifetime.max.max(l.lifetime.min).max(0.0) + l.particle_delay.max.max(0.0)
 }
 
 /// Ticks after its last emission by which every particle of a layer is dead:
 /// `ceil(window / dt) + 1` (the particle emitted latest in a tick lives at most
 /// `ceil(window / dt)` more ticks; one more absorbs the rounding of the ages' f32 sums).
-pub(crate) fn window_ticks(window: f32, dt: f32) -> u32 {
+pub fn window_ticks(window: f32, dt: f32) -> u32 {
     if dt <= 0.0 {
         return u32::MAX;
     }
@@ -305,20 +333,20 @@ pub(crate) fn window_ticks(window: f32, dt: f32) -> u32 {
 /// a shorter interval fires several cycles in every tick (all of them spawn), so the ring is
 /// undersized and overwrites its oldest particles (the ring's fallback); set
 /// `ParticleLayer::capacity` for such a layer.
-pub(crate) fn capacity(l: &ParticleLayer) -> u32 {
+pub fn capacity(l: &ParticleLayer) -> u32 {
     capacity_at(l, 1.0)
 }
 
 /// [`capacity`] at quality `q` (0..=1): the rates × `q` and every burst's count scaled the way
 /// the spawn scales it (`spawn::scaled_count`: at least 1). `capacity_at(l, 1.0) ==
 /// capacity(l)`; an explicit `ParticleLayer::capacity` scales too.
-pub(crate) fn capacity_at(l: &ParticleLayer, q: f32) -> u32 {
+pub fn capacity_at(l: &ParticleLayer, q: f32) -> u32 {
     capacity_for(l, q, 0.0)
 }
 
 /// [`capacity_at`] with the `rate_per_distance` term sized for an emitter flying at `speed`
 /// (units/s) when that exceeds the layer's `Spawn::max_speed` (the default 100: [`V_REF`]).
-pub(crate) fn capacity_for(l: &ParticleLayer, q: f32, speed: f32) -> u32 {
+pub fn capacity_for(l: &ParticleLayer, q: f32, speed: f32) -> u32 {
     let q = q.clamp(0.0, 1.0);
     if let Some(c) = l.capacity {
         let c = if q < 1.0 { (c as f32 * q).ceil() as u32 } else { c };
@@ -352,7 +380,7 @@ pub(crate) fn capacity_for(l: &ParticleLayer, q: f32, speed: f32) -> u32 {
         } else {
             b.cycles.max(1) as u64
         };
-        let count = crate::runtime::spawn::scaled_count(b.count.max.max(b.count.min), q);
+        let count = crate::spawn::scaled_count(b.count.max.max(b.count.min), q);
         n += (count as u64 * overlapping) as f64;
     }
     (n.min(MAX_LAYER_CAPACITY as f64) as u32).max(1)

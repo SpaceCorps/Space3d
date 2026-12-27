@@ -49,7 +49,6 @@ mod asset_browser;
 pub mod camera;
 pub mod components;
 mod editor;
-mod files;
 pub mod graph_editor;
 mod graph_stories;
 mod hierarchy;
@@ -60,16 +59,15 @@ mod model_editor;
 pub mod panels;
 mod picking;
 mod prefab;
-mod project;
 mod scene_file;
 pub mod scene_ops;
 pub mod sim;
 mod storybook;
 mod sub_app;
-mod texture_editor;
 mod view_tools;
 pub mod viewport;
-mod widgets;
+
+use space3d_editor_tools::{files, project, texture_editor, widgets};
 
 pub use asset_browser::{
     AssetAction, AssetBrowser, AssetDrag, AssetEntry, AssetJobs, AssetKind, EditorAssetsPlugin, THUMBNAIL_SIZE,

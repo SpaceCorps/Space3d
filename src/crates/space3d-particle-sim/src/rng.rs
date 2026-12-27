@@ -5,11 +5,11 @@
 //! §4.3: "PCG keyed by (emitter seed, spawn index)").
 
 /// The golden-ratio increment of the streams.
-pub(crate) const GOLDEN: u32 = 0x9E37_79B9;
+pub const GOLDEN: u32 = 0x9E37_79B9;
 
 /// PCG-RXS-M-XS 32-bit hash (Jarzynski & Olano), bit-identical to the WGSL `s3d_pcg`.
 #[inline]
-pub(crate) fn pcg(v: u32) -> u32 {
+pub fn pcg(v: u32) -> u32 {
     let s = v.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
     let w = ((s >> ((s >> 28) + 4)) ^ s).wrapping_mul(277_803_737);
     (w >> 22) ^ w
@@ -18,13 +18,13 @@ pub(crate) fn pcg(v: u32) -> u32 {
 /// Uniform in `[0, 1)` with 24 bits: `f32(pcg(seed + stream·φ) >> 8) · 2⁻²⁴` (exact in f32 on
 /// every backend).
 #[inline]
-pub(crate) fn rnd(seed: u32, stream: u32) -> f32 {
+pub fn rnd(seed: u32, stream: u32) -> f32 {
     (pcg(seed.wrapping_add(stream.wrapping_mul(GOLDEN))) >> 8) as f32 * (1.0 / 16_777_216.0)
 }
 
 /// `lo + (hi − lo) · rnd(seed, stream)`.
 #[inline]
-pub(crate) fn range(seed: u32, stream: u32, lo: f32, hi: f32) -> f32 {
+pub fn range(seed: u32, stream: u32, lo: f32, hi: f32) -> f32 {
     lo + (hi - lo) * rnd(seed, stream)
 }
 
@@ -32,41 +32,59 @@ pub(crate) fn range(seed: u32, stream: u32, lo: f32, hi: f32) -> f32 {
 /// value whatever the shader compiler contracts. Used for the values that decide a particle's
 /// fate (lifetime, delay), so both backends kill and reveal particles on the same tick.
 #[inline]
-pub(crate) fn range_exact(seed: u32, stream: u32, lo: f32, hi: f32) -> f32 {
+pub fn range_exact(seed: u32, stream: u32, lo: f32, hi: f32) -> f32 {
     (hi - lo).mul_add(rnd(seed, stream), lo)
 }
 
 /// Seed of the particle with spawn index `index` of a layer instance seeded `entry_seed`.
 #[inline]
-pub(crate) fn particle_seed(entry_seed: u32, index: u64) -> u32 {
+pub fn particle_seed(entry_seed: u32, index: u64) -> u32 {
     pcg(entry_seed ^ pcg(index as u32 ^ pcg((index >> 32) as u32 ^ 0x68E3_1DA4)))
 }
 
 /// Combine two seeds.
 #[inline]
-pub(crate) fn mix(a: u32, b: u32) -> u32 {
+pub fn mix(a: u32, b: u32) -> u32 {
     pcg(a ^ pcg(b.wrapping_add(GOLDEN)))
 }
 
 /// Random streams, one per particle attribute.
-pub(crate) mod stream {
+pub mod stream {
+    /// Time until expiry.
     pub const LIFETIME: u32 = 0;
+    /// Initial speed.
     pub const SPEED: u32 = 1;
+    /// First shape coordinate.
     pub const SHAPE_A: u32 = 2;
+    /// Second shape coordinate.
     pub const SHAPE_B: u32 = 3;
+    /// Third shape coordinate.
     pub const SHAPE_C: u32 = 4;
+    /// First direction coordinate.
     pub const DIR_A: u32 = 5;
+    /// Second direction coordinate.
     pub const DIR_B: u32 = 6;
+    /// Initial sprite size.
     pub const SIZE: u32 = 7;
+    /// Initial angle.
     pub const ROTATION: u32 = 8;
+    /// Angular velocity.
     pub const ANGULAR: u32 = 9;
+    /// Start color interpolation.
     pub const COLOR: u32 = 10;
+    /// Initial coverage.
     pub const COVERAGE: u32 = 11;
+    /// Visibility delay.
     pub const DELAY: u32 = 12;
+    /// Sprite mirroring.
     pub const MIRROR: u32 = 13;
+    /// Flicker phase.
     pub const FLICKER: u32 = 14;
+    /// Random bits packed for the shader.
     pub const BITS: u32 = 15;
+    /// First spread coordinate.
     pub const SPREAD_A: u32 = 16;
+    /// Second spread coordinate.
     pub const SPREAD_B: u32 = 17;
     /// Burst counts (keyed by burst and cycle, not by particle).
     pub const COUNT: u32 = 18;

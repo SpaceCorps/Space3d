@@ -362,7 +362,7 @@ fn bridge_previews_the_next_tick() {
     h.tick();
     let rec = *h.rt.log.records.iter().find(|r| r.entry == ei).expect("record");
     assert_eq!((rec.first, rec.count, rec.t0, rec.t1), (b.first, b.count, b.t0, b.t1));
-    h.sim.replay(&mut h.rt, h.settings.max_catchup_ticks);
+    h.sim.replay(h.rt.replay_input(), h.settings.max_catchup_ticks);
     let cap = entry.capacity as u64;
     for (j, p) in out.iter().enumerate() {
         let slot = entry.base as usize + ((b.first + j as u64) % cap) as usize;

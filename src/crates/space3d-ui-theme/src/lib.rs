@@ -2,21 +2,22 @@
 //!
 //! Nothing here runs unless an app inserts a [`UiTheme`]: without the resource the engine never
 //! touches egui's `Style` (so a game that styles egui itself keeps exactly its look). With it,
-//! [`crate::UiPlugin`] applies the tokens once when the resource is inserted or changed — right
+//! `space3d_ui::UiPlugin` applies the tokens once when the resource is inserted or changed — right
 //! before the next egui pass begins — and leaves the style alone in every other frame.
 //!
 //! ```
-//! use space3d_core::prelude::*;
-//! use space3d_ui::{UiPlugin, UiTheme};
+//! use space3d_ui_theme::{UiDensity, UiTheme, apply_theme};
 //!
-//! let mut app = App::new();
-//! app.add_plugin(UiPlugin::deterministic());
-//! app.insert_resource(UiTheme::compact()); // the one-line opt-in
+//! let ctx = egui::Context::default();
+//! apply_theme(&ctx, &UiTheme::compact());
+//! assert_eq!(UiDensity::of(&ctx), Some(UiDensity::compact()));
 //! ```
 //!
 //! The tokens only cover sizes: spacing, margins, control sizes, text sizes, corner radii and
 //! the tooltip delay. Colors, fonts (families), shadows and every other `Style` field keep the
 //! value they have in the context, so the preset also works on top of a game's own colors.
+
+#![warn(missing_docs)]
 
 use egui::{CornerRadius, Margin, Style, TextStyle, vec2};
 
@@ -148,7 +149,7 @@ impl UiDensity {
         }
     }
 
-    /// The density of the theme applied to `ctx` by [`apply_theme`] (what [`crate::UiPlugin`]
+    /// The density of the theme applied to `ctx` by [`apply_theme`] (what `space3d_ui::UiPlugin`
     /// does with the [`UiTheme`] resource), while the context's style still has its sizes. `None`
     /// before a theme is applied, once the [`UiTheme`] resource is removed, and once the style's
     /// sizes changed after the theme was applied (a game restyled egui; colors do not count).
@@ -365,7 +366,7 @@ pub fn compact_style(base: &Style, d: &UiDensity) -> Style {
 }
 
 /// Apply `theme` to both of the context's styles (dark and light) and remember its density
-/// for [`UiDensity::of`]. [`crate::UiPlugin`] calls this whenever the [`UiTheme`] resource is
+/// for [`UiDensity::of`]. `space3d_ui::UiPlugin` calls this whenever the [`UiTheme`] resource is
 /// inserted or changed; call it yourself to apply a theme again after changing the style.
 pub fn apply_theme(ctx: &egui::Context, theme: &UiTheme) {
     let density = *theme.density();
@@ -379,7 +380,7 @@ fn forget_theme(ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove::<AppliedDensity>(density_id()));
 }
 
-/// Applies [`UiTheme`] changes to an egui context: what [`crate::UiPlugin`] runs before every
+/// Applies [`UiTheme`] changes to an egui context: what `space3d_ui::UiPlugin` runs before every
 /// egui pass. Only an inserted or changed theme touches the style; the same theme in later
 /// frames, or no theme, costs one comparison and never allocates.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

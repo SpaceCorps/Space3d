@@ -91,7 +91,7 @@ impl ParticlesNode {
                 self.instances.clear();
             }
             _ => {
-                out.reallocs += self.sim.replay(&mut rt, out.settings.max_catchup_ticks);
+                out.reallocs += self.sim.replay(rt.replay_input(), out.settings.max_catchup_ticks);
                 out.ticks = self.sim.ticks;
                 update_poses(&mut self.poses, &mut self.moved, &rt, ctx.world);
                 let has_local = rt.entries.iter().any(|e| e.live && e.sim.local);

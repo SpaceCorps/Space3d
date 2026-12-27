@@ -4,11 +4,11 @@
 use space3d_core::glam::{Vec2, Vec3};
 
 /// Largest finite half float.
-pub(crate) const F16_MAX: f32 = 65_504.0;
+pub const F16_MAX: f32 = 65_504.0;
 
 /// `x` as IEEE binary16 bits, rounded to nearest even; values beyond ±65504 clamp to it and NaN
 /// becomes 0 (instance data must stay finite on every backend).
-pub(crate) fn f16_bits(x: f32) -> u16 {
+pub fn f16_bits(x: f32) -> u16 {
     if x.is_nan() {
         return 0;
     }
@@ -43,7 +43,7 @@ pub(crate) fn f16_bits(x: f32) -> u16 {
 }
 
 /// The value of half-float bits.
-pub(crate) fn f16_value(h: u16) -> f32 {
+pub fn f16_value(h: u16) -> f32 {
     let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
     let exp = ((h >> 10) & 0x1f) as i32;
     let man = (h & 0x3ff) as f32;
@@ -55,7 +55,7 @@ pub(crate) fn f16_value(h: u16) -> f32 {
 }
 
 /// Octahedral encoding of a unit vector into two snorm16 (`x` low, `y` high).
-pub(crate) fn oct_encode(n: Vec3) -> u32 {
+pub fn oct_encode(n: Vec3) -> u32 {
     let n = n.normalize_or(Vec3::Y);
     let l1 = n.x.abs() + n.y.abs() + n.z.abs();
     let mut p = Vec2::new(n.x, n.y) / l1;
@@ -68,7 +68,7 @@ pub(crate) fn oct_encode(n: Vec3) -> u32 {
 }
 
 /// Inverse of [`oct_encode`].
-pub(crate) fn oct_decode(w: u32) -> Vec3 {
+pub fn oct_decode(w: u32) -> Vec3 {
     let d = |b: u32| ((b & 0xffff) as u16 as i16) as f32 / 32_767.0;
     let p = Vec2::new(d(w), d(w >> 16));
     let mut n = Vec3::new(p.x, p.y, 1.0 - p.x.abs() - p.y.abs());

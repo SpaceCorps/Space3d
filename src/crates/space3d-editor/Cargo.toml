@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+space3d-editor-tools.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true
 space3d-render.workspace = true
@@ -39,7 +40,6 @@ space3d-graph-editor.workspace = true
 space3d-stories = { workspace = true, features = ["ui"] }
 serde.workspace = true
 serde_json.workspace = true
-ron.workspace = true
 tracing.workspace = true
 web-time.workspace = true
 
@@ -49,8 +49,7 @@ pollster.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
 console_error_panic_hook.workspace = true
-js-sys.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Node", "Element", "EventTarget", "HtmlElement", "HtmlAnchorElement", "HtmlCanvasElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url"] }
+web-sys = { workspace = true, features = ["Window", "Document", "Node", "Element", "HtmlCanvasElement"] }
 
 [dev-dependencies]
 tempfile.workspace = true

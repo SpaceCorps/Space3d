@@ -234,5 +234,33 @@ fn the_surface_color_space_is_scrgb_else_extended_srgb() {
 
 #[test]
 fn present_shader_validates() {
-    crate::pipeline::validate_wgsl(&present_source()).unwrap_or_else(|e| panic!("{e}"));
+    space3d_render_pipeline::pipeline::validate_wgsl(&present_source()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn headless_frame_updates_consume_calibration_and_clear_hdr_on_disable() {
+    let mut state = HdrState::default();
+    let mut calibration = HdrCalibration {
+        patches: vec![HdrPatch {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            nits: 1_200.0,
+        }],
+    };
+    let on = HdrOutput {
+        mode: HdrOutputMode::On,
+        paper_white_nits: Some(200.0),
+        peak_nits: Some(800.0),
+    };
+
+    assert_eq!(state.update(on, Some(&mut calibration), 1, None), None);
+    assert!(!state.plan.active, "headless frames do not switch a surface");
+    assert!(calibration.patches.is_empty());
+    assert_eq!(state.plan.headroom, 4.0);
+    assert_eq!(state.patch_list().count, 1);
+    assert_eq!(state.patch_list().levels[0], 4.0, "the peak limits calibration");
+
+    assert_eq!(state.update(output(HdrOutputMode::Off), None, 2, None), None);
+    assert_eq!(state.patch_list().count, 0);
+    assert_eq!(state.plan.headroom, 1.0);
+    assert_eq!(state.plan.paper_white_nits, None);
 }

@@ -41,10 +41,9 @@ mod asset;
 mod components;
 mod cpu;
 mod gpu;
-mod pack;
+use space3d_particle_sim::{pack, rng};
 mod registry;
 mod render;
-mod rng;
 mod runtime;
 mod stats;
 #[doc(hidden)]

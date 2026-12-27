@@ -140,7 +140,7 @@ impl Input {
     /// A mouse button event of the OS window, as the window runner feeds it: like
     /// [`Self::inject_mouse_button_down`] / [`Self::inject_mouse_button_up`], and a press is
     /// remembered as the OS's ([`Self::mouse_press_from_os`]).
-    pub(crate) fn os_mouse_button(&mut self, b: MouseButton, pressed: bool) {
+    pub fn os_mouse_button(&mut self, b: MouseButton, pressed: bool) {
         if !pressed {
             self.release_mouse_button(b, MouseButtonCause::Device);
         } else if !self.mouse.pressed(b) {

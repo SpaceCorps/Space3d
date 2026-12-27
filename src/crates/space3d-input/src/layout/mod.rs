@@ -19,7 +19,7 @@
 //! Dvorak. Show the player what to press with the layout's label, not the code name:
 //!
 //! ```
-//! use space3d_platform::*;
+//! use space3d_input::*;
 //! let input = Input::default();
 //! // "W" on QWERTY, "Z" on AZERTY (once known — see below), never "KeyW".
 //! let cap = input.key_cap(KeyCode::KeyW);
@@ -481,7 +481,7 @@ impl KeyboardLayout {
     /// screenshots and tests on a machine with another layout:
     ///
     /// ```
-    /// use space3d_platform::*;
+    /// use space3d_input::*;
     /// let mut input = Input::default();
     /// let layout = input.keyboard_layout_mut();
     /// layout.set_os_layout(
@@ -756,8 +756,8 @@ pub(crate) fn macos_virtual_key_of_key(key: KeyCode, iso: bool) -> Option<u16> {
 
 /// The window runner's physical key of a winit key event: winit's, corrected where winit 0.30
 /// leaves a key unidentified or reports two keys as one (macOS ISO and JIS keys, see
-/// [`MACOS_KEYS`]). Call on the event-loop thread while the event is dispatched.
-pub(crate) fn physical_key(key: PhysicalKey) -> PhysicalKey {
+/// `MACOS_KEYS`). Call on the event-loop thread while the event is dispatched.
+pub fn physical_key(key: PhysicalKey) -> PhysicalKey {
     #[cfg(target_os = "macos")]
     {
         macos::physical_key(key)
@@ -773,7 +773,7 @@ pub(crate) fn physical_key(key: PhysicalKey) -> PhysicalKey {
 /// key is unknown, so a press and its release may disagree: a release of one of the two keys
 /// that is not held releases the other one when that is held.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn macos_released_key(code: KeyCode, pressed: impl Fn(KeyCode) -> bool) -> KeyCode {
+pub fn macos_released_key(code: KeyCode, pressed: impl Fn(KeyCode) -> bool) -> KeyCode {
     let other = match code {
         KeyCode::Backquote => KeyCode::IntlBackslash,
         KeyCode::IntlBackslash => KeyCode::Backquote,
@@ -899,7 +899,7 @@ pub(crate) fn shifted_case(s: &str) -> String {
 
 /// Runner hook: keeps [`KeyboardLayout`]'s OS table current without per-frame OS calls.
 #[derive(Debug, Default)]
-pub(crate) struct LayoutWatch {
+pub struct LayoutWatch {
     #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
     last_check: Option<web_time::Instant>,
     /// The labels were pinned at the last poll: unpinning checks the OS at once.
@@ -914,7 +914,7 @@ impl LayoutWatch {
     /// Called by the runner on the event-loop thread: every frame (`force = false`) and on
     /// start-up / focus gain (`force = true`). Does nothing while the labels are pinned, and
     /// forces a check on the first poll after they are unpinned.
-    pub(crate) fn poll(&mut self, now: web_time::Instant, force: bool, layout: &mut KeyboardLayout) {
+    pub fn poll(&mut self, now: web_time::Instant, force: bool, layout: &mut KeyboardLayout) {
         let unpinned = std::mem::replace(&mut self.was_pinned, layout.is_pinned()) && !layout.is_pinned();
         if layout.is_pinned() {
             return;

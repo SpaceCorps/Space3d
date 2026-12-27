@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// Gap between the editor's tool windows (texture / model editor) and the edges of the viewport
 /// they open over (the side panels), as for the engine tools.
-pub(crate) const WINDOW_GAP: f32 = 6.0;
+pub const WINDOW_GAP: f32 = 6.0;
 
 /// What a [`cached_style`] entry changes in its base style.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,13 +65,13 @@ fn cached_style(ui: &mut egui::Ui, change: StyleChange, derive: impl FnOnce(&mut
 
 /// Frame for the editor's side / top panels: the style's window margin on every side (4 pt with
 /// the compact theme) instead of egui's 8 pt sides.
-pub(crate) fn panel_frame(style: &egui::Style) -> egui::Frame {
+pub fn panel_frame(style: &egui::Style) -> egui::Frame {
     let m = style.spacing.window_margin;
     egui::Frame::side_top_panel(style).inner_margin(egui::Margin::symmetric(m.left, m.top))
 }
 
 /// Panel title row: the title in strong body text and optional `info` (a count) on the right.
-pub(crate) fn panel_title(ui: &mut egui::Ui, title: &str, info: &str) {
+pub fn panel_title(ui: &mut egui::Ui, title: &str, info: &str) {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(title).strong());
         if !info.is_empty() {
@@ -84,21 +84,21 @@ pub(crate) fn panel_title(ui: &mut egui::Ui, title: &str, info: &str) {
 
 /// Frame for the editor's menu bar: the style's window margin at the sides and 2 pt above and
 /// below, like egui's own top panel frame (one control tall plus 4 pt and the separator line).
-pub(crate) fn menu_bar_frame(style: &egui::Style) -> egui::Frame {
+pub fn menu_bar_frame(style: &egui::Style) -> egui::Frame {
     let m = style.spacing.window_margin;
     egui::Frame::side_top_panel(style).inner_margin(egui::Margin::symmetric(m.left, 2))
 }
 
 /// Width of a fixed tool column (texture / model editor) laid out for `base` points at 12.5 pt
 /// text: it grows with the body text size, so bigger fonts keep the same proportions.
-pub(crate) fn tool_column_width(ui: &egui::Ui, base: f32) -> f32 {
+pub fn tool_column_width(ui: &egui::Ui, base: f32) -> f32 {
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
     (base * (body / 12.5).max(1.0)).round()
 }
 
 /// A collapsible section: a full-width header band (toggle icon, clickable `title`, `actions`
 /// right-aligned) and, while open, the body below it. Returns the actions' and body's results.
-pub(crate) fn section<A, B>(
+pub fn section<A, B>(
     ui: &mut egui::Ui,
     id_salt: impl Hash + std::fmt::Debug,
     title: &str,
@@ -135,13 +135,13 @@ pub(crate) fn section<A, B>(
 }
 
 /// Width of the label column of [`property`] rows in `ui`.
-pub(crate) fn label_width(ui: &egui::Ui) -> f32 {
+pub fn label_width(ui: &egui::Ui) -> f32 {
     (ui.available_width() * 0.34).clamp(56.0, 110.0).floor()
 }
 
 /// A property row: `label` (truncated with a tooltip when too long) in a fixed column, then
 /// `add` on the rest of the line.
-pub(crate) fn property<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub fn property<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     property_row(ui, label, false, add)
 }
 
@@ -149,7 +149,7 @@ pub(crate) fn property<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut 
 /// fields) that wraps within the value column when the line is too short (big fonts, a narrow
 /// panel) instead of widening the panel. Not for the fill helpers, which size themselves to the
 /// rest of the line.
-pub(crate) fn property_group<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub fn property_group<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     property_row(ui, label, true, add)
 }
 
@@ -176,10 +176,10 @@ fn property_row<R>(ui: &mut egui::Ui, label: &str, wrap: bool, add: impl FnOnce(
 
 /// Scroll bars that stay visible while the content overflows (egui's floating bars only show
 /// on hover, so a clipped tool panel gives no cue that it continues), in the style's bar width
-/// ([`space3d_ui::visible_scroll_bars`]). Scoped to `ui`.
-pub(crate) fn visible_scroll_bars(ui: &mut egui::Ui) {
+/// ([`space3d_ui_theme::visible_scroll_bars`]). Scoped to `ui`.
+pub fn visible_scroll_bars(ui: &mut egui::Ui) {
     cached_style(ui, StyleChange::ScrollBars, |s| {
-        s.spacing.scroll = space3d_ui::visible_scroll_bars(s.spacing.scroll.bar_width);
+        s.spacing.scroll = space3d_ui_theme::visible_scroll_bars(s.spacing.scroll.bar_width);
     });
 }
 
@@ -198,7 +198,7 @@ fn fit_number(value: f64, decimals: std::ops::RangeInclusive<usize>, room: usize
 /// A drag value in a `width` cell: never wider than the cell (decimals are dropped from the
 /// shown value before the row would widen), with an axis color bar at its left edge when
 /// `axis` is set. `affix` counts the characters of the drag value's prefix and suffix.
-pub(crate) fn number_field(
+pub fn number_field(
     ui: &mut egui::Ui,
     width: f32,
     drag: egui::DragValue<'_>,
@@ -231,7 +231,7 @@ pub(crate) fn number_field(
 
 /// Three drag values (x, y, z) sharing the rest of the line in equal cells, marked by axis
 /// color bars (red, green, blue).
-pub(crate) fn vec3_fields(ui: &mut egui::Ui, v: &mut Vec3, speed: f64) -> egui::Response {
+pub fn vec3_fields(ui: &mut egui::Ui, v: &mut Vec3, speed: f64) -> egui::Response {
     let gap = ui.spacing().item_spacing.x;
     let width = ((ui.available_width() - 2.0 * gap) / 3.0).floor().max(24.0);
     let axes = [
@@ -263,7 +263,7 @@ fn value_box_width(ui: &egui::Ui) -> f32 {
 /// two control heights (big fonts in a narrow column), the box gives up room first, down to
 /// three digits. At most 3 decimals, fewer when the value would not fit the box (integer
 /// sliders stay integers).
-pub(crate) fn fill_slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> egui::Response {
+pub fn fill_slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> egui::Response {
     let gap = ui.spacing().item_spacing.x;
     let available = ui.available_width();
     let min_rail = 2.0 * ui.spacing().interact_size.y;
@@ -304,7 +304,7 @@ const CELL_GAP: f32 = 2.0;
 /// Buttons in equal cells filling the rest of the line, [`CELL_GAP`] apart (labels truncated to
 /// their cell); returns the index of the clicked one. On its own line: a row of actions as wide as
 /// the property rows; in a [`property`] row: fills the value column.
-pub(crate) fn button_row<const N: usize>(ui: &mut egui::Ui, buttons: [egui::Button<'_>; N]) -> Option<usize> {
+pub fn button_row<const N: usize>(ui: &mut egui::Ui, buttons: [egui::Button<'_>; N]) -> Option<usize> {
     let height = ui.spacing().interact_size.y;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
     let width = ((rect.width() - CELL_GAP * (N as f32 - 1.0)) / N as f32).floor();
@@ -325,21 +325,21 @@ pub(crate) fn button_row<const N: usize>(ui: &mut egui::Ui, buttons: [egui::Butt
 }
 
 /// Width of a button showing `text` in `ui` (text and the button padding).
-pub(crate) fn text_button_width(ui: &egui::Ui, text: &str) -> f32 {
+pub fn text_button_width(ui: &egui::Ui, text: &str) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE).size().x);
     (text + 2.0 * ui.spacing().button_padding.x).ceil()
 }
 
 /// A drag value filling the rest of the line.
-pub(crate) fn fill_drag(ui: &mut egui::Ui, drag: egui::DragValue<'_>) -> egui::Response {
+pub fn fill_drag(ui: &mut egui::Ui, drag: egui::DragValue<'_>) -> egui::Response {
     let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
     ui.add_sized(size, drag)
 }
 
 /// A frameless icon button ("×", "+", ...) with an 18 pt (control height) square hit target
 /// and a tooltip.
-pub(crate) fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> egui::Response {
+pub fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> egui::Response {
     let side = ui.spacing().interact_size.y;
     ui.add(egui::Button::new(icon).frame(false).min_size(egui::vec2(side, side)))
         .on_hover_text(tooltip)

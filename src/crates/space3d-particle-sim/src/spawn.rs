@@ -13,7 +13,8 @@ const FRACTION: u64 = 0xffff_ffff;
 
 /// Inputs of one tick of one layer instance.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SpawnTick {
+pub struct SpawnTick {
+    /// Index of the layer instance receiving the spawn records.
     pub entry: u32,
     /// Effect time at the start of the tick.
     pub time: f64,
@@ -21,6 +22,7 @@ pub(crate) struct SpawnTick {
     pub dt: f32,
     /// The instance emits (playing, attached, within its emission window).
     pub emitting: bool,
+    /// Whether emission can continue past the duration.
     pub looping: bool,
     /// Emission window end of continuous layers and endless bursts (non-looping effects).
     pub duration: f32,
@@ -38,14 +40,14 @@ pub(crate) struct SpawnTick {
 }
 
 /// `n` scaled by `mul`, kept at ≥ 1 when `n` ≥ 1 and `mul` > 0 (bursts never vanish).
-pub(crate) fn scaled_count(n: u32, mul: f32) -> u32 {
+pub fn scaled_count(n: u32, mul: f32) -> u32 {
     if n == 0 || mul <= 0.0 {
         return 0;
     }
     ((n as f32 * mul).round() as u32).max(1)
 }
 
-fn push(entry: &mut Entry, log: &mut TickLog, count: u32, t0: f32, t1: f32, extra_age: f32, index: u32) {
+fn push<H>(entry: &mut Entry<H>, log: &mut TickLog, count: u32, t0: f32, t1: f32, extra_age: f32, index: u32) {
     let count = count.min(entry.capacity);
     if count == 0 {
         return;
@@ -64,9 +66,12 @@ fn push(entry: &mut Entry, log: &mut TickLog, count: u32, t0: f32, t1: f32, extr
 /// The continuous emission parameters of a layer, kept in its layer instances
 /// (`LayerSim::spawn`) for the render-time bridge ([`continuous`] without the layer).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Continuous {
+pub struct Continuous {
+    /// Time-based emission rate per second.
     pub rate: f32,
+    /// Emission rate per world unit travelled.
     pub per_distance: f32,
+    /// Upper bound on the emitter throttle.
     pub max_rate_scale: f32,
     /// `ParticleLayer::start`.
     pub start: f32,
@@ -77,6 +82,7 @@ pub(crate) struct Continuous {
 }
 
 impl Continuous {
+    /// Extract continuous emission settings from a sprite layer.
     pub fn new(l: &ParticleLayer) -> Self {
         Self {
             rate: l.spawn.rate,
@@ -100,7 +106,7 @@ impl Continuous {
 /// time rate counts `rate_share` of the span: 1 for a tick, less for a render-time bridge that
 /// stands for part of a tick's motion (`Runtime::bridge`). `None` when nothing of the tick
 /// emits.
-pub(crate) fn continuous(c: &Continuous, acc: &mut u64, s: &SpawnTick, rate_share: f64) -> Option<(u64, f32, f32)> {
+pub fn continuous(c: &Continuous, acc: &mut u64, s: &SpawnTick, rate_share: f64) -> Option<(u64, f32, f32)> {
     if !s.emitting || s.dt <= 0.0 {
         return None;
     }
@@ -137,7 +143,7 @@ pub(crate) fn continuous(c: &Continuous, acc: &mut u64, s: &SpawnTick, rate_shar
 }
 
 /// Schedule `layer`'s emission for one tick; returns the particles spawned.
-pub(crate) fn spawn_tick(entry: &mut Entry, layer: &ParticleLayer, s: &SpawnTick, log: &mut TickLog) -> u32 {
+pub fn spawn_tick<H>(entry: &mut Entry<H>, layer: &ParticleLayer, s: &SpawnTick, log: &mut TickLog) -> u32 {
     if !s.emitting || s.dt <= 0.0 {
         return 0;
     }
@@ -159,7 +165,7 @@ pub(crate) fn spawn_tick(entry: &mut Entry, layer: &ParticleLayer, s: &SpawnTick
     // Bursts: cycle `c` of burst `i` fires in the tick with a ≤ start + time + c·interval < b.
     for (i, burst) in spawn.bursts.iter().enumerate() {
         let t0 = start + burst.time.max(0.0) as f64;
-        let mut fire = |c: u64, at: f64, cycles: u32, entry: &mut Entry| {
+        let mut fire = |c: u64, at: f64, cycles: u32, entry: &mut Entry<H>| {
             let key = mix(entry.seed, (i as u32) << 20 ^ c as u32);
             let (lo, hi) = (
                 burst.count.min.min(burst.count.max),
@@ -199,19 +205,10 @@ pub(crate) fn spawn_tick(entry: &mut Entry, layer: &ParticleLayer, s: &SpawnTick
 mod tests {
     use super::*;
     use crate::effect::Burst;
-    use crate::runtime::layer::LayerSim;
+    use crate::layer::LayerSim;
 
-    fn entry(layer: &ParticleLayer) -> Entry {
-        Entry::new(
-            0,
-            crate::EffectHandle::INVALID,
-            0,
-            0,
-            1 << 16,
-            7,
-            LayerSim::new(layer),
-            1.0,
-        )
+    fn entry(layer: &ParticleLayer) -> Entry<()> {
+        Entry::new(0, (), 0, 0, 1 << 16, 7, LayerSim::new(layer), 1.0)
     }
 
     fn run(layer: &ParticleLayer, ticks: u32, mut tick: impl FnMut(u32) -> SpawnTick) -> (u64, TickLog) {

@@ -134,15 +134,7 @@ impl ApplicationHandler for WinitRunner {
                         if self.ime.swallows_key(&event.logical_key, pressed, held) {
                             return;
                         }
-                        let key_event = KeyEvent {
-                            physical: code,
-                            key_without_modifiers: key_without_modifiers(&event),
-                            logical_key: event.logical_key,
-                            text: event.text.map(|t| t.to_string()),
-                            location: event.location,
-                            pressed,
-                            repeat: event.repeat,
-                        };
+                        let key_event = KeyEvent::from_winit(code, event);
                         // Presses/releases the physical key, appends the text, learns the label.
                         self.input().inject_key_event(key_event);
                         // A browser on a Mac tells nothing of the keys let go while Cmd was down.
@@ -358,43 +350,6 @@ fn back_as_escape(logical: &winit::keyboard::Key, pressed: bool) -> Option<[KeyE
             of(KeyCode::Escape, NamedKey::Escape),
         ]
     })
-}
-
-/// winit's `key_without_modifiers` where the platform has it (Windows, macOS, X11, Wayland).
-#[cfg(any(
-    target_os = "windows",
-    target_os = "macos",
-    all(
-        unix,
-        not(any(
-            target_os = "ios",
-            target_os = "android",
-            target_os = "emscripten",
-            target_os = "redox"
-        ))
-    )
-))]
-fn key_without_modifiers(event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
-    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-    Some(event.key_without_modifiers())
-}
-
-/// Web, Android, iOS: not reported (the logical key is used instead).
-#[cfg(not(any(
-    target_os = "windows",
-    target_os = "macos",
-    all(
-        unix,
-        not(any(
-            target_os = "ios",
-            target_os = "android",
-            target_os = "emscripten",
-            target_os = "redox"
-        ))
-    )
-)))]
-fn key_without_modifiers(_event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
-    None
 }
 
 #[cfg(test)]
