@@ -5995,6 +5995,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-net-files-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-net",
+ "tempfile",
+]
+
+[[package]]
 name = "space3d-particle-data"
 version = "0.2.0"
 dependencies = [
@@ -6584,6 +6592,16 @@ dependencies = [
  "space3d-tasks",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "space3d-server-page-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-db",
+ "space3d-server",
+ "tempfile",
 ]
 
 [[package]]
