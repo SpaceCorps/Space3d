@@ -9,7 +9,7 @@
 //! expires. Teams are balanced by a rating snake draft. `backfill` queues first fill open
 //! rooms with free seats (done by the supervisor with [`Matchmaker::searching`] +
 //! [`Matchmaker::assign_direct`]). Allocation failures put the players back at the front of
-//! the queue ([`Matchmaker::requeue`]), those who still have time to wait.
+//! the queue ([`Matchmaker::requeue`]), until [`PLACE_GRACE_MS`] past their `max_wait`.
 //!
 //! The HTTP API watches its tickets ([`Matchmaker::watch`]): one that its owner no longer asks
 //! about is matched with nobody, and a new one of the same player takes its place.
@@ -121,6 +121,9 @@ impl TicketInfo {
 /// How long after a watched ticket was made, or a poll of it ended, its owner still counts as waiting. A client asks
 /// again at once.
 pub const AWAITED_MS: i64 = 5_000;
+/// How long past `max_wait` a match that no server takes is still tried: a full server may free a seat in a moment,
+/// and a restart may bring one.
+pub const PLACE_GRACE_MS: i64 = 10_000;
 /// How long finished tickets stay pollable.
 const FINISHED_TTL_MS: i64 = 120_000;
 /// Region thresholds widen after this long.
@@ -372,13 +375,14 @@ impl Matchmaker {
     }
 
     /// Allocation failed: requeue at the front (original enqueue times are kept, so the
-    /// players stay the oldest). The search of a player who has waited `max_wait` ends
-    /// instead: else a match that no server takes would be formed again for ever.
+    /// players stay the oldest). The search of a player who has waited `max_wait` and
+    /// [`PLACE_GRACE_MS`] more ends instead: else a match that no server takes would be
+    /// formed again for ever. (A short match forms only once a player has waited
+    /// `max_wait`: without the grace it would be tried once.)
     pub fn requeue(&mut self, formed: MatchFormed, now_ms: i64) {
-        let longest = self
-            .queues
-            .get(&formed.queue)
-            .map_or(0, |(c, _)| c.max_wait.as_millis() as i64);
+        let longest = self.queues.get(&formed.queue).map_or(0, |(c, _)| {
+            (c.max_wait.as_millis() as i64).saturating_add(PLACE_GRACE_MS)
+        });
         for (_, e) in formed.players() {
             if let Some(t) = self.tickets.get_mut(&e.ticket) {
                 if !matches!(t.state, TicketState::Matched(None)) {

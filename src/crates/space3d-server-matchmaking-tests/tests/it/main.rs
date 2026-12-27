@@ -10,7 +10,9 @@ use space3d_server::config::QueueConfig;
 use space3d_server::game::{GameDefinition, RoomSpec};
 use space3d_server::ps::MATCH_SEARCHES_BURST;
 use space3d_server::ps::fleet::Build;
-use space3d_server::ps::matchmaker::{AWAITED_MS, Matchmaker, MatchmakingError, QueueEntry, TicketState};
+use space3d_server::ps::matchmaker::{
+    AWAITED_MS, Matchmaker, MatchmakingError, PLACE_GRACE_MS, QueueEntry, TicketState,
+};
 use space3d_server::testing::{TestCluster, TestClusterConfig};
 use std::time::{Duration, Instant};
 
@@ -91,23 +93,43 @@ fn a_new_search_takes_the_place_of_one_that_was_left() {
 }
 
 #[test]
-fn a_match_that_cannot_be_placed_is_tried_only_while_its_players_wait() {
+fn a_match_that_cannot_be_placed_is_tried_only_a_little_past_the_wait() {
     let mut matchmaker = Matchmaker::new(&[queue("duel")]);
     let (ann, ben) = (entry(1, 0), entry(2, 50_000));
     let (anns, bens) = (ann.ticket.clone(), ben.ticket.clone());
     matchmaker.enqueue("duel", ann).expect("queued");
     matchmaker.enqueue("duel", ben).expect("queued");
-    let formed = matchmaker.tick(50_000).remove(0);
-    matchmaker.requeue(formed, 50_000);
-    assert_eq!(matchmaker.searching("duel").len(), 2);
+    // Ann waits her minute, and a few seconds more: a seat may free in a moment.
+    for at in [50_000, 60_000, 60_000 + PLACE_GRACE_MS - 1] {
+        let formed = matchmaker.tick(at).remove(0);
+        matchmaker.requeue(formed, at);
+        assert_eq!(matchmaker.searching("duel").len(), 2);
+    }
 
+    let at = 60_000 + PLACE_GRACE_MS;
+    let formed = matchmaker.tick(at).remove(0);
+    matchmaker.requeue(formed, at);
+    // Her search ends. Ben searches on.
+    assert_eq!(matchmaker.state(&anns, at), Some(TicketState::Expired));
+    let searching = TicketState::Searching { waited_ms: at - 50_000 };
+    assert_eq!(matchmaker.state(&bens, at), Some(searching));
+    assert_eq!(matchmaker.searching("duel").len(), 1);
+}
+
+#[test]
+fn a_short_match_that_cannot_be_placed_is_tried_again() {
+    let mut matchmaker = Matchmaker::new(&[QueueConfig {
+        team_size: 4,
+        ..queue("duel")
+    }]);
+    matchmaker.enqueue("duel", entry(1, 0)).expect("queued");
+    matchmaker.enqueue("duel", entry(2, 10_000)).expect("queued");
+    // Two for eight seats: the match starts once Ann has waited her minute, and no server takes it.
+    assert!(matchmaker.tick(59_999).is_empty());
     let formed = matchmaker.tick(60_000).remove(0);
     matchmaker.requeue(formed, 60_000);
-    // Ann has waited her minute. Ben searches on.
-    assert_eq!(matchmaker.state(&anns, 60_000), Some(TicketState::Expired));
-    let searching = TicketState::Searching { waited_ms: 10_000 };
-    assert_eq!(matchmaker.state(&bens, 60_000), Some(searching));
-    assert_eq!(matchmaker.searching("duel").len(), 1);
+    let again = matchmaker.tick(60_250).remove(0);
+    assert_eq!(again.players().count(), 2);
 }
 
 // ---- the player service ------------------------------------------------------------------------

@@ -558,8 +558,8 @@ lobby at a time; idle lobbies close after 30 minutes. Password logins count fail
 it: a long poll is under way, or one ended at most 5 s ago. A search that was left is matched with
 nobody, and the player's next one takes its place. Where the registered servers could never host
 it, a search is refused (`404 unknown_mode`; `503 no_capacity` when none runs the player's build),
-and a match that no server takes is tried again only while its players wait (`max_wait`). An
-account starts at most 5 searches at once, then 6 per minute (`429 rate_limited`).
+and a match that no server takes is tried again only while its players wait (`max_wait`, and 10 s
+more). An account starts at most 5 searches at once, then 6 per minute (`429 rate_limited`).
 
 ---
 
