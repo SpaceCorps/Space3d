@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use space3d_replication::{MatchId, PlayerId, RoomId};
+use space3d_replication_protocol::{MatchId, PlayerId, RoomId};
 use std::collections::BTreeMap;
 
 /// What to build for a room. Carried inside join tickets (so a game server can create the room

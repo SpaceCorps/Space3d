@@ -59,6 +59,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-replication-stall-tests` | tests of a server that falls behind its clients: nobody punished, everyone back in step |
 | `space3d-server-load` | Native headless client load tests, metrics sampling and service-level objectives |
 | `space3d-server-ops` | Native process lifecycle, clocks, health probes and metrics |
+| `space3d-server-admission` | Token buckets and secret comparison shared by the gateway and replication server |
 | `space3d-server-security` | Native server configuration, secrets, room tickets, passwords, rate limits and bans |
 | `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see src/docs/server.md |
 | `space3d-db` | SQLite (rusqlite, native), KV + save slots + migrations, web fallback |

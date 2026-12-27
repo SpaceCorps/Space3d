@@ -9,7 +9,7 @@ license.workspace = true
 [features]
 default = ["server", "client", "api"]
 # Room-side replication (pure logic; also used by the in-process harness and future listen servers).
-server = []
+server = ["dep:space3d-server-admission"]
 # ClientReplicationPlugin: connection, prediction, interpolation.
 client = []
 # Player-service REST DTOs + PlayerServiceClient (owned by the space3d-server builder, see src/docs/design/game-server.md).
@@ -18,6 +18,7 @@ api = ["dep:space3d-db", "dep:uuid"]
 harness = ["server", "client"]
 
 [dependencies]
+space3d-server-admission = { workspace = true, optional = true }
 space3d-replication-protocol.workspace = true
 space3d-replication-schema.workspace = true
 space3d-replication-transport.workspace = true

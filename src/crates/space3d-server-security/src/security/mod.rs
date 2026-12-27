@@ -18,9 +18,7 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
 }
 
 /// Constant-time equality for secrets (bearer tokens, hashes).
-pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    space3d_replication::server::handshake::ct_eq(a, b)
-}
+pub use space3d_server_admission::ct_eq;
 
 use crate::config::{ConfigError, Env, Role, ServerConfig};
 use std::sync::Arc;

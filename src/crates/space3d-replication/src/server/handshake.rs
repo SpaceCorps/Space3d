@@ -36,13 +36,7 @@ pub fn reject_packet(code: RejectCode, message: &str, retry_after_ms: Option<u32
     )
 }
 
-/// Constant-time byte comparison (no early exit), for resume secrets.
-pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
+pub use space3d_server_admission::ct_eq;
 
 type SecretFn = Box<dyn FnMut() -> [u8; 16] + Send + Sync>;
 
