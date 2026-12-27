@@ -206,6 +206,23 @@ internal sealed unsafe class Engine
         End(words);
     }
 
+    public void NetLeaderboard(in NetWho who, uint request, string board, int top)
+    {
+        var words = For(Op.NetLeaderboard, who, 8 + Room(board));
+        words.UInt(request);
+        words.Text(board);
+        words.UInt((uint)top);
+        End(words);
+    }
+
+    public void NetMyScore(in NetWho who, uint request, string board)
+    {
+        var words = For(Op.NetMyScore, who, 4 + Room(board));
+        words.UInt(request);
+        words.Text(board);
+        End(words);
+    }
+
     /// <summary>The account's name becomes that of <paramref name="who"/>.</summary>
     public void NetName(in NetWho who) => End(For(Op.NetName, who, 0));
 
@@ -273,7 +290,7 @@ internal sealed unsafe class Engine
         return length;
     }
 
-    /// <summary>The next answer of a load or a save, copied to <paramref name="to"/>; its length.</summary>
+    /// <summary>The next answer of a load, a save or a leaderboard, copied to <paramref name="to"/>; its length.</summary>
     public int NetData(byte[] to)
     {
         var length = Ask(Op.NetData, 0);

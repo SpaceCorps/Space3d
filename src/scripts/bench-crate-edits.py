@@ -8,6 +8,11 @@ import sys
 from time import perf_counter
 
 # Parent package, original source, focused package, new source, edit and restore.
+WORKFLOWS = [
+    ("github", "templates.rs", "workflow-templates", "lib.rs",
+     'main_branch: "main".into()', 'main_branch: "trunk".into()', 'main_branch: "stable".into()'),
+]
+
 CASES = [
     ("assets", "edit/mesh/topology.rs", "mesh-edit", "topology.rs",
      "attribute_epsilon: 1e-4,", "attribute_epsilon: 2e-4,", "attribute_epsilon: 3e-4,"),
@@ -24,11 +29,30 @@ EDITOR_HOST = (
     'title: "Space3d Editor".into()', 'title: "Space3d Studio".into()', 'title: "Space3d Author".into()',
 )
 
+# The two action bridges are exercised by integration tests. Specify the feature
+# set and test binary after the three source values for each case.
+DIRECT_INPUT = [
+    ("graph", "runtime.rs", "graph", "runtime.rs",
+     "step_budget: 10_000,", "step_budget: 9_000,", "step_budget: 11_000,", "platform", "interpreter"),
+    ("xr", "lib.rs", "xr", "lib.rs",
+     "near: 0.05,", "near: 0.04,", "near: 0.06,", None, "sim"),
+]
+
 EDITOR_SCENE = [
     ("editor", "scene_ops.rs", "editor-scene", "scene_ops.rs",
      'AddKind::DirectionalLight => "Directional light"', 'AddKind::DirectionalLight => "Directional lamp"',
      'AddKind::DirectionalLight => "Sun light"'),
     EDITOR_HOST,
+]
+
+ASSET_BROWSER = [
+    ("editor", "asset_browser.rs", "editor-browser", "lib.rs",
+     "tile_width: 84.0", "tile_width: 86.0", "tile_width: 88.0"),
+]
+
+GAMEPAD = [
+    ("platform", "gamepad.rs", "gamepad", "lib.rs",
+     "STICK_DEAD_ZONE: f32 = 0.15", "STICK_DEAD_ZONE: f32 = 0.14", "STICK_DEAD_ZONE: f32 = 0.16"),
 ]
 
 EDITOR_MODEL = [
@@ -49,13 +73,14 @@ TOOLS = [
 ]
 
 
-def measure(parent, old_path, package, new_path, original, first, second, *, parents):
+def measure(parent, old_path, package, new_path, original, first, second, features=None, integration=None, *, parents):
     path = Path(f"src/crates/space3d-{package}/src") / new_path
     if not path.exists():
         path = Path(f"src/crates/space3d-{parent}/src") / old_path
         package = parent
     target = "space3d-" + (parent if parents else package)
-    measure_target(target, path, original, first, second, ["--lib"])
+    binary = ["--test", integration] if integration else ["--lib"]
+    measure_target(target, path, original, first, second, binary, features=features)
 
 
 def measure_jungle(*, parents, build):
@@ -69,7 +94,7 @@ def measure_jungle(*, parents, build):
     measure_target(target, path, "STEP: f32 = 0.55", "STEP: f32 = 0.54", "STEP: f32 = 0.56", binary, build=build)
 
 
-def measure_target(target, path, original, first, second, binary, *, build=False):
+def measure_target(target, path, original, first, second, binary, *, build=False, features=None):
     source = path.read_bytes()
     if source.count(original.encode()) != 1:
         raise ValueError(f"Expected exactly one occurrence of {original} in {path}")
@@ -77,9 +102,11 @@ def measure_target(target, path, original, first, second, binary, *, build=False
     cmd = ["cargo", "build" if build else "test", "--locked", "--profile", "iterate", "-p", target, *binary]
     if not build:
         cmd.append("--no-run")
+    flags = ["--features", features] if features else []
+    cmd.extend(flags)
     edges = "normal,build" if build else "normal,build,dev"
     tree = subprocess.check_output(
-        ["cargo", "tree", "--locked", "--prefix", "none", "-p", target, "--format", "{p}", "-e", edges],
+        ["cargo", "tree", "--locked", "--prefix", "none", "-p", target, "--format", "{p}", "-e", edges, *flags],
         text=True,
     )
     packages = {line.removesuffix(" (*)") for line in tree.splitlines()}
@@ -116,15 +143,23 @@ if __name__ == "__main__":
     parser.add_argument("--parents", action="store_true", help="build the original package even after extraction")
     parser.set_defaults(cases=CASES)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--asset-browser", action="store_const", const=ASSET_BROWSER, dest="cases",
+                       help="measure an asset tile size change")
+    group.add_argument("--gamepad", action="store_const", const=GAMEPAD, dest="cases",
+                       help="measure the controller stick dead zone")
     group.add_argument("--tools", action="store_const", const=TOOLS, dest="cases",
                        help="measure input, particle simulation, editor tools and UI theme")
+    group.add_argument("--workflows", action="store_const", const=WORKFLOWS, dest="cases",
+                       help="measure workflow generation for game projects")
     group.add_argument("--editor-scene", action="store_const", const=EDITOR_SCENE, dest="cases",
                        help="measure a scene edit and a host edit")
-    group.add_argument("--editor-model", action="store_const", const=EDITOR_MODEL, dest="cases",
-                       help="measure a model panel edit and a host edit")
+    group.add_argument("--direct-input", action="store_const", const=DIRECT_INPUT, dest="cases",
+                       help="measure graph action support and simulated XR")
     group.add_argument("--jungle-world", action="store_true", help="measure collision tests for a step height edit")
     group.add_argument("--jungle-build", action="store_true", help="measure the playable game for the same edit")
     group.add_argument("--jungle-player", action="store_true", help="measure a player radius edit in the game binary")
+    group.add_argument("--editor-model", action="store_const", const=EDITOR_MODEL, dest="cases",
+                       help="measure a model panel edit and a host edit")
     args = parser.parse_args()
     if args.jungle_player:
         measure_target("jungle_shooter", Path("src/examples/jungle_shooter/src/player.rs"),

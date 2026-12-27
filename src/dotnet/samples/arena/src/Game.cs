@@ -1,6 +1,7 @@
 /// <summary>
 /// The arena as a player sees it: walk with the arrow keys or WASD, greet the others with Space. It needs the
-/// game's server (`Space3d.Server` with this game); see src/dotnet/README.md. With an account it counts the visits.
+/// game's server (`Space3d.Server` with this game); see src/dotnet/README.md. With an account it counts the visits and
+/// shows how it stands on the leaderboard of greetings.
 /// </summary>
 public sealed class Arena : Game
 {
@@ -51,6 +52,14 @@ public sealed class Arena : Game
             Log.Info($"arena: visit {visit}");
             Net.Save("settings", $"{visit}", () => Log.Info($"arena: saved visit {visit}"));
         }, why => Log.Info($"arena: visits are not counted: {why}"));
+        // The room writes this board when a player leaves; every player may read it.
+        Net.MyScore("arena.greetings", mine =>
+        {
+            if (mine is not { } row) return;
+            Log.Info($"arena: my best visit: {row.Score} greetings, rank {row.Rank}");
+            Net.Leaderboard("arena.greetings", top =>
+                Log.Info($"arena: most greetings: {string.Join(", ", top.Select(one => $"{one.Name} {one.Score}"))}"), 5);
+        }, why => Log.Info($"arena: no leaderboard: {why}"));
     }
 
     public override void Tick()
