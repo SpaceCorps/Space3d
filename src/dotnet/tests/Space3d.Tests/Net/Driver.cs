@@ -49,6 +49,7 @@ internal static unsafe partial class Driver
     [LibraryImport(Library)] public static partial uint s3dt_messages(nint net, uint client, byte* to, uint room);
     [LibraryImport(Library)] public static partial uint s3dt_things(nint net, uint client, byte* to, uint room);
     [LibraryImport(Library)] public static partial uint s3dt_status(nint net, uint client, byte* to, uint room);
+    [LibraryImport(Library)] public static partial uint s3dt_asked(nint net, byte* to, uint room);
     [LibraryImport(Library)] public static partial void s3dt_free(nint net);
 }
 
@@ -129,6 +130,21 @@ internal sealed unsafe class NetSession : IDisposable
         {
             var length = Driver.s3dt_step(net, ticks, e, (uint)error.Length);
             if (length != 0) throw new InvalidOperationException(Encoding.UTF8.GetString(error, 0, (int)Math.Min(length, error.Length)));
+        }
+    }
+
+    /// <summary>
+    /// What the rooms asked of the engine since the last call, besides saved data: <c>score ...</c>, <c>end ...</c> and
+    /// <c>close ...</c> (see <c>s3dt_asked</c>).
+    /// </summary>
+    public string[] Asked()
+    {
+        var bytes = new byte[1 << 16];
+        fixed (byte* p = bytes)
+        {
+            var length = Driver.s3dt_asked(net, p, (uint)bytes.Length);
+            Assert.True(length <= bytes.Length, "too much");
+            return Encoding.UTF8.GetString(bytes, 0, (int)length).Split('\n', StringSplitOptions.RemoveEmptyEntries);
         }
     }
 

@@ -17,6 +17,12 @@ pub fn expected(a: f64, b: f64) -> f64 {
 /// team (`None` = draw). Players are returned in input order. A match with a single team
 /// changes nothing.
 pub fn elo_update(players: &[(PlayerId, f64, u16)], winner: Option<u16>, k: f64) -> Vec<(PlayerId, f64)> {
+    elo_update_tied(players, winner.as_slice(), k)
+}
+
+/// [`elo_update`] for a tie for first: each of the `winners` teams beats every other team and draws with the other
+/// winners (none: a draw).
+pub fn elo_update_tied(players: &[(PlayerId, f64, u16)], winners: &[u16], k: f64) -> Vec<(PlayerId, f64)> {
     let mut teams: BTreeMap<u16, (f64, usize)> = BTreeMap::new();
     for (_, rating, team) in players {
         let t = teams.entry(*team).or_insert((0.0, 0));
@@ -35,9 +41,9 @@ pub fn elo_update(players: &[(PlayerId, f64, u16)], winner: Option<u16>, k: f64)
                 .iter()
                 .filter(|(o, _)| *o != t)
                 .map(|(o, ro)| {
-                    let actual = match winner {
-                        Some(w) if w == *t => 1.0,
-                        Some(w) if w == *o => 0.0,
+                    let actual = match (winners.contains(t), winners.contains(o)) {
+                        (true, false) => 1.0,
+                        (false, true) => 0.0,
                         _ => 0.5,
                     };
                     actual - expected(*r, *ro)
