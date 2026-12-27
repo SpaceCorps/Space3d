@@ -70,6 +70,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-level-assets` | shows the models and pictures that a level names by path (re-exported as `space3d::level_assets`); see src/docs/level-assets.md |
 | `space3d-graph` | visual scripting: node graphs (RON) on entities, deterministic fixed-tick interpreter with a step budget, node library, `graph_node!`; see src/docs/visual-scripting.md |
 | `space3d-input` | InputPlugin, injectable state and actions, keyboard layouts and touch gestures |
+| `space3d-gamepad` | Filter controller events and map Android inputs into the shared input state |
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
 | `space3d-metal-sim` | Apple's Simulator only: its Metal aborts on indirect command buffers, which wgpu 31 tries while it opens a device (gfx-rs/wgpu#11504); this makes it answer no, and the renderer calls it |
 | `space3d-ui-theme` | egui density presets, style synchronization and theme previews without the renderer |

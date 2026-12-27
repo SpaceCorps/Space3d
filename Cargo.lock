@@ -5757,6 +5757,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-gamepad"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-input",
+]
+
+[[package]]
 name = "space3d-github"
 version = "0.2.0"
 dependencies = [
@@ -6076,6 +6084,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "pollster",
  "space3d-core",
+ "space3d-gamepad",
  "space3d-input",
  "space3d-render",
  "space3d-tasks",
