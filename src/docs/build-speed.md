@@ -137,6 +137,41 @@ cat /tmp/build-speed/results.txt
 # subsets: PHASES="cold render render_test" REPEAT=5 src/scripts/build-speed/measure.sh ...
 ```
 
+## Generating GitHub Actions for a game
+
+Use `cargo test -p space3d-workflow-templates` when changing the build matrix, target
+names or generated YAML. The CLI and games can keep using `space3d_github::templates`
+and `space3d_github::Target`. The client still owns dispatch, credentials and releases.
+The starter games stay in `space3d-cli/templates` so their relative paths, editor
+fixtures and the CLI's file watcher stay together.
+
+For a change to the default deployment branch, the Windows library test build went
+from 166 packages to 26, including the root and build and test dependencies. The parent
+now builds 159 packages. Its YAML parser is only needed by the focused tests.
+
+| Warm build | Samples | Median |
+|---|---:|---:|
+| Original GitHub library | 6 | 2.51 s |
+| Workflow library | 6 | 1.89 s |
+| GitHub library after moving generation | 5 | 2.89 s |
+
+These are pooled wall times for two rounds with the shared cache. Ten attempts waited
+for Cargo locks and were discarded. One parent round had just two accepted samples.
+The focused build was faster in both rounds. The parent took longer overall and varied
+from 2.41 to 7.67 s. Use the focused command for iteration and run both
+`cargo test -p space3d-github` and `cargo test -p space3d-cli` for integration.
+
+To reproduce from the changed checkout, put a disposable checkout of `4a69d987` at
+`../story-before`. Run the following twice in a shell with a primed cache.
+
+```bash
+export CARGO_BUILD_JOBS=5 CARGO_NET_OFFLINE=true
+bench="$PWD/src/scripts/bench-crate-edits.py"
+(cd ../story-before && python "$bench" --workflows)
+python "$bench" --workflows
+python "$bench" --workflows --parents
+```
+
 ## Local renderer iteration
 
 Use `cargo build --locked --profile iterate -p space3d-render` during development.
