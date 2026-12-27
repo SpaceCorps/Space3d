@@ -8,6 +8,11 @@ import sys
 from time import perf_counter
 
 # Parent package, original source, focused package, new source, edit and restore.
+WORKFLOWS = [
+    ("github", "templates.rs", "workflow-templates", "lib.rs",
+     'main_branch: "main".into()', 'main_branch: "trunk".into()', 'main_branch: "stable".into()'),
+]
+
 CASES = [
     ("assets", "edit/mesh/topology.rs", "mesh-edit", "topology.rs",
      "attribute_epsilon: 1e-4,", "attribute_epsilon: 2e-4,", "attribute_epsilon: 3e-4,"),
@@ -100,6 +105,8 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--tools", action="store_const", const=TOOLS, dest="cases",
                        help="measure input, particle simulation, editor tools and UI theme")
+    group.add_argument("--workflows", action="store_const", const=WORKFLOWS, dest="cases",
+                       help="measure workflow generation for game projects")
     group.add_argument("--editor-scene", action="store_const", const=EDITOR_SCENE, dest="cases",
                        help="measure a scene edit and a host edit")
     group.add_argument("--editor-model", action="store_const", const=EDITOR_MODEL, dest="cases",

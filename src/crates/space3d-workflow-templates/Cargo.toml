@@ -1,0 +1,15 @@
+[package]
+name = "space3d-workflow-templates"
+description = "Space3d game project build targets and GitHub Actions workflow generation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+yaml-rust2 = "0.13.2"

@@ -22,7 +22,6 @@ mod client;
 mod crash;
 mod error;
 mod models;
-pub mod templates;
 mod update;
 
 pub use client::{API_VERSION, DEFAULT_API_URL, GithubClient, discover_token, token_from_env};
@@ -33,6 +32,15 @@ pub use models::{
     WorkflowRunsQuery, content_type_for,
 };
 pub use semver;
+/// Generate workflows locally. Use [`GithubClient::dispatch_workflow`] to run one on GitHub.
+///
+/// ```
+/// use space3d_github::{Target, templates};
+/// let targets = Target::parse_list("desktop,web").unwrap();
+/// let yaml = templates::github_actions(&targets);
+/// assert!(yaml.contains("deploy-pages:"));
+/// ```
+pub use space3d_workflow_templates as templates;
 pub use templates::{Target, TemplateOptions, github_actions, github_actions_with};
 pub use update::{AvailableUpdate, UpdateChecker, UpdateStatus, evaluate_releases, parse_tag_version};
 

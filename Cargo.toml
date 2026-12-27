@@ -47,6 +47,7 @@ space3d-texture-edit = { path = "src/crates/space3d-texture-edit" }
 space3d-assets = { path = "src/crates/space3d-assets" }
 space3d-net = { path = "src/crates/space3d-net" }
 space3d-db = { path = "src/crates/space3d-db" }
+space3d-workflow-templates = { path = "src/crates/space3d-workflow-templates" }
 space3d-github = { path = "src/crates/space3d-github" }
 space3d-audio = { path = "src/crates/space3d-audio" }
 space3d-physics = { path = "src/crates/space3d-physics" }
