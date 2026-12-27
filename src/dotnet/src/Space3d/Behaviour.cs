@@ -106,6 +106,8 @@ public abstract class Game
     /// <summary>
     /// The app left the screen, as a phone's does when its player turns to another one. No tick runs until
     /// <see cref="Resumed"/>: a game that should wait for its player pauses here. A desktop game is never told.
+    /// No frame runs either, so what this asks of the network, as with <c>Net.Send</c>, and <see cref="App.Quit"/>
+    /// wait until the app is back. A message is lost if the connection ends before that.
     /// </summary>
     public virtual void Paused() { }
 

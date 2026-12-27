@@ -172,7 +172,7 @@ public static class App
 {
     /// <summary>
     /// Close the game: the window of a desktop game, or an Android app. An iPhone app and a web page do not close
-    /// themselves, and stay.
+    /// themselves, and stay. Called from <see cref="Game.Paused"/>, it closes the app when that is back.
     /// </summary>
     public static void Quit()
     {

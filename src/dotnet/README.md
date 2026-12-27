@@ -112,14 +112,17 @@ The Android and iOS apps of a game add this. A desktop or web game that calls no
 - **Buttons on the screen** work on every platform, for a finger or the mouse. `Input.ScreenButton("jump", "Jump")` puts
   one in the bottom right corner (`corner:` names another, and `Corner.Centre` is a row just below the middle), and
   `Input.Pressed`, `Held` and `Released` of `"jump"` read it, together with the keys that `Input.Button` gave it. A finger
-  on a button is no mouse and no stick. `Input.RemoveScreenButton("jump")` takes it away.
-- **Cutout and size.** Texts and buttons stay clear of the camera's cutout and the home bar, and text is about as large as
-  the phone's own.
+  that comes down on a button is no mouse and no stick until it goes up. `Input.RemoveScreenButton("jump")` takes it away.
+- **Cutout and size.** Texts and buttons stay clear of the camera's cutout and the home bar. On a phone, text is about as
+  large as the phone's own, or a little smaller on a narrow one, so that the short side of the screen is never less than
+  420 points. A tablet keeps the size that its system asks for.
 - **Leaving the app.** `Game.Paused()` runs when the app leaves the screen and `Game.Resumed()` when it is back; no tick
-  runs in between. Gem Hunt pauses there and waits for its player.
+  runs in between. Gem Hunt pauses there and waits for its player. A message sent in `Paused`, or an `App.Quit()` there,
+  waits until the app is back.
 - **Closing.** `App.Quit()` closes a desktop game's window or an Android app. An iPhone app and a web page stay.
 
-A test calls `Pause()` and `Resume()` of its `TestGame`, puts a finger on `ButtonCentre("jump")` and reads `QuitAsked`.
+A test calls `Pause()` and `Resume()` of its `TestGame`, puts fingers on `ButtonCentre("jump")` or elsewhere, sets
+`TouchAsMouse` to have them be the mouse too, as on a phone, and reads `QuitAsked`.
 
 ## On Android
 
