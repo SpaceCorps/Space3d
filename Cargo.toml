@@ -78,7 +78,9 @@ space3d-dotnet-client = { path = "src/crates/space3d-dotnet-client" }
 space3d-dotnet-online = { path = "src/crates/space3d-dotnet-online" }
 space3d-input = { path = "src/crates/space3d-input" }
 space3d-platform = { path = "src/crates/space3d-platform" }
+space3d-ui-theme = { path = "src/crates/space3d-ui-theme" }
 space3d-ui = { path = "src/crates/space3d-ui" }
+space3d-editor-tools = { path = "src/crates/space3d-editor-tools" }
 space3d-editor = { path = "src/crates/space3d-editor" }
 space3d-stories = { path = "src/crates/space3d-stories" }
 space3d-test-image = { path = "src/crates/space3d-test-image" }

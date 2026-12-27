@@ -34,7 +34,7 @@ where
 
 /// Whether `path` names a file beside a game's page, as scenes name their models and pictures:
 /// nothing above the page, and no address of something else.
-pub(crate) fn is_beside_the_page(path: &str) -> bool {
+pub fn is_beside_the_page(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with(['/', '\\'])
         && !path.contains(':')
@@ -119,7 +119,7 @@ fn download(path: &str, bytes: &[u8]) -> Result<String, String> {
 }
 
 /// Pending background file jobs with their completion handlers.
-pub(crate) struct IoJobs<T> {
+pub struct IoJobs<T> {
     jobs: Vec<(String, Task<Result<T, String>>)>,
 }
 
@@ -130,12 +130,13 @@ impl<T> Default for IoJobs<T> {
 }
 
 impl<T: 'static> IoJobs<T> {
-    pub(crate) fn push(&mut self, label: impl Into<String>, task: Task<Result<T, String>>) {
+    /// Track a file operation until it completes or is cancelled.
+    pub fn push(&mut self, label: impl Into<String>, task: Task<Result<T, String>>) {
         self.jobs.push((label.into(), task));
     }
 
     /// Finished jobs as `(label, result)`.
-    pub(crate) fn poll(&mut self) -> Vec<(String, Result<T, String>)> {
+    pub fn poll(&mut self) -> Vec<(String, Result<T, String>)> {
         let mut done = Vec::new();
         self.jobs.retain_mut(|(label, task)| match task.poll() {
             Some(r) => {
@@ -153,7 +154,8 @@ impl<T: 'static> IoJobs<T> {
         done
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    /// Whether all submitted jobs have been collected.
+    pub fn is_empty(&self) -> bool {
         self.jobs.is_empty()
     }
 }
