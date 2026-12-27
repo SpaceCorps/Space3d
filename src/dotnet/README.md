@@ -360,8 +360,8 @@ if (Net.Lobby is { } lobby)      // Net.Status is Lobby
   others are `Offline` with `Net.Why` "the lobby was closed". The code of no lobby, or of one that has started, ends as
   `Offline` with "lobby not found", and that of a full one with "lobby full".
 - **Limits.** Quick play and started lobbies together may make 6 rooms a minute for one account, 3 at once; a start
-  beyond that is refused, and `Net.Why` says "too many new rooms". A lobby in which nothing happens for 30 minutes
-  closes. The server does not notice that a host's program was closed: their lobby waits until then.
+  beyond that is refused, and `Net.Why` says "too many tries, wait a moment". A lobby in which nothing happens for 30
+  minutes closes. The server does not notice that a host's program was closed: their lobby waits until then.
 
 ### What is saved
 
