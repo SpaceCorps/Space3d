@@ -384,8 +384,10 @@ fn load_test_smoke_over_real_sockets() {
             },
             clients: 4,
             ramp_per_sec: 20.0,
-            // Slow shared runners need longer to connect and receive the first snapshots.
-            duration: Duration::from_secs(1).mul_f64(scale.max(1.0)),
+            // A bot counts only once it has been connected for a full second, and logging in,
+            // matchmaking and connecting can take a good part of one on a busy machine (slow
+            // shared runners need longer still).
+            duration: Duration::from_secs_f64(scale.max(3.0)),
             bots_per_thread: 2,
             tick_hz: 60.0,
             metrics_url: None,
