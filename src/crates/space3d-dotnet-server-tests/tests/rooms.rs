@@ -13,7 +13,7 @@ use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
 use space3d_replication::server::{PlayerJoined, PlayerLeft};
 use space3d_replication::{AppReplicationExt, ControlledBy, FromServer, MatchId, NetId, PlayerId, Simulated};
 use space3d_server::config::QueueConfig;
-use space3d_server::game::GameDefinition;
+use space3d_server::game::{GameDefinition, RoomSpec};
 use space3d_server::gs::room::{MatchResult, PlayerDataLoaded, RoomControl, RoomRequest};
 use space3d_server::lifecycle::LifecycleHandle;
 use space3d_server::testing::{TestCluster, TestClusterConfig};
@@ -1217,6 +1217,25 @@ fn a_real_player_service_keeps_the_best_scores_and_rates_a_match_once() {
         matches!(state, ConnectionState::Failed(FailReason::Disconnected(DisconnectCode::RoomClosed, why)) if why == "done for today"),
         "{state:?}"
     );
+}
+
+#[test]
+fn a_room_of_a_lobby_is_refused() {
+    let game = game();
+    let spec = |teams: &[&[u64]], match_id: Option<u64>| RoomSpec {
+        mode: "play".into(),
+        teams: teams
+            .iter()
+            .map(|team| team.iter().map(|&id| PlayerId(id)).collect())
+            .collect(),
+        match_id: match_id.map(MatchId),
+        ..Default::default()
+    };
+    // A lobby's: its members on one team, and no match.
+    assert!(game.validate_spec(&spec(&[&[1, 2, 3]], None)).is_err());
+    // A match's, and a room of quick play.
+    assert!(game.validate_spec(&spec(&[&[1], &[2]], Some(7))).is_ok());
+    assert!(game.validate_spec(&spec(&[], None)).is_ok());
 }
 
 #[test]
