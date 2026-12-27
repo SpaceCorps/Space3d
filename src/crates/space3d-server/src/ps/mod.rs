@@ -359,14 +359,14 @@ impl PlayerService {
         Some(target)
     }
 
-    /// Quick play for `player`: the fullest open room of `mode` with a free seat, else a fresh
+    /// Quick play for `player`: the fullest open room of `mode` without teams with a free seat, else a fresh
     /// one (capacity and params from the queue with that mode) on a server that hosts the mode.
     /// Finding and allocating happen under one fleet lock, so concurrent quick plays fill one
     /// new room instead of each opening their own. The seat is reserved for `player`, and a
     /// player holds at most one such reservation (a new quick play releases the previous one);
     /// opening a fresh room also takes a token of the per-account room budget.
     ///
-    /// A persistent room of the mode with a free seat that is on the move comes before a fresh
+    /// A persistent room of the mode, without teams, with a free seat that is on the move comes before a fresh
     /// room (see [`fleet::FleetRegistry::displaced_room_for`]): while it is handed off the
     /// answer is [`QuickPlayRefusal::RoomMoving`] (ask again shortly), and once it was handed
     /// off or lost with its server it is restored elsewhere ([`Self::restore_room`]) and the
@@ -382,7 +382,7 @@ impl PlayerService {
         let reserve = self.ticket_reserve_ms();
         let (found, fresh) = {
             let mut fleet = self.fleet.lock();
-            let open = fleet.open_room_for(mode, build, 1, now, reserve);
+            let open = fleet.open_drop_in_room(mode, build, 1, now, reserve);
             let displaced = match open {
                 Some(_) => None,
                 None => fleet.displaced_room_for(mode, build, 1, now),
@@ -394,7 +394,7 @@ impl PlayerService {
                     self.restore_room(&mut fleet, room, "quick play")
                         .ok_or(QuickPlayRefusal::NoCapacity)?;
                     let open = fleet
-                        .open_room_for(mode, build, 1, now, reserve)
+                        .open_drop_in_room(mode, build, 1, now, reserve)
                         .ok_or(QuickPlayRefusal::NoCapacity)?;
                     (open, false)
                 }

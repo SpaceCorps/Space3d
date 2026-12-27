@@ -545,7 +545,8 @@ Tools:
 | `matchmaking.interval` | 250 ms | Matcher period |
 | `[[matchmaking.queues]]` | none | `name`, `mode`, `teams`, `team_size`, `min_players`, `max_wait`, `rating_window` (+`_growth`), `region_ping_ms` (+`_max_ms`), `backfill`, `params`. The queue whose `mode` matches also sets quick-play room capacity to `teams × team_size`. The default is 16. |
 
-**Quick play and lobbies.** Quick play opens rooms only for a mode that a queue configures or
+**Quick play and lobbies.** Quick play joins only rooms without teams: a room made for a match or
+a lobby keeps its players. It opens rooms only for a mode that a queue configures or
 that a game server hosts: list them in `GameDefinition::modes` (sent at registration; a game
 that lists none accepts any mode `validate_spec` allows). An account holds one unused
 quick-play seat at a time (asking again releases the previous one), makes at most 1 quick play

@@ -12,6 +12,7 @@ use space3d_replication::harness::{ClientHandle, ClientSpec, HarnessConfig, NetH
 use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
 use space3d_replication::server::{PlayerJoined, PlayerLeft};
 use space3d_replication::{AppReplicationExt, ControlledBy, FromServer, MatchId, NetId, PlayerId, Simulated};
+use space3d_server::config::QueueConfig;
 use space3d_server::game::GameDefinition;
 use space3d_server::gs::room::{MatchResult, PlayerDataLoaded, RoomControl, RoomRequest};
 use space3d_server::lifecycle::LifecycleHandle;
@@ -1166,6 +1167,34 @@ fn a_real_player_service_keeps_the_best_scores_and_rates_a_match_once() {
         matches!(state, ConnectionState::Failed(FailReason::Disconnected(DisconnectCode::RoomClosed, why)) if why == "done for today"),
         "{state:?}"
     );
+}
+
+#[test]
+fn quick_play_keeps_out_of_a_matched_room() {
+    let protocol = game().schema().clone();
+    let mut config = TestClusterConfig::default();
+    // Two teams of two that start with two players: a matched room with seats to spare.
+    config.server.matchmaking.queues = vec![QueueConfig {
+        name: "pairs".into(),
+        mode: "play".into(),
+        teams: 2,
+        team_size: 2,
+        min_players: 2,
+        max_wait: Duration::from_secs(1),
+        ..Default::default()
+    }];
+    let mut cluster = TestCluster::new(game(), config);
+    let players = ["alice", "bob", "carol"].map(|name| cluster.guest(name));
+    let matched = cluster.matchmake(&[&players[0], &players[1]], "pairs");
+    assert_eq!(matched[0].room_id, matched[1].room_id);
+    let clients = [0, 1].map(|i| enter(&mut cluster, &protocol, &matched[i]));
+    connected(&mut cluster, &clients);
+    let mut told = clients.map(|client| hears(&mut cluster, client, "who"));
+    told.sort();
+    assert_eq!(told, ["0 1500", "1 1500"]);
+    // The two free seats are the match's.
+    let carol = cluster.quick_play(&players[2], "play").expect("a room");
+    assert_ne!(carol.room_id, matched[0].room_id);
 }
 
 #[test]
