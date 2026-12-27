@@ -15,17 +15,22 @@ type Apply = Box<dyn Fn(&mut World, &ComponentRegistry) + Send + Sync>;
 
 /// What an entity is under, and where (`None`: it has no `Transform`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Under {
-    pub(crate) parent: Option<StableId>,
-    pub(crate) transform: Option<Transform>,
+pub struct Under {
+    /// Stable ID of the parent, or `None` at the root.
+    pub parent: Option<StableId>,
+    /// Local transform, if the entity has one.
+    pub transform: Option<Transform>,
 }
 
 /// An entity that goes under another one ([`EditCommand::moved`]).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Move {
-    pub(crate) id: StableId,
-    pub(crate) before: Under,
-    pub(crate) after: Under,
+pub struct Move {
+    /// Stable ID of the entity being moved.
+    pub id: StableId,
+    /// Placement before the move.
+    pub before: Under,
+    /// Placement after the move.
+    pub after: Under,
 }
 
 /// One undoable operation: closures that redo and undo it.
@@ -98,7 +103,7 @@ impl EditCommand {
     }
 
     /// Set (or remove) a typed component on several entities: `(id, before, after)` of each.
-    pub(crate) fn set_many<T: Component + Clone>(
+    pub fn set_many<T: Component + Clone>(
         label: impl Into<String>,
         changes: Vec<(StableId, Option<T>, Option<T>)>,
     ) -> Self {
@@ -157,7 +162,7 @@ impl EditCommand {
 
     /// Set (or remove) the registered component `name` of several entities through its JSON values.
     /// Not for `Parent`: see [`Self::reparent`].
-    pub(crate) fn set_values(
+    pub fn set_values(
         label: impl Into<String>,
         name: impl Into<String>,
         before: Vec<(StableId, Option<ComponentValue>)>,
@@ -198,7 +203,7 @@ impl EditCommand {
     }
 
     /// Entities that went under other ones, with the transforms that keep them where they were.
-    pub(crate) fn moved(label: impl Into<String>, moves: Vec<Move>) -> Self {
+    pub fn moved(label: impl Into<String>, moves: Vec<Move>) -> Self {
         fn apply(w: &mut World, moves: &[Move], to: impl Fn(&Move) -> Under) {
             let ids = moves.iter().flat_map(|m| [Some(m.id), to(m).parent]).flatten();
             let entities = find_all_by_id(w, ids);
@@ -327,9 +332,9 @@ impl EntitySnapshot {
 
 /// A point in an [`EditorHistory`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HistoryMark {
+pub struct HistoryMark {
     /// Undo steps there were.
-    pub(crate) len: usize,
+    pub len: usize,
     counter: u64,
     /// The first number of [`EditorHistory::revision`].
     revision: u64,
@@ -402,12 +407,12 @@ impl EditorHistory {
 
     /// The last command's [`EditCommand::merge_key`], while the next one with the same key would
     /// merge into it.
-    pub(crate) fn merging(&self) -> Option<&str> {
+    pub fn merging(&self) -> Option<&str> {
         self.undo.last().filter(|_| self.merging)?.merge_key.as_deref()
     }
 
     /// Give the last command another label.
-    pub(crate) fn relabel(&mut self, label: impl Into<String>) {
+    pub fn relabel(&mut self, label: impl Into<String>) {
         if let Some(last) = self.undo.last_mut() {
             last.label = label.into();
         }
@@ -473,14 +478,14 @@ impl EditorHistory {
     }
 
     /// Note a change that has no undo step (the script graph editor keeps its own).
-    pub(crate) fn touch(&mut self) {
+    pub fn touch(&mut self) {
         self.counter += 1;
         self.untracked = self.counter;
     }
 
     /// Names the edited state: equal values mean no change in between (undo goes back to
     /// earlier values). Remember it when saving to know whether there are unsaved edits.
-    pub(crate) fn revision(&self) -> (u64, u64) {
+    pub fn revision(&self) -> (u64, u64) {
         (self.undo.last().map_or(self.base, |c| c.revision), self.untracked)
     }
 
@@ -495,7 +500,7 @@ impl EditorHistory {
     }
 
     /// Where the history is now, for [`Self::forget_since`].
-    pub(crate) fn mark(&self) -> HistoryMark {
+    pub fn mark(&self) -> HistoryMark {
         HistoryMark {
             len: self.undo.len(),
             counter: self.counter,
@@ -505,7 +510,7 @@ impl EditorHistory {
 
     /// Forget the edits recorded since `mark`, and all redo steps. Nothing happens when there was
     /// none and nothing was undone: what could be redone still can be.
-    pub(crate) fn forget_since(&mut self, mark: HistoryMark) {
+    pub fn forget_since(&mut self, mark: HistoryMark) {
         if self.mark() == mark {
             return;
         }

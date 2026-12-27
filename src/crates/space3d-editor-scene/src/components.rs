@@ -45,7 +45,7 @@ pub fn find_by_id(world: &World, id: StableId) -> Option<Entity> {
 
 /// The entities carrying one of `ids`, by id (in one go: [`find_by_id`] looks through the world for
 /// each).
-pub(crate) fn find_all_by_id(world: &World, ids: impl IntoIterator<Item = StableId>) -> HashMap<StableId, Entity> {
+pub fn find_all_by_id(world: &World, ids: impl IntoIterator<Item = StableId>) -> HashMap<StableId, Entity> {
     let wanted: HashSet<StableId> = ids.into_iter().collect();
     let mut found = HashMap::with_capacity(wanted.len());
     if wanted.is_empty() {
@@ -244,12 +244,12 @@ pub fn can_remove(name: &str) -> bool {
 }
 
 /// [`display_name`], short enough for the label of an undo step.
-pub(crate) fn short_name(world: &World, e: Entity) -> String {
+pub fn short_name(world: &World, e: Entity) -> String {
     shortened(&display_name(world, e))
 }
 
 /// `text` without its end when it is long.
-pub(crate) fn shortened(text: &str) -> String {
+pub fn shortened(text: &str) -> String {
     const MOST: usize = 40;
     match text.char_indices().nth(MOST) {
         None => text.to_owned(),
@@ -258,7 +258,7 @@ pub(crate) fn shortened(text: &str) -> String {
 }
 
 /// What an undo step is about: the entity's [`short_name`], or how many there are.
-pub(crate) fn names_of(world: &World, entities: &[Entity]) -> String {
+pub fn names_of(world: &World, entities: &[Entity]) -> String {
     match entities {
         [one] => short_name(world, *one),
         many => format!("{} entities", many.len()),

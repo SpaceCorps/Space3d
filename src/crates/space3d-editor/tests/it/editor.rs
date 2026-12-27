@@ -11,6 +11,29 @@ use space3d_stories::{KnobValue, Story, Storybook};
 use space3d_ui::{EguiContext, UiDensity, UiTheme, egui};
 use std::time::Duration;
 
+#[test]
+fn editor_scene_save_captures_the_edit_before_undo() {
+    let mut world = space3d_core::hecs::World::new();
+    let mut registry = space3d_scene::ComponentRegistry::default();
+    register_editor_components(&mut registry);
+    let entity = world.spawn((Transform::IDENTITY,));
+    let id = components::ensure_stable_id(&mut world, entity).unwrap();
+    let mut history: EditorHistory = history::EditorHistory::default();
+    let moved = Transform::from_xyz(2.0, 0.0, 0.0);
+    history.execute(
+        EditCommand::set("Move", id, Some(Transform::IDENTITY), Some(moved)),
+        &mut world,
+        &registry,
+    );
+
+    let scene = scene_ops::save_scene(&mut world, &registry).unwrap();
+    assert_eq!(history.undo(&mut world, &registry).as_deref(), Some("Move"));
+    assert_eq!(*world.get::<&Transform>(entity).unwrap(), Transform::IDENTITY);
+    scene_ops::load_scene(&mut world, &registry, None, &scene).unwrap();
+    let restored = components::find_by_id(&world, id).unwrap();
+    assert_eq!(*world.get::<&Transform>(restored).unwrap(), moved);
+}
+
 /// The platform's "command" modifier key (Cmd on macOS, Ctrl elsewhere).
 const COMMAND: KeyCode = if cfg!(any(target_os = "macos", target_os = "ios")) {
     KeyCode::SuperLeft

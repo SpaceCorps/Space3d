@@ -246,8 +246,12 @@ Keep existing game imports. For a quick feedback loop, run
 |---|---|---|
 | Action bindings, keyboard layout, pointer gestures and input events | `space3d-input` | `space3d-platform` owns windows and event dispatch |
 | Spawn scheduling, forces, CPU tick replay and packing math | `space3d-particle-sim` | `space3d-particles` owns effect handles, ECS and GPU resources |
+| Scene operations, component access and undo history | `space3d-editor-scene` | `space3d-editor` and `space3d-editor-host-tests` exercise the editor and its host bridge |
 | Texture panel, project files and shared editor widgets | `space3d-editor-tools` | `space3d-editor` hosts the tools |
 | Colors, spacing and egui styles | `space3d-ui-theme` | `space3d-ui` installs the theme |
+
+Run `cargo test --locked --profile iterate -p space3d-editor-scene --lib` to check scene edits.
+The editor still exports `components`, `history` and `scene_ops` at their original paths.
 
 For example, the simulation accepts an effect handle as a type parameter. A unit test
 can pass `()` and compare two ticks replayed together with the same ticks over two
@@ -276,6 +280,11 @@ Times include Cargo startup, compilation and linking. They exclude test executio
 cold builds and game linking. Run on an idle machine. If Cargo reports a lock wait,
 the script discards that sample and retries for up to nine attempts per case. Check
 the sample counts and compiler output before comparing medians.
+
+To compare scene editing, run the same script with `--editor-scene` in checkouts
+before and after the split. This changes a label in the Add menu and then the
+editor's default window title. Run with `--editor-scene --parents` to include
+rebuilding the editor host after the label change.
 
 ## Editing assets and multiplayer code
 
