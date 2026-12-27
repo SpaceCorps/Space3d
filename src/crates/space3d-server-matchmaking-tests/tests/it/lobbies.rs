@@ -158,7 +158,9 @@ fn friends_gather_by_a_code_and_get_a_room_of_their_own() {
     let mut seated = seats.lock().unwrap().clone();
     seated.sort_by_key(|seat| seat.0);
     let of = |player: &SessionTokens, rating: f64| (player.profile.player_id, None, Some(rating));
-    assert_eq!(seated, [of(&ann, 1516.0), of(&ben, 1484.0)]);
+    let mut wanted = [of(&ann, 1516.0), of(&ben, 1484.0)];
+    wanted.sort_by_key(|seat| seat.0);
+    assert_eq!(seated, wanted);
     // A ticket to come back with names no team either.
     cluster.step_ticks(60);
     let back = cluster.rejoin(&ben).expect("asked").expect("a room to come back to");
