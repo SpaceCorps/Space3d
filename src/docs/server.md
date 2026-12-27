@@ -550,9 +550,12 @@ a lobby keeps its players. It opens rooms only for a mode that a queue configure
 that a game server hosts: list them in `GameDefinition::modes` (sent at registration; a game
 that lists none accepts any mode `validate_spec` allows). An account holds one unused
 quick-play seat at a time (asking again releases the previous one), makes at most 1 quick play
-per second (burst 10) and opens at most 3 rooms at once, then 6 per minute. A host has one open
-lobby at a time; idle lobbies close after 30 minutes. Password logins count failures per
-(username, address) and per username (4× the per-address budget), and only failures.
+per second (burst 10) and opens at most 3 rooms at once, then 6 per minute, by quick play and by
+starting lobbies together (a start that is refused, or that no server has room for, costs
+nothing). A host has one open lobby at a time; idle lobbies close after 30 minutes. The players of
+a lobby's room are on no team, and their tickets carry their ratings, as quick play's do. Password
+logins count failures per (username, address) and per username (4× the per-address budget), and
+only failures.
 
 **Matches.** A search (`POST /v1/matchmaking/tickets`) is matched only while its player asks about
 it: a long poll is under way, or one ended at most 5 s ago. A search that was left is matched with
