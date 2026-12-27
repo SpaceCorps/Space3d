@@ -407,6 +407,15 @@ fn prewarm_custom_instances_before_first_visible_batch() {
     let counts = app.resources.scope::<Renderer, _>(|resources, renderer| {
         let before = renderer.pipelines.pipeline_counts();
         renderer.prewarm_instances(&request, resources.expect::<RenderAssets>());
+        renderer.prewarm_instances(&request, resources.expect::<RenderAssets>());
+        if renderer.capabilities().adapter.backend != wgpu::Backend::Gl && cfg!(not(target_arch = "wasm32")) {
+            assert_eq!(renderer.pipelines.pipeline_counts(), before);
+            assert_eq!(renderer.pipelines.warming_count(), 1);
+            while renderer.pipelines.warming_count() > 0 {
+                renderer.pipelines.poll_pending(&renderer.device);
+                std::thread::yield_now();
+            }
+        }
         let counts = renderer.pipelines.pipeline_counts();
         assert_eq!(counts.0, before.0 + 1, "only the requested layout");
         counts
@@ -428,4 +437,22 @@ fn prewarm_custom_instances_before_first_visible_batch() {
     let renderer = app.resources.expect::<Renderer>();
     assert_eq!(renderer.pipelines.pipeline_counts(), counts, "no compile on approach");
     assert_eq!(renderer.gpu_error_count(), 0);
+    // Replace a shader twice without polling the first build. Even if the
+    // earlier worker finishes later, it must never overwrite the new source.
+    for color in ["0.0, 0.0, 1.0", "1.0, 0.0, 0.0"] {
+        let source =
+            format!("fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> {{ return vec4<f32>({color}, 1.0); }}");
+        assert!(
+            app.resources
+                .expect_mut::<RenderAssets>()
+                .update_shader(shader, CustomShader::new("edited", source))
+        );
+        app.resources.scope::<Renderer, _>(|resources, renderer| {
+            renderer.prewarm_instances(&request, resources.expect::<RenderAssets>());
+            assert!(renderer.pipelines.warming_count() <= 1);
+        });
+    }
+    // A visible batch can arrive immediately. No missing or placeholder frame.
+    assert_eq!(crate::render_to_image(&mut app).unwrap().get(16, 16), [255, 0, 0, 255]);
+    assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
 }

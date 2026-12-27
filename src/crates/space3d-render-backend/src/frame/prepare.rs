@@ -60,6 +60,10 @@ impl Renderer {
         instance_assets: Option<&RenderAssets>,
     ) {
         let primary = self.primary_display();
+        // Keep GL contexts and the single-threaded web renderer on their owning thread.
+        let background = instance_assets.is_some()
+            && cfg!(not(target_arch = "wasm32"))
+            && self.caps.adapter.backend != wgpu::Backend::Gl;
         let Renderer {
             device,
             frame: f,
@@ -94,7 +98,12 @@ impl Renderer {
                 };
                 for &layout in &layouts {
                     // The materials area's key (class, texture kinds, globals) and caster.
-                    f.prewarm_material(device, pipelines, m, shader, layout, (format, samples, output));
+                    let key = f.prewarm_material(device, pipelines, m, shader, layout, (format, samples, output));
+                    if background {
+                        pipelines.warm_forward(device, key);
+                    } else {
+                        pipelines.forward(device, key);
+                    }
                 }
             }
         };
@@ -412,7 +421,7 @@ impl FrameState {
         shader: Option<(crate::handles::ShaderHandle, u32)>,
         layout: u16,
         (format, samples, output): (wgpu::TextureFormat, u32, crate::output::OutputEncoding),
-    ) {
+    ) -> crate::pipeline::PipelineKey {
         use crate::material::CLASS_EXT;
         use extract::{caster_pass, material_casts, material_class};
 
@@ -432,7 +441,6 @@ impl FrameState {
             pass: crate::pipeline::PassKind::Forward,
             globals: self.scene.materials.globals,
         };
-        pipelines.forward(device, key);
         if material_casts(m) {
             let pass = caster_pass(class);
             for d in &self.depth_views {
@@ -447,5 +455,6 @@ impl FrameState {
                 );
             }
         }
+        key
     }
 }

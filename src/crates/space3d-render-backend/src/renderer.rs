@@ -790,7 +790,9 @@ impl Renderer {
     /// Build pipelines for explicitly instanced materials before the first visible batch.
     /// Uses only the requested layouts and the last frame's views (the primary display
     /// before the first view). Resolves custom shaders directly from the asset store.
-    /// As with [`Self::prewarm`], unseen textures are assumed single-layer.
+    /// Native non-GL backends prepare custom forward pipelines on workers. A draw
+    /// that needs a pipeline sooner can still build it on demand. As with
+    /// [`Self::prewarm`], unseen textures are assumed single-layer.
     pub fn prewarm_instances(&mut self, request: &PrewarmRequest, assets: &crate::RenderAssets) {
         self.prewarm_pipelines(request, Some(assets));
     }
