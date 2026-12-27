@@ -45,9 +45,10 @@ async function play(space3d) {
   }));
   show("");
   document.title = about.title ?? "Space3d";
-  // A multiplayer game joins the server of ?server=, or else the one its code or game.json names, as ?name=.
+  // A multiplayer game joins the server of ?server=, or else the one its code or game.json names, or else the one
+  // that serves this page, as ?name=.
   space3d.play(space3d.dll, about.seed ?? 1, space3d.lines,
-    { server: asked.get("server"), name: asked.get("name"), gameServer: about.server });
+    { server: asked.get("server"), name: asked.get("name"), gameServer: about.server, origin: location.origin });
 }
 
 let bundle;

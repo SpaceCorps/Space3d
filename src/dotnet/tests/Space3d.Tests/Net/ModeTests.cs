@@ -106,6 +106,28 @@ public unsafe class ModeTests
         }
     }
 
+    [Theory]
+    [InlineData(null, null, "https://page.example.com", "https://page.example.com")]
+    [InlineData(null, "https://json.example.com", "https://page.example.com", "https://json.example.com")]
+    [InlineData("https://code.example.com", "https://json.example.com", "https://page.example.com", "https://code.example.com")]
+    [InlineData(null, null, "http://localhost:4780", "http://127.0.0.1:7777")]
+    public void A_server_named_nowhere_is_where_the_page_is(string? url, string? json, string page, string address)
+    {
+        var game = Compile("public sealed class Screen : Game; public sealed class AnyRoom : NetRoom;");
+        region = (byte*)NativeMemory.AllocZeroed(Wire.RegionBytes);
+        try
+        {
+            var engine = new Engine(region, &Ask) { Networked = true, GameServer = json, PageOrigin = page };
+            new World(engine, game, 1).Network.Connect(url, null);
+            var (op, texts) = Command();
+            Assert.Equal((Op.NetSignIn, address), (op, texts[0]));
+        }
+        finally
+        {
+            NativeMemory.Free(region);
+        }
+    }
+
     [Fact]
     public void A_match_on_the_developers_way_leaves_the_room_alone()
     {

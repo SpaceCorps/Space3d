@@ -29,6 +29,8 @@ internal sealed unsafe class Engine
     public string? Server, PlayerName;
     /// <summary>The "server" of game.json, which the game's code wins over.</summary>
     public string? GameServer;
+    /// <summary>On the web, where the page is: its server, when nothing names one (see NetPlay.PageServer).</summary>
+    public string? PageOrigin;
     /// <summary>Where the desktop keeps the accounts of multiplayer games; empty on the web, whose page keeps them.</summary>
     public string DataFolder = "";
 
