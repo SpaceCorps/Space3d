@@ -5804,6 +5804,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-input"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "js-sys",
+ "space3d-core",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "windows-sys 0.101.0",
+ "winit",
+]
+
+[[package]]
 name = "space3d-instance-layout"
 version = "0.2.0"
 dependencies = [
@@ -5993,6 +6009,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "pollster",
  "space3d-core",
+ "space3d-input",
  "space3d-render",
  "space3d-tasks",
  "tracing",

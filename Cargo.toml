@@ -76,6 +76,7 @@ space3d-dotnet-schema = { path = "src/crates/space3d-dotnet-schema" }
 space3d-dotnet-server = { path = "src/crates/space3d-dotnet-server" }
 space3d-dotnet-client = { path = "src/crates/space3d-dotnet-client" }
 space3d-dotnet-online = { path = "src/crates/space3d-dotnet-online" }
+space3d-input = { path = "src/crates/space3d-input" }
 space3d-platform = { path = "src/crates/space3d-platform" }
 space3d-ui = { path = "src/crates/space3d-ui" }
 space3d-editor = { path = "src/crates/space3d-editor" }
