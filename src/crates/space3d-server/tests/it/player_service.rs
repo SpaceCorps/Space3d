@@ -13,7 +13,7 @@ use space3d_replication::api::{
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::clock::{ManualUnixClock, SystemUnixClock, UnixClock};
 use space3d_server::config::{QueueConfig, Role, ServerConfig};
-use space3d_server::ps::PlayerServiceHandle;
+use space3d_server::ps::{FleetHub, PlayerServiceHandle};
 use space3d_server::security::Secrets;
 use space3d_server::{BuildOptions, NoGame, ServerMain};
 use std::sync::Arc;
@@ -369,7 +369,9 @@ fn internal_routes_refuse_before_reading_the_body() {
         "PUT /internal/v1/rooms/1/checkpoint HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: 16000000\r\n\r\n"
     )
     .unwrap();
-    s.write_all(&[0u8; 1024]).unwrap();
+    // No body bytes at all: the answer has to come from the headers. (The server closes the
+    // connection after it; bytes that reach a closed socket are answered with a reset, which on
+    // Windows throws the 401 away before it is read.)
     let mut buf = [0u8; 64];
     let n = s.read(&mut buf).expect("answered before the body was sent");
     let head = String::from_utf8_lossy(&buf[..n]).to_string();
@@ -467,6 +469,14 @@ fn fleet_socket_requires_the_token_and_a_prompt_register() {
     assert!(wait(&mut ps, &wrong, |s| matches!(s, WsState::Closed(_))));
     let silent = WsClient::connect_with(url, WsConfig::default().header("authorization", "Bearer fleet"));
     assert!(wait(&mut ps, &silent, |s| *s == WsState::Open), "token accepted");
+    // The register deadline counts from when the supervisor takes the connection in, which can
+    // be after the client sees it open: wait for that before the clock moves.
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while ps.app.resources.expect::<FleetHub>().unregistered() == 0 {
+        assert!(std::time::Instant::now() < end, "the supervisor sees the connection");
+        ps.app.update(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(5));
+    }
     ps.clock.advance_ms(11_000);
     assert!(
         wait(&mut ps, &silent, |s| matches!(s, WsState::Closed(_))),
