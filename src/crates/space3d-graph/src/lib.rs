@@ -23,7 +23,7 @@
 //!   arguments) or [`NodeDef`] directly, and custom events with
 //!   [`NodeRegistry::register_event`].
 //! * Bridges (cargo features): `physics` forwards `space3d_physics::CollisionEvent`s to
-//!   [`GraphCollision`]; `platform` feeds [`GraphActions`] from `space3d_platform::ActionState`;
+//!   [`GraphCollision`]; `platform` feeds [`GraphActions`] from `space3d_input::ActionState`;
 //!   `audio` plays [`GraphSound`]s from a [`GraphSoundBank`](audio::GraphSoundBank).
 //!
 //! ```
@@ -157,13 +157,13 @@ mod bridges {
         }
     }
 
-    /// `PreUpdate`: `space3d_platform::ActionState` → `GraphActions` (presses are kept until the
+    /// `PreUpdate`: `space3d_input::ActionState` → `GraphActions` (presses are kept until the
     /// next fixed tick).
     #[cfg(feature = "platform")]
     pub fn action_bridge(sys: &mut SystemCtx) {
         let (Some(map), Some(state)) = (
-            sys.resources.get::<space3d_platform::ActionMap>(),
-            sys.resources.get::<space3d_platform::ActionState>(),
+            sys.resources.get::<space3d_input::ActionMap>(),
+            sys.resources.get::<space3d_input::ActionState>(),
         ) else {
             return;
         };

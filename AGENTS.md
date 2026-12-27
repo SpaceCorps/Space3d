@@ -64,6 +64,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-server-security` | Native server configuration, secrets, room tickets, passwords, rate limits and bans |
 | `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see src/docs/server.md |
 | `space3d-db` | SQLite (rusqlite, native), KV + save slots + migrations, web fallback |
+| `space3d-workflow-templates` | Generate GitHub Actions workflows for game projects without an HTTP client |
 | `space3d-github` | GitHub REST: releases, issues (crash reports), CI templates |
 | `space3d-audio` | kira-based audio, spatial emitters |
 | `space3d-physics` | rigid bodies, colliders, raycasts |
@@ -72,6 +73,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-level-assets` | shows the models and pictures that a level names by path (re-exported as `space3d::level_assets`); see src/docs/level-assets.md |
 | `space3d-graph` | visual scripting: node graphs (RON) on entities, deterministic fixed-tick interpreter with a step budget, node library, `graph_node!`; see src/docs/visual-scripting.md |
 | `space3d-input` | InputPlugin, injectable state and actions, keyboard layouts and touch gestures |
+| `space3d-gamepad` | Filter controller events and map Android inputs into the shared input state |
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
 | `space3d-metal-sim` | Apple's Simulator only: its Metal aborts on indirect command buffers, which wgpu 31 tries while it opens a device (gfx-rs/wgpu#11504); this makes it answer no, and the renderer calls it |
 | `space3d-ui-theme` | egui density presets, style synchronization and theme previews without the renderer |
@@ -79,6 +81,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-editor-model` | Model editing, mesh operations, face picking and offscreen preview without the editor host |
 | `space3d-editor-scene` | Editor scene operations, component access and undo history without the editor host |
 | `space3d-editor-tools` | Texture and project panels, egui widgets and file jobs without the editor host |
+| `space3d-editor-browser` | Asset folder scans, the thumbnail cache, tile selection and drag payloads |
 | `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see src/docs/editor.md |
 | `space3d-editor-protocol` | the JSON messages between a framed editor and its page (Studio) |
 | `space3d-host-bridge` | web only: the parent page's messages in, JSON posts out |

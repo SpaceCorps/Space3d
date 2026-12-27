@@ -3,6 +3,9 @@
 How long the workspace takes to build and test, what was changed to make it faster, and how to
 measure it again. Numbers from 2026-12-07, on the main development PC (Windows 11, 32 threads).
 
+For the workspace survey, dependency boundaries and focused test commands, see
+[Choosing what to rebuild](workspace-boundaries.md).
+
 ## How it was measured
 
 `src/scripts/build-speed/measure.sh <repo> <target-dir> <out-dir>` (Git Bash). Phases:
@@ -135,6 +138,41 @@ export CARGO_TARGET_DIR=/path/to/empty-target
 src/scripts/build-speed/measure.sh . "$CARGO_TARGET_DIR" /tmp/build-speed
 cat /tmp/build-speed/results.txt
 # subsets: PHASES="cold render render_test" REPEAT=5 src/scripts/build-speed/measure.sh ...
+```
+
+## Generating GitHub Actions for a game
+
+Use `cargo test -p space3d-workflow-templates` when changing the build matrix, target
+names or generated YAML. The CLI and games can keep using `space3d_github::templates`
+and `space3d_github::Target`. The client still owns dispatch, credentials and releases.
+The starter games stay in `space3d-cli/templates` so their relative paths, editor
+fixtures and the CLI's file watcher stay together.
+
+For a change to the default deployment branch, the Windows library test build went
+from 166 packages to 26, including the root and build and test dependencies. The parent
+now builds 159 packages. Its YAML parser is only needed by the focused tests.
+
+| Warm build | Samples | Median |
+|---|---:|---:|
+| Original GitHub library | 6 | 2.51 s |
+| Workflow library | 6 | 1.89 s |
+| GitHub library after moving generation | 5 | 2.89 s |
+
+These are pooled wall times for two rounds with the shared cache. Ten attempts waited
+for Cargo locks and were discarded. One parent round had just two accepted samples.
+The focused build was faster in both rounds. The parent took longer overall and varied
+from 2.41 to 7.67 s. Use the focused command for iteration and run both
+`cargo test -p space3d-github` and `cargo test -p space3d-cli` for integration.
+
+To reproduce from the changed checkout, put a disposable checkout of `4a69d987` at
+`../story-before`. Run the following twice in a shell with a primed cache.
+
+```bash
+export CARGO_BUILD_JOBS=5 CARGO_NET_OFFLINE=true
+bench="$PWD/src/scripts/bench-crate-edits.py"
+(cd ../story-before && python "$bench" --workflows)
+python "$bench" --workflows
+python "$bench" --workflows --parents
 ```
 
 ## Local renderer iteration
@@ -291,6 +329,35 @@ before and after the split. This changes a label in the Add menu and then the
 editor's default window title. Run with `--editor-scene --parents` to include
 rebuilding the editor host after the label change.
 
+## Using action input in graphs and XR
+
+Use `space3d-input` for action bindings and controller state. A graph can receive
+the same actions in a headless test and in a window. The `platform` feature on
+`space3d-graph` keeps its name and enables the action bridge without the window
+runner. The XR runtime still needs the renderer for its two eye cameras.
+
+```bash
+cargo test --locked --profile iterate -p space3d-graph --features platform --test interpreter
+cargo test --locked --profile iterate -p space3d-xr --test sim
+```
+
+For a warm rebuild comparison, use the same Cargo cache and two disposable
+checkouts. From the checkout with this change run
+
+```bash
+bench="$PWD/src/scripts/bench-crate-edits.py"
+export CARGO_BUILD_JOBS=5
+(cd /path/to/checkout-at-4a69d987 && python "$bench" --direct-input)
+python "$bench" --direct-input
+```
+
+These cases change the interpreter's step budget and the simulated camera's near
+plane. Each rebuilds the corresponding integration test above with `--no-run`.
+The script counts test dependencies, including the XR screenshot harness.
+To see the runtime dependencies alone, run
+`cargo tree --locked -e normal,build -p space3d-graph --features platform`
+or `cargo tree --locked -e normal,build -p space3d-xr`.
+
 ## Editing dedicated server configuration and security
 
 Use `cargo test --locked --profile iterate -p space3d-server-security --lib` for settings,
@@ -365,3 +432,53 @@ include Cargo startup, compilation and linking. Inspect the compiler output for
 unrelated rebuilds and repeat if any samples were discarded for lock contention.
 These measurements exclude test execution. Full builds can recompile dependent
 crates and relink games, so measure a game separately before making claims about it.
+
+## Editing controller events and the asset browser
+
+* Run `cargo test -p space3d-gamepad` to change the stick dead zone, trigger thresholds,
+  device events or Android key and touch mapping. Tests inject `PadEvent` values
+  into `Pads` and inspect the same `space3d_input::Input` used by the game. The window
+  runner still owns device polling, focus and the decision to start gilrs.
+  Existing `space3d_platform::gamepad` imports work.
+* Run `cargo test -p space3d-editor-browser` for folder scans, the thumbnail cache,
+  tile selection and drag payloads. Keep an `AssetBrowser` across frames and handle
+  the returned `AssetAction` values in the host. The scene, prefab jobs, spawning
+  and undo history stay there. Games and editor extensions can keep importing
+  `space3d_editor::AssetBrowser`.
+
+These Windows timings cover warm rebuilds of the library test binary after a
+stick dead zone or tile width change. Package counts include the root, build and
+dev dependencies. The parent column includes rebuilding the changed dependency.
+
+| Edit | Packages before / focused / parent | Before | Focused | Parent |
+|---|---|---:|---:|---:|
+| Gamepad | 226 / 40 / 227 | 2.93 s | 1.45 s | 3.16 s |
+| Asset browser | 308 / 159 / 310 | 4.42 s | 2.32 s | 5.62 s |
+
+Each cell is the median of nine samples over three rounds for gamepad edits or
+six samples over two rounds for the browser. Seven attempts waited for a Cargo
+lock and were discarded. Both parent builds were slower overall. The platform
+parent alone ranged from 2.45 to 8.99 s under shared load. These measurements
+support running focused tests during edits. They do not predict launch times.
+
+We also tried putting the browser in `space3d-editor-tools`. Its two rounds gave
+5.24 / 2.25 / 5.81 s for 308 / 158 / 309 packages, with three lock waits excluded.
+The model editor depends on those tools, so changing one tile also recompiled
+the model editor. The standalone browser uses the same file helpers and avoids
+that rebuild. The small timing difference between layouts is within the observed
+variation. Both editor parent counts include the new gamepad dependency.
+
+To repeat on a primed shared cache, run the commands below from a disposable checkout
+of this change. Place a clean checkout of `4a69d987` at `../story-before`. Use the
+script from `1b00564` in a checkout of that revision to reproduce the intermediate
+editor tools layout with `--asset-browser`.
+
+```bash
+export CARGO_BUILD_JOBS=5 CARGO_NET_OFFLINE=true
+bench="$PWD/src/scripts/bench-crate-edits.py"
+for edit in --asset-browser --gamepad; do
+    (cd ../story-before && python "$bench" "$edit")
+    python "$bench" "$edit"
+    python "$bench" "$edit" --parents
+done
+```
