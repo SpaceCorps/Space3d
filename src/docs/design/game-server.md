@@ -169,7 +169,7 @@
 Two builders work in parallel against the frozen contract (§18):
 
 - The **replication builder** owns everything under `src/crates/space3d-replication/` **except** `src/api.rs` and `src/services.rs`.
-- The **server builder** owns `src/crates/space3d-server/**` **plus** `src/crates/space3d-replication/src/api.rs` and `src/services.rs`, the player-service DTOs and HTTP client.
+- The **server builder** owns `src/crates/space3d-server/**` **plus** `src/crates/space3d-player-services/**`, the player-service DTOs and HTTP client.
 
 `space3d-net` is done (§17.1). Any further change goes to the server builder for `src/server/**` and to the replication builder for `src/ws/**`.
 

@@ -11,9 +11,9 @@ default = ["server", "client", "api"]
 # Room-side replication (pure logic; also used by the in-process harness and future listen servers).
 server = []
 # ClientReplicationPlugin: connection, prediction, interpolation.
-client = []
+client = ["space3d-player-services?/client"]
 # Player-service REST DTOs + PlayerServiceClient (owned by the space3d-server builder, see src/docs/design/game-server.md).
-api = ["dep:space3d-db", "dep:uuid"]
+api = ["dep:space3d-player-services"]
 # Deterministic in-process NetHarness (server + N clients over the memory transport) and bots.
 harness = ["server", "client"]
 
@@ -22,7 +22,6 @@ space3d-replication-protocol.workspace = true
 space3d-replication-schema.workspace = true
 space3d-replication-transport.workspace = true
 space3d-core.workspace = true
-space3d-tasks.workspace = true
 space3d-net.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -33,11 +32,7 @@ parking_lot.workspace = true
 async-channel.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
-space3d-db = { workspace = true, optional = true }
-uuid = { workspace = true, optional = true }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-uuid = { workspace = true, optional = true, features = ["js"] }
+space3d-player-services = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true
