@@ -165,7 +165,12 @@ pub(super) fn run_matchmaking(svc: &Arc<PlayerService>, now: i64) {
             continue;
         }
         // Not in the head of the loop: the lock would be held for all of it, and the loop takes it again.
-        let waiting = svc.matchmaker.lock().searching(q);
+        let waiting = {
+            let matchmaker = svc.matchmaker.lock();
+            let mut waiting = matchmaker.searching(q);
+            waiting.retain(|e| matchmaker.awaited(&e.ticket, now));
+            waiting
+        };
         for entry in waiting {
             let room = svc
                 .fleet
@@ -210,7 +215,7 @@ pub(super) fn run_matchmaking(svc: &Arc<PlayerService>, now: i64) {
             &build,
         ) else {
             tracing::warn!(queue = %m.queue, "no game server capacity; requeueing");
-            svc.matchmaker.lock().requeue(m);
+            svc.matchmaker.lock().requeue(m, now);
             continue;
         };
         svc.metrics.match_formed(&m.queue);

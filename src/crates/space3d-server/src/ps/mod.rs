@@ -56,6 +56,8 @@ pub struct Limiters {
     pub quick_play: KeyedLimiter<PlayerId>,
     /// Rooms quick play may open per account (joining an open room is not limited by it).
     pub room_create: KeyedLimiter<PlayerId>,
+    /// Searches for a match per account: each can end in a room of its own.
+    pub matchmaking: KeyedLimiter<PlayerId>,
 }
 
 /// Quick-play requests per account per second (burst [`QUICK_PLAY_BURST`]).
@@ -67,6 +69,11 @@ pub const QUICK_PLAY_BURST: f64 = 10.0;
 pub const QUICK_PLAY_ROOMS_PER_MIN: f64 = 6.0;
 /// See [`QUICK_PLAY_ROOMS_PER_MIN`].
 pub const QUICK_PLAY_ROOMS_BURST: f64 = 3.0;
+/// Searches for a match one account may start per minute (burst [`MATCH_SEARCHES_BURST`]): a match is a room of its
+/// own, which outlives its players by `empty_room_ttl`.
+pub const MATCH_SEARCHES_PER_MIN: f64 = 6.0;
+/// See [`MATCH_SEARCHES_PER_MIN`].
+pub const MATCH_SEARCHES_BURST: f64 = 5.0;
 
 impl Limiters {
     fn new(config: &ServerConfig) -> Self {
@@ -84,6 +91,7 @@ impl Limiters {
             guest_ip: KeyedLimiter::new(per_min * 4.0 / 60.0, per_min * 4.0, 100_000),
             quick_play: KeyedLimiter::new(QUICK_PLAY_PER_SEC, QUICK_PLAY_BURST, 100_000),
             room_create: KeyedLimiter::new(QUICK_PLAY_ROOMS_PER_MIN / 60.0, QUICK_PLAY_ROOMS_BURST, 100_000),
+            matchmaking: KeyedLimiter::new(MATCH_SEARCHES_PER_MIN / 60.0, MATCH_SEARCHES_BURST, 100_000),
         }
     }
 }

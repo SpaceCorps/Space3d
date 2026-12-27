@@ -1,0 +1,256 @@
+//! Which searches for a match are matched, and which end: the matchmaker alone, and the player service over HTTP, in
+//! a cluster in this process.
+#![cfg(not(target_arch = "wasm32"))]
+
+use space3d_core::App;
+use space3d_replication::PlayerId;
+use space3d_replication::api::{MatchmakeRequest, SessionTokens, TicketId, TicketStatus};
+use space3d_replication::services::OnlineError;
+use space3d_server::config::QueueConfig;
+use space3d_server::game::{GameDefinition, RoomSpec};
+use space3d_server::ps::MATCH_SEARCHES_BURST;
+use space3d_server::ps::fleet::Build;
+use space3d_server::ps::matchmaker::{AWAITED_MS, Matchmaker, MatchmakingError, QueueEntry, TicketState};
+use space3d_server::testing::{TestCluster, TestClusterConfig};
+use std::time::{Duration, Instant};
+
+/// Matches of one against one that wait for a minute.
+fn queue(name: &str) -> QueueConfig {
+    QueueConfig {
+        name: name.into(),
+        mode: name.into(),
+        teams: 2,
+        team_size: 1,
+        min_players: 2,
+        max_wait: Duration::from_secs(60),
+        ..Default::default()
+    }
+}
+
+// ---- the matchmaker ----------------------------------------------------------------------------
+
+/// The search of `player` from `at` on (milliseconds).
+fn entry(player: u64, at: i64) -> QueueEntry {
+    QueueEntry {
+        ticket: TicketId(format!("{player} at {at}")),
+        player: PlayerId(player),
+        display_name: format!("p{player}"),
+        rating: 1500.0,
+        region_pings: Default::default(),
+        enqueued_ms: at,
+        build: Build::default(),
+    }
+}
+
+/// A search as the HTTP API makes one: its owner has to ask about it.
+fn watched(matchmaker: &mut Matchmaker, player: u64, at: i64) -> TicketId {
+    let entry = entry(player, at);
+    let ticket = entry.ticket.clone();
+    matchmaker.enqueue("duel", entry).expect("queued");
+    matchmaker.watch(&ticket, at);
+    ticket
+}
+
+#[test]
+fn a_search_that_nobody_asks_about_is_matched_with_nobody() {
+    let mut matchmaker = Matchmaker::new(&[queue("duel")]);
+    // Ann's program asks nothing: it is gone. Ben's asks, and waits for its answer.
+    let ann = watched(&mut matchmaker, 1, 0);
+    let ben = watched(&mut matchmaker, 2, 8_000);
+    matchmaker.poll_started(&ben);
+    assert!(matchmaker.tick(8_000).is_empty());
+    // She asks after all. A poll that is under way counts however long it takes.
+    matchmaker.poll_started(&ann);
+    assert_eq!(matchmaker.tick(30_000).len(), 1);
+
+    // An answer that came a moment ago counts too: the program asks again at once.
+    let cy = watched(&mut matchmaker, 3, 40_000);
+    let dee = watched(&mut matchmaker, 4, 40_000);
+    matchmaker.poll_started(&cy);
+    matchmaker.poll_ended(&cy, 48_000);
+    matchmaker.poll_started(&dee);
+    assert_eq!(matchmaker.tick(48_000 + AWAITED_MS - 1).len(), 1);
+
+    // Unasked about, it runs out like any other.
+    let eve = watched(&mut matchmaker, 5, 60_000);
+    assert!(matchmaker.tick(120_000).is_empty());
+    assert_eq!(matchmaker.state(&eve, 120_000), Some(TicketState::Expired));
+}
+
+#[test]
+fn a_new_search_takes_the_place_of_one_that_was_left() {
+    let mut matchmaker = Matchmaker::new(&[queue("duel")]);
+    let first = watched(&mut matchmaker, 1, 0);
+    // While the player still waits for it, there is no second one.
+    let again = matchmaker.enqueue("duel", entry(1, AWAITED_MS - 1));
+    assert_eq!(again, Err(MatchmakingError::AlreadyQueued));
+    // Then nobody does: the program was closed, and starts anew.
+    watched(&mut matchmaker, 1, AWAITED_MS);
+    assert_eq!(matchmaker.state(&first, AWAITED_MS), Some(TicketState::Cancelled));
+    assert_eq!(matchmaker.searching("duel").len(), 1);
+}
+
+#[test]
+fn a_match_that_cannot_be_placed_is_tried_only_while_its_players_wait() {
+    let mut matchmaker = Matchmaker::new(&[queue("duel")]);
+    let (ann, ben) = (entry(1, 0), entry(2, 50_000));
+    let (anns, bens) = (ann.ticket.clone(), ben.ticket.clone());
+    matchmaker.enqueue("duel", ann).expect("queued");
+    matchmaker.enqueue("duel", ben).expect("queued");
+    let formed = matchmaker.tick(50_000).remove(0);
+    matchmaker.requeue(formed, 50_000);
+    assert_eq!(matchmaker.searching("duel").len(), 2);
+
+    let formed = matchmaker.tick(60_000).remove(0);
+    matchmaker.requeue(formed, 60_000);
+    // Ann has waited her minute. Ben searches on.
+    assert_eq!(matchmaker.state(&anns, 60_000), Some(TicketState::Expired));
+    let searching = TicketState::Searching { waited_ms: 10_000 };
+    assert_eq!(matchmaker.state(&bens, 60_000), Some(searching));
+    assert_eq!(matchmaker.searching("duel").len(), 1);
+}
+
+// ---- the player service ------------------------------------------------------------------------
+
+/// A game whose rooms do nothing, with the modes "versus" and "world".
+struct Idle;
+
+impl GameDefinition for Idle {
+    fn game_id(&self) -> &str {
+        "idle"
+    }
+
+    fn modes(&self) -> Vec<String> {
+        vec!["versus".into(), "world".into()]
+    }
+
+    fn protocol(&self, _app: &mut App) {}
+
+    fn build_room(&self, _app: &mut App, _spec: &RoomSpec) {}
+}
+
+/// A player service with matches in "versus", a queue of "world" that fills open rooms first, and one of a mode that
+/// no game server hosts.
+fn cluster() -> TestCluster {
+    let mut config = TestClusterConfig::default();
+    let world = QueueConfig {
+        teams: 1,
+        team_size: 8,
+        min_players: 1,
+        backfill: true,
+        ..queue("world")
+    };
+    config.server.matchmaking.queues = vec![queue("versus"), world, queue("nowhere")];
+    TestCluster::new(Idle, config)
+}
+
+fn search(cluster: &TestCluster, player: &SessionTokens, queue: &str) -> Result<TicketId, OnlineError> {
+    let request = MatchmakeRequest {
+        queue: queue.into(),
+        ..Default::default()
+    };
+    let answer = cluster.api(player).matchmake(&request).block().expect("an answer");
+    answer.map(|queued| queued.ticket_id)
+}
+
+/// Where the search stands now.
+fn status(cluster: &TestCluster, player: &SessionTokens, ticket: &TicketId) -> TicketStatus {
+    let answer = cluster.api(player).poll_ticket(ticket, 0).block();
+    answer.expect("an answer").expect("a status")
+}
+
+#[test]
+fn a_search_that_no_server_can_end_is_refused() {
+    let mut cluster = cluster();
+    let ann = cluster.guest("ann");
+    // Another build of the game, as an old program's after an update.
+    let old = MatchmakeRequest {
+        queue: "versus".into(),
+        game_id: "idle".into(),
+        schema_hash: 1,
+        ..Default::default()
+    };
+    let refused = cluster.api(&ann).matchmake(&old).block().expect("an answer");
+    let refused = refused.expect_err("no server of that build");
+    assert_eq!((refused.status(), refused.code()), (Some(503), Some("no_capacity")));
+    let unknown = search(&cluster, &ann, "nowhere").expect_err("no server of that mode");
+    assert_eq!((unknown.status(), unknown.code()), (Some(404), Some("unknown_mode")));
+    search(&cluster, &ann, "versus").expect("queued");
+}
+
+#[test]
+fn an_account_has_a_budget_of_searches() {
+    let mut cluster = cluster();
+    let ann = cluster.guest("ann");
+    for _ in 1..MATCH_SEARCHES_BURST as u32 {
+        let ticket = search(&cluster, &ann, "versus").expect("within the budget");
+        let cancelled = cluster.api(&ann).cancel_ticket(&ticket).block();
+        cancelled.expect("an answer").expect("cancelled");
+    }
+    search(&cluster, &ann, "versus").expect("the last of the budget");
+    // One that is refused as already queued costs nothing.
+    let again = search(&cluster, &ann, "versus").expect_err("already queued");
+    assert_eq!(again.code(), Some("already_queued"));
+    let other = search(&cluster, &ann, "world").expect_err("already queued");
+    assert_eq!(other.code(), Some("already_queued"));
+
+    let ben = cluster.guest("ben");
+    for _ in 0..MATCH_SEARCHES_BURST as u32 {
+        let ticket = search(&cluster, &ben, "versus").expect("an account's own budget");
+        let cancelled = cluster.api(&ben).cancel_ticket(&ticket).block();
+        cancelled.expect("an answer").expect("cancelled");
+    }
+    let limited = search(&cluster, &ben, "versus").expect_err("the budget is used up");
+    assert_eq!((limited.status(), limited.code()), (Some(429), Some("rate_limited")));
+}
+
+#[test]
+fn a_search_is_matched_only_while_its_player_asks_about_it() {
+    let mut cluster = cluster();
+    let (ann, ben) = (cluster.guest("ann"), cluster.guest("ben"));
+    let anns = search(&cluster, &ann, "versus").expect("queued");
+    // Ann does not ask for longer than a player counts as waiting.
+    let ticks = (AWAITED_MS as u64 / 1000 + 1) * 60;
+    cluster.step_ticks(ticks);
+    let bens = search(&cluster, &ben, "versus").expect("queued");
+    for _ in 0..10 {
+        assert!(matches!(status(&cluster, &ben, &bens), TicketStatus::Searching { .. }));
+        cluster.step_ticks(30);
+    }
+    // Both ask now, and wait for the answer: that counts for as long as it takes.
+    let mut polls = [(&ann, &anns), (&ben, &bens)].map(|(player, ticket)| cluster.api(player).poll_ticket(ticket, 20));
+    let mut found = [None, None];
+    let end = Instant::now() + Duration::from_secs(30);
+    while found.iter().any(Option::is_none) {
+        assert!(Instant::now() < end, "no match: {found:?}");
+        cluster.step();
+        std::thread::sleep(Duration::from_millis(1));
+        for (poll, found) in polls.iter_mut().zip(&mut found) {
+            if found.is_none() {
+                *found = poll.poll();
+            }
+        }
+    }
+    let rooms = found.map(|answer| match answer {
+        Some(Ok(TicketStatus::Found { assignment })) => assignment.room_id,
+        other => panic!("not matched: {other:?}"),
+    });
+    assert_eq!(rooms[0], rooms[1]);
+}
+
+/// (The player service once locked up here: its queue stayed locked while it was gone through.)
+#[test]
+fn a_backfill_queue_puts_a_searcher_into_an_open_room() {
+    let mut cluster = cluster();
+    let (ann, ben) = (cluster.guest("ann"), cluster.guest("ben"));
+    let open = cluster.quick_play(&ann, "world").expect("a room");
+    let bens = search(&cluster, &ben, "world").expect("queued");
+    let found = (0..100).find_map(|_| {
+        cluster.step_ticks(6);
+        match status(&cluster, &ben, &bens) {
+            TicketStatus::Found { assignment } => Some(assignment),
+            _ => None,
+        }
+    });
+    assert_eq!(found.expect("matched into the open room").room_id, open.room_id);
+}

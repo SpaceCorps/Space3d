@@ -52,6 +52,19 @@ impl FleetRegistry {
         any
     }
 
+    /// Whether servers that take new rooms are there and none of them hosts `build`: an older or a changed game.
+    /// (No server at all is a capacity problem: one may come.)
+    pub fn build_unknown(&self, build: &Build) -> bool {
+        let mut any = false;
+        for s in self.servers.values().filter(|s| s.allocatable()) {
+            if build.accepts(&s.registration) {
+                return false;
+            }
+            any = true;
+        }
+        any
+    }
+
     /// [`Self::allocate`] on servers that host `mode` (see [`Self::hosts_mode`]).
     pub fn allocate_mode(
         &mut self,

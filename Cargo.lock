@@ -6481,6 +6481,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-server-matchmaking-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-replication",
+ "space3d-server",
+]
+
+[[package]]
 name = "space3d-server-ops"
 version = "0.2.0"
 dependencies = [
