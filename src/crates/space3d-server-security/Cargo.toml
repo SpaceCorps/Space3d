@@ -1,0 +1,32 @@
+[package]
+name = "space3d-server-security"
+description = "Space3d server configuration, credentials, admission policy and signed room tickets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["password-auth"]
+password-auth = ["dep:argon2", "dep:space3d-tasks"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Replication needs both sides of its registry. Standalone security tests can omit the database API.
+space3d-replication = { path = "../space3d-replication", default-features = false, features = ["server", "client"] }
+space3d-tasks = { workspace = true, optional = true }
+argon2 = { workspace = true, optional = true }
+base64.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+parking_lot.workspace = true
+postcard.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tempfile.workspace = true

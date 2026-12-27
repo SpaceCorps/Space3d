@@ -9,7 +9,7 @@ license.workspace = true
 [features]
 default = ["password-auth"]
 # Username/password accounts (argon2id). Guest/device accounts are always available.
-password-auth = ["dep:argon2"]
+password-auth = ["space3d-server-security/password-auth"]
 # In-process full-stack TestCluster (player service + gatekeeper + rooms + clients over the
 # memory network, manual clocks).
 testing = ["space3d-replication/harness"]
@@ -23,6 +23,7 @@ path = "src/bin/space3d-server.rs"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 space3d-core.workspace = true
 space3d-server-ops.workspace = true
+space3d-server-security.workspace = true
 space3d-tasks.workspace = true
 space3d-net.workspace = true
 space3d-db.workspace = true
@@ -36,21 +37,18 @@ parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 postcard.workspace = true
-toml.workspace = true
 clap = { workspace = true, features = ["env"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["json"] }
 thiserror.workspace = true
 base64.workspace = true
 uuid.workspace = true
-hmac.workspace = true
 sha2.workspace = true
-getrandom.workspace = true
-argon2 = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 proptest.workspace = true
 tempfile.workspace = true
+toml.workspace = true
 space3d-replication = { workspace = true, features = ["harness"] }
 # Integration tests drive the in-process `TestCluster`.
 space3d-server = { path = ".", features = ["testing"] }

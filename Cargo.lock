@@ -6439,14 +6439,11 @@ dependencies = [
 name = "space3d-server"
 version = "0.2.0"
 dependencies = [
- "argon2",
  "async-channel",
  "base64 0.23.1",
  "clap",
  "crossbeam-channel",
  "futures",
- "getrandom 0.4.4",
- "hmac",
  "parking_lot 0.13.0",
  "postcard",
  "proptest",
@@ -6460,6 +6457,7 @@ dependencies = [
  "space3d-scene",
  "space3d-server",
  "space3d-server-ops",
+ "space3d-server-security",
  "space3d-tasks",
  "tempfile",
  "thiserror 2.0.21",
@@ -6486,7 +6484,28 @@ dependencies = [
 name = "space3d-server-secrets-tests"
 version = "0.2.0"
 dependencies = [
- "space3d-server",
+ "space3d-server-security",
+]
+
+[[package]]
+name = "space3d-server-security"
+version = "0.2.0"
+dependencies = [
+ "argon2",
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "hmac",
+ "parking_lot 0.13.0",
+ "postcard",
+ "serde",
+ "serde_json",
+ "sha2",
+ "space3d-replication",
+ "space3d-tasks",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
