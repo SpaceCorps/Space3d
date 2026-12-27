@@ -303,6 +303,40 @@ The server still exposes `space3d_server::config`, `space3d_server::security` an
 `space3d_server::game::RoomSpec`. Run `cargo test --locked --profile iterate -p space3d-server`
 to check the integration with the room manager and player service.
 
+## Editing stories
+
+Use `space3d-story-data` for story definitions, grouping, filters and parameter
+values. Its only dependencies are `space3d-core` and Serde. The setup function
+receives an `App` and the resolved parameters, so a test can call `Story::apply`
+and inspect resources without starting the gallery. The viewer, game and screenshot
+tests can keep importing the same types from `space3d_stories`.
+
+| Change | Test command |
+|---|---|
+| Knob values, story definitions or filtering | `cargo test --locked --profile iterate -p space3d-story-data` |
+| Runner or gallery with custom stories | `cargo test --locked --profile iterate -p space3d-stories --no-default-features` |
+| Built-in catalog, including glTF, physics and particles | `cargo test --locked --profile iterate -p space3d-stories` |
+
+The runner still depends on the renderer. The `engine` feature adds the built-in
+catalog and its asset loaders. Add `--features ui` for the UI stories.
+
+To measure a change to the formatting of a color parameter and a separate change
+to the gallery's timing display, run these commands from a disposable checkout.
+The second checkout supplies the original code. Use an idle shared Cargo cache.
+
+```bash
+bench="$PWD/src/scripts/bench-crate-edits.py"
+export CARGO_BUILD_JOBS=5
+(cd /path/to/checkout-at-4a69d987 && python "$bench" --story-data)
+python "$bench" --story-data
+python "$bench" --story-data --parents
+```
+
+The script times warm library test binary builds. The gallery edit always builds
+the host. The color edit builds just the definitions after the split unless
+`--parents` is set. Compare both targets before drawing conclusions about the cost
+of integrating a story change.
+
 ## Editing assets and multiplayer code
 
 Games can keep their existing imports. For example, `space3d_assets::edit::mesh::subdivide`

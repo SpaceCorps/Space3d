@@ -19,6 +19,14 @@ CASES = [
      "SLEW_TICKS_PER_SEC: f64 = 1.0", "SLEW_TICKS_PER_SEC: f64 = 1.1", "SLEW_TICKS_PER_SEC: f64 = 1.2"),
 ]
 
+STORY_DATA = [
+    ("stories", "lib.rs", "story-data", "lib.rs",
+     "rgba({r:.3}, {g:.3}, {b:.3}, {a:.3})", "rgba({r:.2}, {g:.2}, {b:.2}, {a:.2})",
+     "rgba({r:.4}, {g:.4}, {b:.4}, {a:.4})"),
+    ("stories", "gallery.rs", "stories", "gallery.rs",
+     "{:.1} ms", "{:.2} ms", "{:.3} ms"),
+]
+
 EDITOR_HOST = (
     "editor", "lib.rs", "editor", "lib.rs",
     'title: "Space3d Editor".into()', 'title: "Space3d Studio".into()', 'title: "Space3d Author".into()',
@@ -104,6 +112,8 @@ if __name__ == "__main__":
                        help="measure a scene edit and a host edit")
     group.add_argument("--editor-model", action="store_const", const=EDITOR_MODEL, dest="cases",
                        help="measure a model panel edit and a host edit")
+    group.add_argument("--story-data", action="store_const", const=STORY_DATA, dest="cases",
+                       help="measure knob formatting and gallery edits")
     args = parser.parse_args()
     for case in args.cases:
         measure(*case, parents=args.parents)
