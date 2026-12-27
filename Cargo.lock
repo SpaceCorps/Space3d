@@ -2649,10 +2649,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "jungle-world"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+]
+
+[[package]]
 name = "jungle_shooter"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
+ "jungle-world",
  "space3d",
  "web-sys",
  "wgpu",

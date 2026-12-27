@@ -1,4 +1,4 @@
-"""Time warm test-binary rebuilds. Run from a disposable checkout, with an idle cache."""
+"""Time warm test and game rebuilds. Run from a disposable checkout, with an idle cache."""
 
 import argparse
 from pathlib import Path
@@ -55,17 +55,35 @@ def measure(parent, old_path, package, new_path, original, first, second, *, par
         path = Path(f"src/crates/space3d-{parent}/src") / old_path
         package = parent
     target = "space3d-" + (parent if parents else package)
+    measure_target(target, path, original, first, second, ["--lib"])
+
+
+def measure_jungle(*, parents, build):
+    examples = Path("src/examples")
+    path = examples / "jungle-world/src/collide.rs"
+    if not path.exists():
+        path = examples / "jungle_shooter/src/collide.rs"
+        parents = True
+    target = "jungle_shooter" if parents or build else "jungle-world"
+    binary = ["--bin", target] if target == "jungle_shooter" else ["--lib"]
+    measure_target(target, path, "STEP: f32 = 0.55", "STEP: f32 = 0.54", "STEP: f32 = 0.56", binary, build=build)
+
+
+def measure_target(target, path, original, first, second, binary, *, build=False):
     source = path.read_bytes()
     if source.count(original.encode()) != 1:
         raise ValueError(f"Expected exactly one occurrence of {original} in {path}")
     subprocess.run(["git", "diff", "--quiet", "HEAD", "--", path], check=True)
-    cmd = ["cargo", "test", "--locked", "--profile", "iterate", "-p", target, "--lib", "--no-run"]
+    cmd = ["cargo", "build" if build else "test", "--locked", "--profile", "iterate", "-p", target, *binary]
+    if not build:
+        cmd.append("--no-run")
+    edges = "normal,build" if build else "normal,build,dev"
     tree = subprocess.check_output(
-        ["cargo", "tree", "--locked", "--prefix", "none", "-p", target, "--format", "{p}"],
+        ["cargo", "tree", "--locked", "--prefix", "none", "-p", target, "--format", "{p}", "-e", edges],
         text=True,
     )
     packages = {line.removesuffix(" (*)") for line in tree.splitlines()}
-    print(target, path.name, len(packages), "packages including build and dev dependencies", flush=True)
+    print(target, path.name, cmd[1], len(packages), "packages including root and", edges, "dependencies", flush=True)
     subprocess.run(cmd, check=True)
     samples = []
     current = source
@@ -104,6 +122,11 @@ if __name__ == "__main__":
                        help="measure a scene edit and a host edit")
     group.add_argument("--editor-model", action="store_const", const=EDITOR_MODEL, dest="cases",
                        help="measure a model panel edit and a host edit")
+    group.add_argument("--jungle-world", action="store_true", help="measure collision tests for a step height edit")
+    group.add_argument("--jungle-build", action="store_true", help="measure the playable game for the same edit")
     args = parser.parse_args()
-    for case in args.cases:
-        measure(*case, parents=args.parents)
+    if args.jungle_world or args.jungle_build:
+        measure_jungle(parents=args.parents, build=args.jungle_build)
+    else:
+        for case in args.cases:
+            measure(*case, parents=args.parents)
