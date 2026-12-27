@@ -566,8 +566,13 @@ fn two_who_look_for_a_match_get_a_room_of_teams_that_quick_play_keeps_out_of() {
     for player in [&one, &two] {
         let game = player.game();
         assert!(!game.owns && game.waited == 0.0, "{}", game.waited);
+        // Connecting may take less than a tick, and then C# does not see it.
         let way = [wire::NET_SEARCHING, wire::NET_CONNECTING, wire::NET_ONLINE];
-        assert!(game.statuses.ends_with(&way), "{:?}", game.statuses);
+        let seen = &game.statuses;
+        assert!(
+            seen.ends_with(&way) || seen.ends_with(&[wire::NET_SEARCHING, wire::NET_ONLINE]),
+            "{seen:?}"
+        );
     }
     run_until(&mut [&mut one, &mut two], "seated", SOON, |_| {
         seats.lock().unwrap().len() == 2
