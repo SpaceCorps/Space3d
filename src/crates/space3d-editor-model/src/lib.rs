@@ -1,3 +1,4 @@
+#![warn(missing_docs)]
 //! Model editor panel: a mesh edited with `space3d_assets::edit::mesh` operations, previewed
 //! by an orbit camera rendering into an offscreen render target that is shown as an egui
 //! image (`UiTextures::register_render_target`).
@@ -10,12 +11,12 @@
 
 mod panel;
 
-use crate::components::EditorInternal;
-use crate::files::{IoJobs, read_file_with, write_file_with};
 use space3d_assets::edit::mesh::{self as ops, MeshEditHistory, WeldOptions};
 use space3d_core::glam::{EulerRot, Mat4, Quat, Vec3, Vec4};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{MeshData, Name, Resources, Transform};
+use space3d_editor_scene::components::EditorInternal;
+use space3d_editor_tools::files::{IoJobs, read_file_with, write_file_with};
 use space3d_render::{
     Camera3d, Material, Mesh3d, MeshHandle, PointLight, Projection, RenderAssets, RenderTarget, TextureHandle,
 };
@@ -657,12 +658,14 @@ impl ModelEditor {
         }
     }
 
-    /// Create/update the preview entities and render target (called by the editor each frame).
-    pub(crate) fn sync_preview(&mut self, world: &mut World, resources: &mut Resources, ctx: &egui::Context) {
+    /// Update the offscreen preview each frame. Keep calling this while the window
+    /// is closed so its entities, mesh, render target and egui texture are released.
+    pub fn sync_preview(&mut self, world: &mut World, resources: &mut Resources, ctx: &egui::Context) {
+        if !self.open {
+            self.destroy_preview(world, resources, ctx);
+            return;
+        }
         if self.preview.is_none() {
-            if !self.open {
-                return;
-            }
             let Some(assets) = resources.get_mut::<RenderAssets>() else {
                 return;
             };
@@ -744,7 +747,7 @@ impl ModelEditor {
     }
 
     /// Remove the preview entities and target.
-    pub(crate) fn destroy_preview(&mut self, world: &mut World, resources: &mut Resources, ctx: &egui::Context) {
+    fn destroy_preview(&mut self, world: &mut World, resources: &mut Resources, ctx: &egui::Context) {
         let Some(p) = self.preview.take() else { return };
         for e in [p.model, p.camera, p.light] {
             let _ = world.despawn(e);
@@ -761,139 +764,4 @@ impl ModelEditor {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ops_undo_and_selection() {
-        let mut e = ModelEditor::default();
-        assert_eq!(e.mesh().triangle_count(), 12);
-        e.run_op("subdivide").unwrap();
-        assert_eq!(e.mesh().triangle_count(), 48);
-        let top = faces_facing(e.mesh(), Vec3::Y).len();
-        assert_eq!(top, 8);
-        e.run_op("extrude").unwrap();
-        assert!(e.mesh().triangle_count() > 48);
-        e.params.scale = Vec3::splat(2.0);
-        e.run_op("transform").unwrap();
-        e.run_op("weld").unwrap();
-        e.run_op("uv_box").unwrap();
-        e.run_op("decimate").unwrap();
-        e.run_op("smooth_normals").unwrap();
-        assert!(e.run_op("nope").is_err());
-        for _ in 0..7 {
-            assert!(e.undo());
-        }
-        assert_eq!(e.mesh().triangle_count(), 12);
-        assert!(e.redo());
-        assert_eq!(e.mesh().triangle_count(), 48);
-    }
-
-    #[test]
-    fn paint_stroke_is_one_step() {
-        let mut e = ModelEditor::default();
-        let hit = raycast_mesh(e.mesh(), Vec3::new(0.0, 0.0, 5.0), Vec3::NEG_Z).expect("hits the cube");
-        assert!((hit - 4.5).abs() < 1e-4);
-        assert!(raycast_mesh(e.mesh(), Vec3::new(5.0, 5.0, 5.0), Vec3::Z).is_none());
-        e.params.paint_color = [1.0, 0.0, 0.0, 1.0];
-        e.params.paint_strength = 1.0;
-        e.params.paint_radius = 0.8;
-        assert!(e.paint_at(Vec3::new(0.5, 0.5, 0.5)) > 0);
-        e.paint_at(Vec3::new(-0.5, 0.5, 0.5));
-        e.end_paint();
-        assert_eq!(e.mesh().colors.len(), e.mesh().positions.len());
-        e.undo();
-        assert!(e.mesh().colors.is_empty(), "stroke undone in one step");
-    }
-
-    #[test]
-    fn face_selection_drives_extrude() {
-        let mut e = ModelEditor::default();
-        let (_, front) = raycast_mesh_face(e.mesh(), Vec3::new(0.2, 0.1, 5.0), Vec3::NEG_Z).unwrap();
-        assert!(faces_facing(e.mesh(), Vec3::Z).contains(&front));
-        assert!(e.toggle_face(front));
-        assert!(!e.toggle_face(front), "second click deselects");
-        assert!(!e.toggle_face(999), "out of range");
-        e.toggle_face(front);
-        // One triangle: 3 boundary edges → 6 side triangles; the cap keeps its index.
-        e.run_op("extrude").unwrap();
-        assert_eq!(e.mesh().triangle_count(), 12 + 6);
-        assert_eq!(e.selected_faces().iter().copied().collect::<Vec<_>>(), vec![front]);
-        // Topology changes clear the selection; undo past a triangle-count change too.
-        e.run_op("subdivide").unwrap();
-        assert!(e.selected_faces().is_empty());
-        e.select_facing(Axis::PosY);
-        let up = faces_facing(e.mesh(), Vec3::Y).len();
-        assert!(up >= 8);
-        assert_eq!(e.selected_faces().len(), up);
-        assert!(e.undo());
-        assert!(e.selected_faces().is_empty());
-        // Picking through the preview camera hits the model.
-        assert!(e.pick_face([0.5, 0.5]).is_some());
-        assert_eq!(e.pick_face([0.0, 0.0]), None);
-    }
-
-    fn settle(e: &mut ModelEditor) {
-        for _ in 0..4000 {
-            e.poll_io();
-            if !e.is_busy() && !e.io_pending() {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        panic!("background work did not finish: {}", e.status());
-    }
-
-    #[test]
-    fn background_ops_commit_one_undo_step() {
-        let mut e = ModelEditor::default();
-        e.run_op_async("subdivide");
-        assert!(e.is_busy());
-        assert!(e.run_op("weld").is_err(), "one operation at a time");
-        assert!(!e.undo());
-        settle(&mut e);
-        assert_eq!(e.mesh().triangle_count(), 48);
-        assert_eq!(e.status(), "subdivided");
-        e.run_op_async("nope");
-        settle(&mut e);
-        assert!(e.status().contains("unknown operation"));
-        assert!(e.undo());
-        assert_eq!(e.mesh().triangle_count(), 12);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn export_and_reopen_in_background() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut e = ModelEditor::default();
-        e.set_mesh(MeshData::sphere(1.0, 8, 6));
-        let tris = e.mesh().triangle_count();
-        for ext in ["obj", "gltf"] {
-            e.export_path = dir.path().join(format!("m.{ext}")).to_string_lossy().into_owned();
-            e.export();
-            settle(&mut e);
-            assert!(e.status().starts_with("saved"), "{}", e.status());
-        }
-        let gltf = std::fs::read_to_string(dir.path().join("m.gltf")).unwrap();
-        assert!(gltf.contains("\"asset\""));
-        e.set_mesh(MeshData::cube(1.0));
-        e.path = dir.path().join("m.obj").to_string_lossy().into_owned();
-        e.open();
-        settle(&mut e);
-        assert!(e.status().starts_with("opened"), "{}", e.status());
-        assert_eq!(e.mesh().triangle_count(), tris);
-        e.path = dir.path().join("missing.obj").to_string_lossy().into_owned();
-        e.open();
-        settle(&mut e);
-        assert!(e.status().contains("missing.obj"));
-    }
-
-    #[test]
-    fn opens_exported_obj() {
-        let mut e = ModelEditor::default();
-        let obj = ops::to_obj(&MeshData::sphere(1.0, 8, 6));
-        e.open_file("x.obj", obj.as_bytes()).unwrap();
-        assert!(e.mesh().triangle_count() > 12);
-        assert!(e.open_file("x.fbx", b"").is_err());
-    }
-}
+mod tests;

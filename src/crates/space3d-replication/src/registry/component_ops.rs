@@ -1,6 +1,9 @@
 //! Typed component codecs and the client-side application of deltas.
 
-use super::{ComponentOps, DelayedQueue, InterpBuffer, TypedComponent};
+use super::{ComponentOps, TypedComponent};
+#[cfg(feature = "client")]
+use super::{DelayedQueue, InterpBuffer};
+#[cfg(feature = "client")]
 use crate::Tick;
 use crate::mapping::{DecodeCtx, EncodeCtx};
 use crate::wire::{DecodeError, Reader, Writer};

@@ -1,8 +1,8 @@
 //! Quantization used by the hot codecs. Quantized values are what both sides simulate on
 //! (see `ComponentRule::quantize_authoritative`), so misprediction checks compare exact bytes.
 
+use crate::NetCodec;
 use crate::mapping::{DecodeCtx, EncodeCtx};
-use crate::registry::NetCodec;
 use crate::wire::{DecodeError, Reader, Writer};
 use space3d_core::Transform;
 use space3d_core::glam::{Quat, Vec3};
@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn smallest_three_mean_error_below_a_tenth_degree() {
-        let mut rng = crate::transport::conditioner::SplitMix64::new(1);
+        let mut rng = space3d_replication_transport::transport::conditioner::SplitMix64::new(1);
         let mut sum = 0.0f32;
         let n = 5000;
         for _ in 0..n {

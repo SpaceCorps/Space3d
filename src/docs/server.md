@@ -736,6 +736,12 @@ The whole test takes about 8 s.
 
 ### 7.3 Load test
 
+For changes to bot configuration, metric parsing or report calculations, run
+`cargo test --locked -p space3d-server-load --lib`. This native crate only needs the
+client and API features of replication. Existing callers can keep using
+`space3d_server::loadtest`. To exercise that API over real loopback sockets, run
+`cargo test --locked -p space3d-server --test it -- e2e::load_test_smoke_over_real_sockets --exact`.
+
 Run it against a server you started:
 
 ```sh

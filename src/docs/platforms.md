@@ -211,6 +211,10 @@ xcrun simctl io "$SIM" screenshot hello.png
 
 What iOS needed from the engine (all in `space3d-platform` unless said):
 
+- **No indirect command buffers in the Simulator.** wgpu 31 (which came after the run above) asks
+  Metal for one while it opens a device, and the Simulator's Metal ends the app there
+  (gfx-rs/wgpu#11504). `space3d-metal-sim`, which the renderer calls, makes it answer no, and
+  wgpu keeps multi-draws a loop of draws. Devices are untouched.
 - **Scenes.** An app linked with the iOS 27 SDK that has not adopted the scene life cycle is
   stopped at launch (a trap in `UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption`;
   winit 0.30 has no scenes). `src/ios.rs` registers a scene delegate class,

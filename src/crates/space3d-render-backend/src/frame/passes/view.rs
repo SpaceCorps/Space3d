@@ -1,14 +1,13 @@
 //! Per-view forward passes, depth resolve, distortion, render nodes and HDR scene overlays.
 
 use super::{HdrScenePass, ViewPass, extent, linear_to_srgb_color, replay_info, view_rects};
-use crate::frame::nodes::{
-    NodePass, Orders, ReadMode, SlotList, distortion_target, group_target, read_mode, read_target, scene_target, work,
-};
+use crate::frame::nodes::{NodePass, Orders, SlotList, group_target, work};
 use crate::frame::views::ViewData;
 use crate::node::{PassTarget, SceneDepthRef, SceneReads, ViewRole};
 use crate::output::{OutputEncoding, Tonemapper};
 use crate::overlay::{OverlaySceneInit, OverlayStage, OverlayTarget, lock_overlay};
 use crate::renderer::Renderer;
+use space3d_render_targets::pass::{ReadMode, distortion_target, read_mode, read_target, scene_target};
 
 impl Renderer {
     /// Record one view's passes. `first`: no earlier pass of this frame drew into the view's
@@ -53,9 +52,14 @@ impl Renderer {
         let (viewport, scissor) = view_rects(view, extent);
         // Scene-depth readers of this view (graphics spec §1.6).
         let w = view.work;
-        let single = self.frame.groups[view.group].scene_views <= 1 || view.role == ViewRole::Display;
+        let single = self.frame.plan.groups[view.group].scene_views <= 1 || view.role == ViewRole::Display;
         let resolved = (p.samples > 1)
-            .then(|| self.frame.resolved_depth(group_target(&view.target), extent).cloned())
+            .then(|| {
+                self.frame
+                    .targets
+                    .resolved_depth(group_target(&view.target), extent)
+                    .cloned()
+            })
             .flatten();
         let (rods, can_resolve) = (
             self.frame_graphics.read_only_depth,
@@ -87,7 +91,7 @@ impl Renderer {
             _ if first => (wgpu::LoadOp::Clear(wgpu::Color::BLACK), clear),
             _ => (wgpu::LoadOp::Load, clear),
         };
-        let camera = Some(self.frame.cameras[view.camera].id);
+        let camera = Some(self.frame.plan.cameras[view.camera].id);
         let mut pass = encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("space3d forward"),
@@ -305,7 +309,7 @@ impl Renderer {
         depth: Option<&wgpu::TextureView>,
         replay: bool,
     ) {
-        let camera = self.frame.cameras[self.frame.post_groups[pg].camera].id;
+        let camera = self.frame.plan.cameras[self.frame.plan.post_groups[pg].camera].id;
         let Some((buffer, size, _)) = self.post.distortion_view(camera) else {
             return;
         };

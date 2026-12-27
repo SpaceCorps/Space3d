@@ -185,7 +185,7 @@ impl FrameState {
                 continue;
             };
             let copy = if f.views[v].feedback {
-                f.feedback.get(&into).map(|fb| fb.view.clone())
+                f.targets.feedback(into).map(|fb| fb.view.clone())
             } else {
                 None
             };
@@ -234,7 +234,7 @@ impl FrameState {
 fn drawn_target(f: &FrameState, view: &ViewData) -> Option<TextureHandle> {
     match &view.target {
         ViewTarget::Texture { handle, .. }
-            if !(view.role == ViewRole::Scene && f.groups[view.group].intermediate()) =>
+            if !(view.role == ViewRole::Scene && f.plan.groups[view.group].intermediate()) =>
         {
             Some(*handle)
         }
