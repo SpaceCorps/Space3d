@@ -11,7 +11,7 @@ publish.workspace = true
 space3d-test-image.workspace = true
 space3d-core.workspace = true
 space3d-render.workspace = true
-space3d-platform.workspace = true
+space3d-input.workspace = true
 # `serde` lets input scripts store winit `KeyCode`s by name.
 winit = { workspace = true, features = ["serde"] }
 serde.workspace = true

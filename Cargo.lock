@@ -6645,7 +6645,7 @@ dependencies = [
  "serde",
  "serde_json",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test-image",
  "tempfile",

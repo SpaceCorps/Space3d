@@ -55,6 +55,21 @@ def measure(parent, old_path, package, new_path, original, first, second, *, par
         path = Path(f"src/crates/space3d-{parent}/src") / old_path
         package = parent
     target = "space3d-" + (parent if parents else package)
+    measure_target(target, path, original, first, second)
+
+
+def measure_harness(*, parents):
+    # Both targets consume input. Only the platform implements wheel scrolling.
+    target = "space3d-stories" if parents else "space3d-test"
+    runner = Path("src/crates/space3d-platform/src/runner.rs")
+    scroll = tuple(f"PIXELS_PER_LINE: f32 = {px}.0" for px in (40, 42, 44))
+    measure_target(target, runner, *scroll)
+    app = Path("src/crates/space3d-test/src/app.rs")
+    cap = tuple(f"MAX_FRAME_DELTA: Duration = Duration::from_millis({ms})" for ms in (250, 240, 260))
+    measure_target(target, app, *cap)
+
+
+def measure_target(target, path, original, first, second):
     source = path.read_bytes()
     if source.count(original.encode()) != 1:
         raise ValueError(f"Expected exactly one occurrence of {original} in {path}")
@@ -104,6 +119,10 @@ if __name__ == "__main__":
                        help="measure a scene edit and a host edit")
     group.add_argument("--editor-model", action="store_const", const=EDITOR_MODEL, dest="cases",
                        help="measure a model panel edit and a host edit")
+    group.add_argument("--harness", action="store_true", help="measure scroll scaling and headless frame time edits")
     args = parser.parse_args()
-    for case in args.cases:
-        measure(*case, parents=args.parents)
+    if args.harness:
+        measure_harness(parents=args.parents)
+    else:
+        for case in args.cases:
+            measure(*case, parents=args.parents)
