@@ -552,11 +552,20 @@ that a game server hosts: list them in `GameDefinition::modes` (sent at registra
 that lists none accepts any mode `validate_spec` allows). An account holds one unused
 quick-play seat at a time (asking again releases the previous one), makes at most 1 quick play
 per second (burst 10) and opens at most 3 rooms at once, then 6 per minute, by quick play and by
-starting lobbies together (a start that is refused, or that no server has room for, costs
-nothing). A host has one open lobby at a time; idle lobbies close after 30 minutes. The players of
-a lobby's room are on no team, and their tickets carry their ratings, as quick play's do. Password
-logins count failures per (username, address) and per username (4× the per-address budget), and
-only failures.
+starting lobbies together. Lobby starts also make at most 24 rooms a minute for one client address
+(12 at once). A start that is refused, or that no server has room for, costs nothing. A join by
+code that fails counts too: 10 a minute for one account, 30 for one address (429 beyond).
+
+A host has one open lobby at a time. A lobby keeps the members who ask about it: one not heard from
+for 5 minutes leaves it, and it closes when its host is that one. A lobby's room is its members'
+alone (quick play and backfill queues send nobody else there). Its players are on no team, their
+tickets carry their ratings, as quick play's do, and a member who asks about a started lobby late
+gets a new ticket while the room is there. `RoomSpec::is_lobby` tells a game that a room is a
+lobby's; the C# server records its matches on one team, so that they change no rating. A Rust
+game's results are rated as they are.
+
+Password logins count failures per (username, address) and per username (4× the per-address
+budget), and only failures.
 
 **Matches.** A search (`POST /v1/matchmaking/tickets`) is matched only while its player asks about
 it: a long poll is under way, or one ended at most 5 s ago. A search that was left is matched with

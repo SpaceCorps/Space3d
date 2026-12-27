@@ -260,31 +260,27 @@ pub(super) fn run_lobbies(svc: &Arc<PlayerService>, now: i64) {
             &l.build,
         ) {
             Some((server, spec)) => {
-                // No team, though the spec lists the members: a lobby is friends, not a side. Each with their rating,
-                // as quick play and matches have it.
                 let assignments = l
                     .members
                     .iter()
-                    .map(|m| {
-                        let rating = svc.lobbies.lock().rating(&l.lobby_id, m.player_id);
-                        let extra = rating.map_or(
-                            serde_json::Value::Null,
-                            |rating| serde_json::json!({ "rating": rating }),
-                        );
-                        (
-                            m.player_id,
-                            svc.issue_ticket(m.player_id, &m.display_name, &server, &spec, None, extra),
-                        )
-                    })
+                    .map(|m| (m.player_id, svc.lobby_ticket(&l.lobby_id, m, &server, &spec)))
                     .collect();
                 svc.lobbies.lock().set_assignments(&l.lobby_id, assignments, now);
             }
             None => {
                 // No room for it: the start did not count.
-                let host = svc.lobbies.lock().host_of(&l.lobby_id);
+                let (host, address) = {
+                    let lobbies = svc.lobbies.lock();
+                    (lobbies.host_of(&l.lobby_id), lobbies.started_from(&l.lobby_id))
+                };
+                let mut limits = svc.limits.lock();
                 if let Some(host) = host {
-                    svc.limits.lock().room_create.refund(&host);
+                    limits.room_create.refund(&host);
                 }
+                if let Some(address) = address {
+                    limits.lobby_rooms_ip.refund(&address);
+                }
+                drop(limits);
                 svc.lobbies.lock().fail_start(&l.lobby_id, now);
             }
         }
