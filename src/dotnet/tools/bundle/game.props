@@ -54,7 +54,11 @@
       <Space3dGame Include="@(Space3dAsset->'%(FullPath)')" As="$([System.String]::Copy('%(Space3dAsset.Identity)').Replace('\', '/'))" />
     </ItemGroup>
     <RemoveDir Directories="$(Space3dPage)game" />
-    <Copy SourceFiles="@(Space3dPart)" DestinationFiles="@(Space3dPart->'$(Space3dPage)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <!--
+      Copied each time, and not only what looks changed: every file of a bundle has the same date, so one of a newer
+      bundle with the same size (bundle.json always) would be taken for the one that is there.
+    -->
+    <Copy SourceFiles="@(Space3dPart)" DestinationFiles="@(Space3dPart->'$(Space3dPage)%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="@(Space3dGame)" DestinationFiles="@(Space3dGame->'$(Space3dPage)game/%(As)')" />
     <GetFileHash Files="@(Space3dGame)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="Space3dHashed" />
