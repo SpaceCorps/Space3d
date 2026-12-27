@@ -55,9 +55,10 @@ public sealed class ArenaRoom : NetRoom
 
     public override void Tick()
     {
-        // A duel needs both, and the other may have left the search at the last moment.
-        if (Mode == "duel" && !both && things.Count == 1 && (Ticks - aloneSince) * Step > 15)
-            Close("your opponent did not come");
+        // A duel needs both: the other may leave it, or have left the search at the last moment and never come.
+        if (Mode != "duel" || things.Count != 1) return;
+        if (both) Close("your opponent left");
+        else if ((Ticks - aloneSince) * Step > 15) Close("your opponent did not come");
     }
 
     public override void Left(NetPlayer player)

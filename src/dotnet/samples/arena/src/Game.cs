@@ -11,6 +11,9 @@ public sealed class Arena : Game
     readonly List<string> lines = [];
     /// <summary>Whether the player asked for a duel, and is not back in the arena since it ended.</summary>
     bool duel;
+    /// <summary>Why the player is back in the arena, shown until <see cref="until"/>.</summary>
+    string back = "";
+    float until;
 
     int Greetings(Entity thing) => greetings.TryGetValue(thing, out var count) ? count : 0;
 
@@ -32,6 +35,8 @@ public sealed class Arena : Game
             if (status == NetStatus.Offline && duel)
             {
                 duel = false;
+                // Kept to be shown: Connect goes on at once, and Net.Why is of the way back then.
+                (back, until) = (Net.Why, Time.Now + 5);
                 Net.Connect();
             }
         });
@@ -99,6 +104,7 @@ public sealed class Arena : Game
         }
         var score = string.Join("    ", Net.Things.Select(thing => $"{thing.Name} {Greetings(thing)}"));
         var waiting = Net.Status == NetStatus.Searching ? $"looking for a duel, {Net.Waited:0} s" : $"{Net.Status}  {Net.Why}";
-        Ui.Text("score", Net.Online ? score : waiting, Corner.TopLeft, 24);
+        var now = Net.Online ? score : waiting;
+        Ui.Text("score", Time.Now < until ? $"{back}\n{now}" : now, Corner.TopLeft, 24);
     }
 }
