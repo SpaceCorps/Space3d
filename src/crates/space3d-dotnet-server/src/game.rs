@@ -162,7 +162,7 @@ impl GameDefinition for CsGame {
     /// its members (on no team) and no more players than the mode does. A mode with teams has no lobbies: its rooms
     /// are matches, with full teams.
     fn validate_spec(&self, spec: &RoomSpec) -> Result<(), String> {
-        if spec.match_id.is_some() || spec.teams.is_empty() {
+        if !spec.is_lobby() {
             return Ok(());
         }
         let Some(mode) = self.modes.iter().find(|mode| mode.name == spec.mode) else {
@@ -193,6 +193,7 @@ impl GameDefinition for CsGame {
             max_players: spec.max_players.into(),
             mode: spec.mode.as_ptr(),
             mode_len: spec.mode.len() as u32,
+            lobby: spec.is_lobby().into(),
         };
         let room = Room::new(self.callbacks, &info).unwrap_or_else(|e| fail(&format!("no room: {e}")));
         // SAFETY: promised to `new`.
@@ -211,6 +212,7 @@ impl GameDefinition for CsGame {
             room_id: spec.room_id,
             mode: spec.mode.clone(),
             started_ms: created.unwrap_or_else(|| SystemUnixClock.now_ms()),
+            lobby: spec.is_lobby(),
             ended: false,
             best: HashMap::new(),
         };

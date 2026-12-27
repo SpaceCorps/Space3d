@@ -10,7 +10,7 @@
 // play once more, and each, and the room, have to load what was saved the first time, and each has to read from the
 // leaderboard the score that the room submitted then. Desktop players then both press M, and have to be matched into a
 // duel, one on each team. Then alice makes a lobby with H, bob types its code, both say ready, and the two of them have
-// to get a room of their own.
+// to get a room of their own, which the server knows for a lobby's.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh; --web also tools/build-site.mjs. With --image the server is the Docker
 // image of tools/try-image.mjs, on the network of this computer (Linux); with --accounts as it is set for production.
@@ -369,7 +369,8 @@ try {
         const since = one.said().slice(lobby);
         return lobby >= 0 && since.includes("arena: Online") && since.includes(`arena: ${other} is here`);
       };
-      await until("both gathered, and got one room", () => together(host, "bob") && together(guest, "alice"), 180, [server, host, guest]);
+      const byLobby = () => ["alice", "bob"].every((name) => server.said().includes(`arena: ${name} came by a lobby`));
+      await until("both gathered, and got one room", () => together(host, "bob") && together(guest, "alice") && byLobby(), 180, [server, host, guest]);
       for (const one of [host, guest]) one.stop();
       await Promise.all([host.ended, guest.ended]);
       console.log("alice made a lobby, bob typed its code, and both got one room");

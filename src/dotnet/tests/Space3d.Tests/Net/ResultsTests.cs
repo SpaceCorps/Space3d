@@ -124,12 +124,13 @@ public class ResultsTests
         Assert.Equal("no", Ask(server, alice, "open?"));
     }
 
-    /// <summary>A room that says what it knows of the player who came.</summary>
+    /// <summary>A room that says what it knows of the player who came, and of itself.</summary>
     const string Who = """
         public sealed class WhoRoom : NetRoom
         {
             public static string Came = "";
-            public override void Joined(NetPlayer player) => Came = $"{player.Name} {TeamOf(player)} {RatingOf(player)}";
+            public override void Joined(NetPlayer player) =>
+                Came += $"{player.Name} {TeamOf(player)} {RatingOf(player)} {FromLobby};";
         }
 
         public sealed class Screen : Game;
@@ -147,13 +148,17 @@ public class ResultsTests
         fixed (byte* description = protocol.Description, n = name)
         {
             var server = Hosting.CallbacksOf(GCHandle.ToIntPtr(hosting), description, protocol.Description.Length);
-            var info = new RoomInfo { Room = 1, TickHz = 60, MaxPlayers = 8 };
-            Assert.Equal(0u, server.RoomNew(server.Context, &info, &room, error, 4096));
-            Assert.Equal(0u, server.Joined(room, 0, 7, n, (uint)name.Length, 2, 1612, error, 4096));
-            server.RoomFree(room);
+            // A match's room, and then a lobby's.
+            for (var lobby = 0u; lobby <= 1; lobby++)
+            {
+                var info = new RoomInfo { Room = 1 + lobby, TickHz = 60, MaxPlayers = 8, Lobby = lobby };
+                Assert.Equal(0u, server.RoomNew(server.Context, &info, &room, error, 4096));
+                Assert.Equal(0u, server.Joined(room, 0, 7, n, (uint)name.Length, 2, 1612, error, 4096));
+                server.RoomFree(room);
+            }
         }
         hosting.Free();
-        Assert.Equal("ann 2 1612", game.GetType("WhoRoom")!.GetField("Came")!.GetValue(null));
+        Assert.Equal("ann 2 1612 False;ann 2 1612 True;", game.GetType("WhoRoom")!.GetField("Came")!.GetValue(null));
     }
 
     [Fact]
