@@ -104,27 +104,77 @@ From the repository, with Rust: `bash tools/build-engine.sh native && bash tools
 `node tools/player.mjs win-x64 samples/roll-and-collect` (or `linux-x64`, `osx-arm64`, on that system) makes
 `artifacts/desktop/roll-and-collect-win-x64/`.
 
-## On Android (a first proof)
+## On Android
 
-Not a way to ship a game yet. `src/Space3d.Android` is Gem Hunt as an app: its activity is Android's `NativeActivity`,
-and the engine's library runs the game while C# has the rules, on a phone as on a desktop. It needs the .NET workload
-`android`, a JDK 21 and an Android SDK with platform 37 and an NDK r28 or newer. From the repository:
+A game made from the template also becomes an app for Android 9 and newer, on phones and tablets (arm64) and on the
+emulators of a PC (x86_64). It is the same C#; the engine's library runs the game inside Android's `NativeActivity`.
+Releases after 0.2.0 bring what it takes as `space3d-dotnet-android.zip`: that library for both processors,
+`Space3d.dll` and `Space3d.Hosting.dll`, `android.props` (how a game becomes an app), `MainActivity.cs` and the
+template. **This is a first version:** only emulators have run it, without sound, and no phone yet.
+
+On the computer that builds (Windows, macOS or Linux) you need the .NET SDK 11, its Android workload, a JDK 21 and an
+Android SDK with platform 37; no Rust and no NDK. [How to get the JDK and the
+SDK](https://learn.microsoft.com/en-us/dotnet/android/getting-started/installation/dependencies). On Windows run the
+commands in Git Bash. A new game:
 
 ```bash
-dotnet workload install android --version 11.0.101.2
-export ANDROID_NDK_HOME=<the NDK>
-bash tools/build-engine.sh android           # the engine for phones (arm64) and emulators (x86_64), once
-dotnet build src/Space3d.Android -c Release -p:AndroidSdkDirectory=<the SDK> -p:JavaSdkDirectory=<the JDK>
+dotnet workload install android --version 11.0.101.2    # once
+
+mkdir -p my-game/space3d && cd my-game
+unzip -qo ../space3d-dotnet-android.zip -d space3d      # beside the other parts of the same release, if you have them
+cp -r space3d/template/. .                              # Gem Hunt, to start from
+dotnet publish android -c Release                       # the APK, signed with this computer's debug key
 ```
 
-The APK is in `artifacts/dotnet/bin/Space3d.Android/release/`. `ANDROID_HOME=<the SDK> node tools/try-android.mjs <apk>`
-plays it on a running x86_64 emulator and checks the pictures; start that with `-gpu lavapipe`, for with SwiftShader
-(emulator 37.2) only one of the first frames reaches the screen. No phone has run it yet.
+A game that you have already, made from the template, needs only the app's folder: unpack the zip into its `space3d`
+in the same way, and `cp -r space3d/template/android .`, which changes none of its files. The app is called Gem Hunt,
+with the ID `com.example.gemhunt`, until you change that in `android/Game.Android.csproj`.
+
+To put the APK on a phone, switch on USB debugging there (tap the build number seven times under About phone, then turn
+it on under Developer options), connect it and run `adb`, which is in the SDK's `platform-tools`:
+
+```bash
+<the SDK>/platform-tools/adb install -r android/bin/Release/net11.0-android/publish/com.example.gemhunt-Signed.apk
+```
+
+Or copy the APK to the phone and open it there.
+
+Where the build does not find the SDK or the JDK, name them with `-p:AndroidSdkDirectory=<the SDK>` and
+`-p:JavaSdkDirectory=<the JDK>`. The APK is about 40 MB; `-r android-arm64` makes one for phones only, about half of
+that, in `android/bin/Release/net11.0-android/android-arm64/publish/`.
+
+Google Play wants an app bundle signed with your own key, and an update installs only when it is signed with the same
+key as the app it replaces. Make the key once, with the JDK's `keytool`. Keep it, and its password, safe and out of the
+game's folder: without them there can be no update of the app. The build looks for files from `android/`, so give full
+paths:
+
+```bash
+<the JDK>/bin/keytool -genkeypair -keystore <your folder>/upload.keystore -alias upload \
+  -keyalg RSA -keysize 2048 -validity 10000       # asks for a password and your name
+# Save that password in two files, store.txt and key.txt: one file cannot serve both where an APK is signed.
+dotnet publish android -c Release -p:AndroidPackageFormats=aab -p:AndroidKeyStore=true \
+  -p:AndroidSigningKeyStore=<your folder>/upload.keystore -p:AndroidSigningKeyAlias=upload \
+  -p:AndroidSigningKeyPass=file:<your folder>/key.txt -p:AndroidSigningStorePass=file:<your folder>/store.txt
+```
+
+`android/Game.Android.csproj` has the app's ID (change `com.example.gemhunt` before you hand it out), title and version,
+and `android/AndroidManifest.xml` its permissions; it plays in landscape, either way round. A finger drags the stick
+that the game gives it with `Input.Drag` (the template does), and does nothing else yet: there are no buttons on the
+screen, no room is kept free for a camera cutout, and multiplayer is untried on phones.
 
 Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it
-does nothing yet (C# sees `Escape`). What the game throws is shown over the picture and in `adb logcat -s space3d`. A
-Release build can leave the game's own file and line out of that trace, for the JIT inlines code that runs often into
-the engine; a Debug build names them, and so does `-p:TieredPGO=false`, at a cost in speed.
+does nothing yet (C# sees `Escape`). What the game throws is shown over the picture, and
+`adb logcat -s space3d RustStdoutStderr` shows it, with the game's `Log.Info` and `Log.Warn` lines and the engine's
+warnings. A Release build can leave the game's own file and line out of that trace, for the JIT inlines code that runs
+often into the engine; a Debug build (`-c Debug`, its APK under `bin/Debug`) names them, and so does
+`-p:TieredPGO=false`, at a cost in speed.
+
+From the repository, with Rust: `ANDROID_NDK_HOME=<an NDK r28 or newer> bash tools/bundle.sh android` makes the zip in
+`artifacts/bundle`. `bash tools/check-apk.sh <apk>` checks an APK's signature, the processors of its libraries and its
+alignment for 16 KB pages, and prints its sizes. `ANDROID_HOME=<the SDK> node tools/try-android.mjs <apk>` plays the
+template's app on a running x86_64 emulator and checks the pictures; start that one with `-gpu lavapipe`, for with
+SwiftShader (emulator 37.2) only one of the first frames reaches the screen. CI does all of this from the zip alone
+(`dotnet-android.yml`).
 
 ## On iOS (a first proof)
 
@@ -176,7 +226,8 @@ public static class Rules
 ```
 
 A room has `Joined`, `Left`, `Start` and `Tick`; `Spawn`, `Despawn`, `SetPose`; `Set`, `Get` and `Remove` for
-`[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Players`, `Range` and `Below` (random).
+`[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Load` and `Save` for a player's
+[saved data](#what-is-saved); `Players`, `Range` and `Below` (random).
 `Input`, `Time`, `Ui`, `Physics` and the other parts of a single-player game do not exist on a server.
 
 ### What a player sees
@@ -217,7 +268,9 @@ public override void Tick()
   (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
   can read, so give a game an origin of its own. There is no password and no recovery: lose the file, lose the account.
 - **Name.** `--name` (`?name=`), else the one given to `Net.Connect`, else the account's own (`Guest-` and six
-  characters for a new one). A name has at most 32 characters and is not unique: the account says who a player is
+  characters for a new one). `Net.Name` reads it and sets it: the account is renamed at once when signed in, else at the
+  next sign-in, and the name set stays over the one given to `Net.Connect` until that gives another one. A room keeps
+  the name a player came with. A name has at most 32 characters and is not unique: the account says who a player is
   (`Me.Id`), not the name.
 - **Two players on one computer.** `--name` also picks the account: two names are two players, and two copies with one
   name push each other out. Without one, each copy of the desktop program that runs at the same time takes an account of
@@ -227,6 +280,51 @@ public override void Tick()
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
   server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
   (20 seconds), else anew.
+
+### What is saved
+
+A server with accounts keeps data for each player, for their next run and every room: a text under a key. The player's
+program reads it and writes some keys of its own; a room reads and writes all of them.
+
+```csharp
+// The player's program, in a room or not: it signs in by itself.
+Net.Load("settings", saved => volume = float.TryParse(saved, out var read) ? read : 1);   // null: nothing is saved
+Net.Save("settings", "0.5", failed: why => Log.Warn(why));
+```
+
+A room keeps what counts for its players, and saves it only once it has read what was saved:
+
+```csharp
+// In a NetRoom.
+readonly Dictionary<ulong, int> levels = [];
+
+public override void Joined(NetPlayer player) =>
+    Load(player, "progress", saved => levels[player.Id] = int.TryParse(saved, out var read) ? read : 1,
+        failed: () => Kick(player, "your progress cannot be read"));
+
+void LevelUp(NetPlayer player)
+{
+    if (!levels.ContainsKey(player.Id)) return;   // their level has not come yet
+    Save(player, "progress", $"{++levels[player.Id]}");
+}
+
+public override void Left(NetPlayer player) => levels.Remove(player.Id);
+```
+
+- **Keys and values.** A key is 1 to 64 of `A-Z a-z 0-9 _ . -` (but not `.` or `..`), a value a text of at most 16 KiB,
+  in a format of your own. What something else kept as other JSON comes back as that JSON. The last save wins.
+- **Answers** come in a later tick, on the game thread. What cannot be read calls `failed` (with why, on the player's
+  side; without a `failed`, a warning is logged) and never `loaded` with null, which means that nothing is saved: do
+  not save defaults over progress that could not be read.
+- **Who writes what.** A player's program may write only the keys that the server lets players write
+  (`player_service.client_writable_keys`, as shipped `settings`); for another, `failed` says "only the server writes
+  this key". What counts, such as progress or an inventory, the room keeps, so a changed program cannot write it.
+- **In a room.** A player's loads are answered one after another, and fail after 15 seconds; a player who has left is
+  told nothing, but what is saved in `Left` is kept. `Left` runs for everyone when the server stops, too, though not
+  when it is killed or crashes, so save what must not get lost as it happens. A save goes out after the tick: a load
+  right after it can still give the old value, so keep what matters in a field of the room as well.
+- **The address** of `Net.Load` and `Net.Save` is that of the last `Net.Connect`, else the one that it would take. A
+  `ws://` address has no accounts: there they fail, and what a room saves belongs to whoever takes that name.
 
 ### The server
 
@@ -245,11 +343,11 @@ then `dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll <fol
 It is the engine's [dedicated server](../docs/design/game-server.md): settings from `--config <file>` and
 `SPACE3D__SECTION__KEY`, `/healthz`, `/readyz`, `/metrics` and `POST /admin/v1/drain` on the admin address,
 `healthcheck [--ready]` for containers. As shipped it is for developing: it listens on `127.0.0.1:7777` (the player
-service and the rooms, `http://127.0.0.1:7777`; admin on `127.0.0.1:9090`), keeps guest accounts in `data/players.db`
-and also takes players with only a name (`ws://127.0.0.1:7777/play`). Where others reach it, it does not start like
-that: on an address that other machines reach, behind a proxy named in `SPACE3D__SECURITY__TRUSTED_PROXIES`, or with
-`SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. For players elsewhere it wants
-`SPACE3D__ENV=production` and `SPACE3D__GAME__ALLOW_DEV_AUTH=false`, with two secrets ([put it online](#put-it-online);
+service and the rooms, `http://127.0.0.1:7777`; admin on `127.0.0.1:9090`), keeps guest accounts and their saved data
+in `data/players.db` and also takes players with only a name (`ws://127.0.0.1:7777/play`). Where others reach it, it
+does not start like that: on an address that other machines reach, behind a proxy named in
+`SPACE3D__SECURITY__TRUSTED_PROXIES`, or with `SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. For
+players elsewhere it wants `SPACE3D__ENV=production` and `SPACE3D__GAME__ALLOW_DEV_AUTH=false`, with two secrets ([put it online](#put-it-online);
 the Docker image sets both settings). The page of the game is `bin/page`, for any web server.
 
 **A Docker image** of the server with the game is made from the Linux zip, without Rust or the .NET SDK in it:
@@ -274,7 +372,7 @@ On the web page instead (after `tools/build-engine.sh web` and `node tools/build
 `node tools/serve.mjs samples/arena`, then <http://localhost:4780/?name=alice> and `?name=bob` in two windows side by
 side. `node tools/try-multiplayer.mjs` does this without windows, with two players whose keys are scripted: two desktop
 players, or with `--web` the page in headless Chrome and a desktop player; with `--accounts` they join with guest
-accounts.
+accounts, and a second run loads what the first one saved.
 
 ### Put it online
 
@@ -351,8 +449,8 @@ docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_A
   again, empty; its players are disconnected. The third time within five minutes, the room is closed instead. Rooms
   are not saved. A loop or a recursion that never ends is another matter: the first stops the rooms of its thread, the
   second ends the server.
-- **Guest accounts only.** No passwords or recovery, and none of the player service's saves, leaderboards, matchmaking
-  or lobbies from C#. Quick play puts a player into any room with a free seat.
+- **Guest accounts only.** No passwords or recovery, and none of the player service's leaderboards, matchmaking or
+  lobbies from C# yet. Quick play puts a player into any room with a free seat.
 - **Not yet:** lag compensation, interest management and phones. With `--watch`, a change of what is shared asks for a
   new start of the player, a page with `?live` loads again, and the server has to be started again with the new dll in
   any case.
@@ -367,7 +465,7 @@ cargo test -p space3d-dotnet-bridge-tests                                  # lay
 cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
 cargo test -p space3d-dotnet-server-tests                                  # the multiplayer server
 cargo test -p space3d-dotnet-client-tests                                  # the client in the player
-cargo test -p space3d-dotnet-online-tests                                  # guest accounts and joining
+cargo test -p space3d-dotnet-online-tests                                  # guest accounts, joining, saved data
 bash tools/check-drift.sh                                                  # a field moved only in Rust is noticed
 node tools/play.mjs                                                        # plays in a headless Chrome, with pictures
 node tools/try-player.mjs                                                  # the desktop player, without a window
@@ -436,9 +534,8 @@ and the page in headless Chrome.
 | `src/Space3d` | What games use. Knows no platform |
 | `src/Space3d.Browser` | .NET for the browser, trimmed by `games-may-use.xml`. The only project that knows the browser |
 | `src/Space3d.Testing` | `TestGame`: a game without a window |
-| `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and, later, the apps for phones |
+| `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and the Android app |
 | `src/Space3d.Player` | The desktop player: the game's dll and files from a folder, `--watch`, scripted keys |
-| `src/Space3d.Android` | Gem Hunt as an Android app: the proof that C# and `NativeActivity` share one engine library |
 | `src/Space3d.iOS` | Gem Hunt as an iOS app, the engine linked in; `src/Space3d.Hosting.iOS` is `GameHost` built for iOS |
 | `src/Space3d.Server` | The server of a multiplayer game: loads its dll into the engine's server |
 | `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
@@ -450,7 +547,7 @@ and the page in headless Chrome.
 | `tools/player.mjs`, `tools/try-player.mjs` | Makes the desktop player of a system, and a game's program; checks them |
 | `tools/gameserver.mjs` | Makes the server of multiplayer games for a system |
 | `tools/try-multiplayer.mjs`, `tools/try-image.mjs` | Check a multiplayer game end to end (desktop and page), and the server's Docker image |
-| `tools/try-android.mjs` | Plays the Android app on an emulator and checks its pictures |
+| `tools/check-apk.sh`, `tools/try-android.mjs` | Check an Android APK, and play the template's app on an emulator |
 | `tools/try-ios.mjs` | Runs the iOS app on a simulator and checks its log and a picture |
 | `tools/measure` | The measurements of `docs/PROOF.md` |
 | `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |

@@ -1,11 +1,11 @@
 // node tools/try-android.mjs <apk>
-// Gem Hunt's Android app (src/Space3d.Android) on the emulator that adb sees (ANDROID_SERIAL picks one): installed
-// and started, until C# says in the log that it ticks; a picture; a finger dragging to the right; a second picture,
-// in which the ball must have rolled towards the right. Then the app must live through being left and started again,
-// bold text switched on, the screen off and on and the phone turned round; and a second activity must bring the game
-// up again, in a new process. Pictures and the log go to artifacts/pictures. It changes settings of the device, so it
-// takes no phone. Start the emulator with `-gpu lavapipe`: with SwiftShader (emulator 37.2) only one of the first
-// frames reaches the screen.
+// The template game (Gem Hunt) as an Android app, built from the bundle's Android part, on the emulator that adb sees
+// (ANDROID_SERIAL picks one): installed and started, until C# says in the log that it ticks; a picture; a finger
+// dragging to the right; a second picture, in which the ball must have rolled towards the right. Then the app must live
+// through being left and started again, bold text switched on, the screen off and on and the phone turned round; and a
+// second activity must bring the game up again, in a new process. Pictures and the log go to artifacts/pictures. It
+// changes settings of the device, so it takes no phone. Start the emulator with `-gpu lavapipe`: with SwiftShader
+// (emulator 37.2) only one of the first frames reaches the screen.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -18,7 +18,8 @@ if (!apk) {
   console.error("usage: node tools/try-android.mjs <apk>");
   process.exit(1);
 }
-const app = "org.spacecorps.space3d.gemhunt";
+// .NET names the APK after the app's id.
+const app = path.basename(apk).replace(/(-Signed)?\.apk$/, "");
 const activity = `${app}/org.spacecorps.space3d.MainActivity`;
 const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
 const adb = sdk ? path.join(sdk, "platform-tools", "adb") : "adb";
@@ -116,6 +117,8 @@ shell("wm", "size", "540x1200");
 shell("wm", "density", "210");
 closeDialogs();
 run("install", "-r", apk);
+// C# then says its tick about once a second, not only the first one.
+shell("setprop", "log.tag.space3d", "VERBOSE");
 run("logcat", "-c");
 shell("am", "start", "-W", "-n", activity);
 await until("tick of C# in the log", 180, () => {
@@ -211,4 +214,5 @@ if (/the game stopped|Exception/.test(said)) fail("the game did not play on");
 console.log(said.trim());
 shell("wm", "size", "reset");
 shell("wm", "density", "reset");
+shell("setprop log.tag.space3d ''");
 run("uninstall", app);

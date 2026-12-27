@@ -12,9 +12,12 @@
 //! ```
 //!
 //! Session handling: a successful login / refresh stores the [`SessionTokens`] inside the
-//! client (clones share them). Authenticated calls send `Authorization: Bearer <access>` and
-//! rotate the tokens first when the access token expires within [`REFRESH_MARGIN_MS`]. Error
-//! bodies ([`ApiError`]) surface as [`OnlineError::Api`].
+//! client (clones share them). Authenticated calls send `Authorization: Bearer <access>`.
+//! The tokens are rotated before a call when the access token expires within
+//! [`REFRESH_MARGIN_MS`] (by the device's clock, which may be wrong: at most once a minute),
+//! and when the service refuses one (`401`): then the call is sent once more. One refresh runs
+//! at a time, as a refresh token that is used twice ends the session. Error bodies
+//! ([`ApiError`]) surface as [`OnlineError::Api`].
 
 use crate::api::{
     ApiError, Assignment, CreateLobbyRequest, GuestLoginRequest, JoinLobbyRequest, LeaderboardRow, LobbyState,
@@ -28,9 +31,15 @@ use serde::de::DeserializeOwned;
 use space3d_net::{Http, HttpRequest, HttpResponse, Method, NetError};
 use space3d_tasks::{MaybeSend, Task, spawn};
 use std::sync::Arc;
+use std::time::Duration;
+use web_time::Instant;
 
 /// Access tokens expiring within this many milliseconds are refreshed before a call.
 pub const REFRESH_MARGIN_MS: i64 = 30_000;
+
+/// A refresh before a call happens at most once in this time: it compares the service's expiry with the device's
+/// clock. (A token that the service refuses is refreshed whatever the clock says.)
+const REFRESH_AHEAD_EVERY: Duration = Duration::from_secs(60);
 
 /// Player-service call failure.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -154,8 +163,38 @@ pub struct PlayerServiceClient {
     http: Http,
     base_url: String,
     session: Arc<Mutex<Option<SessionTokens>>>,
+    /// Held while a refresh runs.
+    refreshing: Turn,
+    /// When the last refresh started.
+    refreshed: Arc<Mutex<Option<Instant>>>,
     /// `(game_id, schema_hash)` filled into allocation requests that leave them empty.
     build: Option<(String, u64)>,
+}
+
+/// A lock that is waited for without blocking: a channel with room for one.
+#[derive(Clone)]
+struct Turn(async_channel::Sender<()>, async_channel::Receiver<()>);
+
+impl Turn {
+    fn new() -> Self {
+        let (take, give) = async_channel::bounded(1);
+        Self(take, give)
+    }
+
+    /// Wait for the turn. It is held as long as what is returned lives.
+    async fn take(&self) -> Held<'_> {
+        // The receiver is here as well, so the channel is open.
+        let _ = self.0.send(()).await;
+        Held(&self.1)
+    }
+}
+
+struct Held<'a>(&'a async_channel::Receiver<()>);
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.try_recv();
+    }
 }
 
 impl PlayerServiceClient {
@@ -165,6 +204,8 @@ impl PlayerServiceClient {
             http: http.clone(),
             base_url: base_url.trim_end_matches('/').to_owned(),
             session: Arc::new(Mutex::new(None)),
+            refreshing: Turn::new(),
+            refreshed: Arc::new(Mutex::new(None)),
             build: None,
         }
     }
@@ -223,13 +264,13 @@ impl PlayerServiceClient {
         self.login(self.url("/v1/auth/register"), req, bearer)
     }
 
-    /// Rotate tokens.
+    /// Rotate tokens. When another call is doing that, its tokens are the answer.
     pub fn refresh(&self) -> Task<Result<SessionTokens, OnlineError>> {
-        let Some(refresh_token) = self.session.lock().as_ref().map(|s| s.refresh_token.clone()) else {
+        let Some(seen) = self.session.lock().as_ref().map(|s| s.refresh_token.clone()) else {
             return ready(Err(OnlineError::NotLoggedIn));
         };
         let this = self.clone();
-        spawn(async move { this.refresh_with(refresh_token).await })
+        spawn(async move { this.renew(|now| now.refresh_token == seen).await })
     }
 
     /// Revoke the refresh token and forget the session.
@@ -399,36 +440,63 @@ impl PlayerServiceClient {
         })
     }
 
+    /// The session with new tokens, unless `stale` says that the ones there will do: another call may have
+    /// refreshed meanwhile. One refresh at a time: a refresh token that is used twice ends the session.
+    async fn renew(&self, stale: impl Fn(&SessionTokens) -> bool) -> Result<SessionTokens, OnlineError> {
+        let _turn = self.refreshing.take().await;
+        let current = self.session().ok_or(OnlineError::NotLoggedIn)?;
+        if !stale(&current) {
+            return Ok(current);
+        }
+        self.refresh_with(current.refresh_token).await
+    }
+
     async fn refresh_with(&self, refresh_token: String) -> Result<SessionTokens, OnlineError> {
+        *self.refreshed.lock() = Some(Instant::now());
         let req = json_request(
             Method::POST,
             self.url("/v1/auth/refresh"),
-            &RefreshRequest { refresh_token },
+            &RefreshRequest {
+                refresh_token: refresh_token.clone(),
+            },
         )?;
         let res = self.http.fetch(req).await?;
-        match check(res).and_then(decode::<SessionTokens>) {
-            Ok(tokens) => {
-                *self.session.lock() = Some(tokens.clone());
-                Ok(tokens)
-            }
-            Err(e) => {
+        let answer = check(res).and_then(decode::<SessionTokens>);
+        let mut session = self.session.lock();
+        // Only the session that this was asked for: a logout or a login may have come meanwhile.
+        if session.as_ref().is_some_and(|s| s.refresh_token == refresh_token) {
+            match &answer {
+                Ok(tokens) => *session = Some(tokens.clone()),
                 // A rejected refresh token (expired, revoked, reused) ends the session.
-                if matches!(e.status(), Some(400 | 401 | 403)) {
-                    self.session.lock().take();
-                }
-                Err(e)
+                Err(e) if matches!(e.status(), Some(400 | 401 | 403)) => *session = None,
+                Err(_) => {}
             }
         }
+        answer
+    }
+
+    /// Whether to refresh before a call: the access token ends within [`REFRESH_MARGIN_MS`] by the device's clock,
+    /// and no refresh was made in the last minute.
+    fn ends_soon(&self, tokens: &SessionTokens) -> bool {
+        // Saturating: what a server claims is not to overflow.
+        tokens.access_expires_ms.saturating_sub(now_ms()) <= REFRESH_MARGIN_MS
+            && self
+                .refreshed
+                .lock()
+                .is_none_or(|at| at.elapsed() >= REFRESH_AHEAD_EVERY)
     }
 
     /// Bearer token for a call, refreshing first when it is about to expire.
     async fn bearer(&self) -> Result<String, OnlineError> {
-        let current = self.session.lock().clone().ok_or(OnlineError::NotLoggedIn)?;
-        // Saturating: what a server claims is not to overflow.
-        if current.access_expires_ms.saturating_sub(now_ms()) > REFRESH_MARGIN_MS {
+        let current = self.session().ok_or(OnlineError::NotLoggedIn)?;
+        if !self.ends_soon(&current) {
             return Ok(current.access_token);
         }
-        Ok(self.refresh_with(current.refresh_token).await?.access_token)
+        match self.renew(|now| self.ends_soon(now)).await {
+            Ok(tokens) => Ok(tokens.access_token),
+            // Not reached: the token that is there may still do. A refusal has ended the session.
+            Err(e) => self.session().map(|s| s.access_token).ok_or(e),
+        }
     }
 
     fn authed<T, B>(&self, method: Method, path: String, body: Option<&B>) -> Task<Result<T, OnlineError>>
@@ -457,11 +525,19 @@ impl PlayerServiceClient {
 
     async fn send_authed(&self, req: HttpRequest) -> Result<HttpResponse, OnlineError> {
         let token = self.bearer().await?;
-        let res = self
-            .http
-            .fetch(req.header("authorization", format!("Bearer {token}")))
-            .await?;
-        check(res)
+        let res = self.send_with(req.clone(), &token).await?;
+        if res.status != 401 {
+            return check(res);
+        }
+        // Not taken: it ran out by the service's clock, or the service no longer knows it. One refresh, unless
+        // another call has made it, and the call once more.
+        let tokens = self.renew(|now| now.access_token == token).await?;
+        check(self.send_with(req, &tokens.access_token).await?)
+    }
+
+    async fn send_with(&self, req: HttpRequest, token: &str) -> Result<HttpResponse, OnlineError> {
+        let req = req.header("authorization", format!("Bearer {token}"));
+        Ok(self.http.fetch(req).await?)
     }
 }
 

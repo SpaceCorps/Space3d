@@ -5254,7 +5254,6 @@ name = "space3d-assets"
 version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
- "bevy_mikktspace",
  "criterion",
  "futures",
  "glam 0.34.4",
@@ -5268,8 +5267,10 @@ dependencies = [
  "serde",
  "serde_json",
  "space3d-core",
+ "space3d-mesh-edit",
  "space3d-render",
  "space3d-tasks",
+ "space3d-texture-edit",
  "tempfile",
  "thiserror 2.0.21",
  "tobj",
@@ -5556,6 +5557,7 @@ dependencies = [
 name = "space3d-dotnet-server"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "space3d-core",
  "space3d-dotnet-schema",
  "space3d-replication",
@@ -5568,6 +5570,7 @@ dependencies = [
 name = "space3d-dotnet-server-tests"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "space3d-core",
  "space3d-dotnet-schema",
  "space3d-dotnet-server",
@@ -5626,6 +5629,7 @@ dependencies = [
  "space3d-editor-protocol",
  "space3d-editor-reports",
  "space3d-graph",
+ "space3d-graph-editor",
  "space3d-ground-grid",
  "space3d-host-bridge",
  "space3d-level",
@@ -5752,6 +5756,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-graph-editor"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+ "space3d-graph",
+]
+
+[[package]]
 name = "space3d-ground-grid"
 version = "0.2.0"
 dependencies = [
@@ -5852,6 +5865,18 @@ dependencies = [
  "space3d-level",
  "space3d-render",
  "space3d-scene",
+]
+
+[[package]]
+name = "space3d-mesh-edit"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "bevy_mikktspace",
+ "glam 0.34.4",
+ "serde",
+ "serde_json",
+ "space3d-core",
 ]
 
 [[package]]
@@ -6190,10 +6215,44 @@ dependencies = [
  "space3d-db",
  "space3d-net",
  "space3d-replication",
+ "space3d-replication-protocol",
+ "space3d-replication-transport",
  "space3d-tasks",
  "thiserror 2.0.21",
  "tracing",
  "uuid",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-replication-protocol"
+version = "0.2.0"
+dependencies = [
+ "postcard",
+ "proptest",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "space3d-replication-stall-tests"
+version = "0.2.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "space3d-core",
+ "space3d-replication",
+]
+
+[[package]]
+name = "space3d-replication-transport"
+version = "0.2.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "space3d-replication-protocol",
+ "thiserror 2.0.21",
  "web-time",
 ]
 
@@ -6418,6 +6477,15 @@ dependencies = [
  "space3d-core",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "space3d-texture-edit"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "rayon",
+ "space3d-core",
 ]
 
 [[package]]

@@ -38,18 +38,14 @@
 #![cfg_attr(not(any(feature = "server", feature = "client")), allow(dead_code))]
 
 pub mod components;
-pub mod ids;
 pub mod input;
 pub mod mapping;
 pub mod messages;
-pub mod protocol;
 pub mod quant;
 pub mod registry;
 pub mod sim;
 pub mod stats;
-pub mod time;
 pub mod transport;
-pub mod wire;
 
 #[cfg(feature = "client")]
 pub mod bots;
@@ -71,7 +67,6 @@ pub use components::{
     Controlled, ControlledBy, InterestSource, Interpolated, NetEntity, NetPriority, NetRelevance, NetTeam, Owner,
     Predicted, Remote, Replicated, Simulated,
 };
-pub use ids::{LinkId, MatchId, NetClientId, NetId, PlayerId, RoomId, Tick};
 pub use input::{InputSampler, InvalidInput, NetInput, PlayerInput};
 pub use messages::{FromClient, FromServer, InvalidMessage, NetMessage, Target};
 pub use protocol::PROTOCOL_VERSION;
@@ -80,6 +75,10 @@ pub use registry::{
     PostcardCodec, ReplicationRegistry, SendRule,
 };
 pub use sim::{SimRole, SimSchedule, SimTime};
+pub use space3d_replication_protocol::{
+    LinkId, MatchId, NetClientId, NetId, PlayerId, RoomId, Tick, ids, protocol, wire,
+};
+pub use space3d_replication_transport::time;
 
 use space3d_core::hecs::Component;
 use space3d_core::{App, Plugin, Stage, SystemCtx};

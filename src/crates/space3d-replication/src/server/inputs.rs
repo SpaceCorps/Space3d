@@ -23,6 +23,8 @@ pub struct InputBuffer {
     newest: Option<Tick>,
     slack_ewma: f32,
     slack_samples: u32,
+    /// The last slack was of a rejected window.
+    rejected: bool,
     /// Newest tick consumed with a real (received) input.
     consumed_real: Option<Tick>,
     /// Ticks simulated without their input (repeated / neutral), by ring index: the input for
@@ -40,6 +42,7 @@ impl Default for InputBuffer {
             newest: None,
             slack_ewma: 0.0,
             slack_samples: 0,
+            rejected: false,
             consumed_real: None,
             missed: vec![None; RING],
             missing: false,
@@ -103,12 +106,21 @@ impl InputBuffer {
     }
 
     pub(crate) fn observe_slack(&mut self, slack: f32) {
-        if self.slack_samples == 0 {
+        if self.slack_samples == 0 || std::mem::take(&mut self.rejected) {
             self.slack_ewma = slack;
         } else {
             self.slack_ewma += 0.1 * (slack - self.slack_ewma);
         }
         self.slack_samples = self.slack_samples.saturating_add(1);
+    }
+
+    /// Slack of a window rejected as too far ahead: reported as it is, and replaced by the
+    /// next one instead of averaged with it — it is of a timeline the client is leaving, and
+    /// after a stall its hundreds of ticks would outlast the client's correction.
+    pub(crate) fn observe_rejected_slack(&mut self, slack: f32) {
+        self.slack_ewma = slack;
+        self.slack_samples = self.slack_samples.saturating_add(1);
+        self.rejected = true;
     }
 
     /// Input for `t` (received or repeated). `None` before the client sent anything.

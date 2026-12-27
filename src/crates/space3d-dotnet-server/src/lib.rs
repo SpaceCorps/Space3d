@@ -14,6 +14,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 pub mod abi;
+mod data;
 mod deploy;
 mod game;
 mod room;

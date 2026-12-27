@@ -61,6 +61,37 @@ public static class Net
     /// <summary>Why the connection broke or ended. While the same is tried again, why the last try did.</summary>
     public static string Why => Play.Why;
 
+    /// <summary>
+    /// This player's name: the one that was set here, else the account's once signed in, else the one asked for, else
+    /// "". Setting it renames the account (now when signed in, else at the next sign-in) and counts over the name of
+    /// <see cref="Connect"/> until that is given another one. A room that the player is in keeps the name they came
+    /// with.
+    /// </summary>
+    public static string Name
+    {
+        get => Play.Name;
+        set => Play.Name = value;
+    }
+
+    /// <summary>
+    /// Read what is saved for this player under <paramref name="key"/> (1 to 64 of <c>A-Z a-z 0-9 _ . -</c>).
+    /// <paramref name="loaded"/> gets it in a later tick, null when nothing is saved; <paramref name="failed"/> gets
+    /// why it cannot be read. It signs in by itself, no room is needed: at the address of the last
+    /// <see cref="Connect"/>, or else the one that it would take. Only a server with accounts keeps anything.
+    /// </summary>
+    public static void Load(string key, System.Action<string?> loaded, System.Action<string>? failed = null) =>
+        Play.Load(key, loaded, failed);
+
+    /// <summary>
+    /// Keep <paramref name="value"/>, text of at most 16 KiB, for this player under <paramref name="key"/>; the last
+    /// save wins. <paramref name="saved"/> is called once it is kept, <paramref name="failed"/> with why when it is
+    /// not. A player writes only the keys that the server lets players write: <c>settings</c>, unless its
+    /// <c>player_service.client_writable_keys</c> says otherwise. The other keys are the room's
+    /// (<see cref="NetRoom.Save"/>).
+    /// </summary>
+    public static void Save(string key, string value, System.Action? saved = null, System.Action<string>? failed = null) =>
+        Play.Save(key, value, saved, failed);
+
     /// <summary>Call this each time <see cref="Status"/> changes.</summary>
     public static void OnStatus(System.Action<NetStatus> handle) => Play.StatusChanged += handle;
 
@@ -134,6 +165,13 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     int connects;
     /// <summary>The address and name that were asked for, until <see cref="Leave"/>.</summary>
     (string Address, string? Name)? asked;
+    /// <summary>The name that <see cref="Net.Name"/> set; <see cref="given"/> is the last one Connect was given.</summary>
+    string? renamed, given;
+    /// <summary>The server of the last Connect, where saved data is too.</summary>
+    string? server;
+    /// <summary>The loads and saves that wait for their answer, by their number.</summary>
+    readonly Dictionary<uint, (System.Action<string?> Done, System.Action<string>? Failed, string What)> calls = [];
+    uint requests;
 
     public NetStatus Status { get; private set; }
     public string Why { get; private set; } = "";
@@ -144,16 +182,55 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     public event System.Action<NetStatus>? StatusChanged;
     public event System.Action<Entity>? Came, Went;
 
+    public string Name
+    {
+        get => renamed ?? (name.Length > 0 ? name : given ?? engine.PlayerName ?? "");
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            var cleaned = Clean(value);
+            renamed = cleaned.Length > 0 ? cleaned : throw new ArgumentException("A name has a character that shows.");
+            engine.NetName(Who);
+        }
+    }
+
+    /// <summary>The account that saved data and a new name are for.</summary>
+    NetWho Who => new(
+        server ?? (engine.Server ?? engine.GameServer ?? Local).Trim(),
+        Short(renamed ?? given ?? engine.PlayerName), Short(engine.PlayerName), engine.DataFolder);
+
+    public void Load(string key, System.Action<string?> loaded, System.Action<string>? failed)
+    {
+        ArgumentNullException.ThrowIfNull(loaded);
+        SavedData.CheckKey(key);
+        engine.NetLoad(Who, ++requests, key);
+        calls[requests] = (loaded, failed, "Net.Load");
+    }
+
+    public void Save(string key, string value, System.Action? saved, System.Action<string>? failed)
+    {
+        SavedData.CheckKey(key);
+        SavedData.CheckValue(value);
+        engine.NetSave(Who, ++requests, key, value);
+        calls[requests] = (_ => saved?.Invoke(), failed, "Net.Save");
+    }
+
     public void Connect(string? url, string? called)
     {
         var address = (engine.Server ?? url ?? engine.GameServer ?? Local).Trim();
         var wanted = engine.PlayerName ?? called;
+        // Net.Name counts over the name given here, set before the first Connect too, until another name is given.
+        if (wanted != null && wanted != given)
+        {
+            if (given != null) renamed = null;
+            given = wanted;
+        }
         var again = asked == (address, wanted);
         // The same again while on the way, or there, changes nothing.
         if (Status != NetStatus.Offline && again) return;
         if (address.StartsWith("ws://", StringComparison.Ordinal) || address.StartsWith("wss://", StringComparison.Ordinal))
         {
-            name = Cut(wanted ?? $"player-{Random.Shared.Next(1000, 10000)}");
+            name = Cut(renamed ?? wanted ?? $"player-{Random.Shared.Next(1000, 10000)}");
             engine.NetSignOut();
             engine.NetConnect(address, name);
         }
@@ -162,9 +239,9 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
             CheckAccounts(address);
             name = "";
             // An account keeps its name unless one is given; without --name a desktop copy takes a profile of its own.
-            engine.NetSignIn(address, Short(wanted), Short(engine.PlayerName), engine.DataFolder, Mode);
+            engine.NetSignIn(address, Short(renamed ?? wanted), Short(engine.PlayerName), engine.DataFolder, Mode);
         }
-        asked = (address, wanted);
+        (asked, server) = ((address, wanted), address);
         connects++;
         // Trying the same again: why the last try failed stays said until this one ends.
         (me, Why) = (0, again ? Why : "");
@@ -204,6 +281,20 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         asked = null;
         engine.NetSignOut();
         engine.NetLeave();
+    }
+
+    /// <summary>A name as a server takes it: no control characters, no spaces at its ends, at most 32 characters.</summary>
+    static string Clean(string name)
+    {
+        var kept = new StringBuilder();
+        var count = 0;
+        foreach (var rune in name.EnumerateRunes())
+        {
+            if (Rune.IsControl(rune) || (count == 0 && Rune.IsWhiteSpace(rune))) continue;
+            kept.Append(rune.ToString());
+            if (++count == 32) break;
+        }
+        return kept.ToString().TrimEnd();
     }
 
     static string Cut(string name)
@@ -288,7 +379,8 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         var owns = account.Int() != 0;
         var signIn = (NetStatus)account.Int();
         var signInWhy = account.Text();
-        if (account.Text() is { Length: > 0 } called) name = called;
+        // The developer's way has no account: its name is the one it joined with.
+        if (account.Text() is { Length: > 0 } called && server?.StartsWith("ws", StringComparison.Ordinal) != true) name = called;
         NetStatus next;
         bool more;
         do
@@ -310,6 +402,26 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         }
         while (more);
         if (connects == before) Set(next);
+        Answers();
+    }
+
+    /// <summary>The loads and saves that were answered since the last tick.</summary>
+    void Answers()
+    {
+        while (calls.Count > 0)
+        {
+            var answer = new Reader(answered, engine.NetData(answered));
+            if (answer.Int() == 0) break;
+            var request = answer.UInt();
+            var outcome = answer.Int();
+            var text = answer.Text();
+            if (!calls.Remove(request, out var call)) continue;
+            world.Doing = $"the answer to {call.What}";
+            if (outcome == Wire.DataValue) call.Done(text);
+            else if (outcome == Wire.DataDone) call.Done(null);
+            else if (call.Failed != null) call.Failed(text);
+            else Log.Warn($"{call.What} failed: {text}");
+        }
     }
 
     void Record(Reader answer)

@@ -48,8 +48,9 @@ fn apply_command(
             rt.closing.get_or_insert(Closing::Close(reason));
         }
         RoomCommand::Shutdown => {
-            // A superseded copy closes as such (nothing uploaded; the live copy owns the room).
-            if !matches!(rt.closing, Some(Closing::Shutdown { .. } | Closing::Superseded)) {
+            // A superseded copy closes as such (nothing uploaded; the live copy owns the room). A room that already
+            // sent its players away to close finishes that close.
+            if !rt.emptied && !matches!(rt.closing, Some(Closing::Shutdown { .. } | Closing::Superseded)) {
                 rt.closing = Some(Closing::Shutdown { waited: 0 });
                 rt.request_checkpoint();
                 if rt.env.checkpoints.enabled() {
@@ -124,9 +125,18 @@ fn apply_command(
                 entities,
             });
         }
-        RoomCommand::PlayerData { player, entries } => {
-            res.init::<Events<PlayerDataLoaded>>()
-                .send(PlayerDataLoaded { player, entries });
+        RoomCommand::PlayerData {
+            player,
+            keys,
+            entries,
+            failed,
+        } => {
+            res.init::<Events<PlayerDataLoaded>>().send(PlayerDataLoaded {
+                player,
+                keys,
+                entries,
+                failed,
+            });
         }
     }
 }
@@ -208,7 +218,19 @@ pub(super) fn room_ops(ctx: &mut SystemCtx) {
 }
 
 fn forward_requests(res: &mut space3d_core::Resources, rt: &mut RoomRuntime) {
-    let requests = res.expect_mut::<RoomControl>().take();
+    let mut asked = res.expect_mut::<RoomControl>().take();
+    if rt.emptied {
+        // The players left because the room closes (see [`RoomControl::end_match`]).
+        asked.retain(|req| {
+            let result = matches!(req, RoomRequest::EndMatch(_));
+            if result {
+                tracing::info!(room = %rt.spec.room_id, "match result of a closing room ignored");
+            }
+            !result
+        });
+    }
+    let mut requests = std::mem::take(&mut rt.unsent);
+    requests.append(&mut asked);
     if requests.is_empty() {
         return;
     }
@@ -221,8 +243,12 @@ fn forward_requests(res: &mut space3d_core::Resources, rt: &mut RoomRuntime) {
             tick: res.expect::<NetServer>().tick().0,
         },
     });
-    let mut retry = Vec::new();
     for req in requests {
+        // Once one found no room, those after it wait behind it: of two saves of a key, the later one is to stay.
+        if !rt.unsent.is_empty() {
+            rt.unsent.push(req);
+            continue;
+        }
         let pushed = match &req {
             RoomRequest::EndMatch(result) => {
                 // One result per match, whichever server reports it (a room restored elsewhere
@@ -291,13 +317,13 @@ fn forward_requests(res: &mut space3d_core::Resources, rt: &mut RoomRuntime) {
                 true
             }
         };
-        if !pushed {
-            retry.push(req);
+        // (A closed outbox never takes it: there is nothing to wait for.)
+        if !pushed && !rt.env.outbox.is_closed() {
+            rt.unsent.push(req);
         }
     }
-    if !retry.is_empty() {
-        tracing::warn!(room = %rt.spec.room_id, n = retry.len(), "outbox full; retrying next tick");
-        res.expect_mut::<RoomControl>().pending.extend(retry);
+    if !rt.unsent.is_empty() {
+        tracing::warn!(room = %rt.spec.room_id, n = rt.unsent.len(), "outbox full; retrying next tick");
     }
 }
 
@@ -385,6 +411,12 @@ fn close_if_requested(res: &mut space3d_core::Resources, rt: &mut RoomRuntime) {
     let Some(closing) = rt.closing.clone() else {
         return;
     };
+    // What the outbox had no room for would be lost with the room: it closes once all of that went.
+    if !rt.unsent.is_empty() {
+        return;
+    }
+    // Closed by the game, an admin or a shutdown: not one that goes on as another copy.
+    let ends = matches!(closing, Closing::Close(_) | Closing::Shutdown { .. });
     // `keep_checkpoint`: the stored checkpoint stays and the player service keeps the room
     // restorable (players' rejoin restores it on another server).
     let (code, reason, keep_checkpoint) = match closing {
@@ -430,17 +462,29 @@ fn close_if_requested(res: &mut space3d_core::Resources, rt: &mut RoomRuntime) {
             true,
         ),
     };
-    res.expect_mut::<NetServer>().disconnect_all(code, &reason, false);
+    let restorable = keep_checkpoint && rt.env.checkpoints.enabled();
+    let net = res.expect_mut::<NetServer>();
+    let had_players = !net.clients().is_empty();
+    net.disconnect_all(code, &reason, false);
+    // A room that nothing restores closes a tick after its players left it, so that its game hears of each leave
+    // (`PlayerLeft`) and what it then saves is sent. Once: a game may put a bot where a player was.
+    if ends && !restorable && had_players && !rt.emptied {
+        net.set_joinable(false);
+        rt.emptied = true;
+        return;
+    }
     if !keep_checkpoint && rt.env.checkpoints.enabled() {
-        // Delete after the uploads in flight settle (a later upload would resurrect the row),
-        // and only this copy's checkpoint (or an older one).
+        // Delete after the uploads in flight settle (a later upload would resurrect the row, so
+        // none is captured after this tick either), and only this copy's checkpoint (or an older
+        // one).
+        rt.want_checkpoint = false;
         let uploads = rt.take_uploads();
         delete_checkpoint_after(&rt.env, rt.spec.room_id, rt.epoch, uploads);
     }
     rt.uplink(FleetUp::RoomClosed {
         room_id: rt.spec.room_id,
         reason: reason.clone(),
-        restorable: keep_checkpoint && rt.env.checkpoints.enabled(),
+        restorable,
     });
     tracing::info!(room = %rt.spec.room_id, %reason, "room closed");
     rt.phase = RoomPhase::Closed;

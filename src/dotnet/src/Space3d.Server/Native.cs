@@ -28,6 +28,7 @@ internal unsafe struct Callbacks
     public delegate* unmanaged[Cdecl]<nint, nint, ulong, byte*, uint, uint> Left;
     public delegate* unmanaged[Cdecl]<nint, nint, ulong, uint, byte*, uint, byte*, uint, uint> Message;
     public delegate* unmanaged[Cdecl]<nint, nint, uint, byte*, uint, uint> Tick;
+    public delegate* unmanaged[Cdecl]<nint, nint, ulong, uint, uint, byte*, uint, byte*, uint, uint> Loaded;
     public delegate* unmanaged[Cdecl]<nint, uint, byte*, uint, Pose*, byte*, uint, float, byte*, uint, uint> Movement;
 }
 
@@ -37,7 +38,7 @@ internal static unsafe partial class Native
     const string Library = "space3d_dotnet_server";
 
     /// <summary>The version of the interface this program was written for.</summary>
-    public const uint Abi = 1;
+    public const uint Abi = 2;
 
     static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Find);
 
@@ -68,4 +69,6 @@ internal static unsafe partial class Native
     [LibraryImport(Library)] public static partial uint s3ds_input(nint ctx, ulong thing, byte* to, uint length);
     [LibraryImport(Library)] public static partial uint s3ds_send(nint ctx, uint message, ulong to, ulong except, byte* bytes, uint length);
     [LibraryImport(Library)] public static partial uint s3ds_kick(nint ctx, ulong player, byte* reason, uint length);
+    [LibraryImport(Library)] public static partial uint s3ds_load(nint ctx, ulong player, byte* key, uint keyLength, uint request);
+    [LibraryImport(Library)] public static partial uint s3ds_save(nint ctx, ulong player, byte* key, uint keyLength, byte* value, uint valueLength);
 }

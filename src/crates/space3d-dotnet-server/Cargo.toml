@@ -17,5 +17,6 @@ space3d-core.workspace = true
 space3d-dotnet-schema.workspace = true
 space3d-replication.workspace = true
 space3d-server.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 url.workspace = true

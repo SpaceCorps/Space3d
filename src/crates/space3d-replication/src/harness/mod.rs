@@ -187,6 +187,8 @@ pub struct NetHarness {
     config: HarnessConfig,
     step: Duration,
     now: Duration,
+    /// The room does not tick up to and including this time (see [`NetHarness::stall_server`]).
+    server_resumes_at: Duration,
     routes: FastMap<LinkId, Route>,
 }
 
@@ -221,6 +223,7 @@ impl NetHarness {
             config,
             step,
             now: Duration::ZERO,
+            server_resumes_at: Duration::ZERO,
             routes: FastMap::default(),
         }
     }
@@ -283,7 +286,9 @@ impl NetHarness {
         self.clock.set(target);
         self.network.pump();
         self.route_all();
-        self.server.update(self.step);
+        if target > self.server_resumes_at {
+            self.server.update(self.step);
+        }
         self.now = target;
     }
 
@@ -379,6 +384,14 @@ impl NetHarness {
         let slot = &mut self.clients[c.0];
         slot.next_frame_at += duration;
         slot.stall += duration;
+    }
+
+    /// Freeze the room for `duration` (a busy or small host). Clients, network and gateway go
+    /// on: their packets wait in the room inbox until the first tick afterwards drains them.
+    /// The ticks of that time are never simulated, so the server stays that far behind the
+    /// clock, as a `space3d-server` shard does beyond its `max_catchup_ticks`.
+    pub fn stall_server(&mut self, duration: Duration) {
+        self.server_resumes_at = self.now + duration;
     }
 
     /// Drop a client's link for `duration` (it should resume afterwards).

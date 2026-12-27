@@ -15,6 +15,8 @@ hot-reload = ["dep:notify"]
 render = ["dep:space3d-render"]
 
 [dependencies]
+space3d-mesh-edit.workspace = true
+space3d-texture-edit.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true
 space3d-render = { workspace = true, optional = true }
@@ -39,8 +41,6 @@ gltf = { version = "1.4.1", default-features = false, features = [
     "KHR_materials_unlit",
 ] }
 tobj = { version = "4.0.5", default-features = false }
-# MikkTSpace tangents (`edit::mesh::compute_mikktspace_tangents`): no dependencies, wasm-clean.
-bevy_mikktspace.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, features = ["fs"] }

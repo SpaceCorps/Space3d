@@ -308,8 +308,13 @@ async fn me_patch(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body
     Ok(Json(profile(&account)))
 }
 
+/// The names of player-data keys and leaderboards. "." and ".." are none: clients resolve them away
+/// as path segments.
 fn valid_key(key: &str) -> bool {
-    (1..=64).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    (1..=64).contains(&key.len())
+        && key != "."
+        && key != ".."
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
 async fn data_get(
@@ -340,6 +345,14 @@ async fn data_put(
         return Err(api_err(403, "read_only", "this key is written by game servers only"));
     }
     let req: PutPlayerDataRequest = parse_json(&body)?;
+    let limit = svc.config.player_service.max_client_value_bytes;
+    let size = match &req.value {
+        serde_json::Value::String(text) => text.len(),
+        other => other.to_string().len(),
+    };
+    if limit > 0 && size as u64 > limit {
+        return Err(api_err(413, "too_large", "the value is too large"));
+    }
     let op = format!(
         "client:{}:{:032x}",
         who.player(),

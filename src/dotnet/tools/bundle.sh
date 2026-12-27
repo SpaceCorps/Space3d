@@ -4,13 +4,16 @@
 #   space3d-dotnet-<system>.zip    the native library of this system, and what tests need
 #   space3d-dotnet-player-<system>.zip  the desktop player of this system, for `dotnet build` of a game
 #   space3d-dotnet-server-<system>.zip  the server of a multiplayer game on this system (Linux: with a Dockerfile)
+#   space3d-dotnet-android.zip     what an Android app of a game is built from: the engine's libraries, the dlls,
+#                                  android.props, and the template
 #   space3d-dotnet-SHA256SUMS
-# With `web`, `native`, `player` or `server` only that one. `player` needs the engine library of `native`, and
-# `server` the references of `web`.
+# With `web`, `native`, `player`, `server` or `android` only that one. `player` needs the engine library of `native`,
+# and `server` the references of `web`. `android` is not part of all, for it needs an Android NDK r28 or newer
+# (ANDROID_NDK_HOME); with ABIs named (`android x86_64`) only those, for a try.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 what="${1:-all}"
-case "$what" in all | web | native | player | server) ;; *) echo "usage: $0 [web|native|player|server]" >&2; exit 1 ;; esac
+case "$what" in all | web | native | player | server | android) ;; *) echo "usage: $0 [web|native|player|server|android]" >&2; exit 1 ;; esac
 if [ "$what" = all ] || [ "$what" = web ]; then
   wasm-opt --version # not left out here, as build-engine.sh does
   bash tools/build-engine.sh web
@@ -21,6 +24,12 @@ if [ "$what" = all ] || [ "$what" = native ]; then
   bash tools/build-engine.sh native
   "${SPACE3D_DOTNET:-dotnet}" build src/Space3d.Testing -c Release --nologo
   node tools/pack.mjs native
+fi
+if [ "$what" = android ]; then
+  shift
+  bash tools/build-engine.sh android "$@"
+  "${SPACE3D_DOTNET:-dotnet}" build src/Space3d.Hosting -c Release --nologo
+  node tools/pack.mjs android "$@"
 fi
 if [ "$what" = all ] || [ "$what" = player ] || [ "$what" = server ]; then
   case "$(uname -s)-$(uname -m)" in

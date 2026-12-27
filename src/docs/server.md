@@ -515,6 +515,7 @@ Tools:
 | `guest_auth` / `password_auth` | true / false | Password auth needs the `password-auth` feature, which uses argon2id |
 | `client_writable_keys` | `["settings"]` | Player-data keys that clients may `PUT` |
 | `max_body_bytes` | 64 KiB | |
+| `max_client_value_bytes` | 0 | The largest value a client may `PUT`: the bytes of a string, of other values those of their JSON. 0 = only `max_body_bytes`. |
 | `cors_origins` | `[]` | Allowlist for browser clients |
 | `http_rps_per_ip` / `login_attempts_per_min` | 20 / 5 | |
 | `motd` | none | Returned by `GET /v1/status` |
