@@ -10,10 +10,10 @@ use crate::gpu::{GrowBuffer, TrackedBuffer, Uploader};
 use crate::handles::MeshHandle;
 use crate::instance::InstanceBuffers;
 use crate::pipeline::{GpuCompactParams, GpuCullJob, GpuCullParams, GpuFrustum, GpuMaterial, GpuPointLight, GpuView};
-use crate::readback::CullReadback;
 use crate::renderer::{RenderCapabilities, Renderer};
 use crate::stats::DrawPath;
 use space3d_core::{Resources, World};
+use space3d_render_readback::culling::CullReadback;
 use std::ops::Range;
 
 mod compute;

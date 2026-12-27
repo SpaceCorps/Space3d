@@ -51,7 +51,6 @@ mod overlay;
 mod pipeline_device_tests;
 use space3d_render_post as post;
 mod quality;
-mod readback;
 mod renderer;
 #[doc(hidden)]
 pub mod testing;
