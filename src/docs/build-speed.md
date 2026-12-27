@@ -231,6 +231,46 @@ backend or a GPU. To time an executable rebuild after changing the parallel
 matrix gather threshold (31,744, 33,792 and the original 32,768 instances),
 run `python src/scripts/bench-shadow-edit.py --gather`.
 
+## Editing input, particles and editor tools
+
+Keep existing game imports. For a quick feedback loop, run
+`cargo test --locked --profile iterate -p space3d-input` or select another package below.
+
+| Edit | Focused package | Integration package |
+|---|---|---|
+| Action bindings, keyboard layout, pointer gestures and input events | `space3d-input` | `space3d-platform` owns windows and event dispatch |
+| Spawn scheduling, forces, CPU tick replay and packing math | `space3d-particle-sim` | `space3d-particles` owns effect handles, ECS and GPU resources |
+| Texture panel, project files and shared editor widgets | `space3d-editor-tools` | `space3d-editor` hosts the tools |
+| Colors, spacing and egui styles | `space3d-ui-theme` | `space3d-ui` installs the theme |
+
+For example, the simulation accepts an effect handle as a type parameter. A unit test
+can pass `()` and compare two ticks replayed together with the same ticks over two
+frames. The engine supplies its real handle and tests rendering in the integration
+package. The texture panel and the UI plugin share a theme without either owning
+the other's initialization code.
+
+### Timing these edits
+
+Use two disposable checkouts and the same toolchain and shared Cargo cache. From the
+checkout containing the split, save the absolute path to the benchmark. In Bash, run
+
+```bash
+bench="$PWD/src/scripts/bench-crate-edits.py"
+export CARGO_BUILD_JOBS=5
+(cd /path/to/checkout-at-13de66f7 && python "$bench" --tools)
+python "$bench" --tools
+python "$bench" --tools --parents
+```
+
+The script edits the long-press delay, pre-age series threshold, texture noise scale
+and tooltip delay. Each case warms the selected library test binary, then measures
+three rebuilds with `cargo test --locked --profile iterate -p PACKAGE --lib --no-run`.
+The last command measures the cost of rebuilding the original package after the split.
+Times include Cargo startup, compilation and linking. They exclude test execution,
+cold builds and game linking. Run on an idle machine. If Cargo reports a lock wait,
+the script discards that sample and retries for up to nine attempts per case. Check
+the sample counts and compiler output before comparing medians.
+
 ## Editing assets and multiplayer code
 
 Games can keep their existing imports. For example, `space3d_assets::edit::mesh::subdivide`

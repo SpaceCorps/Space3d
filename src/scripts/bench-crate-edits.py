@@ -19,6 +19,17 @@ CASES = [
      "SLEW_TICKS_PER_SEC: f64 = 1.0", "SLEW_TICKS_PER_SEC: f64 = 1.1", "SLEW_TICKS_PER_SEC: f64 = 1.2"),
 ]
 
+TOOLS = [
+    ("platform", "touch_pointer.rs", "input", "touch_pointer.rs",
+     "long_press: 0.5,", "long_press: 0.6,", "long_press: 0.7,"),
+    ("particles", "cpu.rs", "particle-sim", "cpu.rs",
+     "PRE_AGE_SERIES: f32 = 0.05;", "PRE_AGE_SERIES: f32 = 0.04;", "PRE_AGE_SERIES: f32 = 0.06;"),
+    ("editor", "texture_editor.rs", "editor-tools", "texture_editor.rs",
+     "noise_scale: 32.0,", "noise_scale: 31.0,", "noise_scale: 33.0,"),
+    ("ui", "theme.rs", "ui-theme", "lib.rs",
+     "tooltip_delay: 0.3,", "tooltip_delay: 0.2,", "tooltip_delay: 0.4,"),
+]
+
 
 def measure(parent, old_path, package, new_path, original, first, second, *, parents):
     path = Path(f"src/crates/space3d-{package}/src") / new_path
@@ -41,7 +52,8 @@ def measure(parent, old_path, package, new_path, original, first, second, *, par
     samples = []
     current = source
     try:
-        for value in (first, second, original):
+        # Cycle through distinct edits so a discarded rebuild never becomes a no-op.
+        for value in (first, second, original) * 3:
             if path.read_bytes() != current:
                 raise RuntimeError(f"Concurrent edit to {path}")
             current = source.replace(original.encode(), value.encode())
@@ -55,6 +67,8 @@ def measure(parent, old_path, package, new_path, original, first, second, *, par
                 print(f"Discarding {elapsed}s sample with lock contention", flush=True)
             else:
                 samples.append(elapsed)
+                if len(samples) == 3:
+                    break
     finally:
         if current != source and path.read_bytes() == current:
             path.write_bytes(source)
@@ -64,6 +78,7 @@ def measure(parent, old_path, package, new_path, original, first, second, *, par
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parents", action="store_true", help="build the original package even after extraction")
+    parser.add_argument("--tools", action="store_true", help="measure input, particle simulation, editor tools and UI theme")
     args = parser.parse_args()
-    for case in CASES:
+    for case in TOOLS if args.tools else CASES:
         measure(*case, parents=args.parents)
