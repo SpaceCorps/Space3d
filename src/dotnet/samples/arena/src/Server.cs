@@ -11,6 +11,9 @@ public sealed class ArenaRoom : NetRoom
     // The tick of each player's last greeting that counted.
     readonly Dictionary<ulong, uint> lastGreeting = [];
     int joined;
+    // When a player was last alone here, and whether two were here at once.
+    uint aloneSince;
+    bool both;
 
     public ArenaRoom()
     {
@@ -39,6 +42,8 @@ public sealed class ArenaRoom : NetRoom
         var thing = Spawn("assets/player.ron", at, owner: player);
         Set(thing, new Score());
         things[player.Id] = thing;
+        if (things.Count == 1) aloneSince = Ticks;
+        both |= things.Count == 2;
         // Only the server writes this key; it lasts beyond the room.
         Load(player, "arena.joins", saved =>
         {
@@ -46,6 +51,13 @@ public sealed class ArenaRoom : NetRoom
             Save(player, "arena.joins", $"{joins}");
             Log.Info($"arena: {player.Name} has joined {joins} times");
         });
+    }
+
+    public override void Tick()
+    {
+        // A duel needs both, and the other may have left the search at the last moment.
+        if (Mode == "duel" && !both && things.Count == 1 && (Ticks - aloneSince) * Step > 15)
+            Close("your opponent did not come");
     }
 
     public override void Left(NetPlayer player)

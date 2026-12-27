@@ -9,6 +9,8 @@ public sealed class Arena : Game
     readonly Dictionary<Entity, Vector3> still = [];
     readonly Dictionary<Entity, int> greetings = [];
     readonly List<string> lines = [];
+    /// <summary>Whether the player asked for a duel, and is not back in the arena since it ended.</summary>
+    bool duel;
 
     int Greetings(Entity thing) => greetings.TryGetValue(thing, out var count) ? count : 0;
 
@@ -23,7 +25,16 @@ public sealed class Arena : Game
     {
         Light.Ambient(new Colour(0.65f, 0.75f, 1f), 0.35f);
         Net.Input(() => new Walk { Stick = Input.Stick("walk") });
-        Net.OnStatus(status => Log.Info($"arena: {status} {Net.Why}".TrimEnd()));
+        Net.OnStatus(status =>
+        {
+            Log.Info($"arena: {status} {Net.Why}".TrimEnd());
+            // A search that found nobody and a duel that is over leave the player nowhere: back to the arena.
+            if (status == NetStatus.Offline && duel)
+            {
+                duel = false;
+                Net.Connect();
+            }
+        });
         Net.OnCame(thing =>
         {
             var mine = Net.IsMine(thing);
@@ -67,7 +78,11 @@ public sealed class Arena : Game
     {
         if (Input.Pressed("greet") && Net.Me is { } me) Net.Send(new Greet { Words = $"hello from {me.Name}" });
         // A duel is a room of its own, of the players that the server matched: this one is left for it.
-        if (Input.Pressed("duel")) Net.Match("duel");
+        if (Input.Pressed("duel"))
+        {
+            duel = true;
+            Net.Match("duel");
+        }
         foreach (var thing in Net.Things)
         {
             if (still.TryGetValue(thing, out var from) && Vector3.Distance(from, thing.Position) > 1)

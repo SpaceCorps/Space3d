@@ -241,8 +241,10 @@ public override void Tick()
   by itself and keeps its things (the server waits 20 seconds). With an account, a player who is gone longer, or whose
   server started again, asks for a room again for a minute (rooms are not saved, so it may be a new one); a
   [match](#modes-and-matches) that is lost is over instead. A game may
-  also write `if (!Net.Online) Net.Connect();` in `Tick`: tries start at least two seconds apart, and `Net.Why` says
-  meanwhile why the last one failed. Written so, it comes back after a kick as well.
+  also write `if (Net.Status == NetStatus.Offline) Net.Connect();` in `Tick`: tries start at least two seconds apart,
+  and `Net.Why` says meanwhile why the last one failed. Written so, it comes back after a kick as well, and after a
+  match that is over or found nobody. (Not `!Net.Online`: that is true while a match is searched for, too, and
+  `Net.Connect` stops the search.)
 - **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
   `"server"` in `game.json`, else `http://127.0.0.1:7777`. With `https://host` (or `https://host:port`) the player gets
   a guest account and joins a room by quick play, or a match; `http://` is only for this computer (`localhost`, `127.0.0.1`,
@@ -264,7 +266,8 @@ public override void Tick()
   list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`). A browser stops a page
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
   server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
-  (20 seconds), else anew.
+  (20 seconds), else anew, or not at all when it was a match. A search for a match on such a page stops matching within
+  half a minute, until the page is seen again.
 
 ### Modes and matches
 
@@ -287,18 +290,40 @@ Net.Match("duel");             // or: look for one other player, then into a roo
 
 - **Modes.** A `[NetMode]` names a mode (1 to 32 of `A-Z a-z 0-9 _ . -`), and `room.Mode` is the one of a room.
   `Players = n` rooms take up to n players on no team; `Teams = t, TeamSize = s` are t teams of s. A game without any
-  has the one mode "play" with 16 players. The developer's `ws://` room is one of "play", or else of the first mode.
+  has the one mode "play" with 16 players. The developer's `ws://` room is one of "play", or else of the first mode,
+  and takes as many players as that mode's rooms.
 - **Quick play** (`Net.Connect`) puts a player into a room of the mode that has a free seat, else a new one. It never
-  puts anyone into a room that a match was made for, and makes no teams.
+  puts anyone into a room that a match was made for, and makes no teams. A changed program can ask it for a mode with
+  `Teams` too, so look at `TeamOf(player) >= 0` before you count on a team.
 - **Matches** (`Net.Match`) wait until enough players look for the same mode, of ratings near each other (the longer
   they wait, the further apart they may be). With `Teams` a match starts when every team is full; with `Players = n`
   when the room is full, or after a minute with two or more. Meanwhile `Net.Status` is `Searching` and `Net.Waited`
   says how many seconds it has been; `Net.Leave()` stops. A search that finds nobody within a minute ends as `Offline`
   with `Net.Why` "no match found". The match's room is its own: a player who loses it for good is not put into another
-  one, and calls `Net.Match` again if the game wants that. A drop of up to 20 seconds is still bridged.
+  one, and calls `Net.Match` again if the game wants that. A drop of up to 20 seconds is still bridged. A match can
+  start a player short, as one may leave the search just as it is found: a room that needs all of them waits a while
+  and then closes (`Close`), as the arena's does. An account may start 5 searches at once and 6 a minute; more wait.
 - **On the server** each mode is a queue of the player service with the mode's name. To make them wait longer, or to
-  start a `Players` mode only with more, give all of `[[matchmaking.queues]]` in a config file (`--config`,
-  `SPACE3D_CONFIG`; [../docs/server.md](../docs/server.md)): yours replace those of the modes.
+  start a `Players` mode only with more, give the queues in a config file (`--config`, `SPACE3D_CONFIG`;
+  [../docs/server.md](../docs/server.md)). Yours replace all of those of the modes, so write one for every mode, with
+  these keys; a `Players = n` mode is one team of n:
+
+  ```toml
+  [[matchmaking.queues]]
+  name = "play"          # [NetMode("play", Players = 8)]
+  mode = "play"
+  teams = 1
+  team_size = 8
+  min_players = 4        # a match starts with fewer than 8 once one has waited max_wait; else 2
+  max_wait = "3m"        # how long a search lasts; else a minute
+
+  [[matchmaking.queues]]
+  name = "duel"          # [NetMode("duel", Teams = 2, TeamSize = 1)]
+  mode = "duel"
+  teams = 2
+  team_size = 1
+  min_players = 2
+  ```
 
 ### What is saved
 
