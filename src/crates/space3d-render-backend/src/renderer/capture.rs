@@ -326,7 +326,7 @@ impl Renderer {
             PresentParams {
                 scale,
                 headroom,
-                encoded: false,
+                color_space: wgpu::SurfaceColorSpace::ExtendedSrgbLinear,
                 ui,
                 patches: self.hdr.patch_list(),
             },
