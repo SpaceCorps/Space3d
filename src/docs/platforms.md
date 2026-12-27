@@ -238,7 +238,8 @@ What iOS needed from the engine (all in `space3d-platform` unless said):
   runner turns such insets (`SafeArea::turned_for_landscape`: the top's at both sides, two
   thirds of the bottom's). A guess until a device shows what UIKit answers there.
 - **`UiPlugin::short_side_points`**: a UI scale from the screen's short side, for a UI made for
-  a laptop's window.
+  a laptop's window. With `short_side_only_shrinks` it never goes above the window's own scale,
+  so a tablet keeps the size its system asks for.
 
 The on-screen keyboard's Return arrives from winit as the text "
 " of an unidentified key;

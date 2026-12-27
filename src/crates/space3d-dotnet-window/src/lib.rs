@@ -64,6 +64,8 @@ pub fn new(title: &str, rules: impl Rules, before: impl FnOnce(&mut App)) -> App
     if let Some(ui) = plugins.ui.as_mut().filter(|_| PHONE) {
         ui.inside_safe_area = true;
         ui.short_side_points = Some(PHONE_POINTS);
+        // A tablet has the room: the size its system asks for, not a phone's made large.
+        ui.short_side_only_shrinks = true;
     }
     if let Some(assets) = &mut plugins.assets {
         // The files come from the shell, never from a folder that happens to be there.
