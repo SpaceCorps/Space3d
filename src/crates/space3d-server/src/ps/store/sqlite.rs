@@ -423,7 +423,8 @@ impl PlayerStore for SqliteStore {
             ])?;
             // Ratings: team Elo over the players that have accounts (bots/dev players are skipped).
             let mut rated = Vec::new();
-            let mut winner = result.winner_team;
+            // The winning team, or without one every player of placement 1 who is on no team: a tie for first.
+            let mut winners = Vec::from_iter(result.winner_team);
             for (i, p) in result.players.iter().enumerate() {
                 c.prepare_cached(
                     "INSERT OR REPLACE INTO match_players(match_id, account_id, team, score, placement, stats)
@@ -439,14 +440,14 @@ impl PlayerStore for SqliteStore {
                 ])?;
                 // Free-for-all: every player is their own team; placement 1 wins.
                 let team = p.team.unwrap_or(1000 + i as u16);
-                if winner.is_none() && p.team.is_none() && p.placement == Some(1) {
-                    winner = Some(team);
+                if result.winner_team.is_none() && p.team.is_none() && p.placement == Some(1) {
+                    winners.push(team);
                 }
                 if let Some(a) = load_account(c, p.player)? {
                     rated.push((a.id, a.rating, team));
                 }
             }
-            for (player, rating) in crate::ps::results::elo_update(&rated, winner, crate::ps::results::ELO_K) {
+            for (player, rating) in crate::ps::results::elo_update_tied(&rated, &winners, crate::ps::results::ELO_K) {
                 c.prepare_cached("UPDATE accounts SET rating = ?2 WHERE id = ?1")?
                     .execute(params![player.0 as i64, rating])?;
             }

@@ -92,6 +92,22 @@ public static class Net
     public static void Save(string key, string value, System.Action? saved = null, System.Action<string>? failed = null) =>
         Play.Save(key, value, saved, failed);
 
+    /// <summary>
+    /// Read the leaderboard <paramref name="board"/>, which is named as a key of <see cref="Load"/> is, and which rooms
+    /// write (<see cref="NetRoom.SubmitScore"/>). <paramref name="got"/> gets its best <paramref name="top"/> players
+    /// (1 to 100), best first, in a later tick, none for a board without scores; <paramref name="failed"/> gets why it
+    /// cannot be read. It signs in by itself, as <see cref="Load"/> does.
+    /// </summary>
+    public static void Leaderboard(string board, System.Action<NetScore[]> got, int top = 10,
+        System.Action<string>? failed = null) => Play.Leaderboard(board, got, top, failed);
+
+    /// <summary>
+    /// Read this player's row of the leaderboard <paramref name="board"/>, as <see cref="Leaderboard"/> does:
+    /// <paramref name="got"/> gets null while they are not on it.
+    /// </summary>
+    public static void MyScore(string board, System.Action<NetScore?> got, System.Action<string>? failed = null) =>
+        Play.MyScore(board, got, failed);
+
     /// <summary>Call this each time <see cref="Status"/> changes.</summary>
     public static void OnStatus(System.Action<NetStatus> handle) => Play.StatusChanged += handle;
 
@@ -169,8 +185,12 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     string? renamed, given;
     /// <summary>The server of the last Connect, where saved data is too.</summary>
     string? server;
-    /// <summary>The loads and saves that wait for their answer, by their number.</summary>
-    readonly Dictionary<uint, (System.Action<string?> Done, System.Action<string>? Failed, string What)> calls = [];
+    /// <summary>
+    /// The calls of the player service that wait for their answer, by their number: what takes the value of a load (null
+    /// after a save) or the rows of a leaderboard.
+    /// </summary>
+    readonly Dictionary<uint, (System.Action<string?>? Value, System.Action<NetScore[]>? Rows, System.Action<string>? Failed,
+        string What)> calls = [];
     uint requests;
 
     public NetStatus Status { get; private set; }
@@ -204,7 +224,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         ArgumentNullException.ThrowIfNull(loaded);
         SavedData.CheckKey(key);
         engine.NetLoad(Who, ++requests, key);
-        calls[requests] = (loaded, failed, "Net.Load");
+        calls[requests] = (loaded, null, failed, "Net.Load");
     }
 
     public void Save(string key, string value, System.Action? saved, System.Action<string>? failed)
@@ -212,7 +232,24 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         SavedData.CheckKey(key);
         SavedData.CheckValue(value);
         engine.NetSave(Who, ++requests, key, value);
-        calls[requests] = (_ => saved?.Invoke(), failed, "Net.Save");
+        calls[requests] = (_ => saved?.Invoke(), null, failed, "Net.Save");
+    }
+
+    public void Leaderboard(string board, System.Action<NetScore[]> got, int top, System.Action<string>? failed)
+    {
+        ArgumentNullException.ThrowIfNull(got);
+        SavedData.CheckKey(board);
+        if (top is < 1 or > 100) throw new ArgumentException($"A leaderboard gives 1 to 100 players at once, not {top}.");
+        engine.NetLeaderboard(Who, ++requests, board, top);
+        calls[requests] = (null, got, failed, "Net.Leaderboard");
+    }
+
+    public void MyScore(string board, System.Action<NetScore?> got, System.Action<string>? failed)
+    {
+        ArgumentNullException.ThrowIfNull(got);
+        SavedData.CheckKey(board);
+        engine.NetMyScore(Who, ++requests, board);
+        calls[requests] = (null, rows => got(rows.Length > 0 ? rows[0] : null), failed, "Net.MyScore");
     }
 
     public void Connect(string? url, string? called)
@@ -405,7 +442,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         Answers();
     }
 
-    /// <summary>The loads and saves that were answered since the last tick.</summary>
+    /// <summary>The loads, saves and leaderboards that were answered since the last tick.</summary>
     void Answers()
     {
         while (calls.Count > 0)
@@ -414,14 +451,30 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
             if (answer.Int() == 0) break;
             var request = answer.UInt();
             var outcome = answer.Int();
-            var text = answer.Text();
+            // Read whole before a handler runs.
+            var rows = outcome == Wire.DataScores ? Scores(answer) : [];
+            var text = outcome == Wire.DataScores ? "" : answer.Text();
             if (!calls.Remove(request, out var call)) continue;
             world.Doing = $"the answer to {call.What}";
-            if (outcome == Wire.DataValue) call.Done(text);
-            else if (outcome == Wire.DataDone) call.Done(null);
+            if (outcome == Wire.DataScores) call.Rows?.Invoke(rows);
+            else if (outcome == Wire.DataValue) call.Value?.Invoke(text);
+            else if (outcome == Wire.DataDone) call.Value?.Invoke(null);
             else if (call.Failed != null) call.Failed(text);
             else Log.Warn($"{call.What} failed: {text}");
         }
+    }
+
+    static NetScore[] Scores(Reader answer)
+    {
+        var rows = new NetScore[answer.Int()];
+        for (var i = 0; i < rows.Length; i++)
+        {
+            var rank = answer.UInt() | (ulong)answer.UInt() << 32;
+            var score = answer.UInt() | (ulong)answer.UInt() << 32;
+            var me = answer.Int() != 0;
+            rows[i] = new NetScore((long)rank, answer.Text(), (long)score, me);
+        }
+        return rows;
     }
 
     void Record(Reader answer)

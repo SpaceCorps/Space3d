@@ -1,9 +1,12 @@
-//! The guest account at a server: signing in with the device's secret, the name, quick play and saved data.
+//! The guest account at a server: signing in with the device's secret, the name, quick play, saved data and the
+//! leaderboards.
 
 use crate::saves::MOST_VALUE;
 use crate::{Address, clean_name};
 use space3d_net::{Http, NetError};
-use space3d_replication::api::{Assignment, PutPlayerDataRequest, QuickPlayRequest, UpdateProfileRequest};
+use space3d_replication::api::{
+    Assignment, LeaderboardRow, PutPlayerDataRequest, QuickPlayRequest, UpdateProfileRequest,
+};
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_tasks::{Task, spawn};
 use std::time::Duration;
@@ -26,6 +29,28 @@ impl Trouble {
     pub fn why(&self) -> &str {
         match self {
             Trouble::Later { why, .. } | Trouble::Network(why) | Trouble::Final(why) => why,
+        }
+    }
+}
+
+/// A row of a leaderboard.
+#[derive(Debug)]
+pub(crate) struct Score {
+    /// 1 is the best; players with one score share a rank.
+    pub rank: u64,
+    pub score: i64,
+    /// Whether the row is this player's.
+    pub me: bool,
+    pub name: String,
+}
+
+impl Score {
+    fn new(row: LeaderboardRow, me: u64) -> Self {
+        Self {
+            rank: row.rank,
+            score: row.score,
+            me: row.player_id.0 == me,
+            name: clean_name(&row.display_name),
         }
     }
 }
@@ -129,6 +154,31 @@ impl Account {
             Ok(_) => Ok(()),
             Err(OnlineError::Api { status: 403, error }) if error.code == "read_only" => {
                 Err("only the server writes this key".into())
+            }
+            Err(err) => Err(self.trouble(&err, "").why().to_owned()),
+        }
+    }
+
+    /// The best `top` players of a leaderboard, this player's row marked.
+    pub(crate) async fn leaderboard(&mut self, board: &str, top: u16) -> Result<Vec<Score>, String> {
+        // Anyone may read a board, so no session is needed for it.
+        let rows = answered(self.api.leaderboard(board, top)).await;
+        let rows = rows.map_err(|err| self.trouble(&err, "").why().to_owned())?;
+        let me = self.player();
+        Ok(rows
+            .into_iter()
+            .take(top.into())
+            .map(|row| Score::new(row, me))
+            .collect())
+    }
+
+    /// This player's row of a leaderboard, `None` while they are not on it.
+    pub(crate) async fn my_score(&mut self, board: &str) -> Result<Option<Score>, String> {
+        let answer = self.ask(|api| api.leaderboard_me(board)).await;
+        match answer.map_err(|trouble| trouble.why().to_owned())? {
+            Ok(row) => {
+                let me = self.player();
+                Ok(row.map(|row| Score::new(row, me)))
             }
             Err(err) => Err(self.trouble(&err, "").why().to_owned()),
         }

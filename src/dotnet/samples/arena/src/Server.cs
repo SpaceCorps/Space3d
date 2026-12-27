@@ -1,10 +1,13 @@
 /// <summary>
 /// One room of the arena, on the server: a thing for each player, which walks by <see cref="Rules.Move"/>, the
-/// greetings, which the server counts, and how often each player has joined, which it saves for them.
+/// greetings, which the server counts and puts on a leaderboard, and how often each player has joined, which it saves
+/// for them.
 /// </summary>
 public sealed class ArenaRoom : NetRoom
 {
     readonly Dictionary<ulong, NetEntity> things = [];
+    // The tick of each player's last greeting that counted.
+    readonly Dictionary<ulong, uint> lastGreeting = [];
     int joined;
 
     public ArenaRoom()
@@ -12,6 +15,9 @@ public sealed class ArenaRoom : NetRoom
         On<Greet>((player, greet) =>
         {
             if (!things.TryGetValue(player.Id, out var thing)) return;
+            // One greeting a second counts: a changed program can send them as fast as it likes.
+            if (lastGreeting.TryGetValue(player.Id, out var at) && (Ticks - at) * Step < 1) return;
+            lastGreeting[player.Id] = Ticks;
             var score = Get<Score>(thing);
             score.Greetings++;
             Set(thing, score);
@@ -37,7 +43,9 @@ public sealed class ArenaRoom : NetRoom
 
     public override void Left(NetPlayer player)
     {
-        things.Remove(player.Id);
+        // The board keeps the most that a player greeted in one visit. Only the server can write it.
+        if (things.Remove(player.Id, out var thing) && Get<Score>(thing).Greetings is > 0 and var greeted)
+            SubmitScore(player, "arena.greetings", greeted);
         Log.Info($"arena: {player.Name} has left");
     }
 }
