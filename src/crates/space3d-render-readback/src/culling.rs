@@ -1,4 +1,4 @@
-//! Non-blocking readback of GPU culling results for [`crate::RenderStats`].
+//! Non-blocking readback of GPU culling results for `RenderStats`.
 //!
 //! On GPU culling paths the visible-instance counts only exist in the indirect args the cull
 //! shader writes. Each frame that culls on the GPU copies its args (`instance_count` and
@@ -6,10 +6,10 @@
 //! buffers, mapped when the frame's submission completes (`map_buffer_on_submit`). A later
 //! frame sums a mapped copy on the CPU and reports it: the renderer never waits for the GPU,
 //! so the counts are those of an earlier frame — normally the previous one (1 frame of
-//! latency), 2–3 frames when the GPU runs behind. [`crate::RenderStats::gpu_counts_frame`]
+//! latency), 2–3 frames when the GPU runs behind. `RenderStats::gpu_counts_frame`
 //! names the frame they come from.
 
-use crate::gpu::align_up;
+use space3d_gpu::gpu::align_up;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -30,7 +30,7 @@ const FAILED: u8 = 3;
 
 /// GPU-culled counts of one frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CullCounts {
+pub struct CullCounts {
     /// Frame (`RenderStats::frame`) the counts were produced in.
     pub frame: u64,
     /// Instances submitted to GPU culling (sum over views).
@@ -71,7 +71,7 @@ struct Slot {
 
 /// Ring of readback buffers for the indirect args (see the module docs).
 #[derive(Default)]
-pub(crate) struct CullReadback {
+pub struct CullReadback {
     slots: [Slot; SLOTS],
     /// Size every slot buffer is (re)allocated with.
     capacity: u64,
@@ -89,7 +89,7 @@ impl CullReadback {
                     let counts = match buffer.get_mapped_range(..bytes) {
                         Ok(view) => Some(CullCounts::from_args(s.frame, s.submitted, &view)),
                         Err(e) => {
-                            tracing::warn!("culling stats readback failed: {e:?}");
+                            tracing::warn!(target: "space3d_render_backend::readback", "culling stats readback failed: {e:?}");
                             None
                         }
                     };
@@ -170,6 +170,19 @@ impl CullReadback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indirect_counts_use_wide_totals_and_ignore_the_unused_fields() {
+        let args: Vec<u8> = [[6, u32::MAX, 17, 18, 19], [3, 1, 21, 22, 23]]
+            .into_iter()
+            .flatten()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let count = u64::from(u32::MAX);
+        let c = CullCounts::from_args(12, count + 1, &args);
+        assert_eq!(c.visible, count + 1);
+        assert_eq!(c.triangles, count * 2 + 1);
+    }
 
     #[test]
     fn counts_sum_instances_and_triangles() {

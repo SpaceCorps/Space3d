@@ -19,6 +19,7 @@ harness = ["server", "client"]
 
 [dependencies]
 space3d-replication-protocol.workspace = true
+space3d-replication-schema.workspace = true
 space3d-replication-transport.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true
@@ -26,7 +27,6 @@ space3d-net.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 postcard.workspace = true
-ahash.workspace = true
 smallvec.workspace = true
 web-time.workspace = true
 parking_lot.workspace = true

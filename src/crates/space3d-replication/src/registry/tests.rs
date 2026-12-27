@@ -37,6 +37,8 @@ fn schema_hash_is_order_independent() {
     let a = build(true);
     let b = build(false);
     assert_eq!(a.schema_hash(), b.schema_hash());
+    // Wire compatibility of the protocol v2 fixture across crate boundaries.
+    assert_eq!(a.schema_hash(), 0x0cf6_bd2d_211b_8a50);
     assert_eq!(a.kind_by_name("t.ammo"), Some(ComponentKind(0)));
     assert_eq!(a.kind_of::<Health>(), Some(ComponentKind(1)));
     assert_eq!(b.kind_of::<Health>(), Some(ComponentKind(1)));

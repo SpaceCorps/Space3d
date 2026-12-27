@@ -42,6 +42,8 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 |---|---|
 | `space3d-core` | App, Plugin, ECS (hecs), Resources, Events, Stage schedule, fixed tickrate, Transform |
 | `space3d-tasks` | async runtime bridge (tokio native / wasm-bindgen-futures web), `Task`, `AsyncQueue` |
+| `space3d-render-readback` | Culling statistics and SDR/HDR frame transfers from the GPU |
+| `space3d-render-targets` | Camera grouping, viewport clipping, pass formats and reusable frame textures |
 | `space3d-render` | wgpu renderer: meshes, materials, cameras, lights, instancing, HDR frame modes + tonemapping, post (bloom, FXAA, vignette, CA, grain), RenderNode extension API, overlay stages, headless capture; see src/docs/graphics/ |
 | `space3d-particle-data` | Particle definitions, curve sampling, RON parsing and validation |
 | `space3d-particle-sim` | Spawn scheduling, layer sizing, deterministic tick replay and CPU particle kernels |
@@ -51,6 +53,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-assets` | asset server, handles, image/glTF/OBJ loading, hot reload, texture & mesh editing ops |
 | `space3d-net` | HTTP client/server, WebSocket client/server, native + web |
 | `space3d-replication-protocol` | Packet formats, IDs and wire codecs without networking or ECS |
+| `space3d-replication-schema` | Replicated ECS components, inputs, messages, entity mapping, interpolation and component codecs |
 | `space3d-replication-transport` | Transport traits, in-memory links, link conditioning and network clocks |
 | `space3d-replication` | multiplayer netcode shared by client + server (wasm-clean): transports, protocol, delta snapshots, interest, prediction/reconciliation, interpolation, test harness |
 | `space3d-replication-stall-tests` | tests of a server that falls behind its clients (nobody punished, everyone back in step), and of one that runs several or no ticks in an update (snapshots keep coming, predictions hold) |
@@ -71,6 +74,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-metal-sim` | Apple's Simulator only: its Metal aborts on indirect command buffers, which wgpu 31 tries while it opens a device (gfx-rs/wgpu#11504); this makes it answer no, and the renderer calls it |
 | `space3d-ui-theme` | egui density presets, style synchronization and theme previews without the renderer |
 | `space3d-ui` | egui integration, debug overlay, profiler |
+| `space3d-editor-model` | Model editing, mesh operations, face picking and offscreen preview without the editor host |
 | `space3d-editor-scene` | Editor scene operations, component access and undo history without the editor host |
 | `space3d-editor-tools` | Texture and project panels, egui widgets and file jobs without the editor host |
 | `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see src/docs/editor.md |
