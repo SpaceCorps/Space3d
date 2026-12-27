@@ -1156,6 +1156,49 @@
     "src/examples/jungle_shooter/src/world.rs"
    ],
    "capture": "jungle_shooter JUNGLE_SHOTS=trail,jungle,above"
+  },
+  {
+   "id": "traffic-simulation",
+   "example": "city_demo",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Traffic simulation in Rust: signals and car following",
+   "tags": [
+    "simulation",
+    "traffic",
+    "determinism",
+    "examples"
+   ],
+   "blurb": "city_demo/src/traffic.rs: intelligent driver model, signal phases, junction permits, lane changes and fixed-step replay.",
+   "env": {
+    "CITY_CAM": "26,34,44,0,0,-4"
+   },
+   "sources": [
+    "src/examples/city_demo/src/traffic.rs",
+    "src/examples/city_demo/src/traffic/tests.rs",
+    "src/examples/city_demo/src/city.rs"
+   ],
+   "capture": "city_demo with CITY_CAM over a junction, SPACE3D_SHOTS for other times"
+  },
+  {
+   "id": "procedural-terrain",
+   "example": "jungle_shooter",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Procedural terrain in Rust: one height function",
+   "tags": [
+    "procedural",
+    "terrain",
+    "mesh",
+    "examples"
+   ],
+   "blurb": "jungle_shooter/src/terrain.rs: fbm height, flattened pads, a stream channel, chunked meshes with vertex colours; link the vegetation post instead of repeating it.",
+   "sources": [
+    "src/examples/jungle_shooter/src/terrain.rs",
+    "src/examples/jungle_shooter/src/math.rs",
+    "src/examples/jungle_shooter/src/world.rs"
+   ],
+   "capture": "jungle_shooter JUNGLE_SHOTS=above,stream,bank"
   }
  ]
 }
