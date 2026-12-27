@@ -37,6 +37,19 @@ EDITOR_MODEL = [
     EDITOR_HOST,
 ]
 
+TEST_INPUT = [
+    ("test", "input.rs", "test-input", "lib.rs",
+     "self.mouse_up(tick + ticks + 1, button)", "self.mouse_up(tick + ticks + 2, button)",
+     "self.mouse_up(tick + ticks + 3, button)"),
+]
+
+UI_INPUT = [
+    ("ui", "input.rs", "ui-input", "lib.rs",
+     "REPEAT_DELAY: f64 = 0.5;", "REPEAT_DELAY: f64 = 0.45;", "REPEAT_DELAY: f64 = 0.55;"),
+    ("ui", "context.rs", "ui", "context.rs",
+     "dt.clamp(1.0 / 1000.0, 0.25)", "dt.clamp(1.0 / 1000.0, 0.24)", "dt.clamp(1.0 / 1000.0, 0.26)"),
+]
+
 TOOLS = [
     ("platform", "touch_pointer.rs", "input", "touch_pointer.rs",
      "long_press: 0.5,", "long_press: 0.6,", "long_press: 0.7,"),
@@ -98,6 +111,10 @@ if __name__ == "__main__":
     parser.add_argument("--parents", action="store_true", help="build the original package even after extraction")
     parser.set_defaults(cases=CASES)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--test-input", action="store_const", const=TEST_INPUT, dest="cases",
+                       help="measure a scripted drag edit")
+    group.add_argument("--ui-input", action="store_const", const=UI_INPUT, dest="cases",
+                       help="measure egui key repeat and a UI host frame edit")
     group.add_argument("--tools", action="store_const", const=TOOLS, dest="cases",
                        help="measure input, particle simulation, editor tools and UI theme")
     group.add_argument("--editor-scene", action="store_const", const=EDITOR_SCENE, dest="cases",
