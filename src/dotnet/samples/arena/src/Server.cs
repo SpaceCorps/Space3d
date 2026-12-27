@@ -1,8 +1,10 @@
 /// <summary>
 /// One room of the arena, on the server: a thing for each player, which walks by <see cref="Rules.Move"/>, the
 /// greetings, which the server counts and puts on a leaderboard, and how often each player has joined, which it saves
-/// for them.
+/// for them. A room of quick play ("play") takes 8; a duel is two teams of one, who start on either side.
 /// </summary>
+[NetMode("play", Players = 8)]
+[NetMode("duel", Teams = 2, TeamSize = 1)]
 public sealed class ArenaRoom : NetRoom
 {
     readonly Dictionary<ulong, NetEntity> things = [];
@@ -27,8 +29,13 @@ public sealed class ArenaRoom : NetRoom
 
     public override void Joined(NetPlayer player)
     {
-        // Side by side, so that nobody hides another.
+        // Side by side, so that nobody hides another; the two of a duel on their teams' sides.
         var at = new Vector3((joined++ % 8 - 3.5f) * 1.5f, 0.5f, 0);
+        if (TeamOf(player) >= 0)
+        {
+            at = new Vector3(TeamOf(player) == 0 ? -4 : 4, 0.5f, 0);
+            Log.Info($"arena: {player.Name} is on team {TeamOf(player)} of a {Mode}");
+        }
         var thing = Spawn("assets/player.ron", at, owner: player);
         Set(thing, new Score());
         things[player.Id] = thing;

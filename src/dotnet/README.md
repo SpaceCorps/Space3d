@@ -208,7 +208,7 @@ public static class Rules
 }
 ```
 
-A room has `Joined`, `Left`, `Start` and `Tick`; `Spawn`, `Despawn`, `SetPose`; `Set`, `Get` and `Remove` for
+A room has `Joined`, `Left`, `Start` and `Tick`; `Mode`; `Spawn`, `Despawn`, `SetPose`; `Set`, `Get` and `Remove` for
 `[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Load` and `Save` for a player's
 [saved data](#what-is-saved); `SubmitScore`, `EndMatch`, `Open` and `Close` for
 [results and leaderboards](#results-and-leaderboards); `Players`, `Range` and `Below` (random).
@@ -239,12 +239,13 @@ public override void Tick()
   struct. A dynamic body of a scene file becomes kinematic: the server decides where things are.
 - **Connection.** `Net.Status`, `Net.OnStatus` and `Net.Why` say how it is. After a short drop the player joins again
   by itself and keeps its things (the server waits 20 seconds). With an account, a player who is gone longer, or whose
-  server started again, asks for a room again for a minute (rooms are not saved, so it may be a new one). A game may
+  server started again, asks for a room again for a minute (rooms are not saved, so it may be a new one); a
+  [match](#modes-and-matches) that is lost is over instead. A game may
   also write `if (!Net.Online) Net.Connect();` in `Tick`: tries start at least two seconds apart, and `Net.Why` says
   meanwhile why the last one failed. Written so, it comes back after a kick as well.
 - **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
   `"server"` in `game.json`, else `http://127.0.0.1:7777`. With `https://host` (or `https://host:port`) the player gets
-  a guest account and joins a room by quick play; `http://` is only for this computer (`localhost`, `127.0.0.1`,
+  a guest account and joins a room by quick play, or a match; `http://` is only for this computer (`localhost`, `127.0.0.1`,
   `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which the server
   allows only when it listens on this computer alone.
 - **Accounts.** One guest account for each device and server, made at the first join. All that is kept on the device is
@@ -264,6 +265,40 @@ public override void Tick()
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
   server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
   (20 seconds), else anew.
+
+### Modes and matches
+
+The room class says what a game can be played as:
+
+```csharp
+[NetMode("play", Players = 8)]                 // rooms of up to 8 players, each on their own
+[NetMode("duel", Teams = 2, TeamSize = 1)]     // matches of one against one
+public sealed class Arena : NetRoom
+{
+    public override void Joined(NetPlayer player) => Log.Info($"{player.Name}: team {TeamOf(player)} of a {Mode}");
+}
+```
+
+```csharp
+// The player's program. With an account only: a ws:// address has one room, and no matches.
+Net.Connect(mode: "play");     // into a room of the mode with a free seat, or a new one
+Net.Match("duel");             // or: look for one other player, then into a room of the two
+```
+
+- **Modes.** A `[NetMode]` names a mode (1 to 32 of `A-Z a-z 0-9 _ . -`), and `room.Mode` is the one of a room.
+  `Players = n` rooms take up to n players on no team; `Teams = t, TeamSize = s` are t teams of s. A game without any
+  has the one mode "play" with 16 players. The developer's `ws://` room is one of "play", or else of the first mode.
+- **Quick play** (`Net.Connect`) puts a player into a room of the mode that has a free seat, else a new one. It never
+  puts anyone into a room that a match was made for, and makes no teams.
+- **Matches** (`Net.Match`) wait until enough players look for the same mode, of ratings near each other (the longer
+  they wait, the further apart they may be). With `Teams` a match starts when every team is full; with `Players = n`
+  when the room is full, or after a minute with two or more. Meanwhile `Net.Status` is `Searching` and `Net.Waited`
+  says how many seconds it has been; `Net.Leave()` stops. A search that finds nobody within a minute ends as `Offline`
+  with `Net.Why` "no match found". The match's room is its own: a player who loses it for good is not put into another
+  one, and calls `Net.Match` again if the game wants that. A drop of up to 20 seconds is still bridged.
+- **On the server** each mode is a queue of the player service with the mode's name. To make them wait longer, or to
+  start a `Players` mode only with more, give all of `[[matchmaking.queues]]` in a config file (`--config`,
+  `SPACE3D_CONFIG`; [../docs/server.md](../docs/server.md)): yours replace those of the modes.
 
 ### What is saved
 
@@ -353,7 +388,7 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
   server that takes players with only a name, what a room submits for them stands under a number.
 - **The end of a match.** `EndMatch` records the results once for the room (a second call does nothing, and is logged)
   and rates the players with accounts (Elo). Name everyone who played, also those who left, or leaving saves them from
-  a loss. The players of `winningTeam` win; without one, those of `Place` 1 who are on no team (all, with quick play;
+  a loss. The players of `winningTeam` win; without one, those of `Place` 1 who are on no team (all, outside teams;
   several draw with each other), or else it is a draw. `Place` 0 means none. The room takes no new players from then
   on; those in it stay until `Close` or until they leave. For rounds in one room use `SubmitScore` instead. Results and
   scores go to the server's player service after the tick. A closing room takes no result once it has sent its players
@@ -362,9 +397,9 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
   in; those in it stay, and come back after a short drop (within 20 seconds). After `EndMatch`, `Close` or a server
   stop, setting it to true does nothing. `Close(why)` disconnects everyone with that reason, calls `Left` for each and
   removes the room; their games may `Net.Connect()` again, for another one.
-- **Teams and ratings.** `TeamOf` and `RatingOf` give what matchmaking would: quick play makes no teams, so `TeamOf`
-  is -1, and `RatingOf` is the account's rating when the player came (1500 for a new one, and on `ws://`). Nothing
-  matches players by it yet.
+- **Teams and ratings.** `TeamOf` is the team that a [match](#modes-and-matches) with `Teams` put the player on, from
+  0; else -1. `RatingOf` is the account's rating when the player came (1500 for a new one, and on `ws://`), which
+  `EndMatch` changes and `Net.Match` goes by.
 
 ### The server
 
@@ -489,8 +524,8 @@ docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_A
   again, empty; its players are disconnected. The third time within five minutes, the room is closed instead. Rooms
   are not saved. A loop or a recursion that never ends is another matter: the first stops the rooms of its thread, the
   second ends the server.
-- **Guest accounts only.** No passwords or recovery, and no matchmaking or lobbies from C# yet, so no teams. Quick
-  play puts a player into any open room with a free seat.
+- **Guest accounts only.** No passwords or recovery, and no lobbies from C# yet: friends cannot choose to be in one
+  room, or on one team.
 - **Not yet:** lag compensation, interest management and phones. With `--watch`, a change of what is shared asks for a
   new start of the player, a page with `?live` loads again, and the server has to be started again with the new dll in
   any case.
@@ -568,7 +603,7 @@ and the page in headless Chrome.
 | `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |
 | `../crates/space3d-dotnet-schema`, `-server`, `-server-tests` | Multiplayer: the protocol, the server, their tests |
 | `../crates/space3d-dotnet-client`, `-client-tests` | Multiplayer: the client in the desktop player and the page, and its tests |
-| `../crates/space3d-dotnet-online`, `-online-tests` | Multiplayer: guest accounts and joining by quick play, and their tests |
+| `../crates/space3d-dotnet-online`, `-online-tests` | Multiplayer: guest accounts, quick play and matches, and their tests |
 | `../crates/space3d-dotnet-steer-bench` | The bench's steering in Rust, for `tools/measure/steer.mjs` and `native.mjs` |
 | `../crates/space3d-dotnet-scene-bench` | The bench scene as a game in Rust, for `tools/measure/native.mjs` |
 | `src/Space3d` | What games use. Knows no platform |

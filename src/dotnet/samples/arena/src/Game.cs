@@ -1,7 +1,7 @@
 /// <summary>
-/// The arena as a player sees it: walk with the arrow keys or WASD, greet the others with Space. It needs the
-/// game's server (`Space3d.Server` with this game); see src/dotnet/README.md. With an account it counts the visits and
-/// shows how it stands on the leaderboard of greetings.
+/// The arena as a player sees it: walk with the arrow keys or WASD, greet the others with Space, look for a duel with
+/// one other player with M. It needs the game's server (`Space3d.Server` with this game); see src/dotnet/README.md.
+/// With an account it counts the visits, shows how it stands on the leaderboard of greetings, and finds duels.
 /// </summary>
 public sealed class Arena : Game
 {
@@ -16,6 +16,7 @@ public sealed class Arena : Game
     {
         Input.Stick("walk", Keys.Wasd, Keys.Arrows);
         Input.Button("greet", Key.Space);
+        Input.Button("duel", Key.KeyM);
     }
 
     public override void Start()
@@ -65,6 +66,8 @@ public sealed class Arena : Game
     public override void Tick()
     {
         if (Input.Pressed("greet") && Net.Me is { } me) Net.Send(new Greet { Words = $"hello from {me.Name}" });
+        // A duel is a room of its own, of the players that the server matched: this one is left for it.
+        if (Input.Pressed("duel")) Net.Match("duel");
         foreach (var thing in Net.Things)
         {
             if (still.TryGetValue(thing, out var from) && Vector3.Distance(from, thing.Position) > 1)
@@ -80,6 +83,7 @@ public sealed class Arena : Game
             }
         }
         var score = string.Join("    ", Net.Things.Select(thing => $"{thing.Name} {Greetings(thing)}"));
-        Ui.Text("score", Net.Online ? score : $"{Net.Status}  {Net.Why}", Corner.TopLeft, 24);
+        var waiting = Net.Status == NetStatus.Searching ? $"looking for a duel, {Net.Waited:0} s" : $"{Net.Status}  {Net.Why}";
+        Ui.Text("score", Net.Online ? score : waiting, Corner.TopLeft, 24);
     }
 }
