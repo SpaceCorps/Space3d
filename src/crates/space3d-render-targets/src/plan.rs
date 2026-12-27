@@ -1,34 +1,54 @@
 //! Frame planning (graphics spec §1.3): the frame's cameras in render order, their viewports in
 //! whole pixels, and the frame plan — target groups, frame modes, post groups and view roles.
 
-use super::FrameState;
-use crate::assets::RenderAssets;
-use crate::caps::GraphicsCaps;
-use crate::components::{Camera3d, RenderTarget};
-use crate::handles::TextureHandle;
-use crate::node::{FrameMode, ViewRole};
-use crate::output::{OutputEncoding, Tonemapper};
-use crate::post::api::PostProcess;
-use crate::settings::{CameraFrame, FrameSettings, HdrMode, RenderTargetFormat};
 use glam::{Mat4, Vec4};
 use space3d_core::{Entity, GlobalTransform, World};
+use space3d_render_data::components::{Camera3d, RenderTarget};
+use space3d_render_data::handles::TextureHandle;
+use space3d_render_post::{
+    self as post,
+    api::{AntiAliasing, PostProcess},
+};
+use space3d_render_resources::assets::RenderAssets;
+use space3d_render_resources::caps::GraphicsCaps;
+use space3d_render_resources::node::{FrameMode, ViewRole};
+use space3d_render_resources::output::{OutputEncoding, Tonemapper};
+use space3d_render_settings::settings::{CameraFrame, FrameSettings, HdrMode, RenderTargetFormat};
 use std::ops::Range;
 
-#[derive(Clone, Copy)]
-pub(super) struct CameraItem {
-    pub(super) order: i32,
-    pub(super) entity: u64,
-    pub(super) id: Entity,
-    pub(super) camera: Camera3d,
-    pub(super) transform: Mat4,
-    /// The camera's `PostProcess`, when it has one that is enabled.
-    pub(super) post: Option<PostProcess>,
-    pub(super) frame: Option<CameraFrame>,
+/// Camera and target arrays retained for the next frame and capture replay.
+/// The backend records view indices into the plan as each camera is prepared.
+#[derive(Default)]
+pub struct FramePlan {
+    pub cameras: Vec<CameraItem>,
+    pub groups: Vec<TargetGroup>,
+    pub post_groups: Vec<FramePostGroup>,
+    pub camera_plans: Vec<CameraPlan>,
 }
 
-impl FrameState {
+#[derive(Clone, Copy)]
+pub struct CameraItem {
+    pub order: i32,
+    entity: u64,
+    pub id: Entity,
+    pub camera: Camera3d,
+    pub transform: Mat4,
+    /// The camera's `PostProcess`, when it has one that is enabled.
+    pub post: Option<PostProcess>,
+    frame: Option<CameraFrame>,
+}
+
+impl FramePlan {
+    /// Whether the last frame's plan renders the primary target through a scene texture with
+    /// at least one scene view (what a capture replay can re-render into `S`).
+    pub fn plans_primary_scene(&self) -> bool {
+        self.groups
+            .iter()
+            .any(|g| g.target == GroupTarget::Primary && g.intermediate() && g.last_scene_view.is_some())
+    }
+
     /// Active cameras, sorted by `(order, entity)` (the render order).
-    pub(super) fn collect_cameras(&mut self, world: &World) {
+    pub fn collect_cameras(&mut self, world: &World) {
         let f = self;
         f.cameras.clear();
         let mut query = world.query::<(
@@ -58,58 +78,60 @@ impl FrameState {
 /// What a target group renders into: the primary target (window or offscreen) or a render
 /// target texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum GroupTarget {
+pub enum GroupTarget {
     Primary,
     Texture(TextureHandle),
 }
 
 /// The display target `D` of the primary group this frame.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct PrimaryDisplay {
-    pub(super) size: (u32, u32),
-    pub(super) format: wgpu::TextureFormat,
-    pub(super) samples: u32,
+pub struct PrimaryDisplay {
+    /// Input dimensions supplied by an active temporal upscaler, before reconstruction.
+    pub temporal_size: Option<(u32, u32)>,
+    pub size: (u32, u32),
+    pub format: wgpu::TextureFormat,
+    pub samples: u32,
     /// The target has no sRGB format or view: shaders encode sRGB themselves.
-    pub(super) manual_srgb: bool,
+    pub manual_srgb: bool,
 }
 
 /// All views of one render target this frame (graphics spec §1.3).
 #[derive(Clone, Debug)]
-pub(crate) struct TargetGroup {
-    pub(super) target: GroupTarget,
-    pub(super) mode: FrameMode,
-    /// Index (in `FrameState::cameras`) of the lead camera: the highest-order post camera, else
+pub struct TargetGroup {
+    pub target: GroupTarget,
+    pub mode: FrameMode,
+    /// Index (in `FramePlan::cameras`) of the lead camera: the highest-order post camera, else
     /// the group's first camera.
-    pub(super) lead: usize,
+    pub lead: usize,
     /// The display target `D`: size, color format, samples of its own attachments, and whether
     /// shaders encode sRGB into it.
-    pub(super) display_size: (u32, u32),
-    pub(super) display_format: wgpu::TextureFormat,
-    pub(super) display_samples: u32,
-    pub(super) manual_srgb: bool,
+    pub display_size: (u32, u32),
+    pub display_format: wgpu::TextureFormat,
+    pub display_samples: u32,
+    pub manual_srgb: bool,
     /// Scene color `S` of intermediate groups (`display_*` in Direct mode).
-    pub(super) scene_format: wgpu::TextureFormat,
-    pub(super) scene_size: (u32, u32),
+    pub scene_format: wgpu::TextureFormat,
+    pub scene_size: (u32, u32),
     /// Samples of the scene passes (into `S`, or into `D` in Direct mode).
-    pub(super) samples: u32,
-    pub(super) scale: f32,
+    pub samples: u32,
+    pub scale: f32,
     /// Render-target group whose lead clears with alpha below 1: the composite keeps alpha.
-    pub(super) transparent: bool,
-    /// This frame's post groups (`FrameState::post_groups`), in settings-camera order.
-    pub(super) post_groups: Range<usize>,
+    pub transparent: bool,
+    /// This frame's post groups (`FramePlan::post_groups`), in settings-camera order.
+    pub post_groups: Range<usize>,
     /// Some view of the group is a display view.
-    pub(super) display_views: bool,
-    /// The view (index in `FrameState::views`) after whose pass the group is finished: its
+    pub display_views: bool,
+    /// The view (index in the backend view list) after whose pass the group is finished: its
     /// last scene view.
-    pub(super) last_scene_view: Option<usize>,
+    pub last_scene_view: Option<usize>,
     /// Views drawing into the group's scene-pass attachments this frame (every view in Direct
     /// mode, the scene views otherwise): with more than one, a multisampled group cannot
     /// resolve depth for single-sample passes between them (graphics spec §1.6).
-    pub(super) scene_views: u32,
+    pub scene_views: u32,
 }
 
 impl TargetGroup {
-    pub(super) fn intermediate(&self) -> bool {
+    pub fn intermediate(&self) -> bool {
         self.mode != FrameMode::Direct
     }
 }
@@ -117,43 +139,43 @@ impl TargetGroup {
 /// One post group (graphics spec §1.3): a rect of an intermediate target group with a post
 /// camera, or the implicit full-target group of an Ldr passthrough group.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct FramePostGroup {
-    pub(super) group: usize,
-    /// Settings camera (index in `FrameState::cameras`).
-    pub(super) camera: usize,
-    pub(super) settings: PostProcess,
-    pub(super) passthrough: bool,
+pub struct FramePostGroup {
+    pub group: usize,
+    /// Settings camera (index in `FramePlan::cameras`).
+    pub camera: usize,
+    pub settings: PostProcess,
+    pub passthrough: bool,
     /// The rect in `D` and in `S`, unclipped.
-    pub(super) display_rect: ViewportRect,
-    pub(super) scene_rect: ViewportRect,
+    pub display_rect: ViewportRect,
+    pub scene_rect: ViewportRect,
     /// How the group's scene views encode their color into `S`.
-    pub(super) scene_output: OutputEncoding,
+    pub scene_output: OutputEncoding,
     /// For `Tonemapped` scene views: linear exposure multiplier and operator.
-    pub(super) exposure: f32,
-    pub(super) tonemapper: Tonemapper,
-    /// The settings camera's view (index in `FrameState::views`), once prepared.
-    pub(super) view: Option<usize>,
+    pub exposure: f32,
+    pub tonemapper: Tonemapper,
+    /// The settings camera's view (index in the backend view list), once prepared.
+    pub view: Option<usize>,
     /// The Distortion phase runs for this group this frame: `PostProcess::distortion` is
     /// enabled and a Distortion slot has work in the settings camera's view (graphics spec §1.8).
-    pub(super) distortion: bool,
+    pub distortion: bool,
     /// The city effects (fog, SSAO, SSR) that run for this group this frame (`post::screenfx`).
-    pub(super) fx: crate::post::FxPlan,
+    pub fx: post::FxPlan,
 }
 
 /// Plan of one camera this frame.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct CameraPlan {
-    /// Index in `FrameState::groups`, `None` for a camera that is skipped (its render target is
+pub struct CameraPlan {
+    /// Index in `FramePlan::groups`, `None` for a camera that is skipped (its render target is
     /// not created).
-    pub(super) group: Option<usize>,
-    pub(super) role: ViewRole,
+    pub group: Option<usize>,
+    pub role: ViewRole,
     /// The post group a scene view renders for.
-    pub(super) post_group: Option<usize>,
+    pub post_group: Option<usize>,
 }
 
 /// Warnings logged once per renderer.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PlanWarnings {
+pub struct PlanWarnings {
     hdr_target_post: bool,
     camera_frame_ignored: bool,
     hdr_msaa: bool,
@@ -172,7 +194,7 @@ fn texture_display(assets: &RenderAssets, h: TextureHandle) -> Option<((u32, u32
 }
 
 /// The full rect of a `size` target.
-pub(super) fn full_rect(size: (u32, u32)) -> ViewportRect {
+fn full_rect(size: (u32, u32)) -> ViewportRect {
     ViewportRect {
         x: 0,
         y: 0,
@@ -182,12 +204,12 @@ pub(super) fn full_rect(size: (u32, u32)) -> ViewportRect {
 }
 
 /// A camera's rect on a `size` target (the whole target without a viewport).
-pub(super) fn camera_rect(camera: &Camera3d, size: (u32, u32)) -> ViewportRect {
+fn camera_rect(camera: &Camera3d, size: (u32, u32)) -> ViewportRect {
     camera.viewport.map_or(full_rect(size), |v| viewport_rect(v, size))
 }
 
 /// Scene size of a `display` target at render scale `scale`.
-pub(super) fn scaled_size(display: (u32, u32), scale: f32) -> (u32, u32) {
+fn scaled_size(display: (u32, u32), scale: f32) -> (u32, u32) {
     if scale >= 1.0 {
         return display;
     }
@@ -195,12 +217,12 @@ pub(super) fn scaled_size(display: (u32, u32), scale: f32) -> (u32, u32) {
     (s(display.0), s(display.1))
 }
 
-impl FrameState {
+impl FramePlan {
     /// Plan the frame (graphics spec §1.3): assign every camera to its target group, choose each
     /// group's mode, scene format, samples and render scale, build the post groups and give
     /// every camera its role. Reuses the plan vectors (no allocation in the steady state).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn plan_frame(
+    pub fn plan_frame(
         &mut self,
         assets: &RenderAssets,
         primary: PrimaryDisplay,
@@ -212,7 +234,6 @@ impl FrameState {
         let f = self;
         f.groups.clear();
         f.post_groups.clear();
-        f.post_depths.clear();
         f.camera_plans.clear();
         // Groups in order of their first camera; every camera's group.
         for ci in 0..f.cameras.len() {
@@ -263,7 +284,7 @@ impl FrameState {
             if hdr && f.cameras[ci].post.is_some() {
                 if !warnings.hdr_target_post {
                     warnings.hdr_target_post = true;
-                    tracing::warn!(
+                    tracing::warn!(target: "space3d_render_backend::frame::plan",
                         "PostProcess on a camera rendering into an HDR render target is ignored: HDR \
                          targets keep linear radiance (post runs in the camera that samples them)"
                     );
@@ -300,7 +321,7 @@ impl FrameState {
                 });
                 if ignored {
                     warnings.camera_frame_ignored = true;
-                    tracing::warn!(
+                    tracing::warn!(target: "space3d_render_backend::frame::plan",
                         "a CameraFrame differs from its target group's lead camera (the highest-order \
                          post camera, else the first): only the lead's applies"
                     );
@@ -334,7 +355,7 @@ impl FrameState {
                 if samples > 1 && !graphics.hdr_msaa {
                     if !warnings.hdr_msaa {
                         warnings.hdr_msaa = true;
-                        tracing::warn!(
+                        tracing::warn!(target: "space3d_render_backend::frame::plan",
                             "the HDR scene format cannot be multisampled on this device: HDR groups \
                              render with 1 sample"
                         );
@@ -357,15 +378,10 @@ impl FrameState {
             }
             group.scene_format = format;
             group.scene_size = scaled_size(group.display_size, scale);
-            #[cfg(all(
-                feature = "dlss",
-                target_arch = "x86_64",
-                any(target_os = "windows", target_os = "linux")
-            ))]
-            if primary_group && let Some(t) = f.temporal {
-                group.scene_size = t.size;
+            if primary_group && let Some(size) = primary.temporal_size {
+                group.scene_size = size;
                 group.scene_format = wgpu::TextureFormat::Rgba16Float;
-                group.scale = t.size.0 as f32 / group.display_size.0 as f32;
+                group.scale = size.0 as f32 / group.display_size.0 as f32;
                 samples = 1;
             }
             group.samples = samples;
@@ -388,7 +404,7 @@ impl FrameState {
                     tonemapper: Tonemapper::None,
                     view: None,
                     distortion: false,
-                    fx: crate::post::FxPlan::default(),
+                    fx: post::FxPlan::default(),
                 });
             } else {
                 for c in 0..f.cameras.len() {
@@ -405,20 +421,12 @@ impl FrameState {
                     let mut pg = FramePostGroup {
                         group: g,
                         camera: c,
-                        settings: {
-                            #[cfg(all(
-                                feature = "dlss",
-                                target_arch = "x86_64",
-                                any(target_os = "windows", target_os = "linux")
-                            ))]
-                            let post = if primary_group && f.temporal.is_some() {
-                                PostProcess {
-                                    anti_aliasing: crate::AntiAliasing::None,
-                                    ..post
-                                }
-                            } else {
-                                post
-                            };
+                        settings: if primary_group && primary.temporal_size.is_some() {
+                            PostProcess {
+                                anti_aliasing: AntiAliasing::None,
+                                ..post
+                            }
+                        } else {
                             post
                         },
                         passthrough: false,
@@ -429,22 +437,17 @@ impl FrameState {
                         tonemapper,
                         view: None,
                         distortion: false,
-                        fx: crate::post::FxPlan::default(),
+                        fx: post::FxPlan::default(),
                     };
                     if post.enabled && post.screen_effects() {
                         // The settings camera's depth must exist at one sample: a multisampled
                         // depth is resolved (not on GL, where it cannot be sampled).
                         let depth = samples <= 1 || graphics.msaa_depth_resolve;
-                        pg.fx = crate::post::screen_fx_plan(
-                            &post,
-                            mode,
-                            depth,
-                            graphics.read_only_depth,
-                            graphics.ray_tracing,
-                        );
+                        pg.fx =
+                            post::screen_fx_plan(&post, mode, depth, graphics.read_only_depth, graphics.ray_tracing);
                         if mode != FrameMode::Hdr && !warnings.screen_fx_mode {
                             warnings.screen_fx_mode = true;
-                            tracing::warn!(
+                            tracing::warn!(target: "space3d_render_backend::frame::plan",
                                 "fog, SSAO and SSR are off in the Ldr fallback (no float render targets or                                  HdrMode::Ldr)"
                             );
                         }
@@ -489,16 +492,16 @@ impl FrameState {
 
 /// A view's viewport in whole pixels of its target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ViewportRect {
-    pub(super) x: i32,
-    pub(super) y: i32,
-    pub(super) w: u32,
-    pub(super) h: u32,
+pub struct ViewportRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
 }
 
 impl ViewportRect {
     /// The rect covers every pixel of a `size` target.
-    pub(super) fn covers(&self, size: (u32, u32)) -> bool {
+    pub fn covers(&self, size: (u32, u32)) -> bool {
         self.x <= 0
             && self.y <= 0
             && self.x as i64 + self.w as i64 >= size.0 as i64
@@ -516,7 +519,7 @@ impl ViewportRect {
     /// projection remapped so that every pixel there shows exactly what the whole rect would
     /// (only the float rounding differs); a rect entirely outside the target draws nothing
     /// (a 1×1 rect just past the target's corner).
-    pub(super) fn fitted(self, size: (u32, u32), max_dimension: u32) -> (ViewportRect, Mat4) {
+    pub fn fitted(self, size: (u32, u32), max_dimension: u32) -> (ViewportRect, Mat4) {
         let max = max_dimension as i64;
         let (x, y, w, h) = (self.x as i64, self.y as i64, self.w as i64, self.h as i64);
         let valid = w <= max && h <= max && x >= -2 * max && y >= -2 * max && x + w < 2 * max && y + h < 2 * max;
@@ -558,7 +561,7 @@ impl ViewportRect {
 
     /// `[x, y, width, height]` of the rect's part within a `size` target (at least one pixel,
     /// as a scissor rect must lie within the target): the scissor rect of the view's pass.
-    pub(super) fn scissor(&self, size: (u32, u32)) -> [u32; 4] {
+    pub fn scissor(&self, size: (u32, u32)) -> [u32; 4] {
         let axis = |start: i32, len: u32, extent: u32| {
             let extent = extent.max(1) as i64;
             let a = (start as i64).clamp(0, extent - 1);
@@ -581,7 +584,7 @@ impl ViewportRect {
 /// pixel holding its center, kept within the target when the viewport overlaps the target:
 /// growing its far edge instead would push a viewport in the last half pixel of the target
 /// entirely outside it.
-pub(super) fn viewport_rect([x, y, w, h]: [f32; 4], size: (u32, u32)) -> ViewportRect {
+pub fn viewport_rect([x, y, w, h]: [f32; 4], size: (u32, u32)) -> ViewportRect {
     let axis = |start: f32, len: f32, extent: u32| {
         let e = extent as f32;
         let a = (start * e).round();

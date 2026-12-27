@@ -263,7 +263,7 @@ impl Renderer {
     /// validation error scope, like [`Self::submit_capture`]).
     fn submit_scene_capture(&mut self) -> Result<HdrSubmission, RenderError> {
         let primary = crate::frame::GroupTarget::Primary;
-        let Some(t) = self.frame.intermediate_textures(primary) else {
+        let Some(t) = self.frame.targets.intermediate_textures(primary) else {
             return Err(RenderError::Capture(
                 "the primary target rendered in Direct mode (no post camera, render scale 1): there \
                  is no scene texture"
@@ -275,7 +275,7 @@ impl Renderer {
         // target it also composites into only serves captures). Headless frames always render
         // them, unless the frame had no primary scene view: `S` is then an older frame's.
         let stale = t.scene_frame != self.frame_index;
-        let rerender = stale && self.capture_replays() && self.frame.plans_primary_scene();
+        let rerender = stale && self.capture_replays() && self.frame.plan.plans_primary_scene();
         if stale && !rerender {
             return Err(RenderError::Capture(
                 "the last frame rendered no primary scene view: the scene texture is stale".into(),
@@ -290,6 +290,7 @@ impl Renderer {
         }
         let texture = self
             .frame
+            .targets
             .intermediate_textures(primary)
             .expect("checked above")
             .scene

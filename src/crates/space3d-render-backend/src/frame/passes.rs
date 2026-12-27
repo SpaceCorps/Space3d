@@ -17,6 +17,7 @@ use crate::overlay::OverlayTargetKind;
 use crate::post::{PostEncode, PostGroupInput};
 use crate::renderer::Renderer;
 use glam::Vec4;
+use space3d_render_targets::pass::pass_output;
 
 pub(super) fn linear_to_srgb_color(c: Vec4) -> Vec4 {
     use crate::components::linear_to_srgb;
@@ -68,17 +69,6 @@ struct ViewPass<'a> {
     output: OutputEncoding,
 }
 
-/// The encoding a view's pipelines use in a pass: its own, except that only manual-sRGB
-/// attachments get manual sRGB (a capture replay of a manual-sRGB window draws into the sRGB
-/// offscreen target).
-pub(super) fn pass_output(view: OutputEncoding, manual_srgb: bool) -> OutputEncoding {
-    match view {
-        OutputEncoding::ManualSrgb | OutputEncoding::Linear if manual_srgb => OutputEncoding::ManualSrgb,
-        OutputEncoding::ManualSrgb => OutputEncoding::Linear,
-        other => other,
-    }
-}
-
 /// Viewport and scissor of a view's passes: its rect (`None`: the whole `extent`).
 fn view_rects(view: &ViewData, extent: (u32, u32)) -> ([f32; 4], [u32; 4]) {
     match view.rect {
@@ -127,14 +117,14 @@ impl Renderer {
         let views = std::mem::take(&mut self.frame.views);
         let mut state = std::mem::take(&mut self.frame.group_encode);
         state.clear();
-        state.resize(self.frame.groups.len(), GroupEncode::default());
+        state.resize(self.frame.plan.groups.len(), GroupEncode::default());
         let frame_index = self.frame_index;
-        for (s, group) in state.iter_mut().zip(&self.frame.groups) {
+        for (s, group) in state.iter_mut().zip(&self.frame.plan.groups) {
             s.render_scene = !primary_to_offscreen
                 || self
                     .frame
-                    .group_textures
-                    .get(&group.target)
+                    .targets
+                    .group(group.target)
                     .is_some_and(|t| t.scene_frame != frame_index);
         }
         let mut presented = false;
@@ -154,7 +144,7 @@ impl Renderer {
             };
             let g = view.group;
             let (intermediate, last_scene_view) = {
-                let group = &self.frame.groups[g];
+                let group = &self.frame.plan.groups[g];
                 (group.intermediate(), group.last_scene_view)
             };
             if !intermediate {
@@ -315,7 +305,7 @@ impl Renderer {
     fn copy_feedback(&mut self, encoder: &mut wgpu::CommandEncoder, view: &ViewData) {
         if let ViewTarget::Texture { handle, color, .. } = &view.target
             && view.feedback
-            && let Some(fb) = self.frame.feedback.get(handle)
+            && let Some(fb) = self.frame.targets.feedback(*handle)
         {
             encoder.copy_texture_to_texture(
                 color.texture().as_image_copy(),
@@ -342,9 +332,9 @@ impl Renderer {
         first: bool,
         replay: bool,
     ) -> Option<wgpu::TextureView> {
-        let group = &self.frame.groups[view.group];
+        let group = &self.frame.plan.groups[view.group];
         let (format, samples) = (group.scene_format, group.samples);
-        let t = self.frame.group_textures.get(&group.target)?;
+        let t = self.frame.targets.group(group.target)?;
         let (color, resolve) = match &t.scene_msaa {
             Some(m) => (m.clone(), Some(t.scene_view.clone())),
             None => (t.scene_view.clone(), None),
@@ -363,15 +353,16 @@ impl Renderer {
         if view.work & work::SCREEN_FX != 0
             && let Some(pg) = self
                 .frame
+                .plan
                 .post_groups
                 .iter()
                 .position(|p| p.view == Some(i) && p.fx.any())
         {
-            let n = self.frame.post_groups.len();
+            let n = self.frame.plan.post_groups.len();
             self.frame.post_depths.resize(n, None);
             let offset = self.frame.view_infos[i].view_offset;
             self.frame.post_depths[pg] = depth_1x.clone().map(|d| (d, view.bind_group, offset));
-            if self.frame.post_groups[pg].fx.gbuffer()
+            if self.frame.plan.post_groups[pg].fx.gbuffer()
                 && let Some(depth) = &depth_1x
             {
                 self.encode_gbuffer(encoder, view, depth);
@@ -380,6 +371,7 @@ impl Renderer {
         if view.work & work::DISTORTION != 0
             && let Some(pg) = self
                 .frame
+                .plan
                 .post_groups
                 .iter()
                 .position(|p| p.view == Some(i) && p.distortion)
@@ -393,10 +385,11 @@ impl Renderer {
     /// depth-tested read-only against the view's single-sample scene depth `depth`, writing
     /// normal, roughness and F0 into the camera's G-buffer.
     fn encode_gbuffer(&mut self, encoder: &mut wgpu::CommandEncoder, view: &ViewData, depth: &wgpu::TextureView) {
-        let camera = self.frame.cameras[view.camera].id;
+        let camera = self.frame.plan.cameras[view.camera].id;
         let extent = extent(depth);
         let sun = self
             .frame
+            .plan
             .post_groups
             .iter()
             .any(|p| p.camera == view.camera && p.fx.rt_shadow);
@@ -491,11 +484,11 @@ impl Renderer {
         d: &DisplayTarget,
         replay: bool,
     ) {
-        let group = &self.frame.groups[view.group];
+        let group = &self.frame.plan.groups[view.group];
         let Some(depth) = self
             .frame
-            .group_textures
-            .get(&group.target)
+            .targets
+            .group(group.target)
             .and_then(|t| t.display_depth.clone())
         else {
             return;
@@ -533,7 +526,7 @@ impl Renderer {
         depth: Option<wgpu::TextureView>,
         bind_group: usize,
     ) {
-        let group = &self.frame.groups[g];
+        let group = &self.frame.plan.groups[g];
         let (target, mode, scene_format, scene_size, transparent, post_groups, scale) = (
             group.target,
             group.mode,
@@ -544,7 +537,7 @@ impl Renderer {
             group.scale,
         );
         let frame_index = self.frame_index;
-        let Some(t) = self.frame.group_textures.get_mut(&target) else {
+        let Some(t) = self.frame.targets.group_mut(target) else {
             return;
         };
         if state.render_scene {
@@ -577,9 +570,9 @@ impl Renderer {
             frame.delta = 0.0;
         }
         for p in post_groups {
-            let pg = self.frame.post_groups[p];
+            let pg = self.frame.plan.post_groups[p];
             let (rect, _) = pg.display_rect.fitted(d.size, self.frame.max_texture_2d);
-            let camera = self.frame.cameras[pg.camera].id;
+            let camera = self.frame.plan.cameras[pg.camera].id;
             // The distortion buffer written by this frame's Distortion pass (it persists for
             // replays).
             let distortion = pg
@@ -602,7 +595,7 @@ impl Renderer {
             let resolved = if let Some(sample) = self.frame.temporal
                 && sample.camera == camera
                 && let Some(dlss) = self.temporal.as_mut()
-                && let Some(t) = self.frame.group_textures.get(&target)
+                && let Some(t) = self.frame.targets.group(target)
             {
                 dlss.resolve(
                     &self.device,
@@ -686,7 +679,7 @@ impl Renderer {
         (scene, scene_format, scene_size): (&wgpu::TextureView, wgpu::TextureFormat, (u32, u32)),
         rect: [u32; 4],
     ) -> Option<(wgpu::TextureView, u64)> {
-        let pg = self.frame.post_groups[p];
+        let pg = self.frame.plan.post_groups[p];
         if !pg.fx.any() {
             return None;
         }

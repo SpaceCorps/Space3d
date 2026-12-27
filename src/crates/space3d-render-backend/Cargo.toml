@@ -28,6 +28,7 @@ space3d-render-data.workspace = true
 space3d-render-math.workspace = true
 space3d-gpu.workspace = true
 space3d-render-settings.workspace = true
+space3d-render-targets.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true
 wgpu.workspace = true

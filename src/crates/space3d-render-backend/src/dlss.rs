@@ -189,6 +189,7 @@ impl Dlss {
         }
         let t = renderer
             .frame
+            .targets
             .intermediate_textures(crate::frame::GroupTarget::Primary)
             .ok_or_else(|| error("enable HDR post processing"))?;
         if t.scene_frame != frame
