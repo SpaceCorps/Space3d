@@ -94,6 +94,39 @@ impl<T> Task<T> {
     }
 }
 
+/// A [`Task`] that is waited for when it is dropped, for work that must not be left running
+/// behind its owner: a process that exits while a background thread is still inside a C++
+/// library (a graphics driver) can abort.
+///
+/// Native only waits; the web has a single thread and nothing to wait on.
+#[must_use = "dropping it waits for the task"]
+pub struct JoinOnDrop<T>(Option<Task<T>>);
+
+impl<T> JoinOnDrop<T> {
+    pub fn new(task: Task<T>) -> Self {
+        Self(Some(task))
+    }
+
+    /// See [`Task::poll`].
+    pub fn poll(&mut self) -> Option<T> {
+        self.0.as_mut()?.poll()
+    }
+
+    /// See [`Task::state`].
+    pub fn state(&mut self) -> TaskState {
+        self.0.as_mut().map_or(TaskState::Cancelled, Task::state)
+    }
+}
+
+impl<T> Drop for JoinOnDrop<T> {
+    fn drop(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(task) = self.0.take() {
+            drop(task.block());
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
