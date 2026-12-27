@@ -1249,7 +1249,7 @@ fn quick_play_keeps_out_of_a_matched_room() {
 
 #[test]
 fn a_match_of_a_mode_without_teams_is_free_for_all() {
-    let game = || game_with(description(false, false), &[("ffa", 0, 4)]);
+    let game = || game_with(description(false, false), &[("ffa", 0, 4), ("coop", 1, 2)]);
     let protocol = game().schema().clone();
     let mut config = TestClusterConfig::default();
     let mut queues = game().queues();
@@ -1269,6 +1269,14 @@ fn a_match_of_a_mode_without_teams_is_free_for_all() {
     // It is the match's room all the same: quick play opens another.
     let carol = cluster.quick_play(&players[2], "ffa").expect("a room");
     assert_ne!(carol.room_id, matched[0].room_id);
+    // The one team of a mode that names it is a team.
+    let others = ["dave", "erin"].map(|name| cluster.guest(name));
+    let matched = cluster.matchmake(&[&others[0], &others[1]], "coop");
+    let clients = [0, 1].map(|i| enter(&mut cluster, &protocol, &matched[i]));
+    connected(&mut cluster, &clients);
+    for client in clients {
+        assert_eq!(hears(&mut cluster, client, "who"), "0 1500");
+    }
 }
 
 #[test]
