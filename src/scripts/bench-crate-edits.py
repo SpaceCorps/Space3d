@@ -32,7 +32,7 @@ EDITOR_SCENE = [
 ]
 
 ASSET_BROWSER = [
-    ("editor", "asset_browser.rs", "editor-tools", "asset_browser.rs",
+    ("editor", "asset_browser.rs", "editor-browser", "lib.rs",
      "tile_width: 84.0", "tile_width: 86.0", "tile_width: 88.0"),
 ]
 

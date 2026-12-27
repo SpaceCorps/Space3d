@@ -14,7 +14,6 @@
 //! ```
 #![warn(missing_docs)]
 
-pub mod asset_browser;
 pub mod files;
 pub mod project;
 pub mod texture_editor;

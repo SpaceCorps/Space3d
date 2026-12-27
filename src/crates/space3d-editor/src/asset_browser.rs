@@ -13,7 +13,7 @@
 //! frame only polls. On the web there is no local file system: scans report a clear "not supported
 //! on the web" error.
 
-pub use space3d_editor_tools::asset_browser::{
+pub use space3d_editor_browser::{
     AssetAction, AssetBrowser, AssetDrag, AssetEntry, AssetKind, THUMBNAIL_SIZE, scan_dir, scan_dir_task,
 };
 

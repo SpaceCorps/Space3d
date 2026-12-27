@@ -3,15 +3,17 @@
 //! Keep one [`AssetBrowser`] across frames so each scan and thumbnail can finish.
 //!
 //! ```
-//! use space3d_editor_tools::asset_browser::{AssetDrag, AssetKind};
+//! use space3d_editor_browser::{AssetDrag, AssetKind};
 //! let drag = AssetDrag::from_path("assets/tower.prefab.ron");
 //! assert_eq!(drag.kind, AssetKind::Prefab);
 //! ```
 
+#![warn(missing_docs)]
+
 mod panel;
 
-use crate::files::{path_string, read_file_with};
 use space3d_core::ImageData;
+use space3d_editor_tools::files::{path_string, read_file_with};
 use space3d_tasks::Task;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

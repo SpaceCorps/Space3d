@@ -29,7 +29,7 @@ use space3d_scene::{
 use space3d_tasks::Task;
 use std::path::{Path, PathBuf};
 
-pub use space3d_editor_tools::asset_browser::PREFAB_SUFFIX;
+pub use space3d_editor_browser::PREFAB_SUFFIX;
 
 pub use space3d_level::PrefabInstance;
 
