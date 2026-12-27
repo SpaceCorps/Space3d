@@ -266,8 +266,9 @@ public override void Tick()
   list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`). A browser stops a page
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
   server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
-  (20 seconds), else anew, or not at all when it was a match. A search for a match on such a page stops matching within
-  half a minute, until the page is seen again.
+  (20 seconds), else anew, or not at all when it was a match or a lobby's room. A search for a match on such a page stops
+  matching within half a minute, until the page is seen again. A player in a lobby leaves it after 5 minutes unseen; one
+  whose lobby starts meanwhile goes into its room when the page is seen again, if the room is still there.
 
 ### Modes and matches
 
@@ -352,17 +353,21 @@ if (Net.Lobby is { } lobby)      // Net.Status is Lobby
   and the `Players` (`Player`, `Ready`, `Host`), anew whenever someone comes, goes or gets ready; `Net.Me` is set.
   `Net.Ready()` and `Net.Ready(false)` tell the others. The host is not held back by it and starts whenever they like,
   so a game that waits for everybody looks at each `Ready` before it calls `Net.StartLobby()`.
-- **Start.** Everybody goes into one room of the mode, which is the lobby's alone: quick play sends nobody else there.
-  Its players are on no team, and `RatingOf` is their account's. As with a match, a room that is lost for good is not
-  followed by another one.
+- **Start.** Everybody goes into one room of the mode, which is the lobby's alone: neither quick play nor a match's
+  queue sends anybody else there. Its players are on no team, and `RatingOf` is their account's; the room knows that it
+  is a lobby's (`FromLobby`), and `EndMatch` there records the result but changes no rating, since anyone can fill a
+  lobby with accounts of their own. When no server has room, everybody stays in the lobby, `Net.Why` says so, and the
+  host may start it again. As with a match, a room that is lost for good is not followed by another one.
 - **Leaving.** `Net.Leave()` leaves a lobby, and so do `Net.Connect`, `Net.Match` and another `Net.Host` or `Net.Join`;
   `Net.Host` and `Net.Join` leave the room that the player is in, too (but in the room of an earlier lobby, the same
   `Net.Host` again changes nothing: call `Net.Leave()` first). When the host leaves, the lobby closes and the
   others are `Offline` with `Net.Why` "the lobby was closed". The code of no lobby, or of one that has started, ends as
   `Offline` with "lobby not found", and that of a full one with "lobby full".
-- **Limits.** Quick play and started lobbies together may make 6 rooms a minute for one account, 3 at once; a start
-  beyond that is refused, and `Net.Why` says "too many tries, wait a moment". A lobby in which nothing happens for 30
-  minutes closes. The server does not notice that a host's program was closed: their lobby waits until then.
+- **Who is gone.** A program in a lobby asks about it all the time. One that the server has not heard from for 5 minutes
+  (closed, crashed, or a web page unseen that long) is out of the lobby, and a lobby whose host it is closes.
+- **Limits.** Quick play and started lobbies together may make 6 rooms a minute for one account, 3 at once, and started
+  lobbies 24 a minute for one address, 12 at once. Joins that fail (a wrong code, a full lobby) are limited too: 10 a
+  minute for one account and 30 for one address. Beyond a limit, `Net.Why` says "too many tries, wait a moment".
 
 ### What is saved
 
@@ -452,8 +457,8 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
   `Net.MyScore` gives the player's own row, or null. Like `Net.Load` they call `failed` on a `ws://` address, and on a
   server that takes players with only a name, what a room submits for them stands under a number.
 - **The end of a match.** `EndMatch` records the results once for the room (a second call does nothing, and is logged)
-  and rates the players with accounts (Elo). Name everyone who played, also those who left, or leaving saves them from
-  a loss. The players of `winningTeam` win; without one, those of `Place` 1 who are on no team (all, outside teams;
+  and rates the players with accounts (Elo), except in a lobby's room. Name everyone who played, also those who left, or
+  leaving saves them from a loss. The players of `winningTeam` win; without one, those of `Place` 1 who are on no team (all, outside teams;
   several draw with each other), or else it is a draw. `Place` 0 means none. The room takes no new players from then
   on; those in it stay until `Close` or until they leave. For rounds in one room use `SubmitScore` instead. Results and
   scores go to the server's player service after the tick. A closing room takes no result once it has sent its players
@@ -464,7 +469,7 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
   removes the room; their games may `Net.Connect()` again, for another one.
 - **Teams and ratings.** `TeamOf` is the team that a [match](#modes-and-matches) with `Teams` put the player on, from
   0; else -1. `RatingOf` is the account's rating when the player came (1500 for a new one, and on `ws://`), which
-  `EndMatch` changes and `Net.Match` goes by.
+  `EndMatch` changes (not in a lobby's room) and `Net.Match` goes by.
 
 ### The server
 

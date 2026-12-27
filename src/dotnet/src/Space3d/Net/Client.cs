@@ -82,8 +82,8 @@ public static class Net
     /// then nothing changes, and a warning says so, as <see cref="Why"/> does when offline. The server, the name and the
     /// account are those of <see cref="Match"/>; lobbies need accounts too, so on the developer's <c>ws://</c> way
     /// nothing changes either. A room of a lobby that is lost is over. <see cref="Leave"/> leaves the lobby, which closes
-    /// it when its host does. The same again, in the lobby or in its room, changes nothing: for a new lobby from there,
-    /// call <see cref="Leave"/> first.
+    /// it when its host does; a program that the server has not heard from for 5 minutes leaves it too. The same again,
+    /// in the lobby or in its room, changes nothing: for a new lobby from there, call <see cref="Leave"/> first.
     /// </summary>
     public static void Host(string mode = "play", int maxPlayers = 8, string? url = null) =>
         Play.Host(mode, maxPlayers, url);
