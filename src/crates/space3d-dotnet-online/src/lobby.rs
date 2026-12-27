@@ -12,6 +12,12 @@ use web_time::Instant;
 /// The wait between two questions of where the lobby stands, each of which the service answers after a change or a
 /// second.
 const BETWEEN_ASKS: Duration = Duration::from_millis(250);
+/// What the player does waits this long after the service refused it, or had no room for a start: a game may ask in
+/// every tick.
+const AFTER_REFUSAL: Duration = Duration::from_secs(2);
+/// A ticket taken up longer than this after it was asked for is asked for again: the program ran no frames meanwhile, as
+/// a hidden browser tab does, and the ticket may have run out. The service makes a new one then.
+const STALE_TICKET: Duration = Duration::from_secs(20);
 
 /// What a turn of the lobby found.
 pub(crate) enum Turn {
@@ -33,12 +39,19 @@ pub(crate) struct Lobby {
     next: Instant,
     /// What the player does there that is under way: its answer says where the lobby stands too.
     doing: Option<Task<Result<LobbyState, Trouble>>>,
+    /// When the question or what the player did was sent.
+    asked: Instant,
     /// Whether the player wants to be ready, and whether to start it, until the service is asked.
     ready: Option<bool>,
     start: bool,
+    /// Until then, what the player wants waits.
+    hold: Instant,
+    /// Something was refused, and the service has not said since where the lobby stands: what the player wants waits
+    /// for that too, as doing it drops the question.
+    unsure: bool,
     /// When the service last answered.
     heard: Instant,
-    /// Why what the player did last was refused, until the lobby changes or they do something else.
+    /// Why what the player did last was refused, until something of theirs goes through or the lobby changes.
     refused: String,
     /// Why the service is not heard, until it is.
     unheard: String,
@@ -52,8 +65,11 @@ impl Lobby {
             asking: None,
             next: now,
             doing: None,
+            asked: now,
             ready: None,
             start: false,
+            hold: now,
+            unsure: false,
             heard: now,
             refused: String::new(),
             unheard: String::new(),
@@ -100,26 +116,33 @@ impl Lobby {
             self.doing = None;
             self.next = now + BETWEEN_ASKS;
             return match result {
-                Ok(state) => self.take(state, now),
+                Ok(state) => {
+                    self.refused.clear();
+                    self.take(state, true, now)
+                }
                 Err(trouble) => {
                     self.refused = trouble.why().to_owned();
+                    self.hold = now + AFTER_REFUSAL;
+                    self.unsure = true;
                     Turn::Same
                 }
             };
         }
-        let open = self.state.phase == LobbyPhase::Open;
-        let mine = self.state.members.iter().find(|member| member.player_id == self.me);
-        let is_ready = mine.map(|member| member.ready);
-        if let Some(ready) = self.ready.take()
-            && open
-            && is_ready != Some(ready)
-        {
-            self.act(account.ready(self.id(), ready));
-            return Turn::Same;
-        }
-        if std::mem::take(&mut self.start) && open {
-            self.act(account.start_lobby(self.id()));
-            return Turn::Same;
+        if !self.unsure && now >= self.hold {
+            let open = self.state.phase == LobbyPhase::Open;
+            let mine = self.state.members.iter().find(|member| member.player_id == self.me);
+            let is_ready = mine.map(|member| member.ready);
+            if let Some(ready) = self.ready.take()
+                && open
+                && is_ready != Some(ready)
+            {
+                self.act(account.ready(self.id(), ready), now);
+                return Turn::Same;
+            }
+            if std::mem::take(&mut self.start) && open {
+                self.act(account.start_lobby(self.id()), now);
+                return Turn::Same;
+            }
         }
         if let Some(task) = &mut self.asking {
             let Some(result) = answer(task) else {
@@ -129,34 +152,45 @@ impl Lobby {
             return match result {
                 Ok(Some(state)) => {
                     self.next = now + BETWEEN_ASKS;
-                    self.take(state, now)
+                    self.unsure = false;
+                    self.take(state, false, now)
                 }
-                Ok(None) => Turn::Over("the lobby is gone".into()),
+                Ok(None) => Turn::Over("the lobby is gone, or this player was away from it too long".into()),
                 Err(trouble) => self.not_heard(trouble, now),
             };
         }
         if now >= self.next {
             self.asking = Some(account.lobby(self.id()));
+            self.asked = now;
         }
         Turn::Same
     }
 
     /// Do something there. The question under way is dropped: its answer may be from before.
-    fn act(&mut self, doing: Task<Result<LobbyState, Trouble>>) {
+    fn act(&mut self, doing: Task<Result<LobbyState, Trouble>>, now: Instant) {
         self.doing = Some(doing);
         self.asking = None;
-        self.refused.clear();
+        self.asked = now;
     }
 
-    /// Where the service says the lobby stands now.
-    fn take(&mut self, state: LobbyState, now: Instant) -> Turn {
+    /// Where the service says the lobby stands now. `done`: it answers what the player did.
+    fn take(&mut self, state: LobbyState, done: bool, now: Instant) -> Turn {
         self.heard = now;
         self.unheard.clear();
+        if state.assignment.is_some() && now.saturating_duration_since(self.asked) > STALE_TICKET {
+            self.next = now;
+            return Turn::Same;
+        }
         match state.phase {
             LobbyPhase::Closed => return Turn::Over("the lobby was closed".into()),
             LobbyPhase::InGame => {
                 return match state.assignment {
                     Some(assignment) => Turn::Start(assignment),
+                    // Only a question's answer is sure to name the room.
+                    None if done => {
+                        self.next = now;
+                        Turn::Same
+                    }
                     None => Turn::Over("the lobby started without this player".into()),
                 };
             }
@@ -170,7 +204,9 @@ impl Lobby {
         self.state = state;
         self.refused.clear();
         if failed {
-            self.refused = "the server has no room for the lobby now: start it again".into();
+            self.refused =
+                "no room on the server for the lobby: it may be full, or run another version of the game".into();
+            self.hold = now + AFTER_REFUSAL;
         }
         Turn::Changed
     }
