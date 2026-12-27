@@ -355,7 +355,8 @@ if (Net.Lobby is { } lobby)      // Net.Status is Lobby
   Its players are on no team, and `RatingOf` is their account's. As with a match, a room that is lost for good is not
   followed by another one.
 - **Leaving.** `Net.Leave()` leaves a lobby, and so do `Net.Connect`, `Net.Match` and another `Net.Host` or `Net.Join`;
-  `Net.Host` and `Net.Join` leave the room that the player is in, too. When the host leaves, the lobby closes and the
+  `Net.Host` and `Net.Join` leave the room that the player is in, too (but in the room of an earlier lobby, the same
+  `Net.Host` again changes nothing: call `Net.Leave()` first). When the host leaves, the lobby closes and the
   others are `Offline` with `Net.Why` "the lobby was closed". The code of no lobby, or of one that has started, ends as
   `Offline` with "lobby not found", and that of a full one with "lobby full".
 - **Limits.** Quick play and started lobbies together may make 6 rooms a minute for one account, 3 at once; a start

@@ -79,9 +79,11 @@ public static class Net
     /// which they give to <see cref="Join"/>. When its host starts it (<see cref="StartLobby"/>), everyone in it goes
     /// into one room of <paramref name="mode"/>, on no team: at most <paramref name="maxPlayers"/> of them, and no more
     /// than the mode takes. A mode with teams has no lobbies, since its matches have full teams (<see cref="Match"/>):
-    /// then nothing changes, and <see cref="Why"/> and a warning say so. The server, the name and the account are those
-    /// of <see cref="Match"/>; lobbies need accounts too, so on the developer's <c>ws://</c> way nothing changes either.
-    /// A room of a lobby that is lost is over. <see cref="Leave"/> leaves the lobby, which closes it when its host does.
+    /// then nothing changes, and a warning says so, as <see cref="Why"/> does when offline. The server, the name and the
+    /// account are those of <see cref="Match"/>; lobbies need accounts too, so on the developer's <c>ws://</c> way
+    /// nothing changes either. A room of a lobby that is lost is over. <see cref="Leave"/> leaves the lobby, which closes
+    /// it when its host does. The same again, in the lobby or in its room, changes nothing: for a new lobby from there,
+    /// call <see cref="Leave"/> first.
     /// </summary>
     public static void Host(string mode = "play", int maxPlayers = 8, string? url = null) =>
         Play.Host(mode, maxPlayers, url);
@@ -218,7 +220,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
 {
     /// <summary>The most bytes of a name on the developer's way (the engine's limit).</summary>
     const int MostName = 32;
-    /// <summary>A code of a lobby has six, as the server makes them now.</summary>
+    /// <summary>The longest code that is sent: the server's codes have six characters.</summary>
     const int MostCode = 32;
     const string Local = "http://127.0.0.1:7777";
 

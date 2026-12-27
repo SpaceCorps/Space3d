@@ -140,6 +140,8 @@ public sealed class Arena : Game
             if (Input.Pressed("host"))
             {
                 Away();
+                // In the room of an earlier lobby, the same again would change nothing.
+                Net.Leave();
                 Net.Host();
             }
             if (Input.Pressed("join")) (code, place) = (new int[6], 0);
