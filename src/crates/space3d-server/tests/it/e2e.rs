@@ -281,6 +281,22 @@ fn second_signal_checkpoints_rooms_locally_and_disconnects_clients() {
 }
 
 #[test]
+fn invalid_load_settings_return_server_errors_before_connecting() {
+    for (clients, tick_hz, message) in [
+        (0, 60.0, "clients and bots_per_thread must be positive"),
+        (1, 0.0, "tick_hz and ramp_per_sec must be positive"),
+    ] {
+        let config = LoadTestConfig {
+            clients,
+            tick_hz,
+            ..Default::default()
+        };
+        let result = loadtest::run(config, |_| {}, |_| scripted(|_| Move::default()));
+        assert!(matches!(result, Err(space3d_server::ServerError::Other(reason)) if reason == message));
+    }
+}
+
+#[test]
 fn load_test_smoke_over_real_sockets() {
     let dir = tempfile::tempdir().unwrap();
     let config = all_in_one(dir.path());
