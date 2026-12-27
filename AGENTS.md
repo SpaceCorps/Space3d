@@ -52,6 +52,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-texture-edit` | RGBA8 image operations, brushes and image history without file codecs |
 | `space3d-assets` | asset server, handles, image/glTF/OBJ loading, hot reload, texture & mesh editing ops |
 | `space3d-net` | HTTP client/server, WebSocket client/server, native + web |
+| `space3d-player-services` | Player service REST contracts and optional native and web HTTP client |
 | `space3d-replication-protocol` | Packet formats, IDs and wire codecs without networking or ECS |
 | `space3d-replication-schema` | Replicated ECS components, inputs, messages, entity mapping, interpolation and component codecs |
 | `space3d-replication-transport` | Transport traits, in-memory links, link conditioning and network clocks |

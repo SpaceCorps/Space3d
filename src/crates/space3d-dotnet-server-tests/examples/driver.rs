@@ -4,7 +4,8 @@
 //! point `SPACE3D_SERVER_NATIVE` at it.
 //!
 //! Clients are driven one call at a time. A virtual server's client is number 0, 1, …; a real client is number 0.
-//! A virtual server keeps what its rooms save and answers their loads; the key `broken` cannot be read.
+//! A virtual server keeps what its rooms save and answers their loads; the key `broken` cannot be read. What else the
+//! rooms ask of the engine (scores, results, closing) it keeps as lines for [`s3dt_asked`].
 #![cfg(not(target_arch = "wasm32"))]
 
 use space3d_core::{App, Entity, EventReader, Events, Name, Transform};
@@ -59,8 +60,8 @@ impl Heard {
 /// What the rooms saved, by player and key.
 type Saved = HashMap<(u64, String), serde_json::Value>;
 
-/// Do what the room asked the player service for.
-fn serve(server: &mut App, saved: &mut Saved) {
+/// Do what the room asked the player service for, and keep the rest in `asked`.
+fn serve(server: &mut App, saved: &mut Saved, asked_for: &mut String) {
     let asked = server.resources.get_mut::<RoomControl>().map(RoomControl::take);
     for request in asked.unwrap_or_default() {
         match request {
@@ -84,7 +85,24 @@ fn serve(server: &mut App, saved: &mut Saved) {
                 };
                 server.resources.expect_mut::<Events<PlayerDataLoaded>>().send(loaded);
             }
-            _ => {}
+            RoomRequest::SubmitScore { board, player, score } => {
+                asked_for.push_str(&format!("score {} {board} {score}\n", player.0));
+            }
+            RoomRequest::EndMatch(result) => {
+                let players: Vec<String> = result
+                    .players
+                    .iter()
+                    .map(|p| {
+                        let team = p.team.map_or(-1, i32::from);
+                        format!("{} {team} {} {}", p.player.0, p.score, p.placement.unwrap_or(0))
+                    })
+                    .collect();
+                let winner = result.winner_team.map_or(-1, i32::from);
+                let (match_id, room) = (result.match_id.0, result.room_id.0);
+                asked_for.push_str(&format!("end {match_id} {room} {winner} [{}]\n", players.join(", ")));
+            }
+            RoomRequest::Close(why) => asked_for.push_str(&format!("close {why}\n")),
+            RoomRequest::Checkpoint => {}
         }
     }
 }
@@ -95,6 +113,7 @@ enum Net {
         harness: Box<NetHarness>,
         clients: Vec<(ClientHandle, Heard)>,
         saved: Saved,
+        asked: String,
     },
     Remote {
         app: Box<App>,
@@ -190,6 +209,7 @@ pub unsafe extern "C" fn s3dt_server(callbacks: *const Callbacks) -> *mut c_void
         harness: Box::new(harness),
         clients: Vec::new(),
         saved: Saved::new(),
+        asked: String::new(),
     }))
     .cast()
 }
@@ -309,10 +329,11 @@ fn step(net: &mut Net, ticks: u32) {
                 harness,
                 clients,
                 saved,
+                asked,
                 ..
             } => {
                 harness.step();
-                serve(harness.server_mut(), saved);
+                serve(harness.server_mut(), saved, asked);
                 for (client, heard) in clients {
                     heard.collect(harness.client(*client));
                 }
@@ -418,6 +439,26 @@ pub unsafe extern "C" fn s3dt_things(net: *mut c_void, client: u32, to: *mut u8,
     }
     // SAFETY: promised by the caller.
     unsafe { give(&out, to, room) }
+}
+
+/// Take what a virtual server's rooms asked of the engine, one line each: `score <player> <board> <score>`,
+/// `end <match> <room> <winning team> [<player> <team> <score> <place>, ...]` (-1: none; place 0: not placed) and
+/// `close <why>`. The length of the text; if that is more than `room`, nothing is copied and it stays.
+///
+/// # Safety
+///
+/// As [`s3dt_messages`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3dt_asked(net: *mut c_void, to: *mut u8, room: u32) -> u32 {
+    // SAFETY: promised by the caller.
+    let net = unsafe { &mut *net.cast::<Net>() };
+    let Net::Server { asked, .. } = net else { return 0 };
+    // SAFETY: promised by the caller.
+    let n = unsafe { give(asked.as_bytes(), to, room) };
+    if n <= room {
+        asked.clear();
+    }
+    n
 }
 
 /// What the connection is: `connected`, `connecting`, or why it failed. The length of the text.

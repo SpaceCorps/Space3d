@@ -149,8 +149,8 @@ impl Data {
     }
 }
 
-/// A key: 1 to 64 of `A-Z a-z 0-9 _ . -`.
-fn key_of(key: &[u8]) -> Option<String> {
+/// A key: 1 to 64 of `A-Z a-z 0-9 _ . -`. A leaderboard's name is one too.
+pub(crate) fn key_of(key: &[u8]) -> Option<String> {
     // Not "." or "..": a player could never read or write them, as an address does not keep them.
     let good = (1..=64).contains(&key.len())
         && !matches!(key, b"." | b"..")

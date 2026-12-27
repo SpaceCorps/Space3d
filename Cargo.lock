@@ -6100,6 +6100,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-player-services"
+version = "0.2.0"
+dependencies = [
+ "async-channel",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "space3d-db",
+ "space3d-net",
+ "space3d-replication-protocol",
+ "space3d-tasks",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
 name = "space3d-render"
 version = "0.2.0"
 dependencies = [
@@ -6350,17 +6368,15 @@ dependencies = [
  "serde_json",
  "smallvec",
  "space3d-core",
- "space3d-db",
  "space3d-net",
+ "space3d-player-services",
  "space3d-replication",
  "space3d-replication-protocol",
  "space3d-replication-schema",
  "space3d-replication-transport",
  "space3d-server-admission",
- "space3d-tasks",
  "thiserror 2.0.21",
  "tracing",
- "uuid",
  "web-time",
 ]
 
