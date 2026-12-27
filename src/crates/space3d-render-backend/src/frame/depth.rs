@@ -209,7 +209,7 @@ impl FrameState {
     pub(super) fn write_view_uniforms(&mut self, world: &World, lighting: &Lighting, reallocs: &mut u32) {
         let f = self;
         for v in 0..f.views.len() {
-            let camera = f.cameras[f.views[v].camera].id;
+            let camera = f.plan.cameras[f.views[v].camera].id;
             lighting.fill_view(world, camera, &mut f.gpu_views[v]);
             let offset = f.views[v].view_offset as usize;
             f.views_buf
@@ -231,7 +231,7 @@ impl FrameState {
         f.view_bgs.begin(frame);
         let views = (f.views_buf.buffer(), f.views_buf.gpu.generation);
         for v in 0..f.views.len() {
-            let camera = f.cameras[f.views[v].camera].id;
+            let camera = f.plan.cameras[f.views[v].camera].id;
             let resources = lighting.view_resources(Some(camera));
             f.views[v].bind_group = f.view_bgs.index(device, &pipelines.view_bgl, views, &resources, frame);
         }

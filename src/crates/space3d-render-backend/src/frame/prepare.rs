@@ -20,6 +20,7 @@ impl Renderer {
     ) {
         let max = self
             .frame
+            .plan
             .post_groups
             .iter()
             .filter(|p| p.fx.traces())
@@ -99,18 +100,20 @@ impl Renderer {
                 .filter(|_| is_primary)
                 .map(|&format| Some(format));
             for format in std::iter::once(None).chain(extra) {
-                let t = f.view_targets(v, frame_graphics, format);
+                let t = f
+                    .plan
+                    .view_targets(v, f.views[v].group, &f.view_infos[v], frame_graphics, format);
                 forward(f, pipelines, t.scene.color, t.scene.samples, t.scene.output);
                 for i in 0..nodes.len() {
                     let c = &nodes.nodes[i];
                     f.slot_targets.clear();
                     f.slot_targets.extend(c.slots.iter().map(|slot| t.slot(slot)));
-                    let valid = t.valid(c);
+                    let valid = c.valid_mask(&t);
                     nodes.prewarm(device, i, valid, &f.slot_targets);
                 }
             }
         }
-        for g in f.groups.iter().filter(|g| g.intermediate()) {
+        for g in f.plan.groups.iter().filter(|g| g.intermediate()) {
             post.prewarm(device, g.display_format, g.manual_srgb);
             if g.target == GroupTarget::Primary {
                 for &format in &request.formats {
@@ -197,25 +200,26 @@ impl Renderer {
         };
 
         let lights = SceneLights::collect(world, &mut f.point_lights);
-        f.collect_cameras(world);
+        f.plan.collect_cameras(world);
         #[cfg(all(
             feature = "dlss",
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         ))]
-        {
+        let primary = {
             f.temporal = None;
             if let Some(dlss) = self.temporal.as_mut()
                 && frame_settings.post
                 && frame_graphics.hdr_format == Some(wgpu::TextureFormat::Rgba16Float)
                 && let Some(view) = resources.get::<crate::DlssView>()
-                && let Some(cam) = f.cameras.iter().find(|c| {
+                && let Some(cam) = f.plan.cameras.iter().find(|c| {
                     c.id == view.0
                         && c.post.is_some()
                         && c.camera.target == crate::RenderTarget::Primary
                         && c.camera.viewport.is_none()
                 })
                 && !f
+                    .plan
                     .cameras
                     .iter()
                     .any(|c| c.id != view.0 && c.post.is_some() && c.camera.target == crate::RenderTarget::Primary)
@@ -224,14 +228,21 @@ impl Renderer {
                 let vp = cam.camera.projection.matrix(aspect) * cam.transform.inverse();
                 f.temporal = dlss.prepare(device, queue, world, assets, frame_index, view.0, vp, primary.size);
             }
-        }
+            plan::PrimaryDisplay {
+                temporal_size: f.temporal.map(|sample| sample.size),
+                ..primary
+            }
+        };
         // The frame plan (spec §1.4 step 3): groups, modes, post groups, roles, group textures.
-        f.plan_frame(assets, primary, frame_settings, frame_graphics, max_msaa, plan_warnings);
-        f.prepare_group_textures(device, frame_index, msaa_depth_binding, stats);
-        for g in &f.groups {
+        f.post_depths.clear();
+        f.plan
+            .plan_frame(assets, primary, frame_settings, frame_graphics, max_msaa, plan_warnings);
+        f.targets
+            .prepare_group_textures(&f.plan.groups, device, frame_index, msaa_depth_binding, stats);
+        for g in &f.plan.groups {
             if g.intermediate() {
                 stats.intermediate_groups += 1;
-                stats.post_groups += f.post_groups[g.post_groups.clone()]
+                stats.post_groups += f.plan.post_groups[g.post_groups.clone()]
                     .iter()
                     .filter(|p| !p.passthrough)
                     .count() as u32;
@@ -308,11 +319,11 @@ impl Renderer {
         let span = crate::timing::part("render.prepare.upload");
         // Post groups (spec §1.4 step 6): their composite parameters, in plan order, and the
         // distortion buffers of the groups whose Distortion phase runs (created here only).
-        for pg in &f.post_groups {
-            let g = &f.groups[pg.group];
+        for pg in &f.plan.post_groups {
+            let g = &f.plan.groups[pg.group];
             let rect = |r: plan::ViewportRect| [r.x, r.y, r.w as i32, r.h as i32];
             let plan = crate::post::PostGroupPlan {
-                camera: f.cameras[pg.camera].id,
+                camera: f.plan.cameras[pg.camera].id,
                 settings: pg.settings,
                 mode: g.mode,
                 scene_rect: rect(pg.scene_rect),
@@ -334,7 +345,12 @@ impl Renderer {
                 // The group's rect in `S` (spec §1.8 as amended): the buffer follows the render
                 // scale, and scene depth maps onto it at a fixed ratio.
                 let rect = pg.scene_rect.scissor(g.scene_size);
-                post.distortion_target(device, f.cameras[pg.camera].id, rect, pg.settings.distortion.resolution);
+                post.distortion_target(
+                    device,
+                    f.plan.cameras[pg.camera].id,
+                    rect,
+                    pg.settings.distortion.resolution,
+                );
             }
         }
         let wg_word = f.prepare_dispatches(&mut cpu_reallocs);
@@ -347,7 +363,11 @@ impl Renderer {
         // last frame fall back to the built-in shader before anything is drawn with them.
         pipelines.poll_pending(device);
         f.prepare_view_bind_groups(device, pipelines, lighting, frame_index);
-        f.prepare_feedback(device, assets, frame_index);
+        let feedback = f.views.iter().filter_map(|view| match view.target {
+            ViewTarget::Texture { handle, .. } if view.feedback => Some(handle),
+            _ => None,
+        });
+        f.targets.prepare_feedback(device, assets, frame_index, feedback);
         f.prepare_material_bind_groups(device, assets, pipelines, white, white_sampler);
         f.prepare_cull_bind_groups(device, pipelines, frame_index);
 

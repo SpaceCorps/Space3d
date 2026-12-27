@@ -1,0 +1,19 @@
+[package]
+name = "space3d-render-targets"
+description = "Frame and viewport planning, pass targets and reusable render textures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-render-data.workspace = true
+space3d-render-pipeline.workspace = true
+space3d-render-post.workspace = true
+space3d-render-resources.workspace = true
+space3d-render-settings.workspace = true
+glam.workspace = true
+tracing.workspace = true
+wgpu.workspace = true

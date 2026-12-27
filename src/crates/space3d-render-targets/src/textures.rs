@@ -1,23 +1,43 @@
-//! Frame-owned textures: the scene textures of intermediate target groups (graphics spec
-//! §1.3), copies of render targets that views sample while drawing into them, and the texture
-//! pool (§2.6).
+//! Frame-owned scene color, depth and resolve textures of intermediate target groups
+//! (graphics spec §1.3), and copies of render targets that views sample while drawing into them.
 
-use super::FrameState;
-use super::plan::GroupTarget;
-use super::views::ViewTarget;
-use crate::assets::RenderAssets;
-use crate::node::FrameMode;
-use crate::pipeline::DEPTH_FORMAT;
-use crate::stats::RenderStats;
+use crate::plan::{GroupTarget, TargetGroup};
+use space3d_render_data::handles::{FastMap, TextureHandle};
+use space3d_render_pipeline::pipeline::DEPTH_FORMAT;
+use space3d_render_resources::{assets::RenderAssets, node::FrameMode};
+use space3d_render_settings::stats::RenderStats;
+
+/// Reusable color, depth and feedback textures for a renderer.
+#[derive(Default)]
+pub struct TargetTextures {
+    group_textures: FastMap<GroupTarget, GroupTextures>,
+    texture_generation: u64,
+    resolved_depth: FastMap<GroupTarget, ResolvedDepth>,
+    feedback: FastMap<TextureHandle, Feedback>,
+}
+
+impl TargetTextures {
+    pub fn group(&self, target: GroupTarget) -> Option<&GroupTextures> {
+        self.group_textures.get(&target)
+    }
+
+    pub fn group_mut(&mut self, target: GroupTarget) -> Option<&mut GroupTextures> {
+        self.group_textures.get_mut(&target)
+    }
+
+    pub fn feedback(&self, target: TextureHandle) -> Option<&Feedback> {
+        self.feedback.get(&target)
+    }
+}
 
 /// What an intermediate group's textures are made for: equal keys reuse the textures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct GroupKey {
-    pub(super) scene_size: (u32, u32),
-    pub(super) format: wgpu::TextureFormat,
-    pub(super) samples: u32,
+struct GroupKey {
+    scene_size: (u32, u32),
+    format: wgpu::TextureFormat,
+    samples: u32,
     /// Size of the 1-sample depth of display views, if the group has any.
-    pub(super) display: Option<(u32, u32)>,
+    display: Option<(u32, u32)>,
 }
 
 /// Textures of an intermediate target group: the scene color `S` (1 sample, sampled by the
@@ -25,24 +45,24 @@ pub(super) struct GroupKey {
 /// (scene size and samples) and the 1-sample depth display views draw with into `D`. They are
 /// (re)created only while planning a frame whose key changed, so a capture between frames reads
 /// the last frame's `S`.
-pub(crate) struct GroupTextures {
-    pub(super) key: GroupKey,
-    pub(crate) scene: wgpu::Texture,
-    pub(super) scene_view: wgpu::TextureView,
-    pub(super) scene_msaa: Option<wgpu::TextureView>,
-    pub(crate) depth: wgpu::TextureView,
-    pub(super) display_depth: Option<wgpu::TextureView>,
+pub struct GroupTextures {
+    key: GroupKey,
+    pub scene: wgpu::Texture,
+    pub scene_view: wgpu::TextureView,
+    pub scene_msaa: Option<wgpu::TextureView>,
+    pub depth: wgpu::TextureView,
+    pub display_depth: Option<wgpu::TextureView>,
     /// Unique per creation: bind groups sampling `S` are cached by it.
-    pub(super) generation: u64,
-    pub(super) last_used: u64,
+    pub generation: u64,
+    last_used: u64,
     /// Bytes of all these textures.
-    pub(super) bytes: u64,
+    bytes: u64,
     /// Mode the group rendered in when last planned.
-    pub(super) mode: FrameMode,
+    mode: FrameMode,
     /// Renderer frame index whose scene views `S` holds (0: none yet). A windowed frame whose
     /// surface texture was unavailable (occluded, minimized) skips them: captures then render
     /// them first (graphics spec §1.10).
-    pub(crate) scene_frame: u64,
+    pub scene_frame: u64,
 }
 
 fn texture_bytes(format: wgpu::TextureFormat, (w, h): (u32, u32), samples: u32) -> u64 {
@@ -128,19 +148,20 @@ impl GroupTextures {
     }
 }
 
-impl FrameState {
+impl TargetTextures {
     /// The textures of every intermediate group of this frame's plan, created where missing or
     /// made for another key (only here, at the start of a frame). Textures of groups not
     /// planned for 3 frames are freed. Counts `textures_created` and `target_bytes`.
-    pub(super) fn prepare_group_textures(
+    pub fn prepare_group_textures(
         &mut self,
+        groups: &[TargetGroup],
         device: &wgpu::Device,
         frame_index: u64,
         msaa_depth_binding: bool,
         stats: &mut RenderStats,
     ) {
         let f = self;
-        for g in &f.groups {
+        for g in groups {
             if let Some(t) = f.group_textures.get_mut(&g.target)
                 && !g.intermediate()
             {
@@ -171,32 +192,24 @@ impl FrameState {
     }
 
     /// The last frame's textures of `target`'s group, if it rendered through a scene texture.
-    pub(crate) fn intermediate_textures(&self, target: GroupTarget) -> Option<&GroupTextures> {
+    pub fn intermediate_textures(&self, target: GroupTarget) -> Option<&GroupTextures> {
         self.group_textures.get(&target).filter(|t| t.mode != FrameMode::Direct)
-    }
-
-    /// Whether the last frame's plan renders the primary target through a scene texture with
-    /// at least one scene view (what a capture replay can re-render into `S`).
-    pub(crate) fn plans_primary_scene(&self) -> bool {
-        self.groups
-            .iter()
-            .any(|g| g.target == GroupTarget::Primary && g.intermediate() && g.last_scene_view.is_some())
     }
 }
 
 /// The single-sample depth a multisampled group's depth is resolved into for scene-depth
 /// readers (graphics spec §1.6: `depth_1x`), by target. Created at the start of a frame that
 /// needs it, freed 3 frames after the last.
-pub(crate) struct ResolvedDepth {
-    pub(super) view: wgpu::TextureView,
-    pub(super) size: (u32, u32),
-    pub(super) last_used: u64,
+struct ResolvedDepth {
+    view: wgpu::TextureView,
+    size: (u32, u32),
+    last_used: u64,
 }
 
-impl FrameState {
+impl TargetTextures {
     /// The resolved depth of `target`'s group at `size`, (re)created only here (while
     /// preparing a frame). Counts `textures_created` and `target_bytes`.
-    pub(super) fn ensure_resolved_depth(
+    pub fn ensure_resolved_depth(
         &mut self,
         device: &wgpu::Device,
         target: GroupTarget,
@@ -239,7 +252,7 @@ impl FrameState {
     }
 
     /// The resolved depth of `target`'s group, if it has one of `size`.
-    pub(super) fn resolved_depth(&self, target: GroupTarget, size: (u32, u32)) -> Option<&wgpu::TextureView> {
+    pub fn resolved_depth(&self, target: GroupTarget, size: (u32, u32)) -> Option<&wgpu::TextureView> {
         self.resolved_depth
             .get(&target)
             .filter(|d| d.size == size)
@@ -247,37 +260,35 @@ impl FrameState {
     }
 
     /// Free resolved depths unused for 3 frames.
-    pub(super) fn evict_resolved_depth(&mut self, frame_index: u64) {
+    pub fn evict_resolved_depth(&mut self, frame_index: u64) {
         self.resolved_depth.retain(|_, d| d.last_used + 3 > frame_index);
     }
 }
 
 /// Copy of a render target sampled by materials drawn into that same target.
-pub(super) struct Feedback {
+pub struct Feedback {
     /// `TextureEntry::version` of the render target it was created for.
-    pub(super) version: u32,
-    pub(super) size: (u32, u32),
-    pub(super) format: wgpu::TextureFormat,
-    pub(super) texture: wgpu::Texture,
+    version: u32,
+    pub size: (u32, u32),
+    format: wgpu::TextureFormat,
+    pub texture: wgpu::Texture,
     /// Sampled in place of the render target by the material bind groups of the views drawing
     /// into it (`frame/draws.rs`).
-    pub(super) view: wgpu::TextureView,
-    pub(super) last_used: u64,
+    pub view: wgpu::TextureView,
+    last_used: u64,
 }
 
-impl FrameState {
-    /// Copies of render targets sampled by the views drawing into them (see
-    /// `ViewData::feedback`).
-    pub(super) fn prepare_feedback(&mut self, device: &wgpu::Device, assets: &RenderAssets, frame_index: u64) {
+impl TargetTextures {
+    /// Update copies of the render targets sampled while being drawn into.
+    pub fn prepare_feedback(
+        &mut self,
+        device: &wgpu::Device,
+        assets: &RenderAssets,
+        frame_index: u64,
+        targets: impl Iterator<Item = TextureHandle>,
+    ) {
         let f = self;
-        // Views sampling their own render target bind a copy of it (see `ViewData::feedback`).
-        for v in 0..f.views.len() {
-            let ViewTarget::Texture { handle, .. } = f.views[v].target else {
-                continue;
-            };
-            if !f.views[v].feedback {
-                continue;
-            }
+        for handle in targets {
             let Some(e) = assets.textures.get(handle.raw()) else {
                 continue;
             };

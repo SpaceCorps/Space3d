@@ -7,8 +7,7 @@ use crate::arena::{ArenaAlloc, Vertex};
 use crate::assets::RenderAssets;
 use crate::components::AmbientLight;
 use crate::gpu::{GrowBuffer, TrackedBuffer, Uploader};
-use crate::handles::FastMap;
-use crate::handles::{MeshHandle, TextureHandle};
+use crate::handles::MeshHandle;
 use crate::instance::InstanceBuffers;
 use crate::pipeline::{GpuCompactParams, GpuCullJob, GpuCullParams, GpuFrustum, GpuMaterial, GpuPointLight, GpuView};
 use crate::readback::CullReadback;
@@ -23,9 +22,8 @@ mod draws;
 use space3d_render_extract as extract;
 mod nodes;
 mod passes;
-mod plan;
+use space3d_render_targets::{TargetTextures, plan};
 mod prepare;
-mod targets;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -37,9 +35,8 @@ use compute::Dispatch;
 use draws::{DrawCmd, DrawKind, VertexSource};
 use extract::{ExtractState, SourceBuffer};
 pub(crate) use nodes::{NodeCache, SceneInputs};
-use plan::{CameraItem, CameraPlan, FramePostGroup, PrimaryDisplay, TargetGroup};
+use plan::{FramePlan, PrimaryDisplay};
 pub(crate) use plan::{GroupTarget, PlanWarnings};
-use targets::{Feedback, GroupTextures, ResolvedDepth};
 use views::{ViewData, ViewTarget};
 
 /// Runtime render options (resource).
@@ -138,25 +135,19 @@ pub(crate) struct FrameState {
     visible_overflow: bool,
     /// Per-instance visibility bits of the batch being CPU-culled.
     cull_mask: Vec<u64>,
-    cameras: Vec<CameraItem>,
     /// Every point light of the frame, in query order (see `views::select_point_lights`).
     point_lights: Vec<GpuPointLight>,
     /// This frame's `ShaderGlobals`, written into every camera view's uniform.
     globals: [f32; 4],
     /// Scratch of the per-view point-light selection: (squared distance, light index).
     light_order: Vec<(f32, u32)>,
-    /// The frame plan (graphics spec §1.3): target groups, post groups and every camera's
-    /// group and role (parallel to `cameras`). Kept until the next frame (capture replays).
-    groups: Vec<TargetGroup>,
-    post_groups: Vec<FramePostGroup>,
+    /// Reused camera and group plan and persistent texture storage for capture replays.
+    pub(crate) plan: FramePlan,
+    pub(crate) targets: TargetTextures,
     /// The single-sample scene depth of each post group's settings camera, for the groups
     /// running the city effects (parallel to `post_groups`, filled by the scene pass) with the
     /// view's bind group index and the dynamic offset of its `View` uniform.
     post_depths: Vec<Option<(wgpu::TextureView, usize, u32)>>,
-    camera_plans: Vec<CameraPlan>,
-    /// Scene textures of intermediate groups, by target (freed 3 frames after last use).
-    group_textures: FastMap<GroupTarget, GroupTextures>,
-    texture_generation: u64,
     /// Per-group encode state of `encode_views` (reused scratch).
     group_encode: Vec<passes::GroupEncode>,
     /// The one texture pool of the frame (spec §2.6), for post chains.
@@ -181,8 +172,6 @@ pub(crate) struct FrameState {
     node_masks: Vec<u32>,
     /// Scratch: the pass target of each slot of one node in one view.
     slot_targets: Vec<crate::node::PassTarget>,
-    /// Single-sample depths multisampled groups resolve into (graphics spec §1.6).
-    resolved_depth: FastMap<GroupTarget, ResolvedDepth>,
     /// The last primary scene view: HdrScene overlays draw after it and see its depth.
     hdr_scene_view: Option<usize>,
     draws: Vec<DrawCmd>,
@@ -195,7 +184,6 @@ pub(crate) struct FrameState {
     /// Frustum planes of every view with GPU-culled sources, in view order (written to the
     /// start of `cull_params`, before the dispatch params).
     cull_planes: Vec<GpuFrustum>,
-    feedback: FastMap<TextureHandle, Feedback>,
     args_count: u32,
     run_count: u32,
     /// Instances and (pre-cull) triangles of this frame's GPU-culled batches.
@@ -280,22 +268,18 @@ impl FrameState {
             ecs_needed: Vec::new(),
             visible_overflow: false,
             cull_mask: Vec::new(),
-            cameras: Vec::new(),
+            plan: FramePlan::default(),
+            targets: TargetTextures::default(),
             point_lights: Vec::new(),
             globals: [0.0; 4],
             light_order: Vec::new(),
-            groups: Vec::new(),
-            post_groups: Vec::new(),
             post_depths: Vec::new(),
-            camera_plans: Vec::new(),
             #[cfg(all(
                 feature = "dlss",
                 target_arch = "x86_64",
                 any(target_os = "windows", target_os = "linux")
             ))]
             temporal: None,
-            group_textures: FastMap::default(),
-            texture_generation: 0,
             group_encode: Vec::new(),
             pool: TexturePool::default(),
             info: crate::node::FrameInfo::from(crate::node::FrameInfoInit {
@@ -316,7 +300,6 @@ impl FrameState {
             force_caster_pass: None,
             node_masks: Vec::new(),
             slot_targets: Vec::new(),
-            resolved_depth: FastMap::default(),
             hdr_scene_view: None,
             draws: Vec::new(),
             jobs: Vec::new(),
@@ -324,7 +307,6 @@ impl FrameState {
             compact: None,
             scan: None,
             cull_planes: Vec::new(),
-            feedback: FastMap::default(),
             args_count: 0,
             run_count: 0,
             gpu_submitted: 0,
@@ -370,7 +352,7 @@ impl FrameState {
         [
             self.ecs_needed.capacity(),
             self.cull_mask.capacity(),
-            self.cameras.capacity(),
+            self.plan.cameras.capacity(),
             self.views.capacity(),
             self.draws.capacity(),
             self.jobs.capacity(),
@@ -378,9 +360,9 @@ impl FrameState {
             self.cull_planes.capacity(),
             self.point_lights.capacity(),
             self.light_order.capacity(),
-            self.groups.capacity(),
-            self.post_groups.capacity(),
-            self.camera_plans.capacity(),
+            self.plan.groups.capacity(),
+            self.plan.post_groups.capacity(),
+            self.plan.camera_plans.capacity(),
             self.group_encode.capacity(),
             self.view_infos.capacity(),
             self.node_masks.capacity(),
@@ -792,12 +774,14 @@ impl Renderer {
     fn primary_display(&self) -> PrimaryDisplay {
         match &self.surface {
             Some(s) => PrimaryDisplay {
+                temporal_size: None,
                 size: (s.config.width, s.config.height),
                 format: s.view_format,
                 samples: s.attachments.samples,
                 manual_srgb: s.manual_srgb,
             },
             None => PrimaryDisplay {
+                temporal_size: None,
                 size: (self.config.width, self.config.height),
                 format: crate::pipeline::OFFSCREEN_FORMAT,
                 samples: self.config.msaa_samples,

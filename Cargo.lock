@@ -6125,6 +6125,7 @@ dependencies = [
  "space3d-render-presentation",
  "space3d-render-resources",
  "space3d-render-settings",
+ "space3d-render-targets",
  "space3d-tasks",
  "thiserror 2.0.21",
  "tokio",
@@ -6290,6 +6291,21 @@ name = "space3d-render-settings"
 version = "0.2.0"
 dependencies = [
  "glam 0.34.4",
+]
+
+[[package]]
+name = "space3d-render-targets"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-core",
+ "space3d-render-data",
+ "space3d-render-pipeline",
+ "space3d-render-post",
+ "space3d-render-resources",
+ "space3d-render-settings",
+ "tracing",
+ "wgpu",
 ]
 
 [[package]]

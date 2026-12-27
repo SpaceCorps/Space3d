@@ -183,6 +183,7 @@ fn occluded_window_captures_render_the_skipped_scene_views() {
         assert_eq!(writers, if post { 2 } else { 0 }, "{what}");
         let distortion: Vec<_> = r
             .frame
+            .plan
             .cameras
             .iter()
             .filter_map(|c| r.post.distortion_view(c.id))
@@ -190,7 +191,7 @@ fn occluded_window_captures_render_the_skipped_scene_views() {
             .collect();
         assert_eq!(distortion.len(), writers, "{what}");
         let paint = |r: &Renderer| {
-            let scene = r.frame.group_textures[&GroupTarget::Primary].scene_view.clone();
+            let scene = r.frame.targets.group(GroupTarget::Primary).unwrap().scene_view.clone();
             paint_magenta(r, &scene);
             paint_magenta(r, r.offscreen.color_view.as_ref().unwrap());
             for view in &distortion {
@@ -417,7 +418,7 @@ fn distortion_buffer_holds_the_writers_output() {
         (kind, target.color),
         (crate::FrameKind::Frame, crate::DISTORTION_FORMAT)
     );
-    let camera = r.frame.cameras[0].id;
+    let camera = r.frame.plan.cameras[0].id;
     let (view, size, _) = r.post.distortion_view(camera).expect("distortion buffer");
     assert_eq!(size, (32, 24));
     let texture = view.texture();
@@ -488,7 +489,7 @@ fn distortion_buffer_is_sized_from_the_scene_rect() {
         assert_eq!(draws.lock().unwrap().len(), 1);
         let (_, actual, _) = r
             .post
-            .distortion_view(r.frame.cameras[0].id)
+            .distortion_view(r.frame.plan.cameras[0].id)
             .expect("distortion buffer");
         assert_eq!(actual, size, "{resolution:?}");
         assert_eq!(r.gpu_error_count(), 0);

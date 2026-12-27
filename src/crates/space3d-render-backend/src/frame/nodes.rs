@@ -5,12 +5,10 @@
 
 use crate::handles::FastMap;
 use crate::node::{
-    DepthAccess, DrawContext, FrameInfo, FrameLayouts, MAX_SLOTS, PassTarget, PhaseSlot, RenderNodes, RenderPhase,
-    SceneDepthRef, SceneReads, SharedNode, ViewInfo, lock_node,
+    DrawContext, FrameInfo, FrameLayouts, MAX_SLOTS, PassTarget, PhaseSlot, RenderNodes, RenderPhase, SceneDepthRef,
+    SceneReads, SharedNode, ViewInfo, lock_node,
 };
-use crate::output::OutputEncoding;
-use crate::pipeline::DEPTH_FORMAT;
-use crate::post::api::DISTORTION_FORMAT;
+use space3d_render_targets::pass::{ReadMode, ViewTargets};
 use std::sync::Arc;
 
 /// The scheduling list a slot belongs to.
@@ -272,78 +270,6 @@ pub(crate) struct NodePass<'a> {
     pub scissor: [u32; 4],
 }
 
-/// Signature of a view's scene pass (depth attached and writable; nothing bound in group 1).
-pub(crate) fn scene_target(color: wgpu::TextureFormat, samples: u32, output: OutputEncoding) -> PassTarget {
-    PassTarget::from(crate::node::PassTargetInit {
-        color,
-        samples,
-        depth: Some(DEPTH_FORMAT),
-        depth_read_only: false,
-        depth_access: DepthAccess::None,
-        output,
-    })
-}
-
-/// Signature of a single-sample SceneRead pass: depth attached read-only, or not attached.
-pub(crate) fn read_target(color: wgpu::TextureFormat, output: OutputEncoding, attached: bool) -> PassTarget {
-    PassTarget::from(crate::node::PassTargetInit {
-        color,
-        samples: 1,
-        depth: attached.then_some(DEPTH_FORMAT),
-        depth_read_only: attached,
-        depth_access: if attached {
-            DepthAccess::ReadOnlyAttached
-        } else {
-            DepthAccess::SampledOnly
-        },
-        output,
-    })
-}
-
-/// Signature of a Distortion pass (into the post group's distortion buffer; scene depth
-/// sampled when there is a single-sample one).
-pub(crate) fn distortion_target(depth: bool) -> PassTarget {
-    PassTarget::from(crate::node::PassTargetInit {
-        color: DISTORTION_FORMAT,
-        samples: 1,
-        depth: None,
-        depth_read_only: false,
-        depth_access: if depth {
-            DepthAccess::SampledOnly
-        } else {
-            DepthAccess::None
-        },
-        output: OutputEncoding::Linear,
-    })
-}
-
-/// How a view's depth-reading Transparent slots get scene depth (graphics spec §1.6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReadMode {
-    /// A single-sample SceneRead pass with the view's depth attached read-only and sampled.
-    Attached,
-    /// A single-sample SceneRead pass without a depth attachment (GL): depth sampled only.
-    Sampled,
-    /// Resolve the multisampled depth (minimum of the samples) into a single-sample depth,
-    /// then [`Self::Attached`] on the resolved color.
-    Resolved,
-    /// Inside the multisampled scene pass, far dummy bound: no soft fade.
-    InPass,
-}
-
-/// The read mode of a view drawn with `samples` samples. `rods`: read-only depth attachments;
-/// `resolve`: multisampled depth can be resolved (and a resolve target exists); `single`: no
-/// other view of the frame draws into the same multisampled attachments (a later view would
-/// load multisampled content without the single-sample pass's draws).
-pub(crate) fn read_mode(samples: u32, rods: bool, resolve: bool, single: bool) -> ReadMode {
-    match samples {
-        0 | 1 if rods => ReadMode::Attached,
-        0 | 1 => ReadMode::Sampled,
-        _ if rods && resolve && single => ReadMode::Resolved,
-        _ => ReadMode::InPass,
-    }
-}
-
 /// Everything the node steps of `prepare` (graphics spec §1.4 steps 7–8) borrow from the
 /// renderer.
 pub(crate) struct NodePrepare<'a> {
@@ -366,19 +292,6 @@ pub(crate) struct NodePrepare<'a> {
 }
 
 impl super::FrameState {
-    /// The pass signature a view's scene pass has this frame: color format, samples and the
-    /// encoding its fragments apply.
-    pub(super) fn view_pass(&self, v: usize) -> (wgpu::TextureFormat, u32, OutputEncoding) {
-        let (info, view) = (&self.view_infos[v], &self.views[v]);
-        let group = &self.groups[view.group];
-        let manual = !(group.intermediate() && view.role == crate::node::ViewRole::Scene) && group.manual_srgb;
-        (
-            info.color_format,
-            info.samples,
-            super::passes::pass_output(view.output, manual),
-        )
-    }
-
     /// Steps 7–8 (graphics spec §1.4) for render nodes: every node's `prepare` once, then per
     /// camera view every node's `prepare_view` with the targets its slots draw with there (and
     /// `prewarm` for new ones); the views' work bits, the post groups' Distortion triggers,
@@ -405,7 +318,7 @@ impl super::FrameState {
         let n = nodes.len();
         f.node_masks.clear();
         f.node_masks.resize(f.views.len() * n, 0);
-        for pg in &mut f.post_groups {
+        for pg in &mut f.plan.post_groups {
             let camera = pg.camera;
             pg.view = f.views.iter().position(|v| v.camera == camera);
             pg.distortion = false;
@@ -439,13 +352,15 @@ impl super::FrameState {
         }
         let resolve = graphics.msaa_depth_resolve;
         for v in 0..f.views.len() {
-            let t = f.view_targets(v, graphics, None);
+            let t = f
+                .plan
+                .view_targets(v, f.views[v].group, &f.view_infos[v], graphics, None);
             let (mode, distortion_group, samples) = (t.mode, t.distortion_group, t.scene.samples);
             for i in 0..n {
                 let c = &nodes.nodes[i];
                 f.slot_targets.clear();
                 f.slot_targets.extend(c.slots.iter().map(|slot| t.slot(slot)));
-                let valid = t.valid(c);
+                let valid = c.valid_mask(&t);
                 let mask = lock_node(&c.node).prepare_view(&mut crate::node::ViewPrepareContext::from(
                     crate::node::ViewPrepareContextInit {
                         device,
@@ -467,13 +382,13 @@ impl super::FrameState {
                 }
             }
             let work = nodes.work(&f.node_masks[v * n..(v + 1) * n]);
-            let fx = f.post_groups.iter().any(|p| p.view == Some(v) && p.fx.any());
+            let fx = f.plan.post_groups.iter().any(|p| p.view == Some(v) && p.fx.any());
             let work = if fx { work | work::SCREEN_FX } else { work };
             f.views[v].work = work;
             if let Some(p) = distortion_group
                 && work & work::DISTORTION != 0
             {
-                f.post_groups[p].distortion = true;
+                f.plan.post_groups[p].distortion = true;
             }
             // Resolved depth: for a SceneRead pass after a multisampled one, and for the
             // Distortion writers and HdrScene overlays reading this view's depth.
@@ -483,85 +398,27 @@ impl super::FrameState {
             if samples > 1 && resolve && wants_1x {
                 let target = group_target(&f.views[v].target);
                 let size = f.views[v].size;
-                f.ensure_resolved_depth(device, target, size, frame_index, stats);
+                f.targets
+                    .ensure_resolved_depth(device, target, size, frame_index, stats);
             }
         }
-        f.evict_resolved_depth(frame_index);
+        f.targets.evict_resolved_depth(frame_index);
     }
 }
 
-/// The pass targets a view's node slots draw with (graphics spec §1.6, §1.8).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ViewTargets {
-    pub scene: PassTarget,
-    /// Depth-reading Transparent slots: the SceneRead pass, or the scene pass (in-pass).
-    pub read: PassTarget,
-    pub mode: ReadMode,
-    /// Distortion slots (a `DepthAccess::None` target where they cannot draw).
-    pub distortion: PassTarget,
-    /// The post group whose settings camera this view is, when its Distortion phase may run.
-    pub distortion_group: Option<usize>,
-}
-
-impl ViewTargets {
-    /// The target of `slot`.
-    pub fn slot(&self, slot: &PhaseSlot) -> PassTarget {
-        match slot.phase {
-            RenderPhase::Transparent if slot.reads.contains(SceneReads::DEPTH) => self.read,
-            RenderPhase::Distortion => self.distortion,
-            _ => self.scene,
-        }
-    }
-
-    /// The slots of `node` that can draw in this view (Distortion slots only in a settings
+impl CachedNode {
+    /// The slots of this node that can draw in this view (Distortion slots only in a settings
     /// camera with distortion enabled).
-    pub fn valid(&self, node: &CachedNode) -> u32 {
-        let all = if node.slots.len() >= 32 {
+    pub(super) fn valid_mask(&self, targets: &ViewTargets) -> u32 {
+        let all = if self.slots.len() >= 32 {
             u32::MAX
         } else {
-            (1u32 << node.slots.len()) - 1
+            (1u32 << self.slots.len()) - 1
         };
-        if self.distortion_group.is_some() {
+        if targets.distortion_group.is_some() {
             all
         } else {
-            all & !node.bits[SlotList::Distortion as usize]
-        }
-    }
-}
-
-impl super::FrameState {
-    /// The targets of view `v`'s node slots this frame (its scene pass in `format` when given:
-    /// a capture's format).
-    pub(super) fn view_targets(
-        &self,
-        v: usize,
-        graphics: &crate::caps::GraphicsCaps,
-        format: Option<wgpu::TextureFormat>,
-    ) -> ViewTargets {
-        let (pass_format, samples, output) = self.view_pass(v);
-        let format = format.unwrap_or(pass_format);
-        let view = &self.views[v];
-        let single = self.groups[view.group].scene_views <= 1 || view.role == crate::node::ViewRole::Display;
-        let (rods, resolve) = (graphics.read_only_depth, graphics.msaa_depth_resolve);
-        let mode = read_mode(samples, rods, resolve, single);
-        let scene = scene_target(format, samples, output);
-        let read = match mode {
-            ReadMode::Attached | ReadMode::Resolved => read_target(format, output, graphics.sample_attached_depth),
-            ReadMode::Sampled => read_target(format, output, false),
-            ReadMode::InPass => scene,
-        };
-        // Distortion slots draw only in the settings camera of a post group with distortion
-        // enabled (never in passthrough groups), with depth when a single-sample one exists.
-        let distortion_group = self.post_groups.iter().position(|pg| {
-            pg.view == Some(v) && !pg.passthrough && pg.settings.enabled && pg.settings.distortion.enabled
-        });
-        let depth_1x = samples <= 1 || resolve;
-        ViewTargets {
-            scene,
-            read,
-            mode,
-            distortion: distortion_target(distortion_group.is_some() && depth_1x),
-            distortion_group,
+            all & !self.bits[SlotList::Distortion as usize]
         }
     }
 }
@@ -737,6 +594,9 @@ impl SceneInputs {
 mod tests {
     use super::*;
     use crate::node::{RenderNode, SlotMask};
+    use crate::output::OutputEncoding;
+    use crate::pipeline::DEPTH_FORMAT;
+    use space3d_render_targets::pass::scene_target;
 
     struct Slots(Vec<PhaseSlot>);
     impl RenderNode for Slots {
@@ -744,17 +604,6 @@ mod tests {
             &self.0
         }
         fn draw(&mut self, _: &mut wgpu::RenderPass<'static>, _: &DrawContext<'_>) {}
-    }
-
-    #[test]
-    fn read_modes_follow_the_depth_matrix() {
-        use ReadMode::*;
-        assert_eq!(read_mode(1, true, true, false), Attached);
-        assert_eq!(read_mode(1, false, false, false), Sampled);
-        assert_eq!(read_mode(4, true, true, true), Resolved);
-        assert_eq!(read_mode(4, true, true, false), InPass, "multi-view MSAA");
-        assert_eq!(read_mode(4, false, false, true), InPass, "GL + MSAA");
-        assert_eq!(read_mode(4, true, false, true), InPass, "no resolve target");
     }
 
     #[test]
