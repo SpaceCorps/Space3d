@@ -65,6 +65,80 @@ public unsafe class ModeTests
         return Assembly.Load(compiled.Dll ?? throw new InvalidOperationException(string.Join('\n', compiled.Messages)));
     }
 
+    /// <summary>Forget the commands so far, so that the next one is read.</summary>
+    static void Forget(Engine engine)
+    {
+        engine.Forget();
+        new Span<byte>(region + Wire.CommandsAt, 4096).Clear();
+    }
+
+    /// <summary>What each command in the buffer is.</summary>
+    static List<uint> Ops()
+    {
+        var at = new Span<byte>(region + Wire.CommandsAt, 4096);
+        var ops = new List<uint>();
+        for (var read = 0; BinaryPrimitives.ReadUInt32LittleEndian(at[read..]) is var first && first != 0;)
+        {
+            ops.Add(first & 0xffff);
+            read += 4 + 4 * (int)(first >> 16);
+        }
+        return ops;
+    }
+
+    [Fact]
+    public void A_match_is_looked_for_at_the_server_of_the_last_Connect()
+    {
+        var game = Compile("public sealed class Screen : Game; public sealed class AnyRoom : NetRoom;");
+        region = (byte*)NativeMemory.AllocZeroed(Wire.RegionBytes);
+        try
+        {
+            var engine = new Engine(region, &Ask) { Networked = true };
+            var net = new World(engine, game, 1).Network;
+            net.Connect("https://example.com", null);
+            Forget(engine);
+            net.Match("duel", null);
+            var (op, texts) = Command();
+            Assert.Equal((Op.NetMatch, "https://example.com"), (op, texts[0]));
+        }
+        finally
+        {
+            NativeMemory.Free(region);
+        }
+    }
+
+    [Fact]
+    public void A_match_on_the_developers_way_leaves_the_room_alone()
+    {
+        var game = Compile("public sealed class Screen : Game; public sealed class AnyRoom : NetRoom;");
+        region = (byte*)NativeMemory.AllocZeroed(Wire.RegionBytes);
+        var before = Engine.Current;
+        try
+        {
+            var engine = new Engine(region, &Ask) { Networked = true };
+            // Where the warning goes.
+            Engine.Current = engine;
+            var net = new World(engine, game, 1).Network;
+            net.Connect("ws://127.0.0.1:7777/play", "ann");
+            Forget(engine);
+            net.Match("duel", null);
+            net.Match("duel", null);
+            // Only the warning goes to the engine, once, and nothing that leaves the room.
+            Assert.Equal([Op.Log], Ops());
+            Assert.Equal((NetStatus.Connecting, ""), (net.Status, net.Why));
+
+            // Without a room, the game is told why.
+            var other = new World(engine, game, 1).Network;
+            other.Match("duel", "ws://127.0.0.1:7777/play");
+            Assert.Equal(NetStatus.Offline, other.Status);
+            Assert.Contains("has no matches", other.Why);
+        }
+        finally
+        {
+            Engine.Current = before;
+            NativeMemory.Free(region);
+        }
+    }
+
     [Fact]
     public void A_match_is_searched_for_until_the_engine_says_otherwise()
     {
