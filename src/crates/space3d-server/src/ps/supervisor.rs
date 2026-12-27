@@ -164,7 +164,9 @@ pub(super) fn run_matchmaking(svc: &Arc<PlayerService>, now: i64) {
         if !cfg.backfill {
             continue;
         }
-        for entry in svc.matchmaker.lock().searching(q) {
+        // Not in the head of the loop: the lock would be held for all of it, and the loop takes it again.
+        let waiting = svc.matchmaker.lock().searching(q);
+        for entry in waiting {
             let room = svc
                 .fleet
                 .lock()
