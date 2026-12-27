@@ -67,7 +67,58 @@ pub struct KeyEvent {
     pub repeat: bool,
 }
 
+/// winit's `key_without_modifiers` where the platform has it (Windows, macOS, X11, Wayland).
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    all(
+        unix,
+        not(any(
+            target_os = "ios",
+            target_os = "android",
+            target_os = "emscripten",
+            target_os = "redox"
+        ))
+    )
+))]
+fn key_without_modifiers(event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+    Some(event.key_without_modifiers())
+}
+
+/// Web, Android, iOS: not reported (the logical key is used instead).
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    all(
+        unix,
+        not(any(
+            target_os = "ios",
+            target_os = "android",
+            target_os = "emscripten",
+            target_os = "redox"
+        ))
+    )
+)))]
+fn key_without_modifiers(_event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
+    None
+}
+
 impl KeyEvent {
+    /// Convert a window event using the physical key resolved by the platform runner.
+    /// This keeps the OS text and modifier-free key distinct on international layouts.
+    pub fn from_winit(physical: KeyCode, event: winit::event::KeyEvent) -> Self {
+        Self {
+            physical,
+            key_without_modifiers: key_without_modifiers(&event),
+            logical_key: event.logical_key,
+            text: event.text.map(|t| t.to_string()),
+            location: event.location,
+            pressed: event.state == winit::event::ElementState::Pressed,
+            repeat: event.repeat,
+        }
+    }
+
     /// A press of `physical` that types `key` on the current layout (both
     /// [`logical_key`](Self::logical_key) and [`key_without_modifiers`](Self::key_without_modifiers);
     /// the text is the key's text, e.g. `"q"`, `" "` for Space).
