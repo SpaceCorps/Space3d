@@ -747,7 +747,7 @@ impl ServerConfig {
 
     /// Commented example config (`--print-default-config`; mirrors `deploy/server.example.toml`).
     pub fn example_toml() -> &'static str {
-        include_str!("../deploy/server.example.toml")
+        include_str!("../../space3d-server/deploy/server.example.toml")
     }
 }
 

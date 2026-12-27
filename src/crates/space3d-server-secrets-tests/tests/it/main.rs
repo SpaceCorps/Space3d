@@ -1,8 +1,8 @@
 //! What a server signs with and accepts. `/v1` and `/internal/v1` are on the player service's
 //! public port, so a server that other machines can reach must not use a value from the source.
 
-use space3d_server::config::{ConfigError, Env, Role, ServerConfig};
-use space3d_server::security::{DEV_FLEET_TOKEN, Secrets};
+use space3d_server_security::config::{ConfigError, Env, Role, ServerConfig};
+use space3d_server_security::security::{DEV_FLEET_TOKEN, Secrets};
 
 const KEYS: &str = "k1:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
