@@ -85,7 +85,8 @@ public sealed class Arena : Game
             if (lines.Count > 4) lines.RemoveAt(0);
             Ui.Text("greetings", string.Join('\n', lines), Corner.BottomLeft, 20);
         });
-        // The address is --server, or the "server" of game.json, or else the one of a server on this computer.
+        // The address is --server, or the "server" of game.json, or else on the web that of the page, or else the one
+        // of a server on this computer.
         Net.Connect();
         // Kept in the player's account: a player may write "settings". The developer's ws:// way keeps nothing.
         Net.Load("settings", saved =>
