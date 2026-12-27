@@ -2,12 +2,13 @@
 // The template game (Gem Hunt) as an Android app, built from the bundle's Android part, on the emulator that adb sees
 // (ANDROID_SERIAL picks one): installed and started, until C# says in the log that it ticks; a picture; a finger
 // dragging to the right; a second picture, in which the ball must have rolled towards the right, and the game's text
-// must be clear of the camera's cutout. A tap on the button at the top right must pause the game and another one resume
-// it. Then the app must live through being left and started again, after which the game must be paused, bold text
-// switched on, the screen off and on and the phone turned round; and a second activity must bring the game up again, in
-// a new process. Pictures and the log go to artifacts/pictures. It changes settings of the device, so it takes no
-// phone. Start the emulator with `-gpu lavapipe`: with SwiftShader (emulator 37.2) only one of the first frames reaches
-// the screen.
+// must be clear of the camera's cutout; and the finger must have been the game's mouse too. A tap on the button at the
+// top right must pause the game and another one resume it, without moving the mouse. Then the app must live through
+// being left and started again, after which the game must be paused, bold text switched on, the screen off and on and
+// the phone turned round, when the button must be clear of the cutout at that side; and a second activity must bring
+// the game up again, in a new process. Pictures and the log go to artifacts/pictures. It changes settings of the device,
+// so it takes no phone. Start the emulator with `-gpu lavapipe`: with SwiftShader (emulator 37.2) only one of the first
+// frames reaches the screen.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -37,6 +38,8 @@ const log = (...more) => run("logcat", "-d", "-v", "brief", ...more, "-s", "spac
 const pid = () => spawnSync(adb, ["shell", "pidof", app], { ...options, encoding: "utf8" }).stdout.trim();
 /** The last tick that C# said, 0 before the first one. */
 const ticks = (...more) => Number([...log(...more).matchAll(/C# tick (\d+)/g)].at(-1)?.[1] ?? 0);
+/** Where C# had the mouse when it last said its tick. */
+const mouse = () => [...log().matchAll(/C# tick \d+, mouse (-?\d+) (-?\d+)/g)].at(-1)?.slice(1).map(Number) ?? [0, 0];
 
 function fail(why) {
   console.error(`${why}\n--- the log ---\n${log()}`);
@@ -116,11 +119,13 @@ function white({ width, height, size, data }, left, top, right, bottom) {
   return { count, x: across / count, y: down / count, first };
 }
 
-/** How far the camera's cutout reaches in from the left of the screen, in pixels, as Android says it. */
+/** How far the camera's cutout reaches in from the left and from the right of the screen, in pixels, as Android says. */
 function cutout() {
   const said = shell("dumpsys", "window", "displays") + shell("dumpsys", "display");
-  const insets = [...said.matchAll(/DisplayCutout\{insets=Rect\((\d+), (\d+) - \d+, \d+\)/g)];
-  return Math.max(0, ...insets.filter(([, , top]) => top === "0").map(([, left]) => Number(left)));
+  const insets = [...said.matchAll(/DisplayCutout\{insets=Rect\((\d+), (\d+) - (\d+), \d+\)/g)]
+    .filter(([, , top]) => top === "0");
+  const most = (side) => Math.max(0, ...insets.map((found) => Number(found[side])));
+  return { left: most(1), right: most(3) };
 }
 
 /** The ball, which the camera follows (its lit side is brighter than the crates), and the gate, which stands still. */
@@ -189,8 +194,20 @@ const after = picture("android-after");
 if (!rolledEnough(after)) fail("the second picture does not show the ball rolled to the right of the gate");
 console.log(`the drag rolled the ball ${rolled(after).toFixed(0)} pixels to the right of the gate`);
 
+/** A finger is the mouse too, but not one on a button: after `what`, C# still has the mouse where the drag ended. */
+async function mouseStayed(what) {
+  const from = ticks();
+  await until(`word from C# after ${what}`, 120, () => ticks() > from);
+  const [x, y] = mouse();
+  console.log(`after ${what}, the game has the mouse at ${x},${y}`);
+  if (Math.abs(x - to) > width * 0.1 || Math.abs(y - height * 0.75) > height * 0.1) {
+    fail(`the game's mouse is not where the drag ended, ${to},${height * 0.75}`);
+  }
+}
+await mouseStayed("the drag");
+
 // The count of gems, at the top left, begins to the right of the cutout.
-const notch = cutout();
+const notch = cutout().left;
 if (!notch) fail("Android reports no cutout at the left, so the picture would say nothing about one");
 const text = after.white(0, 0, 0.3, 0.2);
 console.log(`the cutout takes ${notch} pixels at the left, and the game's text begins at ${text.first}`);
@@ -217,6 +234,7 @@ async function press(paused, what) {
 await press(true, "word that the game is paused after a tap on its button");
 await press(false, "game going on after another tap");
 console.log(`taps on the button at ${button.x.toFixed(0)},${button.y.toFixed(0)} paused the game and resumed it`);
+await mouseStayed("the taps on the button");
 
 /** The same process as before goes on with the game. */
 async function livesThrough(what) {
@@ -258,6 +276,15 @@ await until("picture of the game the right way up", 60, () => {
   const shot = picture("android-turned");
   return shows(shot) && shot.ball.y > shot.gate.y;
 });
+// The cutout is now at the right. The button has moved away from it, and stands as far from it as it did from the edge.
+const edge = cutout().right;
+if (!edge) fail("Android reports no cutout at the right after the turn");
+let label;
+await until("move of the button away from the cutout at the right", 60, () => {
+  label = picture("android-turned").white(0.75, (button.y - 15) / height, 1, (button.y + 15) / height);
+  return label.count >= 10 && Math.abs(width - edge - label.x - (width - button.x)) < width * 0.02;
+});
+console.log(`the cutout takes ${edge} pixels at the right, and the button stands at ${label.x.toFixed(0)}`);
 shell("settings", "delete", "system", "user_rotation");
 shell("settings", "delete", "system", "accelerometer_rotation");
 
