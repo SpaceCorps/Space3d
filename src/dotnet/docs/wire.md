@@ -2,7 +2,7 @@
 
 Made by space3d-dotnet-gen from src/crates/space3d-dotnet-wire. Do not edit.
 
-Layout hash: `0250e6acdb2e1a53`
+Layout hash: `11cebc9cbf71092a`
 
 ## Numbers
 
@@ -58,6 +58,7 @@ Layout hash: `0250e6acdb2e1a53`
 | DATA_FAILED | 0 |
 | DATA_VALUE | 1 |
 | DATA_DONE | 2 |
+| DATA_SCORES | 3 |
 
 ## Operations
 
@@ -82,13 +83,15 @@ Below 64: commands. From 64 on: direct calls.
 | NET_LOAD | 15 | url text, name text, profile text, folder text, id u32, key text |
 | NET_SAVE | 16 | url text, name text, profile text, folder text, id u32, key text, value text |
 | NET_NAME | 17 | url text, name text, profile text, folder text |
+| NET_LEADERBOARD | 18 | url text, name text, profile text, folder text, id u32, board text, top u32 |
+| NET_MY_SCORE | 19 | url text, name text, profile text, folder text, id u32, board text |
 | DESCRIBE | 64 | path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value))) |
 | RAYS | 65 | count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) -> count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3) |
 | FLUSH | 66 | -> nothing |
 | NET_POLL | 67 | -> status u32, more u32, player lo u32, player hi u32, reason text, then records (NET_CAME, NET_WENT, NET_CHANGED, NET_MESSAGE) |
 | NET_STATE | 68 | id u32, state u32 -> there u32, then the bytes |
 | NET_ACCOUNT | 69 | -> owns u32, status u32, reason text, name text |
-| NET_DATA | 70 | -> there u32, id u32, outcome u32, text |
+| NET_DATA | 70 | -> there u32, id u32, outcome u32, then text, or for DATA_SCORES: count u32, count x (rank lo u32, rank hi u32, score lo u32, score hi u32, me u32, name text) |
 
 ## Header (48 bytes)
 

@@ -5624,6 +5624,7 @@ dependencies = [
  "space3d-box-select",
  "space3d-component-values",
  "space3d-core",
+ "space3d-editor-browser",
  "space3d-editor-model",
  "space3d-editor-protocol",
  "space3d-editor-reports",
@@ -5654,6 +5655,20 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-editor-browser"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-tools",
+ "space3d-tasks",
+ "tempfile",
+ "tracing",
  "web-time",
 ]
 
@@ -5768,6 +5783,14 @@ dependencies = [
  "space3d-placement",
  "space3d-render",
  "space3d-scene",
+]
+
+[[package]]
+name = "space3d-gamepad"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-input",
 ]
 
 [[package]]
@@ -6090,6 +6113,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "pollster",
  "space3d-core",
+ "space3d-gamepad",
  "space3d-input",
  "space3d-render",
  "space3d-tasks",
@@ -6111,6 +6135,24 @@ version = "0.2.0"
 dependencies = [
  "space3d-core",
  "space3d-platform",
+]
+
+[[package]]
+name = "space3d-player-services"
+version = "0.2.0"
+dependencies = [
+ "async-channel",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "space3d-db",
+ "space3d-net",
+ "space3d-replication-protocol",
+ "space3d-tasks",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+ "web-time",
 ]
 
 [[package]]
@@ -6364,16 +6406,14 @@ dependencies = [
  "serde_json",
  "smallvec",
  "space3d-core",
- "space3d-db",
  "space3d-net",
+ "space3d-player-services",
  "space3d-replication",
  "space3d-replication-protocol",
  "space3d-replication-schema",
  "space3d-replication-transport",
- "space3d-tasks",
  "thiserror 2.0.21",
  "tracing",
- "uuid",
  "web-time",
 ]
 

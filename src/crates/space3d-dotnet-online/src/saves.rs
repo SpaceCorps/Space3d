@@ -1,11 +1,11 @@
-//! The player's saved data and name, with a room or without one: one load, save or new name after another, each
-//! signing in first when need be. A call that fails is answered with why; nothing is tried again.
+//! The player's saved data, name and leaderboards, with a room or without one: one load, save, leaderboard or new name
+//! after another, each signing in first when need be. A call that fails is answered with why; nothing is tried again.
 
+use crate::account::Score;
 use crate::requests::MOST_WHY;
 use crate::signer::Signer;
 use crate::way::Build;
 use crate::{Account, Address, Trouble};
-use space3d_dotnet_wire as wire;
 use space3d_tasks::{Task, TaskState, spawn};
 use std::collections::VecDeque;
 
@@ -43,30 +43,36 @@ impl Key {
 pub(crate) enum What {
     Load(String),
     Save(String, String),
+    /// The best of a board: its name, and how many.
+    Leaderboard(String, u16),
+    /// The player's own row of a board.
+    MyScore(String),
     /// The name of the account becomes that of [`Who`].
     Rename,
 }
 
-/// What C# is told of a load or a save.
+/// What a call found.
+pub(crate) enum Found {
+    /// What a load read; `None` when nothing is saved there, and after a save.
+    Value(Option<String>),
+    /// The rows of a leaderboard; of the player's own at most one.
+    Scores(Vec<Score>),
+}
+
+/// What C# is told of a call.
 pub(crate) struct Answer {
     pub id: u32,
-    /// `DATA_FAILED` and the others.
-    pub outcome: u32,
-    /// The value, or why it did not work.
-    pub text: String,
+    /// What it found, or why it did not work.
+    pub found: Result<Found, String>,
 }
 
 impl Answer {
-    fn new(id: u32, outcome: Result<Option<String>, String>) -> Self {
-        let (outcome, text) = match outcome {
-            Ok(Some(value)) => (wire::DATA_VALUE, value),
-            Ok(None) => (wire::DATA_DONE, String::new()),
-            Err(mut why) => {
-                why.truncate(why.floor_char_boundary(MOST_WHY));
-                (wire::DATA_FAILED, why)
-            }
-        };
-        Self { id, outcome, text }
+    fn new(id: u32, found: Result<Found, String>) -> Self {
+        let found = found.map_err(|mut why| {
+            why.truncate(why.floor_char_boundary(MOST_WHY));
+            why
+        });
+        Self { id, found }
     }
 }
 
@@ -79,7 +85,7 @@ enum Signed {
 /// What a call gives back: the account to keep, and the answer.
 struct Done {
     account: Option<Account>,
-    outcome: Result<Option<String>, String>,
+    outcome: Result<Found, String>,
 }
 
 struct Busy {
@@ -111,7 +117,7 @@ impl Saves {
                 |other: &Who| (&other.url, &other.profile, &other.folder) == (&who.url, &who.profile, &who.folder);
             self.waiting.retain(|(id, other, _)| *id != 0 || !same(other));
         } else if self.waiting.iter().filter(|(id, ..)| *id != 0).count() >= MOST_WAITING {
-            let why = "too many loads and saves wait their turn";
+            let why = "too many loads, saves and leaderboards wait their turn";
             self.answers.push_back(Answer::new(id, Err(why.into())));
             return;
         }
@@ -241,7 +247,11 @@ fn server(who: &Who, what: &What) -> Result<Address, String> {
         return Err("a value is at most 16 KiB of text".into());
     }
     if who.url.starts_with("ws://") || who.url.starts_with("wss://") {
-        return Err("saved data needs a server with accounts: connect with https://host".into());
+        let needs = match what {
+            What::Leaderboard(..) | What::MyScore(_) => "leaderboards need",
+            _ => "saved data needs",
+        };
+        return Err(format!("{needs} a server with accounts: connect with https://host"));
     }
     Address::parse(&who.url)
 }
@@ -264,9 +274,14 @@ async fn run(signed: Signed, name: String, what: What) -> Done {
         }
     };
     let outcome = match what {
-        What::Load(key) => account.load(&key).await,
-        What::Save(key, value) => account.save(&key, value).await.map(|()| None),
-        What::Rename => account.rename(&name).await.map(|()| None),
+        What::Load(key) => account.load(&key).await.map(Found::Value),
+        What::Save(key, value) => account.save(&key, value).await.map(|()| Found::Value(None)),
+        What::Leaderboard(board, top) => account.leaderboard(&board, top).await.map(Found::Scores),
+        What::MyScore(board) => {
+            let row = account.my_score(&board).await;
+            row.map(|row| Found::Scores(row.into_iter().collect()))
+        }
+        What::Rename => account.rename(&name).await.map(|()| Found::Value(None)),
     };
     Done {
         account: Some(account),

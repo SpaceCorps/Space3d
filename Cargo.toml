@@ -82,6 +82,7 @@ space3d-dotnet-server = { path = "src/crates/space3d-dotnet-server" }
 space3d-dotnet-client = { path = "src/crates/space3d-dotnet-client" }
 space3d-dotnet-online = { path = "src/crates/space3d-dotnet-online" }
 space3d-input = { path = "src/crates/space3d-input" }
+space3d-gamepad = { path = "src/crates/space3d-gamepad" }
 space3d-platform = { path = "src/crates/space3d-platform" }
 space3d-ui-theme = { path = "src/crates/space3d-ui-theme" }
 space3d-ui = { path = "src/crates/space3d-ui" }
@@ -89,10 +90,12 @@ space3d-editor-model = { path = "src/crates/space3d-editor-model" }
 space3d-editor-scene = { path = "src/crates/space3d-editor-scene" }
 space3d-editor-tools = { path = "src/crates/space3d-editor-tools" }
 space3d-editor-viewport = { path = "src/crates/space3d-editor-viewport" }
+space3d-editor-browser = { path = "src/crates/space3d-editor-browser" }
 space3d-editor = { path = "src/crates/space3d-editor" }
 space3d-stories = { path = "src/crates/space3d-stories" }
 space3d-test-image = { path = "src/crates/space3d-test-image" }
 space3d-test = { path = "src/crates/space3d-test" }
+space3d-player-services = { path = "src/crates/space3d-player-services", default-features = false }
 space3d-replication-protocol = { path = "src/crates/space3d-replication-protocol" }
 space3d-replication-schema = { path = "src/crates/space3d-replication-schema" }
 space3d-replication-transport = { path = "src/crates/space3d-replication-transport" }

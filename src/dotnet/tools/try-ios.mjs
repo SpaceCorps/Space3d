@@ -24,7 +24,7 @@ const stdout = path.join(pictures, "ios-stdout.log"), stderr = path.join(picture
 mkdirSync(pictures, { recursive: true });
 const started = Date.now();
 /** The simulator of this run, once there is one, and the app's process in it. */
-let device, pid;
+let device, pid, display;
 
 /** `xcrun simctl`, given up after `seconds`: a simulator can hang. */
 const simctl = (seconds, args, env) => execFileSync("xcrun", ["simctl", ...args], {
@@ -41,9 +41,13 @@ function boot() {
   if (!runtime) throw new Error("there is no iOS simulator runtime");
   const types = runtime.supportedDeviceTypes?.length ? runtime.supportedDeviceTypes
     : JSON.parse(simctl(180, ["list", "devicetypes", "--json"])).devicetypes;
-  const type = types.find((t) => t.name === "iPhone 18 Pro") ?? types.filter((t) => t.name.startsWith("iPhone")).at(-1);
+  // The list can end with iPhone Duo. Its two displays make simctl screenshot ambiguous.
+  const type = types.find((t) => t.name === "iPhone 18 Pro")
+    ?? types.filter((t) => /^iPhone [0-9]/.test(t.name)).at(-1)
+    ?? types.filter((t) => t.name.startsWith("iPhone")).at(-1);
   if (!type) throw new Error(`${runtime.name} has no iPhone`);
   console.log(`a new simulator: ${type.name}, ${runtime.name}`);
+  display = type.name === "iPhone Duo" ? ["--display=1"] : [];
   device = simctl(180, ["create", "space3d-gemhunt", type.identifier, runtime.identifier]).trim();
   simctl(180, ["boot", device]);
   simctl(480, ["bootstatus", device, "-b"]);
@@ -159,7 +163,7 @@ const gate = (r, g, b) => r > 80 && g < r * 0.4 && b < r * 0.55;
 /** A picture of the screen, kept as ios.png, and whether the game is on it. */
 function picture() {
   const file = path.join(pictures, "ios.png");
-  simctl(120, ["io", device, "screenshot", "--type=png", file]);
+  simctl(120, ["io", device, "screenshot", "--type=png", ...display, file]);
   const shot = pixels(readFileSync(file));
   const [oranges, gates] = [share(shot, orange), share(shot, gate)];
   const percent = (part) => `${(part * 100).toFixed(2)} %`;

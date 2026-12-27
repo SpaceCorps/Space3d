@@ -1,0 +1,12 @@
+[package]
+name = "space3d-gamepad"
+description = "Space3d gamepad event filtering and Android controller mapping"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-input.workspace = true
+glam.workspace = true

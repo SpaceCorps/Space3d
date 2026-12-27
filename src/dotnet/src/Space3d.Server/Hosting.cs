@@ -84,10 +84,11 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
         Of(room).Call(ctx, tick, static (hosted, t) => hosted.Room.RunStart(t), error, errorRoom);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    static uint Joined(nint room, nint ctx, ulong player, byte* name, uint nameLength, byte* error, uint errorRoom)
+    static uint Joined(nint room, nint ctx, ulong player, byte* name, uint nameLength, int team, double rating, byte* error, uint errorRoom)
     {
-        var who = new NetPlayer(player, Encoding.UTF8.GetString(name, (int)nameLength));
-        return Of(room).Call(ctx, who, static (hosted, p) => hosted.Room.RunJoined(p), error, errorRoom);
+        var got = (who: new NetPlayer(player, Encoding.UTF8.GetString(name, (int)nameLength)), team, rating);
+        return Of(room).Call(ctx, got,
+            static (hosted, j) => hosted.Room.RunJoined(j.who, j.team, j.rating), error, errorRoom);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -232,5 +233,26 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
             fixed (byte* k = name, v = text)
                 return Native.s3ds_save(context, player, k, (uint)name.Length, v, (uint)text.Length) != 0;
         }
+
+        public override bool SubmitScore(ulong player, string board, long score)
+        {
+            var name = Encoding.UTF8.GetBytes(board);
+            fixed (byte* b = name) return Native.s3ds_submit_score(context, player, b, (uint)name.Length, score) != 0;
+        }
+
+        public override bool EndMatch(ReadOnlySpan<MatchPlayer> players, int winningTeam)
+        {
+            fixed (MatchPlayer* p = players) return Native.s3ds_end_match(context, p, (uint)players.Length, winningTeam) != 0;
+        }
+
+        public override void Close(string why)
+        {
+            var bytes = Encoding.UTF8.GetBytes(why);
+            fixed (byte* p = bytes) Native.s3ds_close(context, p, (uint)bytes.Length);
+        }
+
+        public override bool IsOpen() => Native.s3ds_is_open(context) != 0;
+
+        public override void SetOpen(bool open) => Native.s3ds_set_open(context, open ? 1u : 0);
     }
 }
