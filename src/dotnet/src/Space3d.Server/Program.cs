@@ -7,7 +7,8 @@ namespace Space3d.Server;
 /// <c>Space3d.Server [game folder] [--config file] [--role role] [--check-config] [--print-default-config]</c>, or
 /// <c>Space3d.Server healthcheck [--ready] [--url url]</c>.
 /// <para>
-/// The folder holds game.json and the game's dll; without one it is <c>game</c> beside the server. The other
+/// The folder holds game.json and the game's dll; without one it is <c>game</c> beside the server, or else
+/// <c>page/game</c> there: the web page that <c>dotnet build</c> makes, which the Docker image serves. The other
 /// arguments, the config file and the SPACE3D__SECTION__KEY environment are the engine's (see
 /// src/crates/space3d-server/deploy/server.example.toml). The server runs until SIGTERM, Ctrl+C or an admin drain.
 /// </para>
@@ -35,7 +36,7 @@ internal static class Program
         // These ask something and start nothing.
         if (rest is ["healthcheck", ..] || rest.Any(arg => arg is "--help" or "-h" or "--print-default-config"))
             return Hosting.Run(null, rest);
-        var folder = TakeFolder(rest) ?? Path.Combine(AppContext.BaseDirectory, "game");
+        var folder = TakeFolder(rest) ?? DefaultFolder();
         var game = GameFolder.Load(Path.GetFullPath(folder), Bundle());
         // The engine's server handles these and drains; .NET must not end the process under it.
         using var term = System.Runtime.InteropServices.PosixSignalRegistration.Create(
@@ -43,6 +44,14 @@ internal static class Program
         using var interrupt = System.Runtime.InteropServices.PosixSignalRegistration.Create(
             System.Runtime.InteropServices.PosixSignal.SIGINT, signal => signal.Cancel = true);
         return Hosting.Run(new Hosting(NetProtocol.Of(game.Code)), rest);
+    }
+
+    /// <summary><c>game</c> beside the server, or else <c>page/game</c> if only that is there.</summary>
+    static string DefaultFolder()
+    {
+        var game = Path.Combine(AppContext.BaseDirectory, "game");
+        var page = Path.Combine(AppContext.BaseDirectory, "page", "game");
+        return !Directory.Exists(game) && Directory.Exists(page) ? page : game;
     }
 
     /// <summary>The first argument that is no flag nor a flag's value, taken out.</summary>
