@@ -1,6 +1,6 @@
 //! A room driven by frame time (a listen server, or a test) runs as many ticks in an update as
 //! the frame was long: none, one or several. Nothing that is sent "every n ticks" may depend on
-//! which ticks the updates end on.
+//! which ticks the updates end on, and nothing that is simulated on how many an update ran.
 
 use crate::bounds::Cheat;
 use crate::game::{Protocol, Rules};
@@ -54,6 +54,26 @@ fn snapshots_keep_arriving_when_every_update_runs_two_ticks_from_an_odd_one() {
     }
     assert!(arrived >= 115, "{arrived} new snapshots from 120 updates");
     h.assert_converged(c).unwrap();
+}
+
+/// Moves every pawn at 2 m/s: 16.7 mm a tick at 120 Hz, which the codec's millimetres round.
+fn drift(ctx: &mut SystemCtx) {
+    let dt = ctx.resources.expect::<SimTime>().dt_secs();
+    for t in ctx.world.query_mut::<&mut Transform>().with::<&Simulated>() {
+        t.translation.z += 2.0 * dt;
+    }
+}
+
+#[test]
+fn a_predicting_player_is_not_corrected_when_every_update_runs_two_ticks() {
+    // The client rounds its prediction after every tick: so must the room, within an update too.
+    let (mut h, c) = room(120.0, Tick::ZERO);
+    h.server_mut().add_sim_system("frames::drift", drift);
+    h.client_mut(c).add_sim_system("frames::drift", drift);
+    h.step_ticks(120);
+    let corrected = h.client_net(c).stats().rollbacks;
+    h.step_ticks(120);
+    assert_eq!(h.client_net(c).stats().rollbacks - corrected, 0);
 }
 
 #[test]

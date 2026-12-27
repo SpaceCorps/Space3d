@@ -9,9 +9,9 @@
 //! | stage | system | work |
 //! |---|---|---|
 //! | PreUpdate | `replication::server_receive` | drain [`NetInbox`] (≤ `max_inbound_per_tick`): joins/resumes → Welcome/Reject + events; packets → acks, RTT, inputs → `InputBuffer`, messages → `Events<FromClient<M>>`, control; closes → resume grace |
-//! | FixedUpdate | `replication::server_tick` | `tick += 1`; write `PlayerInput<I>` (buffered / repeated / neutral) onto `ControlledBy` entities; run [`crate::sim::SimSchedule`]; quantize-authoritative write-back |
+//! | FixedUpdate | `replication::server_tick` | any tick after the first of an update quantizes what the one before left; `tick += 1`; write `PlayerInput<I>` (buffered / repeated / neutral) onto `ControlledBy` entities; run [`crate::sim::SimSchedule`] |
 //! | PostUpdate | `core::propagate_transforms` (core) | |
-//! | Render | `replication::server_collect` | on send ticks: assign `NetId`s, detect despawns, encode every replicated component once, compare bytes → `changed_tick` |
+//! | Render | `replication::server_collect` | quantize-authoritative write-back; on send ticks: assign `NetId`s, detect despawns, encode every replicated component once, compare bytes → `changed_tick` |
 //! | Render | `replication::server_send` | on send ticks, per client: interest → priority → budgeted snapshot + queued messages + pongs → `LinkTx::send`; flow control on backlog |
 //!
 //! The headless server has no renderer, so `Stage::Render` runs after every game `PostUpdate`
@@ -466,6 +466,9 @@ pub struct NetServer {
     /// The last send tick, and whether this update is one (see [`NetServer::begin_send`]).
     last_send: Tick,
     pub(crate) send_due: bool,
+    /// A tick ran and `server_collect` has not quantized since: a tick that finds this set is
+    /// not the first of its update, and quantizes before it simulates.
+    pub(crate) unquantized: bool,
     stall: stall::StallWatch,
 }
 
@@ -498,6 +501,7 @@ impl NetServer {
             tick_started_at: Duration::ZERO,
             last_send: Tick::ZERO,
             send_due: false,
+            unquantized: false,
             stall: Default::default(),
         }
     }

@@ -336,8 +336,9 @@ pub(crate) fn quantize_all(world: &mut World, registry: &ReplicationRegistry, id
     }
 }
 
-/// The `replication::server_collect` system (Render): authoritative quantization every update,
-/// change collection on send ticks (decided here, for `replication::server_send` too).
+/// The `replication::server_collect` system (Render): authoritative quantization every update
+/// (between the ticks of one, `server_tick` does it), change collection on send ticks (decided
+/// here, for `replication::server_send` too).
 pub(crate) fn server_collect(ctx: &mut SystemCtx) {
     let world = &mut *ctx.world;
     ctx.resources.scope::<NetServer, _>(|res, server| {
@@ -348,6 +349,7 @@ pub(crate) fn server_collect(ctx: &mut SystemCtx) {
             return;
         }
         quantize_all(world, registry, &server.ids);
+        server.unquantized = false;
         if server.begin_send() {
             let tick = server.tick;
             server.cache.collect(tick, world, registry, &mut server.ids);
