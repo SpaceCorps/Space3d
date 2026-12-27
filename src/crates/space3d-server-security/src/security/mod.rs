@@ -1,5 +1,8 @@
 //! Security building blocks: signed tokens, passwords, rate limits, bans, client-IP resolution.
 
+// Preserve existing per-module log filters for the server's configuration warnings.
+const LOG_TARGET: &str = "space3d_server::security";
+
 pub mod bans;
 pub mod netaddr;
 #[cfg(feature = "password-auth")]
@@ -121,11 +124,11 @@ impl Secrets {
         } else if let Some(spec) = env(&s.keys_env).filter(|v| !v.trim().is_empty()) {
             KeyRing::from_spec(&s.signing_kid, &spec).map_err(|e| invalid("security.keys_env", e))?
         } else if public_dev_values_allowed {
-            tracing::warn!("no signing keys configured: using the PUBLIC dev key ring (dev only)");
+            tracing::warn!(target: LOG_TARGET, "no signing keys configured: using the PUBLIC dev key ring (dev only)");
             KeyRing::dev_default()
         } else if !prod && config.role == Role::AllInOne && fleet_token.is_none() {
             // Nothing else has to know the keys of a process that is the whole server.
-            tracing::warn!(
+            tracing::warn!(target: LOG_TARGET,
                 "no signing keys configured on a server others can reach: made random ones for this run \
                  (set {} to keep players signed in across restarts)",
                 s.keys_env
@@ -150,7 +153,7 @@ impl Secrets {
             // the same, and a random token keeps it shut.
             None if config.role == Role::AllInOne => random_token(),
             None if public_dev_values_allowed => {
-                tracing::warn!("no fleet token configured: using the PUBLIC dev fleet token (dev only)");
+                tracing::warn!(target: LOG_TARGET, "no fleet token configured: using the PUBLIC dev fleet token (dev only)");
                 DEV_FLEET_TOKEN.to_owned()
             }
             None => {

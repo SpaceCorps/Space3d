@@ -277,6 +277,18 @@ cold builds and game linking. Run on an idle machine. If Cargo reports a lock wa
 the script discards that sample and retries for up to nine attempts per case. Check
 the sample counts and compiler output before comparing medians.
 
+## Editing dedicated server configuration and security
+
+Use `cargo test --locked --profile iterate -p space3d-server-security --lib` for settings,
+room tickets, passwords, bans and rate limits. Add `--no-default-features` to check the
+build without password authentication. For the eight secret-loading scenarios, run
+`cargo test --locked --profile iterate -p space3d-server-secrets-tests --test it`.
+Both targets build independently of the server executable and database.
+
+The server still exposes `space3d_server::config`, `space3d_server::security` and
+`space3d_server::game::RoomSpec`. Run `cargo test --locked --profile iterate -p space3d-server`
+to check the integration with the room manager and player service.
+
 ## Editing assets and multiplayer code
 
 Games can keep their existing imports. For example, `space3d_assets::edit::mesh::subdivide`

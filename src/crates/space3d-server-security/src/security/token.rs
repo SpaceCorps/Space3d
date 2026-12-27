@@ -11,7 +11,7 @@
 //! leeway (default 5 s). Rotation: add `k2` everywhere, switch `signing_kid` on the player
 //! service, remove `k1` after the longest token TTL (tickets: 60 s; sessions: 1 h).
 
-use crate::game::RoomSpec;
+use crate::RoomSpec;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};

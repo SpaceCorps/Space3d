@@ -91,6 +91,7 @@ space3d-replication-transport = { path = "src/crates/space3d-replication-transpo
 space3d-replication = { path = "src/crates/space3d-replication" }
 space3d-server = { path = "src/crates/space3d-server" }
 space3d-server-ops = { path = "src/crates/space3d-server-ops" }
+space3d-server-security = { path = "src/crates/space3d-server-security", default-features = false }
 space3d-particle-data = { path = "src/crates/space3d-particle-data" }
 space3d-particle-sim = { path = "src/crates/space3d-particle-sim" }
 space3d-particles = { path = "src/crates/space3d-particles" }
