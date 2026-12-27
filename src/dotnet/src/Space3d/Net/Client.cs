@@ -40,9 +40,9 @@ public static class Net
 
     /// <summary>
     /// Join a room of the game's server. The address is the player program's <c>--server</c> (on the page
-    /// <c>?server=</c>), or else <paramref name="url"/>, or else the "server" of game.json, or else, on a page of
-    /// another computer, where the page is (the server can serve it), or else <c>http://127.0.0.1:7777</c>.
-    /// <c>https://host[:port]</c> is a server with accounts (<c>http://</c> only for this
+    /// <c>?server=</c>), or else <paramref name="url"/>, or else the "server" of game.json, or else, on a web page,
+    /// where the page is, if the game server serves it or it is of another computer, or else
+    /// <c>http://127.0.0.1:7777</c>. <c>https://host[:port]</c> is a server with accounts (<c>http://</c> only for this
     /// computer): the player is a guest account, kept on this device, and the server gives it a room. <c>ws://</c> or
     /// <c>wss://</c> with <c>/play</c> is the developer's way, with just a name, which a server allows only on this
     /// computer. The name is <c>--name</c>, or else <paramref name="name"/>, or else the account's own (on the
@@ -456,7 +456,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     /// The server that a web page at <paramref name="origin"/> takes when nothing names one: the page's own, as a
     /// game's server serves its page. Not for a page of this computer, which a tool such as <c>tools/serve.mjs</c>
     /// serves while the server is at <see cref="Local"/>; but on that port it is the server itself, at whatever name.
-    /// Null for none.
+    /// Null for none. (A game server says of its own page that it is one, at any port: web/main.js.)
     /// </summary>
     internal static string? PageServer(string? origin)
     {

@@ -5,6 +5,7 @@
 use space3d_core::App;
 use space3d_server::config::{Role, ServerConfig};
 use space3d_server::game::{GameDefinition, RoomSpec};
+use space3d_server::gs::GameServerHandle;
 use space3d_server::security::Secrets;
 use space3d_server::{BuildOptions, ConfigError, ServerError, ServerMain};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -63,8 +64,8 @@ fn start(config: ServerConfig) -> Result<App, ServerError> {
         .build()
 }
 
-/// The status and the body of `GET path`.
-fn ask(addr: SocketAddr, path: &str) -> (u16, Vec<u8>) {
+/// The head and the body of the answer to `GET path`.
+fn reply(addr: SocketAddr, path: &str) -> (String, Vec<u8>) {
     let request = format!("GET {path} HTTP/1.1\r\nhost: {addr}\r\nconnection: close\r\n\r\n");
     let mut stream = TcpStream::connect(addr).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
@@ -72,9 +73,19 @@ fn ask(addr: SocketAddr, path: &str) -> (u16, Vec<u8>) {
     let mut bytes = Vec::new();
     stream.read_to_end(&mut bytes).unwrap();
     let end = bytes.windows(4).position(|w| w == b"\r\n\r\n").expect("a whole reply");
-    let head = String::from_utf8_lossy(&bytes[..end]);
-    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
-    (status, bytes[end + 4..].to_vec())
+    let head = String::from_utf8_lossy(&bytes[..end]).to_ascii_lowercase();
+    (head, bytes[end + 4..].to_vec())
+}
+
+/// The status and the body of `GET path`.
+fn ask(addr: SocketAddr, path: &str) -> (u16, Vec<u8>) {
+    let (head, body) = reply(addr, path);
+    (head.split(' ').nth(1).unwrap().parse().unwrap(), body)
+}
+
+/// Whether the answer to `GET path` says that the player API is where the page is.
+fn marked(addr: SocketAddr, path: &str) -> bool {
+    reply(addr, path).0.contains("\r\nx-space3d-player-api: 1")
 }
 
 /// The status line of the answer to a WebSocket upgrade of `/play`, asked by a page at `origin` (none: no browser).
@@ -109,6 +120,8 @@ fn the_page_and_what_the_server_did_before_are_on_one_address() {
     assert!(health == b"ok" || health == b"unhealthy");
     assert_eq!(ask(addr, "/internal/v1/checkpoints").0, 401);
     assert_eq!(ask(addr, "/.env").0, 404);
+    // By this the page knows its server, at whatever name and port it was opened.
+    assert!(marked(addr, "/game/game.json"));
 }
 
 #[test]
@@ -118,9 +131,13 @@ fn the_server_page_may_join_though_only_other_pages_are_listed() {
     let mut config = config(dir.path());
     config.game.allowed_origins = vec!["https://listed.example".into()];
     let addr = config.game.bind;
-    let _server = start(config).expect("server starts");
+    let server = start(config).expect("server starts");
 
     let own = format!("http://{addr}");
+    // The upgrade is not all: the gatekeeper asks again about each link that the listener lets through.
+    let gate = server.resources.expect::<GameServerHandle>().gate.clone();
+    let listed = gate.lock().config().allowed_origins.clone();
+    assert!(listed.contains(&own), "{listed:?}");
     for origin in [Some(own.as_str()), Some("https://listed.example"), None] {
         let answer = upgrade(addr, origin);
         assert!(answer.starts_with("HTTP/1.1 101"), "{origin:?}: {answer}");
@@ -141,6 +158,7 @@ fn without_a_page_the_list_of_origins_is_as_given() {
     let answer = upgrade(addr, Some(&format!("http://{addr}")));
     assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
     assert_eq!(ask(addr, "/").0, 404);
+    assert!(!marked(addr, "/ping"));
 }
 
 #[test]

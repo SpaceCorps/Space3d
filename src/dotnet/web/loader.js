@@ -197,7 +197,8 @@ export async function load({ engine, dotnet, onError, onProblem }) {
     /**
      * Start the game in this dll; what ran before is cleared away. `itsLines` is what the compile service wrote beside
      * it. Of a multiplayer game, `server` and `name` are the address and the name as the page was told them,
-     * `gameServer` the "server" of its game.json, and `origin` where the page is.
+     * `gameServer` the "server" of its game.json (or else where a game server's own page is), and `origin` where the
+     * page is.
      */
     play(dll, seed = 1, itsLines = {}, { server, name, gameServer, origin } = {}) {
       lines = itsLines;

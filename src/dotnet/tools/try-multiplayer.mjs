@@ -11,8 +11,8 @@
 // leaderboard the score that the room submitted then. Desktop players then both press M, and have to be matched into a
 // duel, one on each team. Then alice makes a lobby with H, bob types its code, both say ready, and the two of them have
 // to get a room of their own, which the server knows for a lobby's. With --web and --accounts the server serves the
-// page too, and carol opens it at the server's own address: she has to sign in there, with no CORS for that address.
-// With --web the page is also asked for a game of another origin, which it has to refuse.
+// page too, and carol opens it at the server's own address: she has to sign in there, told no address and with no CORS
+// for that one. With --web the page is also asked for a game of another origin, which it has to refuse.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh; --web also tools/build-site.mjs. With --image the server is the Docker
 // image of tools/try-image.mjs, on the network of this computer (Linux); with --accounts as it is set for production.
@@ -103,8 +103,8 @@ const freePort = () => new Promise((done, failed) => {
   });
 });
 
-/** Passes connections of `at` (0: a free port) on to `port`, and can cut all of them, as a network does. */
-async function proxy(port, at = 0) {
+/** Passes connections of a free port on to `port`, and can cut all of them, as a network does. */
+async function proxy(port) {
   const open = new Set();
   const server = net.createServer((from) => {
     const to = net.connect(port, "127.0.0.1");
@@ -115,7 +115,7 @@ async function proxy(port, at = 0) {
     from.pipe(to);
     to.pipe(from);
   });
-  await new Promise((ready, failed) => server.once("error", failed).listen(at, "127.0.0.1", ready));
+  await new Promise((ready, failed) => server.once("error", failed).listen(0, "127.0.0.1", ready));
   return {
     port: server.address().port,
     cut: () => { const count = open.size; for (const one of [...open]) one(); return count; },
@@ -204,7 +204,7 @@ const between = await proxy(port);
 const address = (at) => accounts ? `http://127.0.0.1:${at}` : `ws://127.0.0.1:${at}/play`;
 const adminToken = image && accounts ? randomBytes(32).toString("hex") : undefined;
 const started = [];
-let pages, chrome, stopPlaying, home;
+let pages, chrome, stopPlaying;
 /** The addresses of the server's own page that carol was given. */
 const homes = [];
 // What the server serves with --web --accounts: the page with the game in game/, as `dotnet build` of a game makes it.
@@ -419,16 +419,14 @@ try {
       // (the server lists only the other page's address).
       const front = await fetch(`http://127.0.0.1:${port}/`);
       if (!front.ok || !(await front.text()).includes('src="./main.js"')) throw new Error(`/ did not give the page: ${front.status}`);
-      // Where port 7777 is free, the page is told no address: a page on this port takes its own, here localhost, which
-      // is not the default 127.0.0.1.
-      home = await proxy(port, 7777).catch(() => undefined);
-      homes.push(home ? "http://localhost:7777" : `http://127.0.0.1:${port}`);
-      const told = home ? "" : `server=${encodeURIComponent(homes[0])}&`;
+      // The page is told no address. It is not on port 7777, and its name is not that of the default, 127.0.0.1: it
+      // takes its own for the server's because the server marks its page.
+      homes.push(`http://localhost:${port}`);
       const mark = chrome.lines.length;
-      await chrome.send("Page.navigate", { url: `${homes[0]}/?${told}name=carol` }, chrome.page);
+      await chrome.send("Page.navigate", { url: `${homes[0]}/?name=carol` }, chrome.page);
       await until("carol joined from the server's own page", () =>
         chrome.lines.slice(mark).some((line) => line.includes("arena: carol is here, that is me")), 180, [server]);
-      console.log(`carol: the server's own page at ${homes[0]}${home ? ", told no address" : ""}, signed in without CORS`);
+      console.log(`carol: the server's own page at ${homes[0]}, told no address, signed in without CORS`);
     }
   }
 
@@ -467,7 +465,6 @@ try {
   for (const child of running) child.kill();
   if (image) spawnSync("docker", ["rm", "-f", container], { stdio: "ignore", windowsHide: true });
   between.close();
-  home?.close();
   // Their logs are written as they end.
   await Promise.all(started.map((one) => one.ended));
 }

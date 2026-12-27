@@ -596,14 +596,18 @@ impl<G: GameDefinition> ServerMain<G> {
         // The game's web page: where the player API is, so that one origin has both, or else on the game port. It
         // answers only what no route does.
         if let Some(dir) = &page {
-            let addr = if config.runs_player_service() {
+            let api = config.runs_player_service();
+            let addr = if api {
                 config.player_service.bind
             } else {
                 config.game.bind
             };
             if let Some(slot) = servers.iter_mut().find(|s| s.addr == addr) {
                 tracing::info!(dir = %dir.display(), bind = %addr, "serving the web page");
-                slot.map(|srv| srv.serve_dir("/", dir));
+                slot.map(|srv| {
+                    let srv = srv.serve_dir("/", dir);
+                    if api { srv.header(PAGE_HAS_PLAYER_API, "1") } else { srv }
+                });
             }
         }
 
@@ -721,6 +725,10 @@ impl<G: GameDefinition> ServerMain<G> {
         code
     }
 }
+
+/// A header on what a listener answers that has both the game's web page and the player API. A page of a C# game that
+/// sees it takes its own address for its server's (`src/dotnet/web/main.js`), at whatever name and port it was opened.
+const PAGE_HAS_PLAYER_API: &str = "x-space3d-player-api";
 
 /// `game.web_dir`: the folder of the game's web page, which has to hold an `index.html`.
 fn web_page(config: &ServerConfig) -> Result<Option<PathBuf>, ServerError> {

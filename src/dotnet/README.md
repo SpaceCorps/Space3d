@@ -263,8 +263,9 @@ public override void Tick()
   match that is over or found nobody, or a lobby that closed. (Not `!Net.Online`: that is true while a match is
   searched for and in a lobby, too, and `Net.Connect` stops the search or leaves the lobby.)
 - **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
-  `"server"` in `game.json`, else, on a web page, the address of the page itself (of a page of this computer only on port
-  7777, so that `tools/serve.mjs` and its like still go to the server there), else `http://127.0.0.1:7777`.
+  `"server"` in `game.json`, else, on a web page, the address of the page itself (of a page of this computer only when
+  the game server serves it, or on port 7777, so that `tools/serve.mjs` and its like still go to the server there), else
+  `http://127.0.0.1:7777`.
   `<Space3dServer>https://host</Space3dServer>` in the game's project file writes `"server"` into `game.json`, for the
   program and for a page on another host. With `https://host` (or `https://host:port`) the player gets a guest account and
   joins a room by quick play, a match or a lobby; `http://` is only for this computer (`localhost`, `127.0.0.1`,
