@@ -5,9 +5,11 @@
 use space3d_core::App;
 use space3d_replication::PlayerId;
 use space3d_replication::api::{MatchmakeRequest, SessionTokens, TicketId, TicketStatus};
+use space3d_replication::protocol::PROTOCOL_VERSION;
 use space3d_replication::services::OnlineError;
 use space3d_server::config::QueueConfig;
 use space3d_server::game::{GameDefinition, RoomSpec};
+use space3d_server::gs::fleet::{Capacity, FleetUp, ServerRegistration};
 use space3d_server::ps::MATCH_SEARCHES_BURST;
 use space3d_server::ps::fleet::Build;
 use space3d_server::ps::matchmaker::{
@@ -275,4 +277,50 @@ fn a_backfill_queue_puts_a_searcher_into_an_open_room() {
         }
     });
     assert_eq!(found.expect("matched into the open room").room_id, open.room_id);
+}
+
+#[test]
+fn backfill_goes_past_a_search_that_no_open_room_takes() {
+    let mut cluster = cluster();
+    let (ann, ben, cy) = (cluster.guest("ann"), cluster.guest("ben"), cluster.guest("cy"));
+    let open = cluster.quick_play(&cy, "world").expect("a room");
+    // As during a rolling update: a server of another build of the game, which has no room.
+    let old = ServerRegistration {
+        token: String::new(),
+        server_id: "old".into(),
+        region: String::new(),
+        public_url: "mem://old/play".into(),
+        game_id: "idle".into(),
+        build: String::new(),
+        protocol: PROTOCOL_VERSION,
+        schema_hash: 1,
+        capacity: Capacity {
+            max_rooms: 8,
+            max_players: 64,
+        },
+        modes: Vec::new(),
+    };
+    let ps = cluster.player_service().clone();
+    ps.fleet.lock().on_message("old", FleetUp::Register(old), ps.now_ms());
+    let request = MatchmakeRequest {
+        queue: "world".into(),
+        game_id: "idle".into(),
+        schema_hash: 1,
+        ..Default::default()
+    };
+    let anns = cluster.api(&ann).matchmake(&request).block().expect("an answer");
+    let anns = anns.expect("queued").ticket_id;
+    // Ann's search is the older one.
+    cluster.step_ticks(6);
+    let bens = search(&cluster, &ben, "world").expect("queued");
+    // All of this within the time that Ann counts as waiting without asking.
+    let found = (0..20).find_map(|_| {
+        cluster.step_ticks(6);
+        match status(&cluster, &ben, &bens) {
+            TicketStatus::Found { assignment } => Some(assignment),
+            _ => None,
+        }
+    });
+    assert_eq!(found.expect("matched into the open room").room_id, open.room_id);
+    assert!(matches!(status(&cluster, &ann, &anns), TicketStatus::Searching { .. }));
 }
