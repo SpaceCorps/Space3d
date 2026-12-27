@@ -94,3 +94,15 @@ public readonly record struct NetEntity(ulong Id)
 
 /// <summary>A player in a room.</summary>
 public readonly record struct NetPlayer(ulong Id, string Name);
+
+/// <summary>
+/// How a player did in a match, for <see cref="NetRoom.EndMatch"/>: their score, and their place, where 1 is first
+/// (players with one place share it) and 0 is none.
+/// </summary>
+public readonly record struct NetResult(NetPlayer Player, long Score, int Place = 0);
+
+/// <summary>
+/// A row of a leaderboard (<see cref="Net.Leaderboard"/>): the rank, where 1 is the best and players with one score share
+/// it, the player's name, their score, and whether the row is this player's.
+/// </summary>
+public readonly record struct NetScore(long Rank, string Name, long Score, bool Me);

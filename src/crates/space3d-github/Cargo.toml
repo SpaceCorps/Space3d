@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+space3d-workflow-templates.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true
 reqwest = { workspace = true, features = ["query"] }
@@ -31,4 +32,3 @@ web-sys = { workspace = true, features = ["Window", "Storage"] }
 axum.workspace = true
 tokio.workspace = true
 tempfile.workspace = true
-yaml-rust2 = "0.13.2"

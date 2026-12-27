@@ -107,7 +107,7 @@ impl GraphEvents {
 }
 
 /// Named input actions for `On Action` / `Is Action Held` (resource). Feed it from your input
-/// code (the `platform` feature does it from `space3d_platform::ActionState`). A press is kept
+/// code (the `platform` feature does it from `space3d_input::ActionState`). A press is kept
 /// until the next fixed tick consumes it, so none is lost or seen twice whatever the frame rate.
 #[derive(Debug, Default)]
 pub struct GraphActions {

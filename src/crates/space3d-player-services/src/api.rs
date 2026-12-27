@@ -1,5 +1,5 @@
 //! Player-service REST DTOs (JSON), shared by the axum handlers in `space3d-server` and by
-//! [`crate::services::PlayerServiceClient`] (native + web), so the two sides cannot drift.
+//! `PlayerServiceClient` (native + web), so the two sides cannot drift.
 //!
 //! **Owner: the `server` builder** (see `src/docs/design/game-server.md` §3). Routes:
 //!
@@ -29,8 +29,8 @@
 //!
 //! Errors: non-2xx with an [`ApiError`] body. Auth: `Authorization: Bearer <access_token>`.
 
-use crate::{PlayerId, RoomId};
 use serde::{Deserialize, Serialize};
+use space3d_replication_protocol::{PlayerId, RoomId};
 use std::collections::BTreeMap;
 
 /// Error body of every non-2xx response.

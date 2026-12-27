@@ -194,17 +194,47 @@ fn trigger_and_custom_events() {
     assert_eq!(log(&app).len(), 1);
 }
 
-#[test]
-fn actions_fire_once_per_press() {
-    let mut g = Graph::new("t");
+fn spawn_jump_counter(app: &mut App) -> Entity {
+    let mut g = Graph::new("counter");
     let on = g.node("event.action", [0.0, 0.0], &[("action", s("jump"))]);
     let add = g.node("var.add", [0.0, 0.0], &[("name", s("jumps"))]);
     g.link(on, "then", add, "in");
+    app.world.spawn((Script::new(g),))
+}
+
+#[test]
+fn actions_fire_once_per_press() {
     let mut app = app();
-    let e = app.world.spawn((Script::new(g),));
+    let e = spawn_jump_counter(&mut app);
     app.resources.expect_mut::<GraphActions>().press("jump");
     app.resources.expect_mut::<GraphActions>().press("other");
     app.step_ticks(3);
+    assert_eq!(var(&app, e, "jumps"), Value::Int(1));
+}
+
+#[cfg(feature = "platform")]
+#[test]
+fn a_bound_action_survives_frames_without_a_fixed_tick() {
+    use space3d_input::{ActionMap, Binding, Input, InputPlugin, KeyCode};
+    use std::time::Duration;
+
+    let mut app = App::new();
+    app.add_plugin(InputPlugin);
+    app.add_plugin(GraphPlugin::default());
+    app.resources
+        .expect_mut::<ActionMap>()
+        .bind("jump", Binding::Key(KeyCode::Space));
+
+    let e = spawn_jump_counter(&mut app);
+
+    // The press and release arrive in separate frames before the first script tick.
+    app.resources.expect_mut::<Input>().inject_key_down(KeyCode::Space);
+    app.update(Duration::ZERO);
+    assert!(app.resources.expect::<GraphActions>().is_held("jump"));
+    app.resources.expect_mut::<Input>().inject_key_up(KeyCode::Space);
+    app.update(Duration::ZERO);
+    assert!(!app.resources.expect::<GraphActions>().is_held("jump"));
+    app.step_ticks(2);
     assert_eq!(var(&app, e, "jumps"), Value::Int(1));
 }
 

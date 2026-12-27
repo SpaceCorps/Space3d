@@ -1,14 +1,17 @@
-//! The world of one room as C# changes it during a call: things, their structs, messages, saved data.
+//! The world of one room as C# changes it during a call: things, their structs, messages, saved data, results.
 
-use crate::data::Data;
+use crate::abi::MatchPlayer;
+use crate::data::{Data, key_of};
 use space3d_core::{Entity, Name, Transform, World};
 use space3d_dotnet_schema::{
     Look, MessageSlot, Pose, Protocol, input_of, message_slot, remove_state, set_state, state_of,
 };
 use space3d_replication::protocol::handshake::DisconnectCode;
 use space3d_replication::server::NetServer;
-use space3d_replication::{ControlledBy, NetId, PlayerId, Replicated, Simulated, Target};
-use std::collections::VecDeque;
+use space3d_replication::{ControlledBy, MatchId, NetId, PlayerId, Replicated, RoomId, Simulated, Target};
+use space3d_server::clock::{SystemUnixClock, UnixClock};
+use space3d_server::gs::room::{MatchResult, PlayerResult, RoomControl};
+use std::collections::{HashMap, VecDeque};
 
 /// The most bytes of the scene file that a thing is drawn as.
 const MOST_LOOK: usize = 128;
@@ -21,6 +24,20 @@ const MOST_WAIT: u32 = 10;
 /// On every thing that C# made. A room that is restored after a crash keeps no others.
 pub(crate) struct CsThing;
 
+/// What a room tells the player service of its match and its scores, and remembers of that.
+pub(crate) struct Results {
+    /// Matchmaking's, else one of this room's own: the same however often the match ends, so that the player service
+    /// records it once.
+    pub match_id: MatchId,
+    pub room_id: RoomId,
+    pub mode: String,
+    pub started_ms: i64,
+    /// The match ended: the room takes no new players any more.
+    pub ended: bool,
+    /// The best score that went out, by player and board.
+    pub best: HashMap<(u64, String), i64>,
+}
+
 /// What the `s3ds_*` functions act on.
 pub(crate) struct RoomCtx<'a> {
     pub(crate) world: &'a mut World,
@@ -28,6 +45,10 @@ pub(crate) struct RoomCtx<'a> {
     pub(crate) protocol: &'a Protocol,
     pub(crate) outbox: &'a mut Outbox,
     pub(crate) data: &'a mut Data,
+    pub(crate) control: &'a mut RoomControl,
+    pub(crate) results: &'a mut Results,
+    /// The server stops: the room takes no new players any more.
+    pub(crate) draining: bool,
 }
 
 impl RoomCtx<'_> {
@@ -157,6 +178,63 @@ impl RoomCtx<'_> {
         true
     }
 
+    pub(crate) fn submit_score(&mut self, player: u64, board: &[u8], score: i64) -> bool {
+        let Some(board) = key_of(board).filter(|_| player != 0) else {
+            return false;
+        };
+        // A board keeps each player's highest, so only a higher score goes out: each one is a write of the player
+        // service's database.
+        let key = (player, board);
+        if self.results.best.get(&key).is_none_or(|best| score > *best) {
+            self.control.submit_score(&key.1, PlayerId(player), score);
+            self.results.best.insert(key, score);
+        }
+        true
+    }
+
+    /// The match is over: its result goes out after this tick, and no new players come from now on.
+    pub(crate) fn end_match(&mut self, players: &[MatchPlayer], winning_team: i32) -> bool {
+        let winner_team = u16::try_from(winning_team).ok();
+        let Some(players) = players.iter().map(result_of).collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        if winner_team.is_none() && winning_team != -1 {
+            return false;
+        }
+        self.control.end_match(MatchResult {
+            match_id: self.results.match_id,
+            room_id: self.results.room_id,
+            mode: self.results.mode.clone(),
+            started_ms: self.results.started_ms,
+            ended_ms: SystemUnixClock.now_ms(),
+            winner_team,
+            players,
+            scores: Vec::new(),
+            data: serde_json::Value::Null,
+        });
+        self.results.ended = true;
+        self.server.set_joinable(false);
+        true
+    }
+
+    pub(crate) fn close(&mut self, why: &[u8]) {
+        let why = String::from_utf8_lossy(why);
+        self.control
+            .close(if why.is_empty() { "closed by the game" } else { &why });
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.server.is_joinable()
+    }
+
+    pub(crate) fn set_open(&mut self, open: bool) {
+        // A server that stops closed its rooms, and a match that ended closed its own: they stay closed.
+        if self.draining || (open && self.results.ended) {
+            return;
+        }
+        self.server.set_joinable(open);
+    }
+
     pub(crate) fn kick(&mut self, player: u64, reason: &[u8]) -> bool {
         let player = PlayerId(player);
         if self.server.client_of(player).is_none() {
@@ -166,6 +244,22 @@ impl RoomCtx<'_> {
             .kick(player, DisconnectCode::Kicked, &String::from_utf8_lossy(reason), false);
         true
     }
+}
+
+/// A line of C#'s results as the engine takes it: `None` without a player, or with a place or a team out of range.
+fn result_of(line: &MatchPlayer) -> Option<PlayerResult> {
+    let team = match line.team {
+        -1 => None,
+        team => Some(u16::try_from(team).ok()?),
+    };
+    let place = u16::try_from(line.place).ok()?;
+    (line.player != 0).then(|| PlayerResult {
+        player: PlayerId(line.player),
+        team,
+        score: line.score,
+        placement: (place > 0).then_some(place),
+        stats: serde_json::Value::Null,
+    })
 }
 
 /// The thing that a client calls `id`, as this room has it: 0 if it has none.
