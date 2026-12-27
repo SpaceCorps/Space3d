@@ -3,6 +3,9 @@
 How long the workspace takes to build and test, what was changed to make it faster, and how to
 measure it again. Numbers from 2026-12-07, on the main development PC (Windows 11, 32 threads).
 
+For the workspace survey, dependency boundaries and focused test commands, see
+[Choosing what to rebuild](workspace-boundaries.md).
+
 ## How it was measured
 
 `src/scripts/build-speed/measure.sh <repo> <target-dir> <out-dir>` (Git Bash). Phases:
