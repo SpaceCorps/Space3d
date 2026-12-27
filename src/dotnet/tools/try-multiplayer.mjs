@@ -10,7 +10,8 @@
 // play once more, and each, and the room, have to load what was saved the first time, and each has to read from the
 // leaderboard the score that the room submitted then. Desktop players then both press M, and have to be matched into a
 // duel, one on each team. Then alice makes a lobby with H, bob types its code, both say ready, and the two of them have
-// to get a room of their own, which the server knows for a lobby's.
+// to get a room of their own, which the server knows for a lobby's. With --web and --accounts the server serves the
+// page too, and carol opens it at the server's own address: she has to sign in there, with no CORS for that address.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh; --web also tools/build-site.mjs. With --image the server is the Docker
 // image of tools/try-image.mjs, on the network of this computer (Linux); with --accounts as it is set for production.
@@ -100,8 +101,8 @@ const freePort = () => new Promise((done, failed) => {
   });
 });
 
-/** Passes connections on to `port`, and can cut all of them, as a network does. */
-async function proxy(port) {
+/** Passes connections of `at` (0: a free port) on to `port`, and can cut all of them, as a network does. */
+async function proxy(port, at = 0) {
   const open = new Set();
   const server = net.createServer((from) => {
     const to = net.connect(port, "127.0.0.1");
@@ -112,7 +113,7 @@ async function proxy(port) {
     from.pipe(to);
     to.pipe(from);
   });
-  await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+  await new Promise((ready, failed) => server.once("error", failed).listen(at, "127.0.0.1", ready));
   return {
     port: server.address().port,
     cut: () => { const count = open.size; for (const one of [...open]) one(); return count; },
@@ -177,13 +178,22 @@ const between = await proxy(port);
 const address = (at) => accounts ? `http://127.0.0.1:${at}` : `ws://127.0.0.1:${at}/play`;
 const adminToken = image && accounts ? randomBytes(32).toString("hex") : undefined;
 const started = [];
-let pages, chrome, stopPlaying;
+let pages, chrome, stopPlaying, home;
+/** The addresses of the server's own page that carol was given. */
+const homes = [];
+// What the server serves with --web --accounts: the page with the game in game/, as `dotnet build` of a game makes it.
+const webDir = path.join(out, "page");
 const container = `space3d-arena-${port}`;
 try {
   // The page is served first: the player service has to know its origin.
   if (web) {
     pages = await serve(path.join(root, "samples/arena"));
     if (!pages.first.ok) throw new Error(pages.first.messages.join("\n"));
+  }
+  // The image has a page of its own (try-image.mjs).
+  if (web && accounts && !image) {
+    cpSync(site, webDir, { recursive: true });
+    cpSync(path.join(folder, "game"), path.join(webDir, "game"), { recursive: true });
   }
   const settings = {
     SPACE3D__GAME__BIND: `127.0.0.1:${port}`,
@@ -192,6 +202,7 @@ try {
     SPACE3D__PLAYER_SERVICE__BIND: `127.0.0.1:${port}`,
     SPACE3D__ADMIN__BIND: `127.0.0.1:${admin}`,
     ...(accounts && web ? { SPACE3D__PLAYER_SERVICE__CORS_ORIGINS: JSON.stringify([new URL(pages.url).origin]) } : {}),
+    ...(accounts && web && !image ? { SPACE3D__GAME__WEB_DIR: webDir } : {}),
   };
   // The image is set for production: players with accounts take it as it is, with secrets of its own; for players who
   // only give a name it is set for development. Either way it shares the network of this computer.
@@ -375,14 +386,33 @@ try {
       await Promise.all([host.ended, guest.ended]);
       console.log("alice made a lobby, bob typed its code, and both got one room");
     }
+
+    if (web) {
+      // The server serves the page of the game, and the player service is on the same address: nothing to list for CORS
+      // (the server lists only the other page's address).
+      const front = await fetch(`http://127.0.0.1:${port}/`);
+      if (!front.ok || !(await front.text()).includes('src="./main.js"')) throw new Error(`/ did not give the page: ${front.status}`);
+      // Where port 7777 is free, the page is told no address: a page on this port takes its own, here localhost, which
+      // is not the default 127.0.0.1.
+      home = await proxy(port, 7777).catch(() => undefined);
+      homes.push(home ? "http://localhost:7777" : `http://127.0.0.1:${port}`);
+      const told = home ? "" : `server=${encodeURIComponent(homes[0])}&`;
+      const mark = chrome.lines.length;
+      await chrome.send("Page.navigate", { url: `${homes[0]}/?${told}name=carol` }, chrome.page);
+      await until("carol joined from the server's own page", () =>
+        chrome.lines.slice(mark).some((line) => line.includes("arena: carol is here, that is me")), 180, [server]);
+      console.log(`carol: the server's own page at ${homes[0]}${home ? ", told no address" : ""}, signed in without CORS`);
+    }
   }
 
-  // Cutting the connection is no fault of the page; anything else that it logs as an error is, but for one line: on its
-  // first visit the page asks for "settings" before anything is saved there, the server says so with a 404, and Chrome
-  // logs every 404 by itself.
+  // Cutting the connection is no fault of the page; anything else that it logs as an error is, but for one line for each
+  // address: on its first visit the page asks for "settings" before anything is saved there, the server says so with a
+  // 404, and Chrome logs every 404 by itself.
   const wrong = chrome?.lines.filter((line) => /^(error|EXCEPTION)|%cERROR|panicked/.test(line) && !/favicon|WebSocket/.test(line)) ?? [];
-  const unsaved = wrong.findIndex((line) => /^error: Failed to load resource: .* 404 /.test(line) && line.endsWith(` ${address(between.port)}/v1/me/data/settings`));
-  if (unsaved >= 0) wrong.splice(unsaved, 1);
+  for (const at of [address(between.port), ...homes]) {
+    const unsaved = wrong.findIndex((line) => /^error: Failed to load resource: .* 404 /.test(line) && line.endsWith(` ${at}/v1/me/data/settings`));
+    if (unsaved >= 0) wrong.splice(unsaved, 1);
+  }
   if (wrong.length) throw new Error(`the page logged errors:\n${wrong.join("\n")}`);
 
   // Signed in players are in a room of quick play, with an account kept in their folder; the developer's room is of
@@ -410,6 +440,7 @@ try {
   for (const child of running) child.kill();
   if (image) spawnSync("docker", ["rm", "-f", container], { stdio: "ignore", windowsHide: true });
   between.close();
+  home?.close();
   // Their logs are written as they end.
   await Promise.all(started.map((one) => one.ended));
 }
