@@ -25,6 +25,7 @@ space3d-render-geometry.workspace = true
 space3d-render-data.workspace = true
 space3d-render-math.workspace = true
 space3d-gpu.workspace = true
+space3d-metal-sim.workspace = true
 space3d-render-settings.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true

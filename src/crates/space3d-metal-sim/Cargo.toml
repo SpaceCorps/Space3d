@@ -1,0 +1,13 @@
+[package]
+name = "space3d-metal-sim"
+description = "Lets wgpu open a device on the Metal of Apple's Simulator, which aborts on indirect command buffers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# For the Simulator only: builds for devices and for other systems get an empty crate.
+[target.'cfg(all(target_vendor = "apple", target_abi = "sim"))'.dependencies]
+objc2 = "0.6.5"
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
