@@ -2,8 +2,9 @@
 //! them, and how they look. The bridge (`space3d-dotnet-host`) makes each one act as a button of the game.
 //!
 //! They stand in the corners of the part of the screen that texts use (inside a phone's camera cutout), or in a row
-//! below the middle. A finger presses the button that it comes down on, for as long as it stays down; the mouse the
-//! button that it clicks.
+//! below the middle. A finger presses the button that it comes down on, for as long as it stays down, and is that
+//! button's for as long, whether the button stays there or not. The mouse presses the button that it clicks, while no
+//! finger is on the screen: a phone's finger is the mouse too.
 
 use space3d::glam::Vec2;
 use space3d::platform::{Input, MouseButton, Touch};
@@ -66,21 +67,25 @@ impl Button {
 
 /// The buttons of a game, in the order they were made.
 #[derive(Debug, Default)]
-pub struct Buttons(Vec<Button>);
+pub struct Buttons {
+    all: Vec<Button>,
+    /// The fingers that came down on a button and are still down.
+    fingers: Vec<u64>,
+}
 
 impl Buttons {
     /// Put a button for `action`, or change the one it has. An empty label takes it away.
     pub fn set(&mut self, action: u32, label: &str, corner: u32) {
-        let at = self.0.iter().position(|button| button.action == action);
+        let at = self.all.iter().position(|button| button.action == action);
         match (at, label.is_empty()) {
             (Some(at), true) => {
-                self.0.remove(at);
+                self.all.remove(at);
             }
             (Some(at), false) => {
-                let button = &mut self.0[at];
+                let button = &mut self.all[at];
                 (button.label, button.corner) = (label.into(), corner);
             }
-            (None, false) => self.0.push(Button {
+            (None, false) => self.all.push(Button {
                 action,
                 label: label.into(),
                 corner,
@@ -94,31 +99,32 @@ impl Buttons {
 
     /// Take them all away.
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.all.clear();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.all.is_empty()
     }
 
     /// The button of this action.
     pub fn of(&self, action: u32) -> Option<&Button> {
-        self.0.iter().find(|button| button.action == action)
+        self.all.iter().find(|button| button.action == action)
     }
 
     /// Where they are, in pixels: minimum and maximum corner of each.
     pub fn rects(&self) -> impl Iterator<Item = [Vec2; 2]> + '_ {
-        self.0.iter().map(Button::rect)
+        self.all.iter().map(Button::rect)
     }
 
-    /// Whether this pixel is on one of them.
-    pub fn covers(&self, at: Vec2) -> bool {
-        self.0.iter().any(|button| on(button.rect, at))
+    /// Whether this finger came down on one of them, as the last [`Self::read`] saw it: it is a button's until it
+    /// goes up, wherever it is by now and whether the button is still there.
+    pub fn claims(&self, finger: u64) -> bool {
+        self.fingers.contains(&finger)
     }
 
     /// Whether one stands in this corner.
     pub fn in_corner(&self, corner: u32) -> bool {
-        self.0.iter().any(|button| button.corner == corner)
+        self.all.iter().any(|button| button.corner == corner)
     }
 
     /// Stand them in `area` (minimum and maximum corner in pixels) of a screen with `ppp` pixels a point.
@@ -127,7 +133,7 @@ impl Buttons {
         let width = |label: &str| SIZE.max(label.chars().count() as f32 * LETTER + SIZE / 2.0);
         // The row below the middle is centred as a whole.
         let row: f32 = self
-            .0
+            .all
             .iter()
             .filter(|button| button.corner == wire::CORNER_CENTRE)
             .map(|button| px(width(&button.label) + GAP))
@@ -135,7 +141,7 @@ impl Buttons {
         let mut middle = (area[0].x + area[1].x - (row - px(GAP))) / 2.0;
         // How far each corner is filled from its side.
         let mut filled = [px(GAP); 4];
-        for button in &mut self.0 {
+        for button in &mut self.all {
             let size = Vec2::new(px(width(&button.label)), px(SIZE));
             let at = if button.corner == wire::CORNER_CENTRE {
                 let x = middle;
@@ -162,28 +168,50 @@ impl Buttons {
 
     /// Read what fingers and the mouse do with them: once a frame, after [`Self::place`].
     pub fn read(&mut self, input: &Input) {
-        for button in &mut self.0 {
+        let (started, ended) = (input.just_started_touches(), input.just_ended_touches());
+        // Still the finger that had this number: Android gives a lifted finger's number to the next one.
+        let same = |id: u64| input.touch(id).is_some() && !started.contains(&id);
+        // The fingers that came down since the last read and are still down.
+        let new = || input.touches().iter().filter(|finger| started.contains(&finger.id));
+        // Those that came down and went up again. Of a number that went up twice, the last is the new finger.
+        let taps: Vec<&Touch> = ended
+            .iter()
+            .enumerate()
+            .filter(|&(at, finger)| {
+                started.contains(&finger.id)
+                    && input.touch(finger.id).is_none()
+                    && ended[at + 1..].iter().all(|later| later.id != finger.id)
+                    && !input.just_cancelled_touches().contains(finger)
+            })
+            .map(|(_, finger)| finger)
+            .collect();
+        self.fingers.retain(|&id| same(id));
+        let all = &self.all;
+        self.fingers.extend(
+            new()
+                .filter(|finger| all.iter().any(|button| on(button.rect, finger.start)))
+                .map(|finger| finger.id),
+        );
+        // With a finger on the screen, or just gone, the mouse may be that finger, which presses only what it comes
+        // down on: not what it slides onto.
+        let mouse = input.touches().is_empty() && ended.is_empty();
+        for button in &mut self.all {
             let (rect, before) = (button.rect, button.holder);
-            let mut holder = match before {
-                Some(Holder::Finger(id)) if input.touch(id).is_some() => before,
-                Some(Holder::Mouse) if input.mouse_pressed(MouseButton::Left) => before,
-                _ => None,
+            let kept = match before {
+                Some(Holder::Finger(id)) => same(id),
+                Some(Holder::Mouse) => input.mouse_pressed(MouseButton::Left),
+                None => false,
             };
+            let mut holder = before.filter(|_| kept);
             // Down and up again between two reads.
             let mut tapped = false;
             if holder.is_none() {
-                let came_down =
-                    |finger: &Touch| input.just_started_touches().contains(&finger.id) && on(rect, finger.start);
-                let cancelled = |id: u64| input.just_cancelled_touches().iter().any(|finger| finger.id == id);
-                if let Some(finger) = input.touches().iter().find(|finger| came_down(finger)) {
+                if let Some(finger) = new().find(|finger| on(rect, finger.start)) {
                     holder = Some(Holder::Finger(finger.id));
-                } else if input
-                    .just_ended_touches()
-                    .iter()
-                    .any(|finger| came_down(finger) && !cancelled(finger.id))
-                {
+                } else if taps.iter().any(|finger| on(rect, finger.start)) {
                     tapped = true;
-                } else if input.mouse_just_pressed(MouseButton::Left)
+                } else if mouse
+                    && input.mouse_just_pressed(MouseButton::Left)
                     && input.mouse_position().is_some_and(|at| on(rect, at))
                 {
                     if input.mouse_pressed(MouseButton::Left) {
@@ -194,18 +222,17 @@ impl Buttons {
                 }
             }
             button.holder = holder;
-            let changed = holder != before;
             button.state = State {
                 held: holder.is_some(),
-                pressed: tapped || (changed && holder.is_some()),
-                released: tapped || (changed && before.is_some()),
+                pressed: tapped || (holder.is_some() && !kept),
+                released: tapped || (before.is_some() && !kept),
             };
         }
     }
 
     /// Draw them over the picture.
     pub fn draw(&self, egui: &egui::Context) {
-        if self.0.is_empty() {
+        if self.all.is_empty() {
             return;
         }
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("csharp.buttons"));
@@ -213,7 +240,7 @@ impl Buttons {
         let ppp = egui.pixels_per_point();
         let points = |at: Vec2| egui::pos2(at.x / ppp, at.y / ppp);
         // One that was made since the last `place` has no size yet.
-        for button in self.0.iter().filter(|button| button.rect[0] != button.rect[1]) {
+        for button in self.all.iter().filter(|button| button.rect[0] != button.rect[1]) {
             let rect = egui::Rect::from_min_max(points(button.rect[0]), points(button.rect[1]));
             let fill = if button.state.held {
                 egui::Color32::from_white_alpha(110)

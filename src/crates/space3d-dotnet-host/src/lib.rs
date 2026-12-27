@@ -412,10 +412,10 @@ fn begin(ctx: &mut SystemCtx) {
 /// How far a finger goes until the stick is at its end, as a part of the window's shorter side.
 const DRAG: f32 = 0.12;
 
-/// Where the first finger that is on no button holds the stick: right and up, 1 at the end and more beyond it.
+/// Where the first finger that is no button's holds the stick: right and up, 1 at the end and more beyond it.
 fn finger(input: &Input, buttons: &Buttons) -> Vec2 {
     let whole = DRAG * input.window_size().min_element().max(1.0);
-    let finger = input.touches().iter().find(|finger| !buttons.covers(finger.start));
+    let finger = input.touches().iter().find(|finger| !buttons.claims(finger.id));
     finger.map_or(Vec2::ZERO, |finger| {
         (finger.position - finger.start) / whole * Vec2::new(1.0, -1.0)
     })
@@ -478,8 +478,9 @@ fn collect_input(ctx: &mut SystemCtx) {
 }
 
 /// The app leaves the screen (`away`) or comes back: C# is told at once, as on a phone no frame runs in between, and
-/// what it asks for is done.
+/// its commands are done. What only a frame does, such as sending over the network, waits for one.
 fn background(ctx: &mut SystemCtx, away: bool) {
+    let world = &mut *ctx.world;
     let Some(bridge) = ctx.resources.get_mut::<Bridge>() else {
         return;
     };
@@ -488,8 +489,13 @@ fn background(ctx: &mut SystemCtx, away: bool) {
         return;
     }
     bridge.away = away;
-    // The rest of the memory is as after the last tick.
-    bridge.region.header().app_state = if away { wire::APP_PAUSED } else { wire::APP_RESUMED };
+    // The rows afresh. A web page has its own copy of the memory and takes this one over it, and here a slot that
+    // got a new thing in the last tick still has the old one's row. Events and presses wait for a tick.
+    let rows_used = bridge.slots.used();
+    bridge.slots.pack(world, bridge.region.rows(rows_used));
+    let header = bridge.region.header();
+    header.rows_used = rows_used;
+    header.app_state = if away { wire::APP_PAUSED } else { wire::APP_RESUMED };
     let code = enter(ctx, |rules| rules.tick());
     take(ctx, code);
 }
