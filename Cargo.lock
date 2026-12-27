@@ -5971,6 +5971,7 @@ dependencies = [
  "hyper-util",
  "js-sys",
  "parking_lot 0.13.0",
+ "percent-encoding",
  "postcard",
  "reqwest",
  "rustls",
