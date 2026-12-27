@@ -6139,6 +6139,7 @@ dependencies = [
  "space3d-render-pipeline",
  "space3d-render-post",
  "space3d-render-presentation",
+ "space3d-render-readback",
  "space3d-render-resources",
  "space3d-render-settings",
  "space3d-render-targets",
@@ -6279,6 +6280,19 @@ dependencies = [
  "bytemuck",
  "space3d-render-pipeline",
  "space3d-render-resources",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-render-readback"
+version = "0.2.0"
+dependencies = [
+ "futures",
+ "space3d-core",
+ "space3d-gpu",
+ "space3d-instance-layout",
+ "space3d-render-data",
  "tracing",
  "wgpu",
 ]

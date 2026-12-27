@@ -42,6 +42,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 |---|---|
 | `space3d-core` | App, Plugin, ECS (hecs), Resources, Events, Stage schedule, fixed tickrate, Transform |
 | `space3d-tasks` | async runtime bridge (tokio native / wasm-bindgen-futures web), `Task`, `AsyncQueue` |
+| `space3d-render-readback` | Culling statistics and SDR/HDR frame transfers from the GPU |
 | `space3d-render-targets` | Camera grouping, viewport clipping, pass formats and reusable frame textures |
 | `space3d-render` | wgpu renderer: meshes, materials, cameras, lights, instancing, HDR frame modes + tonemapping, post (bloom, FXAA, vignette, CA, grain), RenderNode extension API, overlay stages, headless capture; see src/docs/graphics/ |
 | `space3d-particle-data` | Particle definitions, curve sampling, RON parsing and validation |
