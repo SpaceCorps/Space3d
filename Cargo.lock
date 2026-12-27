@@ -5624,6 +5624,7 @@ dependencies = [
  "space3d-box-select",
  "space3d-component-values",
  "space3d-core",
+ "space3d-editor-browser",
  "space3d-editor-model",
  "space3d-editor-protocol",
  "space3d-editor-reports",
@@ -5653,6 +5654,20 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-editor-browser"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-tools",
+ "space3d-tasks",
+ "tempfile",
+ "tracing",
  "web-time",
 ]
 
@@ -5754,6 +5769,14 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "space3d-gamepad"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-input",
 ]
 
 [[package]]
@@ -6076,6 +6099,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "pollster",
  "space3d-core",
+ "space3d-gamepad",
  "space3d-input",
  "space3d-render",
  "space3d-tasks",
