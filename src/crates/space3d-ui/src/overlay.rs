@@ -387,3 +387,6 @@ mod tests {
         assert!(o.textures.is_empty());
     }
 }
+
+#[cfg(test)]
+mod mesh_tests;
