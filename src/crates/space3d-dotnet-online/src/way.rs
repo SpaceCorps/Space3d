@@ -1,12 +1,12 @@
-//! The way into a room: sign in, quick play, join with the ticket, and again when that is worth it. One step a frame,
-//! nothing waits: the calls are tasks, and a wait is a time to look at again. The saved data of the player goes by the
-//! same sign-in ([`crate::saves`]).
+//! The way into a room: sign in, then quick play or the queue of a match, join with the ticket, and quick play again
+//! when that is worth it. A match that is lost is over. One step a frame, nothing waits: the calls are tasks, and a
+//! wait is a time to look at again. The saved data of the player goes by the same sign-in ([`crate::saves`]).
 
 use crate::account::TOO_MANY;
 use crate::saves::{Key, Saves, What, Who};
 use crate::signer::Signer;
 use crate::{Account, Address, Trouble};
-use space3d_replication::api::Assignment;
+use space3d_replication::api::{Assignment, TicketId, TicketStatus};
 use space3d_replication::client::{ConnectionState, FailReason};
 use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
 use space3d_tasks::{Task, TaskState};
@@ -26,7 +26,7 @@ const LEAST_WAIT: Duration = Duration::from_millis(500);
 /// apart, however soon a server drops the player again.
 const BETWEEN_STARTS: Duration = Duration::from_secs(2);
 
-/// What C# asked for with `NET_SIGN_IN`.
+/// What C# asked for with `NET_SIGN_IN` or `NET_MATCH`.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Target {
     pub url: String,
@@ -34,6 +34,8 @@ pub(crate) struct Target {
     pub profile: String,
     pub folder: String,
     pub mode: String,
+    /// Look for a match of the mode (`NET_MATCH`) instead of quick play.
+    pub queue: bool,
 }
 
 enum Step {
@@ -43,6 +45,12 @@ enum Step {
     Start(Instant),
     SigningIn(Task<Result<Account, Trouble>>),
     Asking(Task<Result<Assignment, Trouble>>),
+    /// Asks for a place in the queue of a match: the ticket comes.
+    Queueing(Task<Result<TicketId, Trouble>>),
+    /// Asks where the search of the ticket stands; `None`: the service knows the ticket no more.
+    Polling(TicketId, Task<Result<Option<TicketStatus>, Trouble>>),
+    /// Asks again then.
+    NextPoll(TicketId, Instant),
     /// Waits to try again.
     Waiting(Instant),
     /// The engine's client joins the room at this address.
@@ -65,6 +73,9 @@ pub(crate) struct View<'a> {
     pub owns: bool,
     /// The player was in a room, and is on the way back.
     pub returning: bool,
+    /// A match is looked for, for `waited` seconds now.
+    pub searching: bool,
+    pub waited: f32,
     /// Nothing more is tried.
     pub gave_up: bool,
     pub why: &'a str,
@@ -85,6 +96,10 @@ pub(crate) struct Way {
     until: Instant,
     /// The player was in a room, and is on the way back.
     lost: bool,
+    /// A search got its ticket: the service is reached, so that one which fails now is worth asking again.
+    queued: bool,
+    /// When the match that is looked for was asked for.
+    since: Option<Instant>,
     why: String,
     /// The last reason to wait that was not being asked too often.
     told: Option<String>,
@@ -104,6 +119,8 @@ impl Default for Way {
             saves: Saves::default(),
             until: Instant::now(),
             lost: false,
+            queued: false,
+            since: None,
             why: String::new(),
             told: None,
             started: None,
@@ -136,16 +153,27 @@ impl Way {
         self.why = why;
         let now = Instant::now();
         let at = self.started.map_or(now, |started| now.max(started + BETWEEN_STARTS));
+        self.since = target.queue.then_some(now);
         self.target = Some((target, server));
         self.step = Step::Start(at);
     }
 
-    /// Forget what was asked, and drop what is under way: its answer is never looked at.
+    /// Forget what was asked, and drop what is under way: its answer is never looked at. A search is given up at the
+    /// service too, so that it does not match this player with others.
     pub fn stop(&mut self) {
+        if let Some(account) = &self.account {
+            match std::mem::replace(&mut self.step, Step::Out) {
+                Step::Queueing(ticket) => account.cancel_queued(ticket),
+                Step::Polling(ticket, _) | Step::NextPoll(ticket, _) => account.cancel_ticket(&ticket),
+                _ => {}
+            }
+        }
         self.target = None;
         self.step = Step::Out;
         self.account = None;
         self.lost = false;
+        self.queued = false;
+        self.since = None;
         self.why.clear();
         self.told = None;
     }
@@ -160,9 +188,16 @@ impl Way {
     }
 
     pub fn view(&self) -> View<'_> {
+        let searching =
+            self.queue() && !matches!(self.step, Step::Out | Step::Joining(_) | Step::Joined(_) | Step::GaveUp);
         View {
             owns: !matches!(self.step, Step::Out | Step::Joined(_)),
             returning: self.lost,
+            searching,
+            waited: self
+                .since
+                .filter(|_| searching)
+                .map_or(0.0, |since| since.elapsed().as_secs_f32()),
             gave_up: matches!(self.step, Step::GaveUp),
             why: &self.why,
             // Without a sign-in into a room, that of the loads and saves.
@@ -195,18 +230,31 @@ impl Way {
             },
             Step::Asking(mut task) => match answer(&mut task) {
                 None => Step::Asking(task),
-                Some(Ok(assignment)) => match self.target.as_ref().map(|(_, s)| s.room(&assignment.server_url)) {
-                    Some(Ok(())) => {
-                        let room = assignment.server_url.clone();
-                        join = Some(assignment);
-                        self.joined = Some(now);
-                        Step::Joining(room)
-                    }
-                    Some(Err(why)) => self.give_up(why),
-                    None => Step::Out,
-                },
+                Some(Ok(assignment)) => self.enter(assignment, now, &mut join),
                 Some(Err(trouble)) => self.after(trouble, now),
             },
+            Step::Queueing(mut task) => match answer(&mut task) {
+                None => Step::Queueing(task),
+                Some(Ok(ticket)) => {
+                    self.queued = true;
+                    self.until = now + LOST_LINK;
+                    self.why.clear();
+                    self.told = None;
+                    self.poll(ticket)
+                }
+                Some(Err(trouble)) => self.after(trouble, now),
+            },
+            Step::Polling(ticket, mut task) => match answer(&mut task) {
+                None => Step::Polling(ticket, task),
+                Some(Ok(Some(status))) => self.found(ticket, status, now, &mut join),
+                // The service started again and forgot its tickets: a new one.
+                Some(Ok(None)) => {
+                    self.until = now + LOST_LINK;
+                    Step::Waiting(now + LEAST_WAIT)
+                }
+                Some(Err(trouble)) => self.unanswered(ticket, trouble, now),
+            },
+            Step::NextPoll(ticket, at) if now >= at => self.poll(ticket),
             Step::Waiting(at) if now >= at && (self.account.is_some() || !taken) => match self.account {
                 Some(_) => self.ask(now),
                 None => self.sign_in(now),
@@ -217,7 +265,8 @@ impl Way {
                     self.why.clear();
                     Step::Joined(room)
                 }
-                ConnectionState::Failed(reason) => match again(reason, &room, self.lost) {
+                // A match that is lost is over: what the engine's client says stays.
+                ConnectionState::Failed(reason) => match again(reason, &room, self.lost).filter(|_| !self.queue()) {
                     Some(trouble) => self.after(trouble, now),
                     None => Step::Out,
                 },
@@ -246,6 +295,68 @@ impl Way {
             Ok(task) => Step::SigningIn(task),
             Err(trouble) => self.after(trouble, now),
         }
+    }
+
+    /// Join the room that the service gave, when the player may go there.
+    fn enter(&mut self, assignment: Assignment, now: Instant, join: &mut Option<Assignment>) -> Step {
+        match self
+            .target
+            .as_ref()
+            .map(|(_, server)| server.room(&assignment.server_url))
+        {
+            Some(Ok(())) => {
+                let room = assignment.server_url.clone();
+                *join = Some(assignment);
+                self.joined = Some(now);
+                Step::Joining(room)
+            }
+            Some(Err(why)) => self.give_up(why),
+            None => Step::Out,
+        }
+    }
+
+    /// Whether what was asked for is a match.
+    fn queue(&self) -> bool {
+        self.target.as_ref().is_some_and(|(target, _)| target.queue)
+    }
+
+    /// Ask where the search of `ticket` stands.
+    fn poll(&mut self, ticket: TicketId) -> Step {
+        match &self.account {
+            Some(account) => {
+                let answer = account.poll_ticket(&ticket);
+                Step::Polling(ticket, answer)
+            }
+            None => Step::Out,
+        }
+    }
+
+    /// What the service said of the search.
+    fn found(&mut self, ticket: TicketId, status: TicketStatus, now: Instant, join: &mut Option<Assignment>) -> Step {
+        self.why.clear();
+        match status {
+            TicketStatus::Searching { .. } => {
+                self.until = now + LOST_LINK;
+                Step::NextPoll(ticket, now + LEAST_WAIT)
+            }
+            TicketStatus::Found { assignment } => self.enter(assignment, now, join),
+            TicketStatus::Expired => self.give_up("no match found".into()),
+            TicketStatus::Cancelled => self.give_up("the search was cancelled".into()),
+        }
+    }
+
+    /// The service did not say where the search stands: ask again while that may help and there is time.
+    fn unanswered(&mut self, ticket: TicketId, trouble: Trouble, now: Instant) -> Step {
+        let wait = match &trouble {
+            Trouble::Later { after, .. } => after.map_or(LOST_AGAIN, |after| after.max(LEAST_WAIT)),
+            Trouble::Network(_) => LOST_AGAIN,
+            Trouble::Final(why) => return self.give_up(why.clone()),
+        };
+        if now + wait > self.until {
+            return self.give_up(trouble.why().to_owned());
+        }
+        self.why = trouble.why().to_owned();
+        Step::NextPoll(ticket, now + wait)
     }
 
     /// The account that the sign-in asked for is of.
@@ -288,14 +399,16 @@ impl Way {
 
     fn ask(&mut self, now: Instant) -> Step {
         match (&self.account, &self.target) {
+            (Some(account), Some((target, _))) if target.queue => Step::Queueing(account.matchmake(&target.mode)),
             (Some(account), Some((target, _))) => Step::Asking(account.quick_play(&target.mode)),
             _ => self.after(Trouble::Final("there is no account".into()), now),
         }
     }
 
-    /// The link to a room that the player was in is gone for good: ask for a place again when that may help.
+    /// The link to a room that the player was in is gone for good: ask for a place again when that may help. Not for
+    /// a match: its room was the match's alone.
     fn lose(&mut self, reason: &FailReason, room: &str, now: Instant) -> Step {
-        let Some(trouble) = again(reason, room, true) else {
+        let Some(trouble) = again(reason, room, true).filter(|_| !self.queue()) else {
             return Step::Out;
         };
         self.lost = true;
@@ -323,7 +436,7 @@ impl Way {
             Trouble::Later { after, .. } => Some(after.map_or(if self.lost { LOST_AGAIN } else { AGAIN }, |after| {
                 after.max(LEAST_WAIT)
             })),
-            Trouble::Network(_) if self.lost => Some(LOST_AGAIN),
+            Trouble::Network(_) if self.lost || self.queued => Some(LOST_AGAIN),
             Trouble::Network(_) | Trouble::Final(_) => None,
         };
         match wait {
