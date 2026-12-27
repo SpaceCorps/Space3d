@@ -5616,9 +5616,7 @@ version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "egui",
- "js-sys",
  "pollster",
- "ron",
  "serde",
  "serde_json",
  "space3d-assets",
@@ -5628,6 +5626,7 @@ dependencies = [
  "space3d-core",
  "space3d-editor-protocol",
  "space3d-editor-reports",
+ "space3d-editor-tools",
  "space3d-graph",
  "space3d-graph-editor",
  "space3d-ground-grid",
@@ -5706,6 +5705,24 @@ dependencies = [
  "serde_json",
  "space3d-editor-protocol",
  "space3d-editor-reports",
+]
+
+[[package]]
+name = "space3d-editor-tools"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "js-sys",
+ "ron",
+ "serde",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-tasks",
+ "space3d-ui-theme",
+ "tempfile",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5801,6 +5818,22 @@ dependencies = [
  "space3d-instance-layout",
  "space3d-render-data",
  "wgpu",
+]
+
+[[package]]
+name = "space3d-input"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "js-sys",
+ "space3d-core",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "windows-sys 0.101.0",
+ "winit",
 ]
 
 [[package]]
@@ -5933,6 +5966,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-particle-sim"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "space3d-core",
+ "space3d-particle-data",
+ "tracing",
+]
+
+[[package]]
 name = "space3d-particles"
 version = "0.2.0"
 dependencies = [
@@ -5945,6 +5988,7 @@ dependencies = [
  "space3d-assets",
  "space3d-core",
  "space3d-particle-data",
+ "space3d-particle-sim",
  "space3d-render",
  "space3d-test",
  "tracing",
@@ -5993,6 +6037,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "pollster",
  "space3d-core",
+ "space3d-input",
  "space3d-render",
  "space3d-tasks",
  "tracing",
@@ -6513,6 +6558,7 @@ dependencies = [
  "space3d-platform",
  "space3d-render",
  "space3d-stories",
+ "space3d-ui-theme",
  "toml",
  "tracing",
  "tracing-subscriber",
@@ -6527,6 +6573,13 @@ dependencies = [
  "space3d-core",
  "space3d-platform",
  "space3d-ui",
+]
+
+[[package]]
+name = "space3d-ui-theme"
+version = "0.2.0"
+dependencies = [
+ "egui",
 ]
 
 [[package]]

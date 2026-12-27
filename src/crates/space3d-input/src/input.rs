@@ -1,23 +1,5 @@
 //! Input state ([`Input`]), injectable for tests, plus named actions ([`ActionMap`]).
 //!
-//! The runner feeds window events into [`Input`] between frames; systems read it during
-//! the frame; `Stage::Last` clears the per-frame edges (`just_pressed`, deltas, text).
-//! Tests and replays drive the same resource directly with the `inject_*` methods:
-//!
-//! ```
-//! use space3d_core::prelude::*;
-//! use space3d_platform::*;
-//! let mut app = App::new();
-//! app.add_plugin(InputPlugin);
-//! app.resources.expect_mut::<ActionMap>().bind("jump", Binding::Key(KeyCode::Space));
-//! app.resources.expect_mut::<Input>().inject_key_down(KeyCode::Space);
-//! app.step_ticks(1);
-//! assert!(app.resources.expect::<ActionState>().just_pressed("jump"));
-//! app.step_ticks(1); // key still held, edge gone
-//! assert!(app.resources.expect::<ActionState>().pressed("jump"));
-//! assert!(!app.resources.expect::<ActionState>().just_pressed("jump"));
-//! ```
-//!
 //! Mouse buttons also keep their order within a frame: [`Input::mouse_button_events`] lists
 //! each press and release with the cursor position at the time and its cause
 //! ([`MouseButtonCause`]). Buttons released without a release event — the window lost the focus
@@ -32,7 +14,7 @@
 //! [`crate::layout`]. Tests inject layout-aware events with [`Input::inject_key_event`]:
 //!
 //! ```
-//! use space3d_platform::*;
+//! use space3d_input::*;
 //! let mut input = Input::default();
 //! // AZERTY: the key in QWERTY's `A` position types "q".
 //! input.inject_key_tap_logical(KeyCode::KeyA, LogicalKey::Character("q".into()));
@@ -85,7 +67,58 @@ pub struct KeyEvent {
     pub repeat: bool,
 }
 
+/// winit's `key_without_modifiers` where the platform has it (Windows, macOS, X11, Wayland).
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    all(
+        unix,
+        not(any(
+            target_os = "ios",
+            target_os = "android",
+            target_os = "emscripten",
+            target_os = "redox"
+        ))
+    )
+))]
+fn key_without_modifiers(event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+    Some(event.key_without_modifiers())
+}
+
+/// Web, Android, iOS: not reported (the logical key is used instead).
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    all(
+        unix,
+        not(any(
+            target_os = "ios",
+            target_os = "android",
+            target_os = "emscripten",
+            target_os = "redox"
+        ))
+    )
+)))]
+fn key_without_modifiers(_event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
+    None
+}
+
 impl KeyEvent {
+    /// Convert a window event using the physical key resolved by the platform runner.
+    /// This keeps the OS text and modifier-free key distinct on international layouts.
+    pub fn from_winit(physical: KeyCode, event: winit::event::KeyEvent) -> Self {
+        Self {
+            physical,
+            key_without_modifiers: key_without_modifiers(&event),
+            logical_key: event.logical_key,
+            text: event.text.map(|t| t.to_string()),
+            location: event.location,
+            pressed: event.state == winit::event::ElementState::Pressed,
+            repeat: event.repeat,
+        }
+    }
+
     /// A press of `physical` that types `key` on the current layout (both
     /// [`logical_key`](Self::logical_key) and [`key_without_modifiers`](Self::key_without_modifiers);
     /// the text is the key's text, e.g. `"q"`, `" "` for Space).
@@ -330,7 +363,7 @@ pub struct TouchGesture {
 }
 
 /// Gamepad buttons, named by their place on the pad (Xbox / PlayStation names in the
-/// comments). The window runner fills them from the OS ([`crate::gamepad`] on desktop, key
+/// comments). The window runner fills them from the OS (`space3d_platform::gamepad` on desktop, key
 /// events on Android); tests and scripts inject them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GamepadButton {
@@ -550,7 +583,7 @@ impl Input {
     /// not through an injection ([`Self::inject_mouse_button_down`]: tests, replays, scripted
     /// input). Only such a press can be checked against the OS's button state (see
     /// [`MouseButtonCause::OsReconciled`]): the OS never held an injected one.
-    pub(crate) fn mouse_press_from_os(&self, b: MouseButton) -> bool {
+    pub fn mouse_press_from_os(&self, b: MouseButton) -> bool {
         self.mouse.pressed(b) && self.os_pressed.contains(&b)
     }
     /// This frame's mouse button presses and releases in order, each with the cursor position

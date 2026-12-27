@@ -1,4 +1,4 @@
-//! Fingers as a mouse ([`WindowPlugin::touch_as_mouse`](crate::WindowPlugin::touch_as_mouse)):
+//! Fingers as a mouse (`space3d_platform::WindowPlugin::touch_as_mouse`):
 //! what a game whose controls and UI read the mouse gets from a touch screen.
 //!
 //! | gesture | the mouse |
@@ -652,7 +652,7 @@ pub fn apply(input: &mut Input, actions: &[PointerAction]) {
 
 /// Fingers as the mouse, as a resource ([`InputPlugin`](crate::InputPlugin) adds it, off):
 /// the one way a finger gets into [`Input`]. The window runner calls [`Self::touch`] for
-/// every touch the system reports, with [`WindowPlugin::touch_as_mouse`](crate::WindowPlugin)
+/// every touch the system reports, with `space3d_platform::WindowPlugin::touch_as_mouse`
 /// as [`Self::enabled`]; a test or a scripted run calls the same, so what it sees is what a
 /// finger does.
 #[derive(Clone, Debug)]

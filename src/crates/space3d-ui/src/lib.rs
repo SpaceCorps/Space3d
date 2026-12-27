@@ -82,7 +82,17 @@ mod input;
 mod overlay;
 pub mod profiler;
 mod textures;
-pub mod theme;
+/// Theme presets applied by [`UiPlugin`].
+///
+/// ```
+/// use space3d_core::prelude::*;
+/// use space3d_ui::{UiPlugin, UiTheme};
+///
+/// let mut app = App::new();
+/// app.add_plugin(UiPlugin::deterministic());
+/// app.insert_resource(UiTheme::compact()); // the one-line opt-in
+/// ```
+pub use space3d_ui_theme as theme;
 mod title_bar;
 mod tool;
 mod tracing_setup;

@@ -39,7 +39,7 @@ fn stream_gaps(fps: f64, stage: space3d_core::Stage) -> Vec<f32> {
     for _ in 0..(2.0 * fps) as usize {
         app.update(frame);
         let rt = &mut app.resources.expect_mut::<ParticleRuntime>().rt;
-        sim.replay(rt, 1200);
+        sim.replay(rt.replay_input(), 1200);
     }
     let x_now = app.world.get::<&Transform>(ship).unwrap().translation.x;
     let mut xs: Vec<f32> = sim
@@ -119,7 +119,7 @@ fn update_turned_emitters_do_not_bead() {
     let mut sim = CpuSim::default();
     for _ in 0..90 {
         app.update(std::time::Duration::from_secs_f64(1.0 / 30.0));
-        sim.replay(&mut app.resources.expect_mut::<ParticleRuntime>().rt, 1200);
+        sim.replay(app.resources.expect_mut::<ParticleRuntime>().rt.replay_input(), 1200);
     }
     let mut angles: Vec<f32> = sim
         .pool

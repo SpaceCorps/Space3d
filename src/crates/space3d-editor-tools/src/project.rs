@@ -61,15 +61,17 @@ impl ProjectSettings {
 
 /// What the project panel asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProjectAction {
+pub enum ProjectAction {
+    /// Save the current settings.
     Save,
+    /// Replace the settings with their saved values.
     Reload,
     /// A setting changed (apply the tick rate).
     Changed,
 }
 
 /// Draw the project settings editor.
-pub(crate) fn project_ui(ui: &mut egui::Ui, s: &mut ProjectSettings, path: &mut String) -> Option<ProjectAction> {
+pub fn project_ui(ui: &mut egui::Ui, s: &mut ProjectSettings, path: &mut String) -> Option<ProjectAction> {
     use crate::widgets::property;
     let mut action = None;
     let mut changed = false;
