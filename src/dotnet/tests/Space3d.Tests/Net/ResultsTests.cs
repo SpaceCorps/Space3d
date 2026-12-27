@@ -159,7 +159,7 @@ public class ResultsTests
     [Fact]
     public void A_room_knows_the_team_and_rating_that_each_player_came_with()
     {
-        // The room of this test assembly: a second NetRoom in it would leave CodecTests without one.
+        // Not a room of its own: a game has one, and the codec tests read this assembly as a game.
         var room = new CodecRoom();
         var (ann, ben, cy) = (new NetPlayer(7, "ann"), new NetPlayer(8, "ben"), new NetPlayer(9, "cy"));
         room.RunJoined(ann, 2, 1612.5);
