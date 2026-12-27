@@ -312,6 +312,7 @@ impl<G: GameDefinition> ServerMain<G> {
             ..
         } = self;
         config.validate()?;
+        let page = web_page(&config)?;
         let secrets = match options.secrets.clone() {
             Some(s) => s,
             None => Secrets::load(&config, &|k| std::env::var(k).ok())?,
@@ -498,7 +499,7 @@ impl<G: GameDefinition> ServerMain<G> {
                 config.limits.max_connections,
                 AdmissionPolicy {
                     bans: bans.clone(),
-                    allowed_origins: config.game.allowed_origins.clone(),
+                    allowed_origins: config.allowed_origins(),
                     trusted_proxies: gate.lock().config().trusted_proxies.clone(),
                     clock: unix_clock.clone(),
                 },
@@ -591,6 +592,19 @@ impl<G: GameDefinition> ServerMain<G> {
         for slot in servers.iter_mut().filter(|s| s.addr != admin_bind) {
             let router = health.router(unix_clock.clone(), config.role == Role::GameServer);
             slot.map(|srv| srv.merge(router));
+        }
+        // The game's web page: where the player API is, so that one origin has both, or else on the game port. It
+        // answers only what no route does.
+        if let Some(dir) = &page {
+            let addr = if config.runs_player_service() {
+                config.player_service.bind
+            } else {
+                config.game.bind
+            };
+            if let Some(slot) = servers.iter_mut().find(|s| s.addr == addr) {
+                tracing::info!(dir = %dir.display(), bind = %addr, "serving the web page");
+                slot.map(|srv| srv.serve_dir("/", dir));
+            }
         }
 
         // ---- bind -------------------------------------------------------------------------------
@@ -706,6 +720,24 @@ impl<G: GameDefinition> ServerMain<G> {
         tracing::info!(code, "space3d server stopped");
         code
     }
+}
+
+/// `game.web_dir`: the folder of the game's web page, which has to hold an `index.html`.
+fn web_page(config: &ServerConfig) -> Result<Option<PathBuf>, ServerError> {
+    let Some(dir) = config.web_dir() else {
+        return Ok(None);
+    };
+    if !dir.join("index.html").is_file() {
+        return Err(ServerError::Config(ConfigError::Invalid {
+            key: "game.web_dir".into(),
+            message: format!(
+                "{} holds no index.html: build the game's web page first (a relative path starts where the server is \
+                 started)",
+                dir.display()
+            ),
+        }));
+    }
+    Ok(Some(dir.to_path_buf()))
 }
 
 struct ServerSlot {

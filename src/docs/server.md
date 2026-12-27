@@ -489,8 +489,9 @@ Tools:
 | `drain_timeout` | `"15m"` | Budget for matches to finish on SIGTERM |
 | `max_catchup_ticks` | 3 | Late ticks a room may run back to back before it skips |
 | `allow_dev_auth` | false | `Hello{Dev}` without a ticket. Refused unless `bind` is loopback. |
-| `allowed_origins` | `[]` | Browser `Origin` allowlist. Empty means any. |
+| `allowed_origins` | `[]` | Browser `Origin` allowlist. Empty means any. With `web_dir`, the origin of `public_url` is allowed as well. |
 | `room_inbox` | 8192 | Messages queued per room |
+| `web_dir` | `""` | Folder of the game's web page, served at `/` (empty: none). It must hold an `index.html`, or the server does not start. The page is on `player_service.bind`, or on `bind` in a process without the player service. Only paths that no route takes reach it, outside the API's per-IP rate limit. Files and folders whose name starts with a dot are not served, but for `.well-known`; every answer is `Cache-Control: no-cache` with an `ETag`. |
 
 ### `[limits]`: per connection
 
