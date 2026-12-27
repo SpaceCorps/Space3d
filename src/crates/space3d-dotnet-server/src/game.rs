@@ -158,11 +158,25 @@ impl GameDefinition for CsGame {
         }
     }
 
-    /// C# games have no lobbies, and the room of one would break what a mode says: all of its players on one team,
-    /// and up to 256 of them. Teams without a match are a lobby's.
+    /// Teams without a match are a lobby's room. It keeps what its mode says: a mode without teams, whose room takes
+    /// its members (on no team) and no more players than the mode does. A mode with teams has no lobbies: its rooms
+    /// are matches, with full teams.
     fn validate_spec(&self, spec: &RoomSpec) -> Result<(), String> {
-        if spec.match_id.is_none() && !spec.teams.is_empty() {
-            return Err("this game has no lobbies".into());
+        if spec.match_id.is_some() || spec.teams.is_empty() {
+            return Ok(());
+        }
+        let Some(mode) = self.modes.iter().find(|mode| mode.name == spec.mode) else {
+            return Err(format!("this game has no mode '{}'", spec.mode));
+        };
+        if mode.teams != 0 || spec.teams.len() != 1 {
+            return Err(format!("the mode '{}' has teams, so it has no lobbies", mode.name));
+        }
+        if spec.max_players > mode.seats() {
+            return Err(format!(
+                "a room of '{}' takes {} players at most",
+                mode.name,
+                mode.seats()
+            ));
         }
         Ok(())
     }

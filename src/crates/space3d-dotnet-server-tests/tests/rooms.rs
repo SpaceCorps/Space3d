@@ -1220,10 +1220,11 @@ fn a_real_player_service_keeps_the_best_scores_and_rates_a_match_once() {
 }
 
 #[test]
-fn a_room_of_a_lobby_is_refused() {
-    let game = game();
-    let spec = |teams: &[&[u64]], match_id: Option<u64>| RoomSpec {
-        mode: "play".into(),
+fn a_room_of_a_lobby_keeps_what_its_mode_says() {
+    let game = game_with(description(false, false), &[("play", 0, 4), ("duel", 2, 1)]);
+    let spec = |mode: &str, max_players: u16, teams: &[&[u64]], match_id: Option<u64>| RoomSpec {
+        mode: mode.into(),
+        max_players,
         teams: teams
             .iter()
             .map(|team| team.iter().map(|&id| PlayerId(id)).collect())
@@ -1232,10 +1233,14 @@ fn a_room_of_a_lobby_is_refused() {
         ..Default::default()
     };
     // A lobby's: its members on one team, and no match.
-    assert!(game.validate_spec(&spec(&[&[1, 2, 3]], None)).is_err());
+    assert!(game.validate_spec(&spec("play", 4, &[&[1, 2, 3]], None)).is_ok());
+    // More players than the mode takes, a mode with teams, and one that the game does not have.
+    assert!(game.validate_spec(&spec("play", 5, &[&[1, 2, 3]], None)).is_err());
+    assert!(game.validate_spec(&spec("duel", 2, &[&[1, 2]], None)).is_err());
+    assert!(game.validate_spec(&spec("other", 2, &[&[1, 2]], None)).is_err());
     // A match's, and a room of quick play.
-    assert!(game.validate_spec(&spec(&[&[1], &[2]], Some(7))).is_ok());
-    assert!(game.validate_spec(&spec(&[], None)).is_ok());
+    assert!(game.validate_spec(&spec("duel", 2, &[&[1], &[2]], Some(7))).is_ok());
+    assert!(game.validate_spec(&spec("play", 4, &[], None)).is_ok());
 }
 
 #[test]
