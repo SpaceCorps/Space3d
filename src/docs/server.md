@@ -90,10 +90,11 @@ client                 player service                        game server
 ```
 
 The ticket carries the room spec, so starting a match needs no RPC between the services. A
-dropped link resumes the same slot within 20 s using the resume token (the client stops
-trying when those 20 s are over). After a room crash
-or a server loss, the client calls `POST /v1/sessions/rejoin`. The player service may then
-restore the room on another game server from its last checkpoint.
+ticket has at most 1 KiB: in a match of many players (about 70) it carries the teams without
+their players, whom the game server has from `FleetDown::PrepareRoom`. A dropped link resumes
+the same slot within 20 s using the resume token (the client stops trying when those 20 s are
+over). After a room crash or a server loss, the client calls `POST /v1/sessions/rejoin`. The
+player service may then restore the room on another game server from its last checkpoint.
 
 ---
 

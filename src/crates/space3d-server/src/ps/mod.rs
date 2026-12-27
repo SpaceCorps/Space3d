@@ -31,6 +31,7 @@ use parking_lot::Mutex;
 use space3d_core::{App, Stage};
 use space3d_net::{ClientId, Message, ServerEvent, WsServer};
 use space3d_replication::api::{Assignment, TicketId};
+use space3d_replication::protocol::handshake::MAX_TICKET;
 use space3d_replication::{MatchId, PlayerId, RoomId};
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
@@ -242,7 +243,7 @@ impl PlayerService {
     ) -> Assignment {
         let now = self.now_ms();
         let exp = now + self.config.player_service.join_ticket_ttl.as_millis() as i64;
-        let claims = JoinClaims {
+        let mut claims = JoinClaims {
             player,
             display_name: display_name.to_owned(),
             team,
@@ -254,11 +255,19 @@ impl PlayerService {
             exp_ms: exp,
             extra,
         };
+        let mut join_ticket = sign(&self.keys, &claims);
+        // A `Hello` takes no longer ticket, and it is the rosters that grow with a match (about 70 players fill one).
+        // Then the ticket has the teams without their players: the game server has those from `PrepareRoom`, and the
+        // player's own team is in the ticket all the same.
+        if join_ticket.len() > MAX_TICKET {
+            claims.spec.teams.iter_mut().for_each(Vec::clear);
+            join_ticket = sign(&self.keys, &claims);
+        }
         Assignment {
             server_url: server.registration.public_url.clone(),
             server_id: server.registration.server_id.clone(),
             room_id: spec.room_id,
-            join_ticket: sign(&self.keys, &claims),
+            join_ticket,
             expires_ms: exp,
         }
     }

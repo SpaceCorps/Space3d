@@ -10,6 +10,7 @@ use space3d_replication::services::OnlineError;
 use space3d_server::config::QueueConfig;
 use space3d_server::game::{GameDefinition, RoomSpec};
 use space3d_server::gs::fleet::{Capacity, FleetUp, ServerRegistration};
+use space3d_server::gs::room::RoomContext;
 use space3d_server::ps::MATCH_SEARCHES_BURST;
 use space3d_server::ps::fleet::Build;
 use space3d_server::ps::matchmaker::{
@@ -136,7 +137,7 @@ fn a_short_match_that_cannot_be_placed_is_tried_again() {
 
 // ---- the player service ------------------------------------------------------------------------
 
-/// A game whose rooms do nothing, with the modes "versus" and "world".
+/// A game whose rooms do nothing, with the modes "versus", "world" and "crowd".
 struct Idle;
 
 impl GameDefinition for Idle {
@@ -145,7 +146,7 @@ impl GameDefinition for Idle {
     }
 
     fn modes(&self) -> Vec<String> {
-        vec!["versus".into(), "world".into()]
+        vec!["versus".into(), "world".into(), "crowd".into()]
     }
 
     fn protocol(&self, _app: &mut App) {}
@@ -153,8 +154,8 @@ impl GameDefinition for Idle {
     fn build_room(&self, _app: &mut App, _spec: &RoomSpec) {}
 }
 
-/// A player service with matches in "versus", a queue of "world" that fills open rooms first, and one of a mode that
-/// no game server hosts.
+/// A player service with matches in "versus", a queue of "world" that fills open rooms first, one of "crowd" with
+/// matches of two teams of 40, and one of a mode that no game server hosts.
 fn cluster() -> TestCluster {
     let mut config = TestClusterConfig::default();
     let world = QueueConfig {
@@ -164,7 +165,12 @@ fn cluster() -> TestCluster {
         backfill: true,
         ..queue("world")
     };
-    config.server.matchmaking.queues = vec![queue("versus"), world, queue("nowhere")];
+    let crowd = QueueConfig {
+        team_size: 40,
+        min_players: 80,
+        ..queue("crowd")
+    };
+    config.server.matchmaking.queues = vec![queue("versus"), world, crowd, queue("nowhere")];
     TestCluster::new(Idle, config)
 }
 
@@ -323,4 +329,20 @@ fn backfill_goes_past_a_search_that_no_open_room_takes() {
     });
     assert_eq!(found.expect("matched into the open room").room_id, open.room_id);
     assert!(matches!(status(&cluster, &ann, &anns), TicketStatus::Searching { .. }));
+}
+
+/// (The rosters of a large match once made its join tickets too long for a `Hello`.)
+#[test]
+fn a_player_of_a_match_of_80_joins_with_their_ticket() {
+    let mut cluster = cluster();
+    let players: Vec<SessionTokens> = (0..80).map(|n| cluster.guest(&format!("p{n}"))).collect();
+    let players: Vec<&SessionTokens> = players.iter().collect();
+    let assignment = cluster.matchmake(&players, "crowd").remove(0);
+    let client = cluster.connect(&assignment, |_| {});
+    let joined = cluster.run_until(600, |c| c.client_net(client).is_connected());
+    assert!(joined, "not in the room, with a ticket of {}", assignment.join_ticket.len());
+    // The room has the whole rosters all the same.
+    let room = cluster.room(assignment.room_id).expect("the room");
+    let teams = &room.resources.expect::<RoomContext>().spec.teams;
+    assert_eq!(teams.iter().map(Vec::len).collect::<Vec<_>>(), [40, 40]);
 }

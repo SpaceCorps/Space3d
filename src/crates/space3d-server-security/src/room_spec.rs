@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 /// What to build for a room. Carried inside join tickets (so a game server can create the room
 /// lazily on the first valid ticket, with no RPC on the match-start path) and in
-/// `FleetDown::PrepareRoom` (pre-warm). Keep `params` small: tickets are ≤ 1 KiB.
+/// `FleetDown::PrepareRoom` (pre-warm). Keep `params` small: tickets are ≤ 1 KiB. A ticket that
+/// the rosters of a large match would make longer carries the teams without their players.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomSpec {
     /// Room id (allocated by the player service; random, never 0).
