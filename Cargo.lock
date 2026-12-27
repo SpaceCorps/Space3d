@@ -6094,6 +6094,7 @@ dependencies = [
  "space3d-render-extract",
  "space3d-render-geometry",
  "space3d-render-lighting",
+ "space3d-render-lod",
  "space3d-render-math",
  "space3d-render-pipeline",
  "space3d-render-post",
@@ -6172,6 +6173,17 @@ dependencies = [
  "space3d-render-settings",
  "tracing",
  "wgpu",
+]
+
+[[package]]
+name = "space3d-render-lod"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-core",
+ "space3d-render-data",
+ "space3d-render-math",
+ "space3d-render-resources",
 ]
 
 [[package]]
