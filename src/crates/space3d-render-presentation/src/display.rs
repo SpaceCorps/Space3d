@@ -6,7 +6,7 @@ use space3d_render_resources::{node::FULLSCREEN_WGSL, output::OUTPUT_WGSL};
 /// Frames between two queries of the display and of the surface's color spaces.
 const QUERY_INTERVAL: u64 = 60;
 
-/// Format of the float target frames render into while the window is in HDR (and of the surface).
+/// Format of the float target frames render into while the window is in HDR.
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Format of the overlay layer: the sRGB format the offscreen target has, so overlays build the
 /// same pipelines and blend as they do in an SDR window.
@@ -30,10 +30,11 @@ pub const AUTO_PEAK_RANGE_NITS: (f32, f32) = (400.0, 2000.0);
 const UNKNOWN_HEADROOM: f32 = 4.0;
 /// Luminance of 1.0 in Windows' scRGB.
 pub const SCRGB_NITS: f32 = 80.0;
-/// Whether the platform's HDR surface deals in nits (Windows: 1.0 is 80 nits and SDR white is a
-/// number of them), so that [`HdrOutput::paper_white_nits`] and [`HdrOutput::peak_nits`] move
-/// what the window shows. Elsewhere 1.0 is SDR white and only the ratio of the two counts.
-pub const HDR_IN_NITS: bool = cfg!(windows);
+/// Native phone surfaces use BT.2100 PQ. Only select these formats when the
+/// platform can also check the display behind the surface.
+const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+/// Windows scRGB and mobile PQ accept absolute luminance targets.
+pub const HDR_IN_NITS: bool = cfg!(windows) || MOBILE;
 /// Most patches of [`HdrCalibration`] a frame shows; more are dropped.
 pub const MAX_CALIBRATION_PATCHES: usize = 16;
 
@@ -48,7 +49,7 @@ pub enum HdrOutputMode {
     /// is on reports that it shows HDR (Windows: "Use HDR" on for that monitor). Follows the
     /// window between displays and the system setting.
     Auto,
-    /// HDR whenever the surface offers it, whatever the display reports.
+    /// HDR whenever the surface offers it. Mobile PQ still requires display support.
     On,
 }
 
@@ -84,7 +85,7 @@ pub struct HdrStatus {
     pub active: bool,
     /// Brightest highlight as a multiple of SDR white; 1 when not active.
     pub headroom: f32,
-    /// SDR white and peak in nits, where the platform deals in nits (Windows) and HDR is active.
+    /// SDR white and peak in nits, where the platform deals in nits and HDR is active.
     pub paper_white_nits: Option<f32>,
     /// See [`Self::paper_white_nits`].
     pub peak_nits: Option<f32>,
@@ -181,27 +182,34 @@ impl PatchList {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HdrSurfaceFormat {
     pub color_space: wgpu::SurfaceColorSpace,
-    /// The surface expects sRGB-encoded values (continued above 1), not linear ones.
-    pub encoded: bool,
+    /// The swapchain can be 10-bit even though the scene stays linear float.
+    pub format: wgpu::TextureFormat,
 }
 
-/// The extended-range color space to use with a surface, `None` if it has none: linear scRGB
-/// (DirectX 12, Vulkan, Metal), else extended sRGB (browsers).
-fn hdr_surface_format(caps: &wgpu::SurfaceCapabilities) -> Option<HdrSurfaceFormat> {
-    let spaces = caps.color_spaces(HDR_FORMAT);
-    if spaces.contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR) {
-        Some(HdrSurfaceFormat {
-            color_space: wgpu::SurfaceColorSpace::ExtendedSrgbLinear,
-            encoded: false,
-        })
-    } else if spaces.contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB) {
-        Some(HdrSurfaceFormat {
-            color_space: wgpu::SurfaceColorSpace::ExtendedSrgb,
-            encoded: true,
-        })
-    } else {
-        None
+fn hdr_surface_format(caps: &wgpu::SurfaceCapabilities, mobile: bool) -> Option<HdrSurfaceFormat> {
+    use wgpu::{SurfaceColorSpace as Space, SurfaceColorSpaces as Spaces};
+    if mobile {
+        // Require an explicit HDR transfer function. Wide gamut alone is insufficient.
+        return [wgpu::TextureFormat::Rgb10a2Unorm, HDR_FORMAT]
+            .into_iter()
+            .find(|&format| caps.color_spaces(format).contains(Spaces::BT2100_PQ))
+            .map(|format| HdrSurfaceFormat {
+                format,
+                color_space: Space::Bt2100Pq,
+            });
     }
+    let spaces = caps.color_spaces(HDR_FORMAT);
+    let color_space = if spaces.contains(Spaces::EXTENDED_SRGB_LINEAR) {
+        Space::ExtendedSrgbLinear
+    } else if spaces.contains(Spaces::EXTENDED_SRGB) {
+        Space::ExtendedSrgb
+    } else {
+        return None;
+    };
+    Some(HdrSurfaceFormat {
+        format: HDR_FORMAT,
+        color_space,
+    })
 }
 
 /// Whether a display shows HDR; `None` when the platform does not say. Apple's *potential*
@@ -266,10 +274,24 @@ fn auto_peak(info: &wgpu::DisplayHdrInfo) -> f32 {
         .unwrap_or(DEFAULT_PEAK_NITS)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum OutputUnits {
+    Relative,
+    ScRgb,
+    Pq,
+}
+
+const OUTPUT_UNITS: OutputUnits = if MOBILE {
+    OutputUnits::Pq
+} else if cfg!(windows) {
+    OutputUnits::ScRgb
+} else {
+    OutputUnits::Relative
+};
+
 /// Plan the presentation of a window: `supported`, its surface has an extended-range color
-/// space; `info`, its display; `scrgb_nits`, 1.0 of a linear surface is 80 nits (Windows) and
-/// not SDR white (everywhere else).
-fn plan_display(output: &HdrOutput, info: &wgpu::DisplayHdrInfo, supported: bool, scrgb_nits: bool) -> DisplayPlan {
+/// space; `info`, its display; `units`, the scale of the surface.
+fn plan_display(output: &HdrOutput, info: &wgpu::DisplayHdrInfo, supported: bool, units: OutputUnits) -> DisplayPlan {
     let shows = display_shows_hdr(info);
     let active = supported
         && match output.mode {
@@ -277,7 +299,7 @@ fn plan_display(output: &HdrOutput, info: &wgpu::DisplayHdrInfo, supported: bool
             HdrOutputMode::Auto => shows == Some(true),
             HdrOutputMode::On => true,
         };
-    if !active {
+    if !active || (units == OutputUnits::Pq && shows != Some(true)) {
         return DisplayPlan::SDR;
     }
     // Forced onto a display that shows SDR: the SDR picture, nothing brighter and nothing moved.
@@ -288,7 +310,7 @@ fn plan_display(output: &HdrOutput, info: &wgpu::DisplayHdrInfo, supported: bool
         };
     }
     let (asked_paper, asked_peak) = (asked_paper(output), asked_peak(output));
-    if scrgb_nits {
+    if units != OutputUnits::Relative {
         let luminance = info.luminance.unwrap_or_default();
         let paper = asked_paper
             .or(positive(luminance.sdr_white_nits))
@@ -297,7 +319,12 @@ fn plan_display(output: &HdrOutput, info: &wgpu::DisplayHdrInfo, supported: bool
         return DisplayPlan {
             active: true,
             headroom: peak / paper,
-            scale: paper / SCRGB_NITS,
+            scale: paper
+                / if units == OutputUnits::Pq {
+                    MAX_PEAK_NITS
+                } else {
+                    SCRGB_NITS
+                },
             paper_white_nits: Some(paper),
             peak_nits: Some(peak),
         };
@@ -331,7 +358,7 @@ fn headless_plan(output: &HdrOutput) -> DisplayPlan {
 /// The last pass of an HDR frame: the overlay layer over the scene, encoded for the surface.
 const PRESENT_WGSL: &str = r#"
 struct Present {
-    // x scale (surface value of SDR white), y headroom, z 1 = encode sRGB, w 1 = there is a layer.
+    // x scale, y headroom, z transfer (0 linear, 1 sRGB, 2 PQ), w 1 = overlay.
     params: vec4<f32>,
     // x number of calibration patches.
     count: vec4<f32>,
@@ -343,6 +370,19 @@ struct Present {
 @group(0) @binding(0) var<uniform> present: Present;
 @group(0) @binding(1) var scene_tex: texture_2d<f32>;
 @group(0) @binding(2) var ui_tex: texture_2d<f32>;
+
+// Linear Rec.709 (D65) to linear Rec.2020, then SMPTE ST 2084.
+// Input is normalized by 10,000 nits. Apply this once, after compositing.
+fn bt2100_pq(rgb: vec3<f32>) -> vec3<f32> {
+    let wide = mat3x3<f32>(
+        vec3<f32>(0.627404, 0.069097, 0.016391),
+        vec3<f32>(0.329283, 0.919540, 0.088013),
+        vec3<f32>(0.043313, 0.011363, 0.895596)
+    ) * rgb;
+    let p = pow(saturate(wide), vec3<f32>(2610.0 / 16384.0));
+    let v = (3424.0 / 4096.0 + (2413.0 / 128.0) * p) / (1.0 + (2392.0 / 128.0) * p);
+    return pow(v, vec3<f32>(2523.0 / 32.0));
+}
 
 @fragment
 fn fs_present(in: FullscreenOut) -> @location(0) vec4<f32> {
@@ -364,7 +404,9 @@ fn fs_present(in: FullscreenOut) -> @location(0) vec4<f32> {
         }
     }
     c = c * present.params.x;
-    if (present.params.z > 0.5) {
+    if (present.params.z > 1.5) {
+        c = bt2100_pq(c);
+    } else if (present.params.z > 0.5) {
         c = s3d_linear_to_srgb(c);
     }
     return vec4<f32>(c, 1.0);
@@ -438,7 +480,7 @@ pub struct HdrPresenter {
 pub struct PresentParams {
     pub scale: f32,
     pub headroom: f32,
-    pub encoded: bool,
+    pub color_space: wgpu::SurfaceColorSpace,
     pub ui: bool,
     pub patches: PatchList,
 }
@@ -514,7 +556,12 @@ impl HdrPresenter {
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         let p = &params.patches;
         let mut data = [0.0f32; PRESENT_UNIFORM_BYTES as usize / 4];
-        data[..4].copy_from_slice(&[params.scale, params.headroom, flag(params.encoded), flag(params.ui)]);
+        let transfer = match params.color_space {
+            wgpu::SurfaceColorSpace::Bt2100Pq => 2.0,
+            wgpu::SurfaceColorSpace::ExtendedSrgb => 1.0,
+            _ => 0.0,
+        };
+        data[..4].copy_from_slice(&[params.scale, params.headroom, transfer, flag(params.ui)]);
         data[4] = p.count as f32;
         for (i, rect) in p.rects.iter().enumerate() {
             data[8 + 4 * i..12 + 4 * i].copy_from_slice(rect);
@@ -594,6 +641,8 @@ pub struct HdrState {
     pub plan: DisplayPlan,
     /// The surface's extended-range color space, as last queried.
     surface_format: Option<HdrSurfaceFormat>,
+    /// Native display query for platforms where wgpu only knows the surface.
+    pub display_query: Option<fn() -> wgpu::DisplayHdrInfo>,
     /// The display, as last queried.
     info: wgpu::DisplayHdrInfo,
     /// Frame of that query (`None`: query in the next frame that wants HDR).
@@ -607,6 +656,11 @@ pub struct HdrState {
 }
 
 impl HdrState {
+    fn display_info(&self, surface: &wgpu::Surface<'_>, adapter: &wgpu::Adapter) -> wgpu::DisplayHdrInfo {
+        self.display_query
+            .map_or_else(|| surface.display_hdr_info(adapter), |query| query())
+    }
+
     /// Take the frame's patches from the resource (it is cleared: the screen that shows them
     /// sets them again every frame). `keep` is false while HDR output is off: they are dropped.
     fn take_patches(&mut self, res: Option<&mut HdrCalibration>, keep: bool) {
@@ -658,7 +712,7 @@ impl HdrState {
         frame_index: u64,
         window: Option<(&wgpu::Surface<'_>, &wgpu::Adapter)>,
     ) -> Option<HdrSurfaceFormat> {
-        let changed = self.output != output;
+        let changed = self.output.mode != output.mode;
         self.output = output;
         self.take_patches(calibration, output.mode != HdrOutputMode::Off);
         let Some((surface, adapter)) = window else {
@@ -673,11 +727,11 @@ impl HdrState {
                     .is_none_or(|at| frame_index.saturating_sub(at) >= QUERY_INTERVAL))
         {
             self.queried = Some(frame_index);
-            self.surface_format = hdr_surface_format(&surface.get_capabilities(adapter));
-            self.info = surface.display_hdr_info(adapter);
+            self.surface_format = hdr_surface_format(&surface.get_capabilities(adapter), MOBILE);
+            self.info = self.display_info(surface, adapter);
         }
         let plan = if wanted {
-            plan_display(&output, &self.info, self.surface_format.is_some(), HDR_IN_NITS)
+            plan_display(&output, &self.info, self.surface_format.is_some(), OUTPUT_UNITS)
         } else {
             DisplayPlan::SDR
         };
@@ -702,11 +756,11 @@ impl HdrState {
     /// Query the display on demand for the settings screen.
     pub fn status(&self, surface: &wgpu::Surface<'_>, adapter: &wgpu::Adapter, active: bool) -> HdrStatus {
         let caps = surface.get_capabilities(adapter);
-        let info = surface.display_hdr_info(adapter);
+        let info = self.display_info(surface, adapter);
         let plan = self.plan;
         let luminance = info.luminance.unwrap_or_default();
         HdrStatus {
-            supported: !self.rejected && hdr_surface_format(&caps).is_some(),
+            supported: !self.rejected && hdr_surface_format(&caps, MOBILE).is_some(),
             display_hdr: display_shows_hdr(&info),
             active,
             headroom: if active { plan.headroom } else { 1.0 },

@@ -182,7 +182,7 @@ impl Attachments {
 pub(crate) struct SurfaceState {
     pub surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
-    /// Format of the views frames render into: `config.format`, or its sRGB twin (listed in
+    /// Format of the views frames render into: the float scene in HDR, otherwise `config.format`, or its sRGB twin (listed in
     /// `config.view_formats`) when the surface itself has no sRGB format.
     pub view_format: wgpu::TextureFormat,
     /// The shader encodes sRGB itself (no sRGB format or view available).

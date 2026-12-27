@@ -374,6 +374,15 @@ app.insert_resource(HdrOutput { mode: HdrOutputMode::Auto, ..Default::default() 
 | `Auto` | the surface offers an extended-range color space **and** the display says it shows HDR (Windows: "Use HDR" on for that monitor). Follows the window between displays. |
 | `On` | the surface offers it. On a display that shows SDR the picture is the SDR one. |
 
+**Native phones.** The platform runner checks the current Android display mode for HDR10
+or the window's iOS 16+ screen for potential EDR headroom above 1. Both modes require that
+check and a BT.2100 PQ surface (RGB10A2 preferred, RGBA16F fallback). Missing information
+keeps the window in SDR. The final pass converts the linear Rec.709 scene, UI and patches
+to Rec.2020 and encodes ST 2084. Paper white and peak are content targets. Android can
+report a desired maximum luminance. iOS reports ratios, so Auto uses 1000 nits and the
+system maps the content to the panel. Test on hardware with the calibration strip, then
+toggle HDR off and back on and suspend and resume the app.
+
 **What it looks like.** 1.0 is *SDR white* (the UI, a sheet of paper). Below scene white the
 picture is the SDR one; highlights go on up to the display's peak (`Tonemapper::apply_hdr`):
 

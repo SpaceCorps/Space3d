@@ -539,6 +539,12 @@ impl WinitRunner {
                 config,
             )) {
                 Ok(r) => {
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    let mut r = r;
+                    #[cfg(target_os = "android")]
+                    r.set_hdr_display_query(crate::android::hdr_display);
+                    #[cfg(target_os = "ios")]
+                    r.set_hdr_display_query(crate::ios::hdr_display);
                     self.app.insert_resource(r);
                 }
                 Err(e) => {
