@@ -21,11 +21,24 @@ fn kept(name: &[u8]) -> bool {
     name.starts_with(b".") && name != b".well-known"
 }
 
-/// A name for what is in those files of `dir` whose dates say nothing. It is part of every `ETag`.
-pub(super) fn stamp(dir: &Path) -> Arc<str> {
-    let mut hash = DefaultHasher::new();
-    read_undated(dir, dir, &mut hash);
-    format!("{:016x}", hash.finish()).into()
+/// A folder that is served.
+#[derive(Clone)]
+pub(super) struct Folder {
+    dir: Arc<Path>,
+    /// A name for what is in those files of it whose dates say nothing. It is part of every `ETag`.
+    stamp: Arc<str>,
+}
+
+impl Folder {
+    /// Reads the files whose dates say nothing.
+    pub(super) fn read(dir: &Path) -> Self {
+        let mut hash = DefaultHasher::new();
+        read_undated(dir, dir, &mut hash);
+        Self {
+            dir: dir.into(),
+            stamp: format!("{:016x}", hash.finish()).into(),
+        }
+    }
 }
 
 fn read_undated(root: &Path, dir: &Path, hash: &mut DefaultHasher) {
@@ -55,8 +68,10 @@ fn read_undated(root: &Path, dir: &Path, hash: &mut DefaultHasher) {
 }
 
 /// Around the files of a folder: what is not served, and what a client may keep.
-pub(super) async fn guard(State(stamp): State<Arc<str>>, mut request: Request, next: Next) -> Response {
-    if hidden(request.uri().path()) {
+pub(super) async fn guard(State(folder): State<Folder>, mut request: Request, next: Next) -> Response {
+    let stamp = &folder.stamp;
+    let path = request.uri().path();
+    if hidden(path) || (cfg!(windows) && !by_listed_names(&folder.dir, path).await) {
         return (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-cache")]).into_response();
     }
     let headers = request.headers_mut();
@@ -69,14 +84,14 @@ pub(super) async fn guard(State(stamp): State<Arc<str>>, mut request: Request, n
         headers.remove(header::RANGE);
     }
     if let Some(theirs) = headers.remove(header::IF_NONE_MATCH)
-        && let Some(ours) = theirs.to_str().ok().and_then(|tags| unstamped(tags, &stamp))
+        && let Some(ours) = theirs.to_str().ok().and_then(|tags| unstamped(tags, stamp))
     {
         headers.insert(header::IF_NONE_MATCH, ours);
     }
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.remove(header::LAST_MODIFIED);
-    if let Some(etag) = headers.get(header::ETAG).and_then(|etag| stamped(etag, &stamp)) {
+    if let Some(etag) = headers.get(header::ETAG).and_then(|etag| stamped(etag, stamp)) {
         headers.insert(header::ETAG, etag);
     }
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
@@ -99,6 +114,38 @@ fn hidden(path: &str) -> bool {
         .decode_utf8_lossy()
         .split(['/', '\\'])
         .any(|part| kept(part.as_bytes()))
+}
+
+/// [`listed`], off the threads that serve.
+async fn by_listed_names(dir: &Arc<Path>, path: &str) -> bool {
+    let (dir, path) = (dir.clone(), path.to_owned());
+    tokio::task::spawn_blocking(move || listed(&dir, &path))
+        .await
+        .unwrap_or(false)
+}
+
+/// Whether each part of a request path is a name that its folder lists, in whatever case. Windows also opens a file
+/// by other names: its short one (`GIT~1` for `.git`), its name with a stream of it behind (`x.glb:Zone.Identifier`,
+/// which a download is marked with), or with dots or spaces behind.
+fn listed(dir: &Path, path: &str) -> bool {
+    let mut at = Path::new(".").join(dir);
+    percent_decode_str(path)
+        .decode_utf8_lossy()
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .all(|part| {
+            let wanted = part.to_lowercase();
+            let Some(entry) = std::fs::read_dir(&at).into_iter().flatten().flatten().find(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.to_lowercase() == wanted)
+            }) else {
+                return false;
+            };
+            at = entry.path();
+            true
+        })
 }
 
 /// `"<stamp>.<the ETag of the file>"`.

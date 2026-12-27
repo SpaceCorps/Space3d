@@ -104,6 +104,36 @@ fn hidden_files_and_files_beside_the_folder_are_not_served() {
     assert_eq!((links.status, links.body.as_slice()), (200, b"[]".as_slice()));
 }
 
+/// Windows opens a file by more names than the one that its folder lists. Only that one is served.
+#[cfg(windows)]
+#[test]
+fn on_windows_a_file_is_served_by_its_listed_name_only() {
+    let dir = folder();
+    // A stream of a file, as the one that a download is marked with, which says where it came from.
+    write(
+        &dir.path().join("site/game/game.dll:Zone.Identifier"),
+        b"HostUrl=private",
+    );
+    let server = serve(&dir);
+    for path in [
+        "/game/game.dll:Zone.Identifier",
+        "/game/game.dll%3AZone.Identifier",
+        "/game/game.dll::$DATA",
+        "/game/game.dll.",
+        "/game/game.dll%20",
+        "/game./game.dll",
+        // The short names of `.env` and `.git`, where the volume makes such.
+        "/ENV~1",
+        "/GIT~1/config",
+    ] {
+        let reply = ask(&server, path, &[]);
+        assert_eq!(reply.status, 404, "{path}: {}", reply.head);
+    }
+    // As everywhere on Windows, the case of a name does not matter.
+    let reply = ask(&server, "/GAME/Game.DLL", &[]);
+    assert_eq!((reply.status, reply.body.as_slice()), (200, b"MZ".as_slice()));
+}
+
 #[test]
 fn a_folder_is_not_listed() {
     let dir = folder();
