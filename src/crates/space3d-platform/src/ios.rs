@@ -155,3 +155,33 @@ fn join() {
     }
     tracing::info!("iOS: the window joined its scene");
 }
+
+/// Query the screen hosting the Metal layer. Current headroom may still be 1
+/// before the first EDR frame. UIKit reports ratios, not a measured nit peak.
+pub(crate) fn hdr_display() -> space3d_render::wgpu::DisplayHdrInfo {
+    use space3d_render::wgpu::{DisplayHdrInfo, DisplayHeadroom};
+    if !objc2::available!(ios = 16.0) {
+        return DisplayHdrInfo::default();
+    }
+    WINDOW
+        .with_borrow(|window| {
+            let window = window.as_ref()?;
+            // SAFETY: WINDOW holds the runner's UIWindow on the UIKit thread.
+            // UIScreen exposes both CGFloat properties from iOS 16.
+            unsafe {
+                let screen: Option<Retained<AnyObject>> = msg_send![&**window, screen];
+                let screen = screen?;
+                let current: f64 = msg_send![&*screen, currentEDRHeadroom];
+                let potential: f64 = msg_send![&*screen, potentialEDRHeadroom];
+                Some(DisplayHdrInfo {
+                    headroom: Some(DisplayHeadroom {
+                        current: Some(current as f32),
+                        potential: Some(potential as f32),
+                        reference: None,
+                    }),
+                    ..Default::default()
+                })
+            }
+        })
+        .unwrap_or_default()
+}

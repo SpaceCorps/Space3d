@@ -28,7 +28,7 @@ mod prepare;
 mod tests;
 mod views;
 
-use crate::display::{HDR_FORMAT, PresentParams};
+use crate::display::PresentParams;
 use crate::overlay::OverlayTargetKind;
 use crate::post::pool::TexturePool;
 use compute::Dispatch;
@@ -625,7 +625,7 @@ impl Renderer {
         }
         let surface_view = surface_tex.as_ref().map(|t| {
             t.texture.create_view(&wgpu::TextureViewDescriptor {
-                format: self.surface.as_ref().map(|s| s.view_format),
+                format: self.surface.as_ref().map(|s| s.hdr.map_or(s.view_format, |h| h.format)),
                 ..Default::default()
             })
         });
@@ -652,11 +652,11 @@ impl Renderer {
                     let params = PresentParams {
                         scale: self.hdr.plan.scale,
                         headroom: self.hdr.plan.headroom,
-                        encoded: format.encoded,
+                        color_space: format.color_space,
                         ui,
                         patches: self.hdr.patch_list(),
                     };
-                    self.encode_present(&mut encoder, (scene, layer), surface, HDR_FORMAT, params);
+                    self.encode_present(&mut encoder, (scene, layer), surface, format.format, params);
                 }
                 _ => self.encode_frame_overlays(&mut encoder, surface_view.as_ref()),
             }

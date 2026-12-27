@@ -5624,6 +5624,7 @@ dependencies = [
  "space3d-box-select",
  "space3d-component-values",
  "space3d-core",
+ "space3d-editor-browser",
  "space3d-editor-model",
  "space3d-editor-protocol",
  "space3d-editor-reports",
@@ -5653,6 +5654,20 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-editor-browser"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-tools",
+ "space3d-tasks",
+ "tempfile",
+ "tracing",
  "web-time",
 ]
 
@@ -5757,6 +5772,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-gamepad"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-input",
+]
+
+[[package]]
 name = "space3d-github"
 version = "0.2.0"
 dependencies = [
@@ -5768,13 +5791,13 @@ dependencies = [
  "space3d-core",
  "space3d-net",
  "space3d-tasks",
+ "space3d-workflow-templates",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "web-sys",
  "web-time",
- "yaml-rust2",
 ]
 
 [[package]]
@@ -5797,8 +5820,8 @@ dependencies = [
  "serde",
  "space3d-audio",
  "space3d-core",
+ "space3d-input",
  "space3d-physics",
- "space3d-platform",
  "space3d-scene",
  "tracing",
 ]
@@ -6076,6 +6099,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "pollster",
  "space3d-core",
+ "space3d-gamepad",
  "space3d-input",
  "space3d-render",
  "space3d-tasks",
@@ -6661,7 +6685,7 @@ dependencies = [
  "serde",
  "serde_json",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test-image",
  "tempfile",
@@ -6782,6 +6806,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-workflow-templates"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.21",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "space3d-xr"
 version = "0.2.0"
 dependencies = [
@@ -6792,7 +6825,7 @@ dependencies = [
  "js-sys",
  "openxr",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test",
  "thiserror 2.0.21",

@@ -12,7 +12,9 @@
 //! | `release` | tags `v*` | GitHub Release with every build attached |
 //!
 //! The workflow also has a `workflow_dispatch` trigger so it can be started
-//! with [`crate::GithubClient::dispatch_workflow`].
+//! with `space3d_github::GithubClient::dispatch_workflow`.
+
+#![warn(missing_docs)]
 
 use std::fmt;
 use std::str::FromStr;
@@ -92,7 +94,7 @@ impl Target {
     /// Duplicates are removed and the result is sorted.
     ///
     /// ```
-    /// use space3d_github::Target;
+    /// use space3d_workflow_templates::Target;
     /// assert_eq!(Target::parse_list("web, desktop").unwrap().len(), 4);
     /// ```
     pub fn parse_list(s: &str) -> Result<Vec<Target>, ParseTargetError> {
