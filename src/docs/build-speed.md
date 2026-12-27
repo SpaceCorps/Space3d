@@ -329,6 +329,35 @@ before and after the split. This changes a label in the Add menu and then the
 editor's default window title. Run with `--editor-scene --parents` to include
 rebuilding the editor host after the label change.
 
+## Using action input in graphs and XR
+
+Use `space3d-input` for action bindings and controller state. A graph can receive
+the same actions in a headless test and in a window. The `platform` feature on
+`space3d-graph` keeps its name and enables the action bridge without the window
+runner. The XR runtime still needs the renderer for its two eye cameras.
+
+```bash
+cargo test --locked --profile iterate -p space3d-graph --features platform --test interpreter
+cargo test --locked --profile iterate -p space3d-xr --test sim
+```
+
+For a warm rebuild comparison, use the same Cargo cache and two disposable
+checkouts. From the checkout with this change run
+
+```bash
+bench="$PWD/src/scripts/bench-crate-edits.py"
+export CARGO_BUILD_JOBS=5
+(cd /path/to/checkout-at-4a69d987 && python "$bench" --direct-input)
+python "$bench" --direct-input
+```
+
+These cases change the interpreter's step budget and the simulated camera's near
+plane. Each rebuilds the corresponding integration test above with `--no-run`.
+The script counts test dependencies, including the XR screenshot harness.
+To see the runtime dependencies alone, run
+`cargo tree --locked -e normal,build -p space3d-graph --features platform`
+or `cargo tree --locked -e normal,build -p space3d-xr`.
+
 ## Editing dedicated server configuration and security
 
 Use `cargo test --locked --profile iterate -p space3d-server-security --lib` for settings,

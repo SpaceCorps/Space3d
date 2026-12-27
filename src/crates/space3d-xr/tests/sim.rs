@@ -3,7 +3,7 @@
 //! buttons, a session end exits the app, and both eyes render (golden screenshots).
 
 use space3d_core::prelude::*;
-use space3d_platform::{ActionMap, ActionState, Binding, GamepadButton, InputPlugin};
+use space3d_input::{ActionMap, ActionState, Binding, GamepadButton, InputPlugin};
 use space3d_render::*;
 use space3d_test::{CompareOptions, assert_screenshot};
 use space3d_xr::*;
@@ -105,11 +105,11 @@ fn controller_buttons_reach_actions_and_focus_loss_releases_them() {
     assert!(pressed(&app), "trigger pulled on frame 2");
     let pad = app
         .resources
-        .expect::<space3d_platform::Input>()
+        .expect::<space3d_input::Input>()
         .gamepad(XR_GAMEPAD_ID)
         .cloned()
         .unwrap();
-    assert_eq!(pad.axis(space3d_platform::GamepadAxis::LeftStickY), 0.75);
+    assert_eq!(pad.axis(space3d_input::GamepadAxis::LeftStickY), 0.75);
     assert_eq!(pad.name(), "XR controllers");
     app.step_ticks(3);
     assert_eq!(app.resources.expect::<XrState>().state, SessionState::Visible);

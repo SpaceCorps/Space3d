@@ -5820,8 +5820,8 @@ dependencies = [
  "serde",
  "space3d-audio",
  "space3d-core",
+ "space3d-input",
  "space3d-physics",
- "space3d-platform",
  "space3d-scene",
  "tracing",
 ]
@@ -6825,7 +6825,7 @@ dependencies = [
  "js-sys",
  "openxr",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test",
  "thiserror 2.0.21",
