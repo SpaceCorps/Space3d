@@ -340,7 +340,11 @@ fn a_player_of_a_match_of_80_joins_with_their_ticket() {
     let assignment = cluster.matchmake(&players, "crowd").remove(0);
     let client = cluster.connect(&assignment, |_| {});
     let joined = cluster.run_until(600, |c| c.client_net(client).is_connected());
-    assert!(joined, "not in the room, with a ticket of {}", assignment.join_ticket.len());
+    assert!(
+        joined,
+        "not in the room, with a ticket of {}",
+        assignment.join_ticket.len()
+    );
     // The room has the whole rosters all the same.
     let room = cluster.room(assignment.room_id).expect("the room");
     let teams = &room.resources.expect::<RoomContext>().spec.teams;
