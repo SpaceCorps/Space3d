@@ -1,13 +1,23 @@
 //! Schema registration, freezing, queries and component masks.
 
 use super::{
-    ComponentEntry, ComponentInfo, ComponentKind, ComponentRule, FNV_OFFSET, InputEntry, MAX_COMPONENTS, MessageConfig,
-    MessageEntry, ReplicationRegistry, TypedComponent, TypedInput, TypedMessage, fnv1a,
+    Audience, ComponentEntry, ComponentInfo, ComponentKind, ComponentRule, FNV_OFFSET, InputEntry, MAX_COMPONENTS,
+    MessageConfig, MessageEntry, ReplicationRegistry, TypedComponent, TypedInput, TypedMessage, fnv1a,
 };
 use crate::input::NetInput;
 use crate::messages::NetMessage;
 use space3d_core::hecs::Component;
 use std::any::TypeId;
+
+fn audience_schema(audience: Audience) -> &'static str {
+    match audience {
+        Audience::All => "all",
+        Audience::Owner => "owner",
+        Audience::ExceptOwner => "except_owner",
+        Audience::Team => "team",
+        Audience::Custom(_) => "custom",
+    }
+}
 
 impl ReplicationRegistry {
     fn assert_open(&self, what: &str, name: &str) {
@@ -128,7 +138,7 @@ impl ReplicationRegistry {
                 c.name,
                 c.schema_id,
                 c.mode,
-                c.audience.schema_str()
+                audience_schema(c.audience)
             ));
         }
         out.push(format!("input|{}", self.input_name().unwrap_or("")));

@@ -89,6 +89,7 @@ space3d-stories = { path = "src/crates/space3d-stories" }
 space3d-test-image = { path = "src/crates/space3d-test-image" }
 space3d-test = { path = "src/crates/space3d-test" }
 space3d-replication-protocol = { path = "src/crates/space3d-replication-protocol" }
+space3d-replication-schema = { path = "src/crates/space3d-replication-schema" }
 space3d-replication-transport = { path = "src/crates/space3d-replication-transport" }
 space3d-replication = { path = "src/crates/space3d-replication" }
 space3d-server = { path = "src/crates/space3d-server" }
