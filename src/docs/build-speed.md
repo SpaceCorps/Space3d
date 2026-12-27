@@ -198,10 +198,15 @@ on the frame driver.
 | `space3d-ibl` | Environment baking, lighting compute shaders and BRDF lookup table |
 | `space3d-render-pipeline` | Pipeline cache, shader generation and validation, forward and depth WGSL |
 | `space3d-render-resources` | GPU assets and textures, cubemap uploads, device capabilities, render-node contracts, output and ray tracing |
+| `space3d-render-lod` | Runtime level selection, projected size, hysteresis and fallback to uploaded meshes |
 | `space3d-render-extract` | Instance uploads, ECS sorting and batching, material caching |
 | `space3d-render-post` | Bloom, exposure, grading, distortion, FXAA, screen effects and pooled textures |
 | `space3d-render-presentation` | HDR output policy and calibration, presentation shader, overlay registration and ordering |
 | `space3d-render-lighting` | Lighting, shadows, skybox and environment bindings |
+
+Run `cargo test --locked --profile iterate -p space3d-render-lod --lib` for camera-driven
+mesh selection. To check the actual GPU fallback and draw paths too, run
+`cargo test --locked --profile iterate -p space3d-render-backend --lib -- lod::tests a_level_without_a_mesh --test-threads=1`.
 
 Run `cargo test --locked --profile iterate -p space3d-render-presentation --lib`
 to check HDR settings, shader validation and overlay ordering without building the frame driver.

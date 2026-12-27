@@ -15,6 +15,7 @@ depends on the following workspace crates. Build or test each with
 | `space3d-render-math` | Frustum tests, bounds and camera unprojection |
 | `space3d-instance-layout` | Instance attributes, validation and packed formats using wgpu-types |
 | `space3d-mesh-lod` | Vertex clustering and edge collapse |
+| `space3d-render-lod` | Select mesh levels from camera coverage, hysteresis and upload readiness |
 | `space3d-render-settings` | Frame options, fog, SSAO, SSR, dynamic resolution and statistics |
 | `space3d-gpu` | Staging buffers, dirty ranges, upload tracking and GPU timing |
 | `space3d-rt` | Ray-tracing settings, GPU table layouts and ray-query shader |
@@ -25,8 +26,9 @@ See [build measurements](../../docs/build-speed.md#local-renderer-iteration).
 
 The public `space3d-render` crate re-exports `space3d-render-backend` and the
 mesh processors in `space3d-mesh-lod`. Both depend on `space3d_core::data::MeshExtras`.
-The backend owns runtime level selection, while simplifying mesh data can be
-built and tested independently. The integration tests and examples remain
+The backend passes the primary target height to `space3d-render-lod` before
+frame extraction. Runtime selection and mesh simplification can each be tested
+without rebuilding the frame driver. The integration tests and examples remain
 in `space3d-render`. Run backend unit tests with
 `cargo test --profile iterate -p space3d-render-backend --lib`.
 
