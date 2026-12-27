@@ -50,10 +50,10 @@ pub mod client;
 pub mod server;
 
 #[cfg(feature = "api")]
-pub mod api;
+pub use space3d_player_services::api;
 // Owned by the space3d-server builder (src/docs/design/game-server.md §3.1).
 #[cfg(all(feature = "api", feature = "client"))]
-pub mod services;
+pub use space3d_player_services::services;
 
 #[cfg(feature = "harness")]
 pub mod harness;
