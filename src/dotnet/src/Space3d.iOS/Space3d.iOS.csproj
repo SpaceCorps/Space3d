@@ -36,6 +36,8 @@
     <Compile Include="$(Space3dGameFolder)src/**/*.cs" LinkBase="game" />
     <!-- The game's files, under assets in the app's folder, where Program.cs reads them. -->
     <BundleResource Include="$(Space3dGameFolder)assets/**/*" LogicalName="assets/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- The app's icon, at the top of the app's folder, where Info.plist looks for it. -->
+    <BundleResource Include="Icons/*.png" LogicalName="%(Filename)%(Extension)" />
     <NativeReference Include="$(Space3dEngine)">
       <Kind>Static</Kind>
       <!-- The whole library: C# finds its functions by name at run time, where the linker sees no use of them. -->

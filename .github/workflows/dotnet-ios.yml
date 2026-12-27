@@ -167,6 +167,7 @@ jobs:
             for name in $imports; do
               grep -qw "_$name" <<< "$exports" || { echo "::error::$app does not export $name"; missing=1; }
             done
+            [ -f "$app/Icon60x60@3x.png" ] || { echo "::error::$app has no icon"; missing=1; }
             du -sh "$app"
             ls -l "$program"
           done

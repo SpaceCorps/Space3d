@@ -13,7 +13,7 @@
     enableOnBackInvokedCallback: or Back does nothing on Android 13 to 15, where the engine gets it as a key. On 9 to
     12 it still does nothing: C# sees Escape, and may close the game with App.Quit().
   -->
-  <application android:appCategory="game" android:enableOnBackInvokedCallback="true">
+  <application android:appCategory="game" android:icon="@mipmap/icon" android:enableOnBackInvokedCallback="true">
     <!--
       singleTask: one of it in the process. A second would start a second thread of the engine, which cannot make a
       window and ends the process, with the first game in it.
