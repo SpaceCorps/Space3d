@@ -5966,6 +5966,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-particle-sim"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "space3d-core",
+ "space3d-particle-data",
+ "tracing",
+]
+
+[[package]]
 name = "space3d-particles"
 version = "0.2.0"
 dependencies = [
@@ -5978,6 +5988,7 @@ dependencies = [
  "space3d-assets",
  "space3d-core",
  "space3d-particle-data",
+ "space3d-particle-sim",
  "space3d-render",
  "space3d-test",
  "tracing",

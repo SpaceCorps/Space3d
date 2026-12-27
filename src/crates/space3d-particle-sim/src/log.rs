@@ -9,7 +9,7 @@ use space3d_core::glam::{Quat, Vec3};
 
 /// Particles to emit this tick for one layer instance.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SpawnRecord {
+pub struct SpawnRecord {
     /// Layer instance (entry index).
     pub entry: u32,
     /// Spawn index of the first particle (ring slot = index mod capacity).
@@ -26,7 +26,7 @@ pub(crate) struct SpawnRecord {
 
 /// An effect instance's emitter frame during one tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct XformRow {
+pub struct XformRow {
     /// Instance index.
     pub instance: u32,
     /// Position at the start of the tick.
@@ -46,6 +46,7 @@ pub(crate) struct XformRow {
 }
 
 impl XformRow {
+    /// Stationary unit-scale frame for a missing emitter transform.
     pub const IDENTITY: Self = Self {
         instance: u32::MAX,
         prev_pos: Vec3::ZERO,
@@ -60,37 +61,52 @@ impl XformRow {
 
 /// A world attractor (`ParticleAttractor`) during one tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct WorldAttractor {
+pub struct WorldAttractor {
+    /// Attractor center in world space.
     pub position: Vec3,
+    /// Signed attraction strength.
     pub strength: f32,
+    /// Cutoff distance, or zero for unlimited range.
     pub radius: f32,
+    /// Strength attenuation with distance.
     pub falloff: Falloff,
+    /// Layers with any overlapping world force bit respond.
     pub mask: u32,
 }
 
 /// One logged tick: ranges into the log's shared vectors.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct TickFrame {
+pub struct TickFrame {
+    /// Fixed tick index.
     pub tick: u64,
     /// Seconds simulated this tick (`fixed_delta × time_scale`).
     pub dt: f32,
+    /// Integration steps for this tick.
     pub substeps: u32,
     /// Runtime time at the start of the tick (turbulence scroll).
     pub time: f64,
+    /// Half-open range of spawn records.
     pub records: (u32, u32),
+    /// Half-open range of emitter transforms.
     pub rows: (u32, u32),
+    /// Half-open range of pool clears.
     pub clears: (u32, u32),
+    /// Half-open range of external attractors.
     pub attractors: (u32, u32),
 }
 
 /// The log (part of the runtime resource). Its vectors are reused (cleared, never dropped).
 #[derive(Debug, Default)]
-pub(crate) struct TickLog {
+pub struct TickLog {
+    /// Pending frames in simulation order.
     pub frames: Vec<TickFrame>,
+    /// Emissions grouped by tick.
     pub records: Vec<SpawnRecord>,
+    /// Emitter transforms grouped by tick.
     pub rows: Vec<XformRow>,
     /// Pool ranges `(start, len)` zeroed after the tick's simulation.
     pub clears: Vec<(u32, u32)>,
+    /// World attractors grouped by tick.
     pub attractors: Vec<WorldAttractor>,
     /// Frames were dropped since the last replay: clear the pool before replaying.
     pub reset: bool,
@@ -125,21 +141,25 @@ impl TickLog {
         self.frames.last_mut().expect("TickLog::begin first")
     }
 
+    /// Append a spawn to the current tick after [`Self::begin`].
     pub fn record(&mut self, r: SpawnRecord) {
         self.records.push(r);
         self.current().records.1 += 1;
     }
 
+    /// Append an emitter transform to the current tick.
     pub fn row(&mut self, r: XformRow) {
         self.rows.push(r);
         self.current().rows.1 += 1;
     }
 
+    /// Schedule a pool range to clear before the current tick's emissions.
     pub fn clear_range(&mut self, start: u32, len: u32) {
         self.clears.push((start, len));
         self.current().clears.1 += 1;
     }
 
+    /// Append a world attractor to the current tick.
     pub fn attractor(&mut self, a: WorldAttractor) {
         self.attractors.push(a);
         self.current().attractors.1 += 1;
@@ -183,7 +203,6 @@ impl TickLog {
         self.reset = false;
     }
 
-    /// Sum of the vectors' capacities (reallocation tracking).
     /// Room for a tick of `instances` rows and `entries` spawn records and clears (a log
     /// replayed every frame holds one tick).
     pub fn reserve_tick(&mut self, instances: usize, entries: usize) {
@@ -192,6 +211,7 @@ impl TickLog {
         super::reserve_to(&mut self.clears, entries);
     }
 
+    /// Sum of buffer capacities for tracking reallocations.
     pub fn capacity(&self) -> usize {
         self.frames.capacity()
             + self.records.capacity()

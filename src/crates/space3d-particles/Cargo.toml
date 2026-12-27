@@ -13,6 +13,7 @@ publish.workspace = true
 assets = ["dep:space3d-assets"]
 
 [dependencies]
+space3d-particle-sim.workspace = true
 space3d-core.workspace = true
 space3d-render.workspace = true
 space3d-assets = { workspace = true, optional = true }

@@ -1,8 +1,9 @@
 //! Force-field sampling, curl noise and world attractors.
 
 use crate::effect::{Falloff, Force};
+use crate::layer::LayerSim;
+use crate::log::{WorldAttractor, XformRow};
 use crate::rng::pcg;
-use crate::runtime::{LayerSim, WorldAttractor, XformRow};
 use space3d_core::glam::Vec3;
 
 /// The step of [`curl_noise`]'s differences, in lattice cells.
