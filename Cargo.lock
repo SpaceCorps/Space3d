@@ -5624,6 +5624,7 @@ dependencies = [
  "space3d-box-select",
  "space3d-component-values",
  "space3d-core",
+ "space3d-editor-model",
  "space3d-editor-protocol",
  "space3d-editor-reports",
  "space3d-editor-scene",
@@ -5671,6 +5672,21 @@ dependencies = [
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
+ "space3d-ui",
+ "tempfile",
+]
+
+[[package]]
+name = "space3d-editor-model"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-scene",
+ "space3d-editor-tools",
+ "space3d-render",
+ "space3d-tasks",
  "space3d-ui",
  "tempfile",
 ]

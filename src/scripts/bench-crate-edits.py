@@ -19,12 +19,22 @@ CASES = [
      "SLEW_TICKS_PER_SEC: f64 = 1.0", "SLEW_TICKS_PER_SEC: f64 = 1.1", "SLEW_TICKS_PER_SEC: f64 = 1.2"),
 ]
 
+EDITOR_HOST = (
+    "editor", "lib.rs", "editor", "lib.rs",
+    'title: "Space3d Editor".into()', 'title: "Space3d Studio".into()', 'title: "Space3d Author".into()',
+)
+
 EDITOR_SCENE = [
     ("editor", "scene_ops.rs", "editor-scene", "scene_ops.rs",
      'AddKind::DirectionalLight => "Directional light"', 'AddKind::DirectionalLight => "Directional lamp"',
      'AddKind::DirectionalLight => "Sun light"'),
-    ("editor", "lib.rs", "editor", "lib.rs",
-     'title: "Space3d Editor".into()', 'title: "Space3d Studio".into()', 'title: "Space3d Author".into()'),
+    EDITOR_HOST,
+]
+
+EDITOR_MODEL = [
+    ("editor", "model_editor/panel.rs", "editor-model", "panel.rs",
+     'egui::Window::new("Model editor")', 'egui::Window::new("Edit model")', 'egui::Window::new("Model tools")'),
+    EDITOR_HOST,
 ]
 
 TOOLS = [
@@ -92,6 +102,8 @@ if __name__ == "__main__":
                        help="measure input, particle simulation, editor tools and UI theme")
     group.add_argument("--editor-scene", action="store_const", const=EDITOR_SCENE, dest="cases",
                        help="measure a scene edit and a host edit")
+    group.add_argument("--editor-model", action="store_const", const=EDITOR_MODEL, dest="cases",
+                       help="measure a model panel edit and a host edit")
     args = parser.parse_args()
     for case in args.cases:
         measure(*case, parents=args.parents)
