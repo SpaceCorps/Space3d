@@ -566,7 +566,14 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
         pixels_per_point: ppp,
     };
     let natives = crate::textures::resolve_native_views(sys.resources);
-    crate::overlay::lock(overlay).set_frame(primitives, ppp, output.textures_delta, natives);
+    {
+        let mut ui = crate::overlay::lock(overlay);
+        ui.base_vertex = sys
+            .resources
+            .get::<Renderer>()
+            .is_some_and(|r| r.capabilities().base_vertex);
+        ui.set_frame(primitives, ppp, output.textures_delta, natives);
+    }
     if cursor_changed && let Some(window_cursor) = sys.resources.get_mut::<space3d_platform::WindowCursor>() {
         window_cursor.icon = winit_cursor(new_cursor);
         if let Some(e) = sys.resources.get_mut::<EguiContext>() {

@@ -77,6 +77,15 @@ fn overlay_offsets_survive_clips_clears_and_callbacks() {
     ];
     lock(&overlay).set_frame(jobs, 1.0, textures(), Vec::new());
     let img = render_to_image(&mut app).expect("capture");
+    if app.resources.expect::<Renderer>().capabilities().base_vertex {
+        lock(&overlay).base_vertex = true;
+        let fast = render_to_image(&mut app).expect("capture shared vertex binding");
+        for y in 0..16 {
+            for x in 0..96 {
+                assert_eq!(fast.get(x, y), img.get(x, y), "pixel {x},{y}");
+            }
+        }
+    }
     let (red, green, blue) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]);
     for (x, expected) in [
         (2, red),
@@ -131,6 +140,7 @@ fn overlay_encoder_cpu() {
             })
             .collect();
         let mut overlay = EguiOverlay::new(false);
+        overlay.base_vertex = renderer.capabilities().base_vertex;
         overlay.set_frame(jobs, 1.0, textures(), Vec::new());
         let mut encoder = device.create_command_encoder(&Default::default());
         overlay.prepare(device, renderer.queue(), &mut encoder, &target);
