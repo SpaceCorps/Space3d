@@ -1,7 +1,7 @@
 //! Model window, operation controls and the interactive preview.
 
 use super::*;
-use crate::widgets::{fill_slider, property, property_group, section, vec3_fields};
+use space3d_editor_tools::widgets::{self, fill_slider, property, property_group, section, vec3_fields};
 
 impl ModelEditor {
     /// Show the editor window. It sits on egui's foreground layer, with the engine tools (F3 /
@@ -33,7 +33,7 @@ impl ModelEditor {
             .default_size([820.0, 480.0]);
         if let Some(area) = area {
             // 6 pt clear of the area's edges (the editor's panels), like the engine tools.
-            let area = area.shrink(crate::widgets::WINDOW_GAP);
+            let area = area.shrink(widgets::WINDOW_GAP);
             window = window.default_pos(area.min + egui::vec2(2.0, 2.0)).constrain_to(area);
         }
         window.show(ctx, |ui| self.contents(ui));
@@ -69,8 +69,8 @@ impl ModelEditor {
         ui.separator();
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
-                ui.set_width(crate::widgets::tool_column_width(ui, 230.0));
-                crate::widgets::visible_scroll_bars(ui);
+                ui.set_width(widgets::tool_column_width(ui, 230.0));
+                widgets::visible_scroll_bars(ui);
                 egui::ScrollArea::vertical().id_salt("model_ops").show(ui, |ui| {
                     ui.add_enabled_ui(!busy, |ui| self.ops_panel(ui));
                 });

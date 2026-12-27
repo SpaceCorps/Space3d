@@ -53,7 +53,6 @@ mod graph_stories;
 mod hierarchy;
 mod host;
 mod inspector;
-mod model_editor;
 pub mod panels;
 mod picking;
 mod prefab;
@@ -107,9 +106,6 @@ pub use hierarchy::{HierarchyAction, RenameState, can_reparent, hierarchy_ui};
 pub use history::{EditCommand, EditorHistory, EntitySnapshot};
 pub use host::{HostTransport, connect_host};
 pub use inspector::{InspectorState, inspector_ui};
-pub use model_editor::{
-    Axis, MeshOpParams, ModelEditor, PREVIEW_ORIGIN, faces_facing, raycast_mesh, raycast_mesh_face,
-};
 pub use panels::{DockArea, DockLayout, EditorAppExt, EditorPanel, EditorPanels, PanelCtx, Selection};
 pub use prefab::{
     PREFAB_SUFFIX, PrefabAction, PrefabInstance, apply_prefab, create_prefab, instantiate_prefab, parse_prefab,
@@ -118,6 +114,9 @@ pub use prefab::{
 pub use project::ProjectSettings;
 pub use scene_ops::AddKind;
 pub use sim::{SimControl, SimControlPlugin};
+pub use space3d_editor_model::{
+    Axis, MeshOpParams, ModelEditor, PREVIEW_ORIGIN, faces_facing, raycast_mesh, raycast_mesh_face,
+};
 pub use storybook::{StorybookConfig, StorybookPlugin, StorybookViewer, build_story_app};
 pub use sub_app::{LiveView, SubApp, panics_are_isolated};
 pub use texture_editor::{Adjustments, TextureEditor, TextureTool, display_image, erase_dab};
