@@ -5754,6 +5754,7 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+ "web-time",
 ]
 
 [[package]]

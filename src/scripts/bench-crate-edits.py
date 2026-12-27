@@ -31,6 +31,11 @@ EDITOR_SCENE = [
     EDITOR_HOST,
 ]
 
+ASSET_BROWSER = [
+    ("editor", "asset_browser.rs", "editor-tools", "asset_browser.rs",
+     "tile_width: 84.0", "tile_width: 86.0", "tile_width: 88.0"),
+]
+
 GAMEPAD = [
     ("platform", "gamepad.rs", "gamepad", "lib.rs",
      "STICK_DEAD_ZONE: f32 = 0.15", "STICK_DEAD_ZONE: f32 = 0.14", "STICK_DEAD_ZONE: f32 = 0.16"),
@@ -103,6 +108,8 @@ if __name__ == "__main__":
     parser.add_argument("--parents", action="store_true", help="build the original package even after extraction")
     parser.set_defaults(cases=CASES)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--asset-browser", action="store_const", const=ASSET_BROWSER, dest="cases",
+                       help="measure an asset tile size change")
     group.add_argument("--gamepad", action="store_const", const=GAMEPAD, dest="cases",
                        help="measure the controller stick dead zone")
     group.add_argument("--tools", action="store_const", const=TOOLS, dest="cases",

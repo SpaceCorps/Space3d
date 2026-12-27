@@ -1,6 +1,6 @@
 [package]
 name = "space3d-editor-tools"
-description = "Space3d project and texture panels, shared editor widgets and asynchronous file jobs"
+description = "Space3d asset browser, project and texture panels, shared editor widgets and asynchronous file jobs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,7 @@ publish.workspace = true
 egui.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true
+web-time.workspace = true
 space3d-ui-theme.workspace = true
 space3d-assets.workspace = true
 serde.workspace = true

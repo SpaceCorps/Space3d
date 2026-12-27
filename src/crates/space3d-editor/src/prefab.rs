@@ -29,8 +29,7 @@ use space3d_scene::{
 use space3d_tasks::Task;
 use std::path::{Path, PathBuf};
 
-/// File suffix of prefab files.
-pub const PREFAB_SUFFIX: &str = ".prefab.ron";
+pub use space3d_editor_tools::asset_browser::PREFAB_SUFFIX;
 
 pub use space3d_level::PrefabInstance;
 
@@ -71,10 +70,7 @@ pub fn prefab_path(asset_dir: &Path, name: &str) -> PathBuf {
     asset_dir.join(format!("{stem}{PREFAB_SUFFIX}"))
 }
 
-/// A path as stored in components (forward slashes, so scene files are portable).
-pub(crate) fn path_string(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
+pub(crate) use crate::files::path_string;
 
 /// Capture `root` and its descendants as a prefab. The root's `Transform`, `Parent` and
 /// [`PrefabInstance`] are left out (they belong to each instance).
