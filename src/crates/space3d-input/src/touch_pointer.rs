@@ -667,6 +667,12 @@ pub struct TouchMouse {
     /// [`TouchPointerConfig::SLOP_POINTS`] of it. The window runner keeps it at the window's
     /// scale factor.
     pub scale: f32,
+    /// Rectangles (minimum and maximum corner, physical pixels) of controls that a finger works
+    /// by itself, such as a game's buttons on the screen: a finger that goes down on one is only
+    /// a touch of [`Input`], never the mouse nor part of a gesture. Empty by default.
+    pub controls: Vec<[Vec2; 2]>,
+    /// The fingers that went down on one.
+    on_controls: Vec<u64>,
     clock: Instant,
 }
 
@@ -676,6 +682,8 @@ impl Default for TouchMouse {
             enabled: false,
             pointer: TouchPointer::default(),
             scale: 1.0,
+            controls: Vec::new(),
+            on_controls: Vec::new(),
             clock: Instant::now(),
         }
     }
@@ -699,13 +707,25 @@ impl TouchMouse {
 
     /// [`Self::touch`] at `now` seconds (a test's own clock, shared with [`Self::frame_at`]).
     pub fn touch_at(&mut self, input: &mut Input, id: u64, phase: TouchPhase, p: Vec2, now: f64) {
+        if phase == TouchPhase::Started {
+            self.on_controls.retain(|&on| on != id);
+            if self.controls.iter().any(|[min, max]| p.cmpge(*min).all() && p.cmple(*max).all()) {
+                self.on_controls.push(id);
+            }
+        }
+        let on_control = self.on_controls.contains(&id);
+        if on_control && matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.on_controls.retain(|&on| on != id);
+        }
         // The mouse first: the UI takes a finger for its pointer only while there is no mouse.
         let buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
         if self.enabled {
-            let mut actions = Vec::new();
-            self.pointer.config.slop = TouchPointerConfig::SLOP_POINTS * self.scale.max(1.0);
-            self.pointer.touch(id, phase, p, now, &mut actions);
-            apply(input, &actions);
+            if !on_control {
+                let mut actions = Vec::new();
+                self.pointer.config.slop = TouchPointerConfig::SLOP_POINTS * self.scale.max(1.0);
+                self.pointer.touch(id, phase, p, now, &mut actions);
+                apply(input, &actions);
+            }
         } else if phase == TouchPhase::Started && !buttons.iter().any(|&b| input.mouse_pressed(b)) {
             // Whoever has both, as on a laptop with a touch screen, uses the finger now.
             input.inject_mouse_left();
@@ -731,6 +751,7 @@ impl TouchMouse {
 
     /// Forget every finger ([`TouchPointer::reset`]) and every touch of `input`.
     pub fn reset(&mut self, input: &mut Input) {
+        self.on_controls.clear();
         input.clear_touches();
         let mut actions = Vec::new();
         self.pointer.reset(&mut actions);

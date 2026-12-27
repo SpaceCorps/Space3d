@@ -124,7 +124,8 @@ on Android:
 - **Lifecycle**: in the background the surface is dropped and the loop sleeps (no frames, no
   systems); on resume the surface is recreated, meshes and textures survive. What must stop at
   once hangs on `space3d_core::BackgroundHooks` (no frame runs to read an event):
-  `AudioPlugin` pauses everything that plays there and resumes it on return.
+  `AudioPlugin` pauses everything that plays there and resumes it on return. A hook that needs the world too
+  (C# games run their `Paused` this way) goes in with `BackgroundHooks::add_system`.
 - **The activity's end**: when the activity is destroyed (Back, the task swiped away, a
   re-creation `configChanges` does not cover) the runner leaves the loop and
   `android_main_entry` ends the process with `_exit`. winit 0.30 only logs `onDestroy`, whose
