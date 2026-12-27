@@ -8,7 +8,8 @@
 // They give only a name and join at ws://. With --accounts they sign in with guest accounts at http:// and join by
 // quick play; a ticket sends them through the proxy, so the cut takes both, and both have to come back. Then both
 // play once more, and each, and the room, have to load what was saved the first time, and each has to read from the
-// leaderboard the score that the room submitted then.
+// leaderboard the score that the room submitted then. With --web the page is also asked for a game of another origin,
+// which it has to refuse.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh; --web also tools/build-site.mjs. With --image the server is the Docker
 // image of tools/try-image.mjs, on the network of this computer (Linux); with --accounts as it is set for production.
@@ -16,6 +17,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { open, sleep } from "./chrome.mjs";
@@ -125,6 +127,30 @@ async function until(what, done, seconds, needed) {
   }
 }
 
+/**
+ * The page is asked for a game of another origin, which lets any page read it: it has to take nothing from there, as a
+ * game's dll runs with all that the page's origin keeps, such as a player's account.
+ */
+async function refusesAnotherOrigin(page, needed) {
+  let asked = 0;
+  const elsewhere = createServer((_, response) => {
+    asked++;
+    response.writeHead(200, { "access-control-allow-origin": "*" }).end("{}");
+  });
+  await new Promise((ready, failed) => elsewhere.once("error", failed).listen(0, "127.0.0.1", ready));
+  const game = `http://127.0.0.1:${elsewhere.address().port}/`;
+  const browser = await open(`${page}?game=${encodeURIComponent(game)}`, path.join(out, "elsewhere"), { width: 640, height: 360 });
+  try {
+    await until("the page refused the game", () => browser.lines.some((line) => line.includes("is of another origin")), 180, needed);
+    if (asked) throw new Error(`the page asked another origin for its game, ${asked} times`);
+    console.log("the page takes no game from another origin");
+  } finally {
+    await browser.close();
+    elsewhere.closeAllConnections();
+    elsewhere.close();
+  }
+}
+
 const count = (text, part) => text.split(part).length - 1;
 
 /** How often a player was greeted by `name`, and the most that the server has counted for it. */
@@ -187,6 +213,7 @@ try {
       return false;
     }
   }, 60, [server]);
+  if (web) await refusesAnotherOrigin(pages.url, [server]);
 
   // alice is told the address, through the proxy; bob reads it from his game.json.
   const bobs = path.join(out, "bob");
