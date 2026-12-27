@@ -17,7 +17,9 @@ public sealed unsafe class TestGame : IDisposable
     nint app;
     readonly GCHandle self;
     readonly Session session;
-    System.Numerics.Vector2? finger;
+    /// <summary>Where each finger on the screen is.</summary>
+    readonly Dictionary<int, System.Numerics.Vector2> fingers = [];
+    bool touchAsMouse;
 
     /// <summary>A game with the files in the folder <c>assets</c> of its own folder.</summary>
     public TestGame(Assembly game, string folder, uint seed = 1) : this(game, Files(folder), seed) { }
@@ -118,17 +120,34 @@ public sealed unsafe class TestGame : IDisposable
     /// <summary>Move the mouse. In pixels from the top left of a picture of 1280 by 720.</summary>
     public void Mouse(System.Numerics.Vector2 at) => Native.s3d_mouse(App, at.X, at.Y);
 
-    /// <summary>Put a finger on the screen, or move the one that is there. In pixels; up is -Y.</summary>
-    public void Finger(System.Numerics.Vector2 at)
+    /// <summary>
+    /// A finger is the mouse too (<see cref="Key.MouseLeft"/>, <see cref="Space3d.Input.Mouse"/>), as in a phone's
+    /// app, but not one on a button of <see cref="Space3d.Input.ScreenButton"/>. Off, as on a desktop, until it is
+    /// set.
+    /// </summary>
+    public bool TouchAsMouse
     {
-        Native.s3d_finger(app, finger == null ? 0u : 1u, at.X, at.Y);
-        finger = at;
+        get => touchAsMouse;
+        set
+        {
+            Native.s3d_touch_mouse(App, value ? 1u : 0u);
+            touchAsMouse = value;
+        }
     }
 
-    public void LiftFinger()
+    /// <summary>
+    /// Put a finger on the screen, or move it if it is there. In pixels; up is -Y. Each <paramref name="number"/> is
+    /// another finger.
+    /// </summary>
+    public void Finger(System.Numerics.Vector2 at, int number = 0)
     {
-        if (finger is { } at) Native.s3d_finger(app, 2, at.X, at.Y);
-        finger = null;
+        Native.s3d_finger(App, (uint)number, fingers.ContainsKey(number) ? 1u : 0u, at.X, at.Y);
+        fingers[number] = at;
+    }
+
+    public void LiftFinger(int number = 0)
+    {
+        if (fingers.Remove(number, out var at)) Native.s3d_finger(App, (uint)number, 2, at.X, at.Y);
     }
 
     void Press(Key key, uint down)

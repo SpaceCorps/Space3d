@@ -9,17 +9,24 @@ public class PhoneTests
     const string Code = """
         public class G : Game
         {
-            public Vector2 Stick;
-            public int Presses, Releases, Held, Pauses, Resumes, Ticked;
+            public Vector2 Stick, Mouse;
+            public int Presses, Releases, Held, Pauses, Resumes, Ticked, Clicks, Unclicks;
+            public bool Door;
             public override void Setup()
             {
                 Input.Stick("move", Keys.Arrows);
                 Input.Drag("move");
                 Input.ScreenButton("jump", "Jump");
+                Input.Button("click", Key.MouseLeft);
             }
             public override void Tick()
             {
                 Stick = Input.Stick("move");
+                Mouse = Input.Mouse;
+                if (Input.Pressed("click")) Clicks++;
+                if (Input.Released("click")) Unclicks++;
+                if (Door) Input.ScreenButton("use", "Open", Corner.BottomLeft);
+                else Input.RemoveScreenButton("use");
                 if (Input.Pressed("jump")) Presses++;
                 if (Input.Released("jump")) Releases++;
                 if (Input.Held("jump")) Held++;
@@ -34,6 +41,86 @@ public class PhoneTests
 
     static (int Presses, int Releases, int Held) Jump(TestGame game) =>
         (Field<int>(game, "Presses"), Field<int>(game, "Releases"), Field<int>(game, "Held"));
+
+    static (int Down, int Up) Clicked(TestGame game) => (Field<int>(game, "Clicks"), Field<int>(game, "Unclicks"));
+
+    static void Door(TestGame game, bool there)
+    {
+        game.AnyGame.GetType().GetField("Door")!.SetValue(game.AnyGame, there);
+        game.Step(3);
+        Assert.Equal(there, game.ButtonCentre("use") != null);
+    }
+
+    static void DragsUp(TestGame game)
+    {
+        var stick = Field<Vector2>(game, "Stick");
+        Assert.InRange(stick.X, -0.01f, 0.01f);
+        Assert.InRange(stick.Y, 0.99f, 1.01f);
+    }
+
+    [Fact]
+    public void On_a_phone_a_finger_is_the_mouse_unless_it_is_on_a_button()
+    {
+        using var game = Play.Game(Code, ("thing", Play.Box));
+        game.TouchAsMouse = true;
+        game.Step(2);
+        var button = game.ButtonCentre("jump")!.Value;
+
+        game.Finger(button);
+        game.Step(3);
+        Assert.Equal((1, 0, 3), Jump(game));
+        Assert.Equal((0, 0), Clicked(game));
+
+        // Another finger, beside the held button: it is the mouse and the stick.
+        game.Finger(new(400, 400), 1);
+        game.Step(3);
+        Assert.Equal((1, 0), Clicked(game));
+        Assert.Equal(new Vector2(400, 400), Field<Vector2>(game, "Mouse"));
+        game.Finger(new(400, 100), 1);
+        game.Step(3);
+        DragsUp(game);
+        Assert.Equal(new Vector2(400, 100), Field<Vector2>(game, "Mouse"));
+        Assert.Equal((1, 0, 9), Jump(game));
+
+        game.LiftFinger(1);
+        game.Step(3);
+        Assert.Equal((1, 1), Clicked(game));
+        game.LiftFinger();
+        game.Step(2);
+        Assert.Equal((1, 1), Clicked(game));
+        Assert.Equal((1, 1, 12), Jump(game));
+        Assert.Equal("", game.Error);
+    }
+
+    [Fact]
+    public void A_drag_stays_the_stick_while_a_button_comes_and_goes()
+    {
+        using var game = Play.Game(Code, ("thing", Play.Box));
+        game.Step(2);
+        // A thumb comes down at the bottom left and drags up. Then a button appears where it came down.
+        game.Finger(new(60, 668));
+        game.Step(2);
+        game.Finger(new(60, 400));
+        game.Step(2);
+        DragsUp(game);
+        Door(game, true);
+        Assert.Equal(new Vector2(60, 668), game.ButtonCentre("use"));
+        DragsUp(game);
+        game.LiftFinger();
+        game.Step(2);
+
+        // A finger rests on that button while another drags. The button goes: its finger does not take the stick.
+        game.Finger(new(60, 668));
+        game.Step(2);
+        game.Finger(new(400, 600), 1);
+        game.Step(2);
+        game.Finger(new(400, 300), 1);
+        game.Step(2);
+        DragsUp(game);
+        Door(game, false);
+        DragsUp(game);
+        Assert.Equal("", game.Error);
+    }
 
     [Fact]
     public void A_finger_on_a_button_on_the_screen_presses_it_and_is_no_stick()
