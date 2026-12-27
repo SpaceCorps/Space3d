@@ -106,6 +106,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-dotnet-rows` | games in C#: slots, and entities copied to rows and back |
 | `space3d-dotnet-scenes` | games in C#: scene files with C# components, bodies and meshes that go with their entity |
 | `space3d-dotnet-host` | games in C#: the plugin that runs the rules in the fixed tick and does their commands |
+| `space3d-dotnet-buttons` | games in C#: buttons on the screen, for a finger or the mouse |
 | `space3d-dotnet-bounds` | games in C#: the box around a model file, read without decoding the model |
 | `space3d-dotnet-files` | games in C#: the files of a game, for the bridge and the engine's loaders |
 | `space3d-dotnet-web`, `space3d-dotnet-native` | games in C#: the engine as a browser module and as a native library |

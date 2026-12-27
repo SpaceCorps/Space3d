@@ -15,6 +15,7 @@ doctest = false
 serde_json.workspace = true
 space3d = { path = "../space3d", default-features = false, features = ["physics"] }
 space3d-dotnet-bounds.workspace = true
+space3d-dotnet-buttons.workspace = true
 space3d-dotnet-files.workspace = true
 space3d-dotnet-gen.workspace = true
 space3d-dotnet-host.workspace = true

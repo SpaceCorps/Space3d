@@ -3,7 +3,8 @@
 //! The engine keeps the loop. On each fixed tick, after the physics step, [`BridgePlugin`] writes one
 //! block of numbers (input, events, one row for each thing), lets the [`Rules`] run, and then does the
 //! commands and reads the rows that C# changed. While the rules run they may ask [`call`]. An
-//! [`Extension`] adds commands and calls of its own; a program can add several.
+//! [`Extension`] adds commands and calls of its own; a program can add several. When a phone's app
+//! leaves the screen and comes back, the rules run for that news alone (`Header::app_state`).
 
 mod calls;
 mod commands;
@@ -23,14 +24,16 @@ pub use words::{Reader, Writer};
 use space3d::assets::AssetServer;
 use space3d::audio::{Audio, Fade, SoundId, StaticSoundData};
 use space3d::core::hecs::Entity;
-use space3d::core::{App, EventReader, Events, Plugin, Stage, SystemCtx, Time};
+use space3d::core::{App, BackgroundHooks, EventReader, Events, Plugin, Stage, SystemCtx, Time};
 use space3d::glam::{UVec2, Vec2};
 use space3d::level_assets::{FileState, LevelAssets};
 use space3d::physics::{CollisionEvent, Physics};
+use space3d::platform::touch_pointer::TouchMouse;
 use space3d::platform::{ActionMap, ActionState, Input};
 use space3d::render::{AmbientLight, RenderAssets, Renderer};
 use space3d::scene::ComponentRegistry;
-use space3d::ui::UiAppExt;
+use space3d::ui::{EguiContext, UiAppExt};
+use space3d_dotnet_buttons::{Button, Buttons};
 use space3d_dotnet_files::GameFiles;
 use space3d_dotnet_rows::Slots;
 use space3d_dotnet_scenes::{Meshes, SceneFile};
@@ -48,7 +51,8 @@ const MOST_WAITING: usize = 60 * wire::MAX_EVENTS as usize;
 pub trait Rules: Send + 'static {
     /// A new game: controls, first scene.
     fn start(&mut self) -> i32;
-    /// One fixed tick.
+    /// One fixed tick. When `Header::app_state` says that the app left the screen or came back, it is no tick but
+    /// that news.
     fn tick(&mut self) -> i32;
 }
 
@@ -73,6 +77,10 @@ pub struct Bridge {
     pub slots: Slots,
     /// Texts on the screen, by name.
     pub texts: BTreeMap<String, Text>,
+    /// Buttons on the screen.
+    pub buttons: Buttons,
+    /// C# asked to close the game. A shell that can do that takes it.
+    pub quit: bool,
     /// Costs and counts.
     pub numbers: Box<Counts>,
     /// What went wrong while the game plays on, for the person who makes it. The shells take it.
@@ -93,6 +101,8 @@ pub struct Bridge {
     meshes: Meshes,
     registry: ComponentRegistry,
     state: State,
+    /// The app is off the screen, and C# was told so.
+    away: bool,
     tick: u32,
     /// Actions below this one can be bound.
     bound: u32,
@@ -114,6 +124,8 @@ impl Default for Bridge {
             region: Region::default(),
             slots: Slots::default(),
             texts: BTreeMap::new(),
+            buttons: Buttons::default(),
+            quit: false,
             numbers: Box::default(),
             problems: Vec::new(),
             hash: wire::layout_hash(),
@@ -128,6 +140,7 @@ impl Default for Bridge {
             meshes: Meshes::default(),
             registry: space3d_dotnet_scenes::registry(),
             state: State::Idle,
+            away: false,
             tick: 0,
             bound: 0,
             dragged: 0,
@@ -250,6 +263,7 @@ impl Plugin for BridgePlugin {
         app.add_system_named(Stage::FixedUpdate, "csharp::tick", tick);
         app.add_ui_system(hud::draw);
         app.add_system_named(Stage::Last, "csharp::count", count);
+        app.resources.init::<BackgroundHooks>().add_system(background);
     }
 }
 
@@ -374,6 +388,8 @@ fn begin(ctx: &mut SystemCtx) {
         }
         bridge.slots.clear();
         bridge.texts.clear();
+        bridge.buttons.clear();
+        (bridge.quit, bridge.away) = (false, false);
         bridge.waiting.clear();
         bridge.problems.clear();
         bridge.loading.clear();
@@ -396,39 +412,86 @@ fn begin(ctx: &mut SystemCtx) {
 /// How far a finger goes until the stick is at its end, as a part of the window's shorter side.
 const DRAG: f32 = 0.12;
 
-/// Where the first finger holds the stick: right and up, 1 at the end and more beyond it.
-fn finger(input: &Input) -> Vec2 {
+/// Where the first finger that is on no button holds the stick: right and up, 1 at the end and more beyond it.
+fn finger(input: &Input, buttons: &Buttons) -> Vec2 {
     let whole = DRAG * input.window_size().min_element().max(1.0);
-    input.touches().first().map_or(Vec2::ZERO, |finger| {
+    let finger = input.touches().iter().find(|finger| !buttons.covers(finger.start));
+    finger.map_or(Vec2::ZERO, |finger| {
         (finger.position - finger.start) / whole * Vec2::new(1.0, -1.0)
     })
 }
 
 /// Keep what was pressed and released until a tick has seen it.
 fn collect_input(ctx: &mut SystemCtx) {
+    // Where the texts stand, which a phone keeps inside its camera cutout; without a UI, the whole window.
+    let ui = ctx.resources.get::<EguiContext>().map(|egui| {
+        let (area, ppp) = (egui.ctx().content_rect(), egui.pixels_per_point());
+        let area = [
+            Vec2::new(area.min.x, area.min.y) * ppp,
+            Vec2::new(area.max.x, area.max.y) * ppp,
+        ];
+        (area, ppp)
+    });
     ctx.resources.scope::<Bridge, _>(|resources, bridge| {
         let Some(state) = resources.get::<ActionState>() else {
             return;
         };
-        let finger = resources.get::<Input>().map_or(Vec2::ZERO, finger);
+        let input = resources.get::<Input>();
+        if let Some(input) = input {
+            let (area, ppp) = ui.unwrap_or(([Vec2::ZERO, input.window_size()], 1.0));
+            bridge.buttons.place(area, ppp);
+            bridge.buttons.read(input);
+        }
+        let finger = input.map_or(Vec2::ZERO, |input| finger(input, &bridge.buttons));
         for action in 0..bridge.bound {
             let button = state.get(&action_name(action, wire::PART_BUTTON));
+            let screen = bridge.buttons.of(action).map(Button::state).unwrap_or_default();
             let part = |part| state.value(&action_name(action, part));
             let mut edges = 0;
-            edges |= if button.just_pressed { wire::PRESSED } else { 0 };
-            edges |= if button.just_released { wire::RELEASED } else { 0 };
+            edges |= if button.just_pressed || screen.pressed {
+                wire::PRESSED
+            } else {
+                0
+            };
+            edges |= if button.just_released || screen.released {
+                wire::RELEASED
+            } else {
+                0
+            };
             bridge.edges[action as usize] |= edges;
             bridge.sampled[action as usize] |= edges;
             let row = &mut bridge.region.actions()[action as usize];
-            row.x = button.value + part(wire::PART_RIGHT) - part(wire::PART_LEFT);
+            row.x = button.value.max(f32::from(screen.held)) + part(wire::PART_RIGHT) - part(wire::PART_LEFT);
             row.y = part(wire::PART_UP) - part(wire::PART_DOWN);
-            row.bits = if button.pressed { wire::HELD } else { 0 };
+            row.bits = if button.pressed || screen.held { wire::HELD } else { 0 };
             if bridge.dragged & 1 << action != 0 {
                 row.x += finger.x;
                 row.y += finger.y;
             }
         }
     });
+    // A finger on a button is no mouse and no part of a gesture.
+    let buttons: Vec<[Vec2; 2]> = ctx.resources.expect::<Bridge>().buttons.rects().collect();
+    if let Some(touch) = ctx.resources.get_mut::<TouchMouse>() {
+        touch.controls = buttons;
+    }
+}
+
+/// The app leaves the screen (`away`) or comes back: C# is told at once, as on a phone no frame runs in between, and
+/// what it asks for is done.
+fn background(ctx: &mut SystemCtx, away: bool) {
+    let Some(bridge) = ctx.resources.get_mut::<Bridge>() else {
+        return;
+    };
+    // The first resume is the start of the app, and nothing left the screen before it.
+    if !bridge.is_playing() || bridge.away == away {
+        return;
+    }
+    bridge.away = away;
+    // The rest of the memory is as after the last tick.
+    bridge.region.header().app_state = if away { wire::APP_PAUSED } else { wire::APP_RESUMED };
+    let code = enter(ctx, |rules| rules.tick());
+    take(ctx, code);
 }
 
 /// Write everything that C# sees.
@@ -494,6 +557,7 @@ fn pack(ctx: &mut SystemCtx) {
             mouse_y: bridge.mouse.y,
             width: size.x,
             height: size.y,
+            app_state: wire::APP_RUNS,
         };
     });
 }

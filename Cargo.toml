@@ -70,6 +70,7 @@ space3d-editor-protocol = { path = "src/crates/space3d-editor-protocol" }
 space3d-editor-reports = { path = "src/crates/space3d-editor-reports" }
 space3d-dotnet-wire = { path = "src/crates/space3d-dotnet-wire" }
 space3d-dotnet-bounds = { path = "src/crates/space3d-dotnet-bounds" }
+space3d-dotnet-buttons = { path = "src/crates/space3d-dotnet-buttons" }
 space3d-dotnet-files = { path = "src/crates/space3d-dotnet-files" }
 space3d-dotnet-gen = { path = "src/crates/space3d-dotnet-gen" }
 space3d-dotnet-rows = { path = "src/crates/space3d-dotnet-rows" }

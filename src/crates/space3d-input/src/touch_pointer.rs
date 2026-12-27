@@ -709,7 +709,11 @@ impl TouchMouse {
     pub fn touch_at(&mut self, input: &mut Input, id: u64, phase: TouchPhase, p: Vec2, now: f64) {
         if phase == TouchPhase::Started {
             self.on_controls.retain(|&on| on != id);
-            if self.controls.iter().any(|[min, max]| p.cmpge(*min).all() && p.cmple(*max).all()) {
+            if self
+                .controls
+                .iter()
+                .any(|[min, max]| p.cmpge(*min).all() && p.cmple(*max).all())
+            {
                 self.on_controls.push(id);
             }
         }
