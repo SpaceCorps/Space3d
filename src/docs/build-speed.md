@@ -352,6 +352,48 @@ Keep existing game imports. For a quick feedback loop, run
 | Texture panel, project files and shared editor widgets | `space3d-editor-tools` | `space3d-editor` hosts the tools |
 | Colors, spacing and egui styles | `space3d-ui-theme` | `space3d-ui` installs the theme |
 
+### Headless tests after a window change
+
+`space3d-test` uses input state and bindings from `space3d-input` directly.
+It can still capture GPU frames. A change to wheel scrolling in the window
+runner leaves both the harness and storybook test binaries up to date.
+Use `cargo test --locked --profile iterate -p space3d-platform` to test
+the window runner itself.
+
+Use two clean disposable checkouts and the same Cargo cache. Run the
+script from the changed checkout in both trees. The first edit changes
+the number of pixels per scroll line. The second changes the frame time
+limit inside the harness, which still requires both targets to rebuild.
+
+```bash
+export CARGO_BUILD_JOBS=5
+bench="$PWD/src/scripts/bench-crate-edits.py"
+measure_harness() {
+    python "$bench" --harness
+    python "$bench" --harness --parents
+}
+(cd /path/to/checkout-at-4a69d987 && measure_harness)
+measure_harness
+measure_harness
+(cd /path/to/checkout-at-4a69d987 && measure_harness)
+```
+
+| Edit and test target | Packages before → after | Warm median before → after |
+|---|---:|---:|
+| Scroll scaling, harness | 183 → 176 | 6.26 → 1.30 s |
+| Scroll scaling, stories | 265 → 258 | 11.59 → 1.82 s |
+| Frame time limit, harness | 183 → 176 | 7.49 → 5.99 s |
+| Frame time limit, stories | 265 → 258 | 8.39 → 12.33 s |
+
+These Windows runs compared `4a69d987` with `a29dbcf6`. Counts include the
+target, build and test dependencies. Each median pools six samples across
+two rounds with the order reversed. Two samples with Cargo lock waits
+were discarded. Other jobs were running. The story rebuild after a frame
+limit edit got slower and ranged from 10.13 to 44.25 s after the change.
+The repeatable benefit is skipping compilation after a window edit.
+
+### Scene and particle integration
+
 Run `cargo test --locked --profile iterate -p space3d-editor-scene --lib` to check scene edits.
 The editor still exports `components`, `history` and `scene_ops` at their original paths.
 

@@ -138,6 +138,16 @@ def measure_target(target, path, original, first, second, binary, *, build=False
     print(target, path.name, samples, "median", median(samples) if samples else "n/a", flush=True)
 
 
+def measure_harness(*, parents):
+    # The scroll change is in the window runner. The frame limit is a control
+    # inside the harness. Build the same test target for both edits.
+    target = "stories" if parents else "test"
+    scroll = tuple(f"PIXELS_PER_LINE: f32 = {px}.0" for px in (40, 42, 44))
+    cap = tuple(f"MAX_FRAME_DELTA: Duration = Duration::from_millis({ms})" for ms in (250, 240, 260))
+    for package, path, values in [("platform", "runner.rs", scroll), ("test", "app.rs", cap)]:
+        measure(target, path, package, path, *values, parents=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parents", action="store_true", help="build the original package even after extraction")
@@ -160,6 +170,7 @@ if __name__ == "__main__":
     group.add_argument("--jungle-player", action="store_true", help="measure a player radius edit in the game binary")
     group.add_argument("--editor-model", action="store_const", const=EDITOR_MODEL, dest="cases",
                        help="measure a model panel edit and a host edit")
+    group.add_argument("--harness", action="store_true", help="measure scroll scaling and headless frame time edits")
     args = parser.parse_args()
     if args.jungle_player:
         measure_target("jungle_shooter", Path("src/examples/jungle_shooter/src/player.rs"),
@@ -167,6 +178,8 @@ if __name__ == "__main__":
                        ["--bin", "jungle_shooter"], build=True)
     elif args.jungle_world or args.jungle_build:
         measure_jungle(parents=args.parents, build=args.jungle_build)
+    elif args.harness:
+        measure_harness(parents=args.parents)
     else:
         for case in args.cases:
             measure(*case, parents=args.parents)
