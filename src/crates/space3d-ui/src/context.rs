@@ -383,7 +383,7 @@ pub(crate) fn begin_frame(
     }
     if !e.enabled {
         // No pass, so no release is a cancel of this frame's.
-        crate::input::publish_pointer_cancels(&e.ctx, Default::default());
+        crate::input::PointerCancels::default().publish(&e.ctx);
         return;
     }
     let ppp = native_ppp * e.ctx.zoom_factor();
@@ -443,7 +443,7 @@ pub(crate) fn begin_frame(
             ..Default::default()
         },
     );
-    crate::input::publish_pointer_cancels(&e.ctx, cancels);
+    cancels.publish(&e.ctx);
     e.pixels_per_point = ppp;
     e.screen_size_px = size;
     e.available_rect = screen;

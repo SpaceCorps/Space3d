@@ -357,3 +357,29 @@ fn a_recorded_cancel_replays_as_a_cancel() {
     assert!(!release.pressed && release.button == MouseButton::Left);
     assert!(release.cancelled(), "replayed as {:?}", release.cause);
 }
+
+#[test]
+fn the_recorder_plugin_preserves_key_edges_across_idle_ticks() {
+    let mut app = App::new();
+    app.add_plugin(space3d_input::InputPlugin);
+    app.add_plugin(InputRecorderPlugin {
+        start_immediately: true,
+    });
+    app.resources.expect_mut::<Input>().inject_key_down(KeyCode::Space);
+    app.step_ticks(3);
+    app.resources.expect_mut::<Input>().inject_key_up(KeyCode::Space);
+    app.step_ticks(1);
+
+    let recorded = app.resources.expect_mut::<InputRecorder>().stop();
+    assert_eq!(recorded, InputScript::new().hold_key(0, KeyCode::Space, 3));
+    let mut replay = Input::default();
+    for tick in 0..recorded.duration() {
+        for event in recorded.events_at(tick) {
+            event.apply(&mut replay);
+        }
+        assert_eq!(replay.pressed(KeyCode::Space), tick < 3);
+        assert_eq!(replay.just_pressed(KeyCode::Space), tick == 0);
+        assert_eq!(replay.just_released(KeyCode::Space), tick == 3);
+        replay.end_frame();
+    }
+}

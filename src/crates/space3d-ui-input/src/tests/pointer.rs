@@ -120,7 +120,7 @@ fn buttons_outside_the_window_go_to_the_last_known_position() {
     input.inject_mouse_button_up(MouseButton::Left);
     let mut ev = Vec::new();
     assert!(t.translate(&input, 2.0, 0.0, "", &mut ev), "drops what is dragged");
-    assert_eq!(t.cancelled_buttons(), [None; 5], "a device release");
+    assert_eq!(t.cancelled_buttons().0, [None; 5], "a device release");
     input.end_frame();
     assert_eq!(
         pointer(&ev),
@@ -197,7 +197,7 @@ fn cancelled_releases_detour_off_screen_first() {
     let mut ev = Vec::new();
     assert!(!t.translate(&input, 1.0, 0.0, "", &mut ev));
     assert!(!ev.contains(&egui::Event::PointerMoved(CANCEL_DETOUR)));
-    assert_eq!(t.cancelled_buttons(), [None; 5]);
+    assert_eq!(t.cancelled_buttons().0, [None; 5]);
 }
 
 /// Which buttons a frame cancelled is told apart (a cancel of one is no cancel of another),
@@ -211,35 +211,35 @@ fn cancelled_buttons_tell_which_button() {
     input.inject_mouse_button_down(MouseButton::Right);
     input.inject_mouse_button_down(MouseButton::Middle);
     translate_frame(&mut t, &mut input, "");
-    assert_eq!(t.cancelled_buttons(), [None; 5]);
+    assert_eq!(t.cancelled_buttons().0, [None; 5]);
     input.release_mouse_button(MouseButton::Right, MouseButtonCause::OsReconciled);
     input.inject_mouse_button_up(MouseButton::Left);
     let mut ev = Vec::new();
     assert!(t.translate(&input, 1.0, 0.0, "", &mut ev));
     input.end_frame();
     assert_eq!(
-        t.cancelled_buttons(),
+        t.cancelled_buttons().0,
         [None, Some(MouseButtonCause::OsReconciled), None, None, None]
     );
     // The next frame: the middle button by a focus loss.
     input.release_all();
     translate_frame(&mut t, &mut input, "");
     assert_eq!(
-        t.cancelled_buttons(),
+        t.cancelled_buttons().0,
         [None, None, Some(MouseButtonCause::FocusLost), None, None]
     );
     translate_frame(&mut t, &mut input, "");
-    assert_eq!(t.cancelled_buttons(), [None; 5], "nothing this frame");
+    assert_eq!(t.cancelled_buttons().0, [None; 5], "nothing this frame");
     // A cancelled pointer touch is the primary button's.
     let mut input2 = Input::default();
-    input2.inject_touch(1, space3d_platform::TouchPhase::Started, Vec2::new(5.0, 5.0));
+    input2.inject_touch(1, space3d_input::TouchPhase::Started, Vec2::new(5.0, 5.0));
     let mut t2 = InputTranslator::default();
     translate_frame(&mut t2, &mut input2, "");
-    input2.inject_touch(1, space3d_platform::TouchPhase::Cancelled, Vec2::new(5.0, 5.0));
+    input2.inject_touch(1, space3d_input::TouchPhase::Cancelled, Vec2::new(5.0, 5.0));
     let mut ev = Vec::new();
     assert!(t2.translate(&input2, 1.0, 0.0, "", &mut ev));
     assert_eq!(
-        t2.cancelled_buttons(),
+        t2.cancelled_buttons().0,
         [Some(MouseButtonCause::FocusLost), None, None, None, None]
     );
     assert!(ev.iter().any(|e| matches!(
@@ -423,7 +423,7 @@ fn keys_modifiers_and_clipboard() {
 fn touch_drives_pointer() {
     let mut t = InputTranslator::default();
     let mut input = Input::default();
-    input.inject_touch(7, space3d_platform::TouchPhase::Started, Vec2::new(10.0, 10.0));
+    input.inject_touch(7, space3d_input::TouchPhase::Started, Vec2::new(10.0, 10.0));
     let mut ev = Vec::new();
     t.translate(&input, 1.0, 0.0, "", &mut ev);
     assert!(ev.iter().any(|e| matches!(
@@ -438,7 +438,7 @@ fn touch_drives_pointer() {
             .any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
     );
     input.end_frame();
-    input.inject_touch(7, space3d_platform::TouchPhase::Ended, Vec2::new(12.0, 10.0));
+    input.inject_touch(7, space3d_input::TouchPhase::Ended, Vec2::new(12.0, 10.0));
     ev.clear();
     t.translate(&input, 1.0, 0.0, "", &mut ev);
     assert!(
@@ -446,4 +446,25 @@ fn touch_drives_pointer() {
             .any(|e| matches!(e, egui::Event::PointerButton { pressed: false, .. }))
     );
     assert_eq!(ev.last(), Some(&egui::Event::PointerGone));
+}
+
+#[test]
+fn the_host_can_clear_cancellations_when_input_is_unavailable() {
+    let ctx = egui::Context::default();
+    let mut t = InputTranslator::default();
+    let mut input = Input::default();
+    input.inject_mouse_move(Vec2::new(30.0, 40.0));
+    input.inject_mouse_button_down(MouseButton::Left);
+    translate_frame(&mut t, &mut input, "");
+    input.release_all();
+    translate_frame(&mut t, &mut input, "");
+    t.cancelled_buttons().publish(&ctx);
+    assert_eq!(
+        pointer_cancel_cause(&ctx, egui::PointerButton::Primary),
+        Some(MouseButtonCause::FocusLost)
+    );
+    assert!(pointer_cancelled_this_frame(&ctx));
+    PointerCancels::default().publish(&ctx);
+    assert!(!pointer_cancelled_this_frame(&ctx));
+    assert_eq!(pointer_cancel_cause(&ctx, egui::PointerButton::Primary), None);
 }

@@ -1,4 +1,4 @@
-//! Scripted input: timed [`InputEvent`]s injected into `space3d_platform::Input`, gesture
+//! Scripted input: timed [`InputEvent`]s injected into `space3d_input::Input`, gesture
 //! builders (taps, holds, clicks, drags, swipes, pinches, gamepad), RON persistence and an
 //! [`InputRecorder`] that turns a live session back into a replayable [`InputScript`].
 //!
@@ -7,8 +7,8 @@
 //! system and `Update` of that frame see it. A script lasts [`InputScript::duration`] ticks.
 //!
 //! ```
-//! use space3d_platform::KeyCode;
-//! use space3d_test::{InputEvent, InputScript};
+//! use space3d_input::KeyCode;
+//! use space3d_test_input::{InputEvent, InputScript};
 //! let script = InputScript::new()
 //!     .hold_key(0, KeyCode::ArrowRight, 30)
 //!     .tap_key(40, KeyCode::Space);
@@ -18,11 +18,14 @@
 //! assert_eq!(script.events()[0].event, InputEvent::KeyDown(KeyCode::ArrowRight));
 //! ```
 
-use crate::keys::ALL_KEYS;
+#![warn(missing_docs)]
+
+mod keys;
+use keys::ALL_KEYS;
 use serde::{Deserialize, Serialize};
 use space3d_core::glam::Vec2;
 use space3d_core::{App, Plugin, Stage, Time};
-use space3d_platform::{GamepadAxis, GamepadButton, Input, KeyCode, MouseButton, MouseButtonCause, TouchPhase};
+use space3d_input::{GamepadAxis, GamepadButton, Input, KeyCode, MouseButton, MouseButtonCause, TouchPhase};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -280,8 +283,8 @@ pub enum ScriptError {
 /// A replayable list of timed input events, kept sorted by tick (stable for equal ticks).
 ///
 /// Build it with the gesture helpers, load it from RON, or record it with [`InputRecorder`].
-/// Play it with [`crate::TestApp::play`] (steps [`Self::duration`] ticks) or
-/// [`crate::TestApp::schedule`] (queues without stepping).
+/// Play it with `space3d_test::TestApp::play` (steps [`Self::duration`] ticks) or
+/// `space3d_test::TestApp::schedule` (queues without stepping).
 ///
 /// Deserializing (RON, JSON, or as a field of a larger config) re-sorts the events by tick.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -571,7 +574,7 @@ impl InputScript {
 /// Works in real windowed apps too: add the plugin, call [`InputRecorder::start`], and save
 /// [`InputRecorder::stop`]'s script on exit — then replay it in a test. Events are stamped
 /// with the fixed tick at the start of the frame they were observed in, which is exactly
-/// when [`crate::TestApp`] re-injects them. With a variable frame rate several frames can
+/// when `space3d_test::TestApp` re-injects them. With a variable frame rate several frames can
 /// share one tick; record at a fixed frame rate for bit-exact replays.
 #[derive(Clone, Debug, Default)]
 pub struct InputRecorder {

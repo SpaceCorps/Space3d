@@ -83,13 +83,16 @@ space3d-dotnet-online = { path = "src/crates/space3d-dotnet-online" }
 space3d-input = { path = "src/crates/space3d-input" }
 space3d-platform = { path = "src/crates/space3d-platform" }
 space3d-ui-theme = { path = "src/crates/space3d-ui-theme" }
+space3d-ui-input = { path = "src/crates/space3d-ui-input" }
 space3d-ui = { path = "src/crates/space3d-ui" }
 space3d-editor-model = { path = "src/crates/space3d-editor-model" }
 space3d-editor-scene = { path = "src/crates/space3d-editor-scene" }
 space3d-editor-tools = { path = "src/crates/space3d-editor-tools" }
 space3d-editor = { path = "src/crates/space3d-editor" }
-space3d-stories = { path = "src/crates/space3d-stories" }
+# Only hosts that request the built-in catalog need physics and particle stories.
+space3d-stories = { path = "src/crates/space3d-stories", default-features = false }
 space3d-test-image = { path = "src/crates/space3d-test-image" }
+space3d-test-input = { path = "src/crates/space3d-test-input" }
 space3d-test = { path = "src/crates/space3d-test" }
 space3d-replication-protocol = { path = "src/crates/space3d-replication-protocol" }
 space3d-replication-schema = { path = "src/crates/space3d-replication-schema" }

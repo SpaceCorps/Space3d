@@ -38,7 +38,7 @@ fn egui_commit(text: &str) -> egui::Event {
 fn a_preedit_cursor_in_bytes_reaches_egui_in_characters() {
     let mut t = InputTranslator::default();
     // winit: 你好 is 6 bytes; the IME converts the second character (bytes 3..6).
-    let winit = space3d_platform::winit::event::Ime::Preedit("你好".into(), Some((3, 6)));
+    let winit = winit::event::Ime::Preedit("你好".into(), Some((3, 6)));
     let ev = ime_frame(&mut t, &[ImeEvent::from_winit(winit)]);
     assert_eq!(ev, vec![egui_preedit("你好", Some(1..2))], "characters, not bytes");
 }
@@ -155,7 +155,7 @@ fn the_input_method_s_events_come_before_the_frame_s_keys() {
 fn a_frame_without_input_method_events_is_what_it_was() {
     let mut t = InputTranslator::default();
     let mut input = Input::default();
-    input.inject_key_event(space3d_platform::KeyEvent::press(
+    input.inject_key_event(space3d_input::KeyEvent::press(
         KeyCode::KeyA,
         LogicalKey::Character("a".into()),
     ));

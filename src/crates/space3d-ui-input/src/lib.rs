@@ -1,4 +1,4 @@
-//! Translation of `space3d_platform::Input` state into egui events.
+//! Translation of `space3d_input::Input` state into egui events.
 //!
 //! `Input` is state-based (held keys + per-frame edges), so events are reconstructed from the
 //! edges every frame: pointer moves, button presses/releases (a press and release in the same
@@ -35,14 +35,14 @@
 //!
 //! **Cancelled releases.** A release that no device event reported — the window lost the
 //! focus ([`Input::release_all`]) or the OS shows the button up although its release never
-//! arrived ([`space3d_platform::MouseButtonCause`]) — cancels the press, like switching away
+//! arrived ([`space3d_input::MouseButtonCause`]) — cancels the press, like switching away
 //! from a native app mid-drag: egui registers **no click and no drop**. The pointer first
 //! detours far off-screen (beyond any click distance, so egui's press can no longer be a click),
 //! comes back, and the button is released where the cursor is: drags end (`drag_stopped`), a
 //! dragged slider stays at its value. The drag-and-drop payload is cleared before the pass, so
 //! no drop zone receives it. Any button egui still holds that `Input` does not (egui was
 //! disabled meanwhile, `Input` was replaced) is released the same way. A system-cancelled touch
-//! ([`space3d_platform::TouchPhase::Cancelled`]) is a cancelled release of the primary button,
+//! ([`space3d_input::TouchPhase::Cancelled`]) is a cancelled release of the primary button,
 //! not a tap. A cancel only concerns its own button: it is ordered ahead of the other buttons'
 //! clicks of its frame, so it cannot end one of them. A release outside the window is no click
 //! and drops nothing either (egui's pointer detours off-screen first, as for a cancel).
@@ -64,8 +64,10 @@
 //! seconds, one every [`REPEAT_INTERVAL`]. The timing uses `space3d_core::Time`, so it is
 //! deterministic under `App::step_ticks`.
 
+#![warn(missing_docs)]
+
 use space3d_core::glam::Vec2;
-use space3d_platform::{ImeEvent, Input, KeyCode, MouseButton, MouseButtonCause, MouseButtonEvent};
+use space3d_input::{ImeEvent, Input, KeyCode, MouseButton, MouseButtonCause, MouseButtonEvent};
 
 mod keyboard;
 use keyboard::{KEYS, press_key};
@@ -114,15 +116,18 @@ const CANCEL_DETOUR: egui::Pos2 = egui::pos2(-1.0e6, -1.0e6);
 /// temporary data by `ui::begin_frame`, so code that only has an [`egui::Context`] can read
 /// them: [`pointer_cancel_cause`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct PointerCancels([Option<MouseButtonCause>; BUTTONS.len()]);
+pub struct PointerCancels([Option<MouseButtonCause>; BUTTONS.len()]);
 
 fn pointer_cancels_id() -> egui::Id {
     egui::Id::unique("space3d_ui::pointer_cancels")
 }
 
-/// Record which releases of the pass that begins now are cancels.
-pub(crate) fn publish_pointer_cancels(ctx: &egui::Context, cancels: [Option<MouseButtonCause>; BUTTONS.len()]) {
-    ctx.data_mut(|d| d.insert_temp(pointer_cancels_id(), PointerCancels(cancels)));
+impl PointerCancels {
+    /// Make this frame's cancellations available to widgets via [`pointer_cancel_cause`].
+    /// Publish [`PointerCancels::default()`] for a frame with no input.
+    pub fn publish(self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(pointer_cancels_id(), self));
+    }
 }
 
 /// Why `button`'s release in this frame's egui pass was cancelled ([`MouseButtonCause`]:
@@ -135,7 +140,7 @@ pub(crate) fn publish_pointer_cancels(ctx: &egui::Context, cancels: [Option<Mous
 /// undo instead:
 ///
 /// ```no_run
-/// # use space3d_ui::{egui, pointer_cancelled_this_frame};
+/// # use space3d_ui_input::pointer_cancelled_this_frame;
 /// # fn drop_item_here() {}
 /// # fn ui(ctx: &egui::Context, zone: &egui::Response) {
 /// if zone.contains_pointer() && ctx.input(|i| i.pointer.any_released()) && !pointer_cancelled_this_frame(ctx) {
@@ -146,7 +151,7 @@ pub(crate) fn publish_pointer_cancels(ctx: &egui::Context, cancels: [Option<Mous
 ///
 /// Valid from `Stage::PreUpdate` (`ui::begin_frame`) of the frame until the next one's; a
 /// system-cancelled touch counts as the primary button, cause `FocusLost` (the app lost the
-/// finger to the system). Nothing is cancelled without a running `UiPlugin`.
+/// finger to the system). The host publishes this state with [`PointerCancels::publish`].
 pub fn pointer_cancel_cause(ctx: &egui::Context, button: egui::PointerButton) -> Option<MouseButtonCause> {
     let cancels = ctx.data(|d| d.get_temp::<PointerCancels>(pointer_cancels_id()))?;
     cancels.0[button as usize]
@@ -219,7 +224,7 @@ impl Held {
     /// At the frame's last press (or release) of `key`; the end of the frame when it came
     /// without an event ([`Input::inject_key_down`]).
     fn at(input: &Input, key: KeyCode, pressed: bool) -> Self {
-        let event = |e: &space3d_platform::KeyEvent| e.physical == key && e.pressed == pressed && !e.repeat;
+        let event = |e: &space3d_input::KeyEvent| e.physical == key && e.pressed == pressed && !e.repeat;
         match input.key_events().iter().rposition(event) {
             Some(i) => Self::after_event(input, i),
             None => Self::now(input),
@@ -294,10 +299,27 @@ fn printable(c: char) -> bool {
     !private_use && !c.is_control()
 }
 
-/// Per-frame translator (keeps the pointer position, buttons, focus, modifiers and key-repeat
-/// timers egui was told about).
+/// Keep one translator per egui context across frames. It remembers the pointer,
+/// pressed buttons, focus, modifiers and key-repeat timers.
+///
+/// ```
+/// use space3d_input::{Input, KeyCode};
+/// use space3d_ui_input::{InputTranslator, REPEAT_DELAY};
+///
+/// let mut translator = InputTranslator::default();
+/// let mut input = Input::default();
+/// let mut events = Vec::new();
+/// input.inject_key_down(KeyCode::Backspace);
+/// translator.translate(&input, 1.0, 0.0, "", &mut events);
+/// input.end_frame();
+/// events.clear();
+/// translator.translate(&input, 1.0, REPEAT_DELAY, "", &mut events);
+/// assert!(events.iter().any(|e| matches!(e, egui::Event::Key {
+///     key: egui::Key::Backspace, pressed: true, repeat: true, ..
+/// })));
+/// ```
 #[derive(Default)]
-pub(crate) struct InputTranslator {
+pub struct InputTranslator {
     /// egui's pointer position as last sent (`None`: gone, `PointerGone` sent).
     last_pos: Option<egui::Pos2>,
     /// The last position sent, kept through `PointerGone`: where button events outside the
@@ -330,7 +352,7 @@ pub(crate) struct InputTranslator {
 
 impl InputTranslator {
     /// `Event::WindowFocused` if the window's focus changed since egui was last told.
-    pub(crate) fn focus(&mut self, focused: bool, out: &mut Vec<egui::Event>) {
+    pub fn focus(&mut self, focused: bool, out: &mut Vec<egui::Event>) {
         if focused == self.unfocused {
             self.unfocused = !focused;
             out.push(egui::Event::WindowFocused(focused));
@@ -393,7 +415,7 @@ impl InputTranslator {
     /// drag-and-drop payload must go, undelivered: a release was cancelled (see the module
     /// docs) or a button came up outside the window. [`Self::cancelled_buttons`] tells which
     /// releases were cancels.
-    pub(crate) fn translate(
+    pub fn translate(
         &mut self,
         input: &Input,
         ppp: f32,
@@ -626,9 +648,9 @@ impl InputTranslator {
 
 impl InputTranslator {
     /// The buttons whose release the last [`Self::translate`] sent as a cancel, and why
-    /// ([`BUTTONS`] order: primary, secondary, middle, extra 1, extra 2).
-    pub(crate) fn cancelled_buttons(&self) -> [Option<MouseButtonCause>; BUTTONS.len()] {
-        self.cancels
+    /// for the host to publish before running widgets.
+    pub fn cancelled_buttons(&self) -> PointerCancels {
+        PointerCancels(self.cancels)
     }
 
     /// Sets [`Self::order`], the order this frame's button events go to egui: `Input`'s order,
