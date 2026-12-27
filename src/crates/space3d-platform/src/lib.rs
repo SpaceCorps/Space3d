@@ -68,28 +68,21 @@ mod android;
 pub mod background;
 pub mod gamepad;
 mod ime;
-mod input;
+use space3d_input as input;
 #[cfg(target_os = "ios")]
 pub mod ios;
-pub mod layout;
 pub mod mobile;
 mod os_buttons;
 mod runner;
 #[cfg(any(target_arch = "wasm32", test))]
 mod spikes;
 pub mod title_bar;
-pub mod touch_pointer;
 #[cfg(target_arch = "wasm32")]
 mod web;
 mod window;
 
 pub use background::{background_mode, set_background_mode};
 pub use ime::{ENV_NO_IME, ImeArea, ImeEvent};
-pub use input::{
-    ActionMap, ActionState, ActionValue, Binding, ButtonState, Gamepad, GamepadAxis, GamepadButton, GamepadChange,
-    Input, InputPlugin, KeyCode, KeyEvent, ModifiersState, MouseButton, MouseButtonCause, MouseButtonEvent, Touch,
-    TouchGesture, TouchPhase,
-};
 pub use layout::{
     KeyLabel, KeyLabelSource, KeyLocation, KeyboardLayout, LogicalKey, NamedKey, english_key_name,
     is_writing_system_key, us_qwerty_label, writing_system_keys,
@@ -97,6 +90,11 @@ pub use layout::{
 #[cfg(target_os = "android")]
 pub use mobile::{AndroidApp, android_app, android_main_entry, android_main_run};
 pub use mobile::{immersive, set_immersive};
+pub use space3d_input::{
+    ActionMap, ActionState, ActionValue, Binding, ButtonState, Gamepad, GamepadAxis, GamepadButton, GamepadChange,
+    Input, InputPlugin, KeyCode, KeyEvent, ModifiersState, MouseButton, MouseButtonCause, MouseButtonEvent, Touch,
+    TouchGesture, TouchPhase, layout, touch_pointer,
+};
 pub use title_bar::{TitleBar, TitleBarRect, WindowButton, WindowControl};
 #[cfg(target_arch = "wasm32")]
 pub use web::{find_canvas, init_web_logging, is_web_paused, set_web_paused, web_log_config};

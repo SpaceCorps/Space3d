@@ -1,0 +1,97 @@
+"""Time warm test-binary rebuilds. Run from a disposable checkout, with an idle cache."""
+
+import argparse
+from pathlib import Path
+from statistics import median
+import subprocess
+import sys
+from time import perf_counter
+
+# Parent package, original source, focused package, new source, edit and restore.
+CASES = [
+    ("assets", "edit/mesh/topology.rs", "mesh-edit", "topology.rs",
+     "attribute_epsilon: 1e-4,", "attribute_epsilon: 2e-4,", "attribute_epsilon: 3e-4,"),
+    ("assets", "edit/texture/color.rs", "texture-edit", "color.rs",
+     "clamp(-1.0, 0.999)", "clamp(-1.0, 0.998)", "clamp(-1.0, 0.997)"),
+    ("replication", "protocol/mod.rs", "replication-protocol", "protocol/mod.rs",
+     "max_blocks: 64,", "max_blocks: 65,", "max_blocks: 66,"),
+    ("replication", "time.rs", "replication-transport", "time.rs",
+     "SLEW_TICKS_PER_SEC: f64 = 1.0", "SLEW_TICKS_PER_SEC: f64 = 1.1", "SLEW_TICKS_PER_SEC: f64 = 1.2"),
+]
+
+EDITOR_SCENE = [
+    ("editor", "scene_ops.rs", "editor-scene", "scene_ops.rs",
+     'AddKind::DirectionalLight => "Directional light"', 'AddKind::DirectionalLight => "Directional lamp"',
+     'AddKind::DirectionalLight => "Sun light"'),
+    ("editor", "lib.rs", "editor", "lib.rs",
+     'title: "Space3d Editor".into()', 'title: "Space3d Studio".into()', 'title: "Space3d Author".into()'),
+]
+
+TOOLS = [
+    ("platform", "touch_pointer.rs", "input", "touch_pointer.rs",
+     "long_press: 0.5,", "long_press: 0.6,", "long_press: 0.7,"),
+    ("particles", "cpu.rs", "particle-sim", "cpu.rs",
+     "PRE_AGE_SERIES: f32 = 0.05;", "PRE_AGE_SERIES: f32 = 0.04;", "PRE_AGE_SERIES: f32 = 0.06;"),
+    ("editor", "texture_editor.rs", "editor-tools", "texture_editor.rs",
+     "noise_scale: 32.0,", "noise_scale: 31.0,", "noise_scale: 33.0,"),
+    ("ui", "theme.rs", "ui-theme", "lib.rs",
+     "tooltip_delay: 0.3,", "tooltip_delay: 0.2,", "tooltip_delay: 0.4,"),
+]
+
+
+def measure(parent, old_path, package, new_path, original, first, second, *, parents):
+    path = Path(f"src/crates/space3d-{package}/src") / new_path
+    if not path.exists():
+        path = Path(f"src/crates/space3d-{parent}/src") / old_path
+        package = parent
+    target = "space3d-" + (parent if parents else package)
+    source = path.read_bytes()
+    if source.count(original.encode()) != 1:
+        raise ValueError(f"Expected exactly one occurrence of {original} in {path}")
+    subprocess.run(["git", "diff", "--quiet", "HEAD", "--", path], check=True)
+    cmd = ["cargo", "test", "--locked", "--profile", "iterate", "-p", target, "--lib", "--no-run"]
+    tree = subprocess.check_output(
+        ["cargo", "tree", "--locked", "--prefix", "none", "-p", target, "--format", "{p}"],
+        text=True,
+    )
+    packages = {line.removesuffix(" (*)") for line in tree.splitlines()}
+    print(target, path.name, len(packages), "packages including build and dev dependencies", flush=True)
+    subprocess.run(cmd, check=True)
+    samples = []
+    current = source
+    try:
+        # Cycle through distinct edits so a discarded rebuild never becomes a no-op.
+        for value in (first, second, original) * 3:
+            if path.read_bytes() != current:
+                raise RuntimeError(f"Concurrent edit to {path}")
+            current = source.replace(original.encode(), value.encode())
+            path.write_bytes(current)
+            start = perf_counter()
+            result = subprocess.run(cmd, stderr=subprocess.PIPE, text=True)
+            elapsed = round(perf_counter() - start, 3)
+            sys.stderr.write(result.stderr)
+            result.check_returncode()
+            if "Blocking waiting for file lock" in result.stderr:
+                print(f"Discarding {elapsed}s sample with lock contention", flush=True)
+            else:
+                samples.append(elapsed)
+                if len(samples) == 3:
+                    break
+    finally:
+        if current != source and path.read_bytes() == current:
+            path.write_bytes(source)
+    print(target, path.name, samples, "median", median(samples) if samples else "n/a", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--parents", action="store_true", help="build the original package even after extraction")
+    parser.set_defaults(cases=CASES)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--tools", action="store_const", const=TOOLS, dest="cases",
+                       help="measure input, particle simulation, editor tools and UI theme")
+    group.add_argument("--editor-scene", action="store_const", const=EDITOR_SCENE, dest="cases",
+                       help="measure a scene edit and a host edit")
+    args = parser.parse_args()
+    for case in args.cases:
+        measure(*case, parents=args.parents)

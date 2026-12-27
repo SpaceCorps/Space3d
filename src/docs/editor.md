@@ -218,3 +218,7 @@ Space, Escape, period, Ctrl+Z / Y / D) to the panel; Ctrl+S, Ctrl+O, F1 and F2 w
 
 The script graph editor (`GraphEditorPlugin`, added by `EditorPlugin`) is such a panel: id
 `visual_script.graph`, bottom dock, F6.
+The canvas and undo history live in `space3d-graph-editor`. Use
+`cargo test -p space3d-graph-editor` for canvas edits. To include the dock, shortcuts and
+golden screenshots, run
+`cargo test -p space3d-editor --test it -- graph_editor:: shell::the_script_graph`.

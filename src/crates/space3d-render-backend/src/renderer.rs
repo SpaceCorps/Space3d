@@ -414,6 +414,9 @@ pub(crate) fn target_size(width: u32, height: u32, max_dimension: u32) -> (u32, 
 pub type DisplayHandle = Box<dyn wgpu::wgt::WgpuHasDisplayHandle>;
 
 async fn create_instance(backends: Option<wgpu::Backends>, display: Option<DisplayHandle>) -> wgpu::Instance {
+    // Apple's Simulator ends the process when wgpu 31 asks it for an indirect command buffer, which it
+    // does while a device is opened. Nothing anywhere else.
+    space3d_metal_sim::refuse_indirect_command_buffers();
     let mut desc = match display {
         Some(d) => wgpu::InstanceDescriptor::new_with_display_handle_from_env(d),
         None => wgpu::InstanceDescriptor::new_without_display_handle_from_env(),

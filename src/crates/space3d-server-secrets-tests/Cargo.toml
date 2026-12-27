@@ -8,4 +8,4 @@ license.workspace = true
 publish.workspace = true
 
 [dev-dependencies]
-space3d-server.workspace = true
+space3d-server-security = { workspace = true, features = ["password-auth"] }
