@@ -22,5 +22,5 @@ space3d-core.workspace = true
 space3d-dotnet-schema.workspace = true
 space3d-dotnet-server.workspace = true
 space3d-replication = { workspace = true, features = ["harness"] }
-space3d-server.workspace = true
+space3d-server = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
