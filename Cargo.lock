@@ -6328,7 +6328,6 @@ dependencies = [
 name = "space3d-replication"
 version = "0.2.0"
 dependencies = [
- "ahash",
  "async-channel",
  "parking_lot 0.13.0",
  "postcard",
@@ -6341,6 +6340,7 @@ dependencies = [
  "space3d-net",
  "space3d-replication",
  "space3d-replication-protocol",
+ "space3d-replication-schema",
  "space3d-replication-transport",
  "space3d-tasks",
  "thiserror 2.0.21",
@@ -6358,6 +6358,22 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "space3d-replication-schema"
+version = "0.2.0"
+dependencies = [
+ "ahash",
+ "parking_lot 0.13.0",
+ "postcard",
+ "proptest",
+ "serde",
+ "smallvec",
+ "space3d-core",
+ "space3d-replication-protocol",
+ "space3d-replication-transport",
  "thiserror 2.0.21",
 ]
 
