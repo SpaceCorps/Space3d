@@ -1,11 +1,13 @@
 // node tools/try-android.mjs <apk>
 // The template game (Gem Hunt) as an Android app, built from the bundle's Android part, on the emulator that adb sees
 // (ANDROID_SERIAL picks one): installed and started, until C# says in the log that it ticks; a picture; a finger
-// dragging to the right; a second picture, in which the ball must have rolled towards the right. Then the app must live
-// through being left and started again, bold text switched on, the screen off and on and the phone turned round; and a
-// second activity must bring the game up again, in a new process. Pictures and the log go to artifacts/pictures. It
-// changes settings of the device, so it takes no phone. Start the emulator with `-gpu lavapipe`: with SwiftShader
-// (emulator 37.2) only one of the first frames reaches the screen.
+// dragging to the right; a second picture, in which the ball must have rolled towards the right, and the game's text
+// must be clear of the camera's cutout. A tap on the button at the top right must pause the game and another one resume
+// it. Then the app must live through being left and started again, after which the game must be paused, bold text
+// switched on, the screen off and on and the phone turned round; and a second activity must bring the game up again, in
+// a new process. Pictures and the log go to artifacts/pictures. It changes settings of the device, so it takes no
+// phone. Start the emulator with `-gpu lavapipe`: with SwiftShader (emulator 37.2) only one of the first frames reaches
+// the screen.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -54,7 +56,8 @@ function picture(name) {
   const png = execFileSync(adb, ["exec-out", "screencap", "-p"], options);
   writeFileSync(path.join(pictures, `${name}.png`), png);
   const shot = pixels(png);
-  const found = { width: shot.width, height: shot.height, ball: find(shot, ball), gate: find(shot, gate) };
+  const found = { width: shot.width, height: shot.height, ball: find(shot, ball), gate: find(shot, gate),
+    white: (...part) => white(shot, ...part) };
   const at = (what) => `${what.x.toFixed(0)},${what.y.toFixed(0)} (${what.count} pixels)`;
   console.log(`${name}: ${shot.width}x${shot.height}, ball at ${at(found.ball)}, gate at ${at(found.gate)}`);
   return found;
@@ -99,6 +102,27 @@ function find({ width, height, size, data }, colour) {
   return { count, x: across / count, y: down / count, part: count / (width * height) };
 }
 
+/** The white pixels, as the game's texts and labels are, in a part of the picture given as shares of it. */
+function white({ width, height, size, data }, left, top, right, bottom) {
+  let count = 0, across = 0, down = 0, first = width;
+  for (let y = Math.round(height * top); y < height * bottom; y++) {
+    for (let x = Math.round(width * left); x < width * right; x++) {
+      const at = (y * width + x) * size;
+      if (data[at] > 230 && data[at + 1] > 230 && data[at + 2] > 230) {
+        (count++, (across += x), (down += y), (first = Math.min(first, x)));
+      }
+    }
+  }
+  return { count, x: across / count, y: down / count, first };
+}
+
+/** How far the camera's cutout reaches in from the left of the screen, in pixels, as Android says it. */
+function cutout() {
+  const said = shell("dumpsys", "window", "displays") + shell("dumpsys", "display");
+  const insets = [...said.matchAll(/DisplayCutout\{insets=Rect\((\d+), (\d+) - \d+, \d+\)/g)];
+  return Math.max(0, ...insets.filter(([, , top]) => top === "0").map(([, left]) => Number(left)));
+}
+
 /** The ball, which the camera follows (its lit side is brighter than the crates), and the gate, which stands still. */
 const ball = (r, g, b) => r > 228 && g > 90 && g < 205 && b < 115;
 const gate = (r, g, b) => r > 90 && g < r * 0.35 && b < r * 0.5;
@@ -115,6 +139,11 @@ shell("wm", "dismiss-keyguard");
 // The graphics card is in software, so fewer pixels mean more frames.
 shell("wm", "size", "540x1200");
 shell("wm", "density", "210");
+// Landscape with the top of the phone at the left, and a camera cutout there: the notch that Android emulates for tests.
+shell("settings", "put", "system", "accelerometer_rotation", "0");
+shell("settings", "put", "system", "user_rotation", "1");
+shell("cmd", "overlay", "enable-exclusive", "--category", "com.android.internal.display.cutout.emulation.tall");
+await sleep(5000);
 closeDialogs();
 run("install", "-r", apk);
 // C# then says its tick about once a second, not only the first one.
@@ -160,6 +189,35 @@ const after = picture("android-after");
 if (!rolledEnough(after)) fail("the second picture does not show the ball rolled to the right of the gate");
 console.log(`the drag rolled the ball ${rolled(after).toFixed(0)} pixels to the right of the gate`);
 
+// The count of gems, at the top left, begins to the right of the cutout.
+const notch = cutout();
+if (!notch) fail("Android reports no cutout at the left, so the picture would say nothing about one");
+const text = after.white(0, 0, 0.3, 0.2);
+console.log(`the cutout takes ${notch} pixels at the left, and the game's text begins at ${text.first}`);
+if (text.count < 50) fail("there is no text at the top left");
+if (text.first < notch) fail("the text at the top left is under the cutout");
+
+/** The white pixels in the middle of the screen, where Gem Hunt says that it is paused. */
+const middle = (shot) => shot.white(0.35, 0.38, 0.65, 0.62).count;
+const isPaused = (shot) => middle(shot) > middle(after) + 500;
+// The pause button, at the top right: its label is all that is white there.
+const button = after.white(0.75, 0, 1, 0.25);
+if (button.count < 10) fail("there is no button at the top right");
+const tap = () => shell("input", "tap", `${Math.round(button.x)}`, `${Math.round(button.y)}`);
+/** Tap the button until the game is paused, or goes on; a system busy with its own start can drop a tap. */
+async function press(paused, what) {
+  tap();
+  let since = Date.now();
+  await until(what, 120, () => {
+    if (isPaused(picture(paused ? "android-paused" : "android-resumed")) === paused) return true;
+    if (Date.now() - since > 30_000) (closeDialogs(), tap(), (since = Date.now()));
+    return false;
+  });
+}
+await press(true, "word that the game is paused after a tap on its button");
+await press(false, "game going on after another tap");
+console.log(`taps on the button at ${button.x.toFixed(0)},${button.y.toFixed(0)} paused the game and resumed it`);
+
 /** The same process as before goes on with the game. */
 async function livesThrough(what) {
   await sleep(3000);
@@ -176,7 +234,12 @@ shell("input", "keyevent", "KEYCODE_HOME");
 await sleep(3000);
 shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", activity);
 await livesThrough("Home and a start from the launcher");
-await until("picture of the game after the return", 60, () => shows(picture("android-back")));
+// C# was told that the app left the screen, and Gem Hunt then waits for its player.
+await until("picture of the paused game after the return", 60, () => {
+  const back = picture("android-back");
+  return shows(back) && isPaused(back);
+});
+console.log("leaving the app paused the game");
 // A change of the device's settings that the manifest does not name makes a new activity, which ends the process.
 shell("settings", "put", "secure", "font_weight_adjustment", "300");
 await livesThrough("bold text");
@@ -214,5 +277,6 @@ if (/the game stopped|Exception/.test(said)) fail("the game did not play on");
 console.log(said.trim());
 shell("wm", "size", "reset");
 shell("wm", "density", "reset");
+shell("cmd", "overlay", "disable", "com.android.internal.display.cutout.emulation.tall");
 shell("setprop log.tag.space3d ''");
 run("uninstall", app);
