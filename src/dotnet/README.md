@@ -306,7 +306,8 @@ Net.Match("duel");             // or: look for one other player, then into a roo
 - **On the server** each mode is a queue of the player service with the mode's name. To make them wait longer, or to
   start a `Players` mode only with more, give the queues in a config file (`--config`, `SPACE3D_CONFIG`;
   [../docs/server.md](../docs/server.md)). Yours replace all of those of the modes, so write one for every mode, with
-  these keys; a `Players = n` mode is one team of n:
+  these keys; a `Players = n` mode is one team of n. A `Teams` mode needs `min_players = teams * team_size`: with less
+  (2 when left out) a match starts after `max_wait` with teams that are not full.
 
   ```toml
   [[matchmaking.queues]]
@@ -322,7 +323,7 @@ Net.Match("duel");             // or: look for one other player, then into a roo
   mode = "duel"
   teams = 2
   team_size = 1
-  min_players = 2
+  min_players = 2        # teams * team_size, so that both teams are full
   ```
 
 ### What is saved
@@ -367,8 +368,9 @@ public override void Left(NetPlayer player) => levels.Remove(player.Id);
   told nothing, but what is saved in `Left` is kept. `Left` runs for everyone when the server stops, too, though not
   when it is killed or crashes, so save what must not get lost as it happens. A save goes out after the tick: a load
   right after it can still give the old value, so keep what matters in a field of the room as well.
-- **The address** of `Net.Load` and `Net.Save` is that of the last `Net.Connect`, else the one that it would take. A
-  `ws://` address has no accounts: there they fail, and what a room saves belongs to whoever takes that name.
+- **The address** of `Net.Load` and `Net.Save` is that of the last `Net.Connect` or `Net.Match`, else the one that
+  `Net.Connect` would take. A `ws://` address has no accounts: there they fail, and what a room saves belongs to whoever
+  takes that name.
 
 ### Results and leaderboards
 
