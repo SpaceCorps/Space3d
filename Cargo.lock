@@ -5791,13 +5791,13 @@ dependencies = [
  "space3d-core",
  "space3d-net",
  "space3d-tasks",
+ "space3d-workflow-templates",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "web-sys",
  "web-time",
- "yaml-rust2",
 ]
 
 [[package]]
@@ -5820,8 +5820,8 @@ dependencies = [
  "serde",
  "space3d-audio",
  "space3d-core",
+ "space3d-input",
  "space3d-physics",
- "space3d-platform",
  "space3d-scene",
  "tracing",
 ]
@@ -6684,7 +6684,7 @@ dependencies = [
  "serde",
  "serde_json",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test-image",
  "space3d-test-input",
@@ -6830,6 +6830,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-workflow-templates"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.21",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "space3d-xr"
 version = "0.2.0"
 dependencies = [
@@ -6840,7 +6849,7 @@ dependencies = [
  "js-sys",
  "openxr",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test",
  "thiserror 2.0.21",

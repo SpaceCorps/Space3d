@@ -3,6 +3,9 @@
 How long the workspace takes to build and test, what was changed to make it faster, and how to
 measure it again. Numbers from 2026-12-07, on the main development PC (Windows 11, 32 threads).
 
+For the workspace survey, dependency boundaries and focused test commands, see
+[Choosing what to rebuild](workspace-boundaries.md).
+
 ## How it was measured
 
 `src/scripts/build-speed/measure.sh <repo> <target-dir> <out-dir>` (Git Bash). Phases:
@@ -137,6 +140,41 @@ cat /tmp/build-speed/results.txt
 # subsets: PHASES="cold render render_test" REPEAT=5 src/scripts/build-speed/measure.sh ...
 ```
 
+## Generating GitHub Actions for a game
+
+Use `cargo test -p space3d-workflow-templates` when changing the build matrix, target
+names or generated YAML. The CLI and games can keep using `space3d_github::templates`
+and `space3d_github::Target`. The client still owns dispatch, credentials and releases.
+The starter games stay in `space3d-cli/templates` so their relative paths, editor
+fixtures and the CLI's file watcher stay together.
+
+For a change to the default deployment branch, the Windows library test build went
+from 166 packages to 26, including the root and build and test dependencies. The parent
+now builds 159 packages. Its YAML parser is only needed by the focused tests.
+
+| Warm build | Samples | Median |
+|---|---:|---:|
+| Original GitHub library | 6 | 2.51 s |
+| Workflow library | 6 | 1.89 s |
+| GitHub library after moving generation | 5 | 2.89 s |
+
+These are pooled wall times for two rounds with the shared cache. Ten attempts waited
+for Cargo locks and were discarded. One parent round had just two accepted samples.
+The focused build was faster in both rounds. The parent took longer overall and varied
+from 2.41 to 7.67 s. Use the focused command for iteration and run both
+`cargo test -p space3d-github` and `cargo test -p space3d-cli` for integration.
+
+To reproduce from the changed checkout, put a disposable checkout of `4a69d987` at
+`../story-before`. Run the following twice in a shell with a primed cache.
+
+```bash
+export CARGO_BUILD_JOBS=5 CARGO_NET_OFFLINE=true
+bench="$PWD/src/scripts/bench-crate-edits.py"
+(cd ../story-before && python "$bench" --workflows)
+python "$bench" --workflows
+python "$bench" --workflows --parents
+```
+
 ## Local renderer iteration
 
 Use `cargo build --locked --profile iterate -p space3d-render` during development.
@@ -257,6 +295,48 @@ Keep existing game imports. For a quick feedback loop, run
 | Texture panel, project files and shared editor widgets | `space3d-editor-tools` | `space3d-editor` hosts the tools |
 | Colors, spacing and egui styles | `space3d-ui-theme` | `space3d-ui` installs the theme |
 
+### Headless tests after a window change
+
+`space3d-test` uses input state and bindings from `space3d-input` directly.
+It can still capture GPU frames. A change to wheel scrolling in the window
+runner leaves both the harness and storybook test binaries up to date.
+Use `cargo test --locked --profile iterate -p space3d-platform` to test
+the window runner itself.
+
+Use two clean disposable checkouts and the same Cargo cache. Run the
+script from the changed checkout in both trees. The first edit changes
+the number of pixels per scroll line. The second changes the frame time
+limit inside the harness, which still requires both targets to rebuild.
+
+```bash
+export CARGO_BUILD_JOBS=5
+bench="$PWD/src/scripts/bench-crate-edits.py"
+measure_harness() {
+    python "$bench" --harness
+    python "$bench" --harness --parents
+}
+(cd /path/to/checkout-at-4a69d987 && measure_harness)
+measure_harness
+measure_harness
+(cd /path/to/checkout-at-4a69d987 && measure_harness)
+```
+
+| Edit and test target | Packages before → after | Warm median before → after |
+|---|---:|---:|
+| Scroll scaling, harness | 183 → 176 | 6.26 → 1.30 s |
+| Scroll scaling, stories | 265 → 258 | 11.59 → 1.82 s |
+| Frame time limit, harness | 183 → 176 | 7.49 → 5.99 s |
+| Frame time limit, stories | 265 → 258 | 8.39 → 12.33 s |
+
+These Windows runs compared `4a69d987` with `a29dbcf6`. Counts include the
+target, build and test dependencies. Each median pools six samples across
+two rounds with the order reversed. Two samples with Cargo lock waits
+were discarded. Other jobs were running. The story rebuild after a frame
+limit edit got slower and ranged from 10.13 to 44.25 s after the change.
+The repeatable benefit is skipping compilation after a window edit.
+
+### Scene and particle integration
+
 Run `cargo test --locked --profile iterate -p space3d-editor-scene --lib` to check scene edits.
 The editor still exports `components`, `history` and `scene_ops` at their original paths.
 
@@ -330,6 +410,35 @@ To compare scene editing, run the same script with `--editor-scene` in checkouts
 before and after the split. This changes a label in the Add menu and then the
 editor's default window title. Run with `--editor-scene --parents` to include
 rebuilding the editor host after the label change.
+
+## Using action input in graphs and XR
+
+Use `space3d-input` for action bindings and controller state. A graph can receive
+the same actions in a headless test and in a window. The `platform` feature on
+`space3d-graph` keeps its name and enables the action bridge without the window
+runner. The XR runtime still needs the renderer for its two eye cameras.
+
+```bash
+cargo test --locked --profile iterate -p space3d-graph --features platform --test interpreter
+cargo test --locked --profile iterate -p space3d-xr --test sim
+```
+
+For a warm rebuild comparison, use the same Cargo cache and two disposable
+checkouts. From the checkout with this change run
+
+```bash
+bench="$PWD/src/scripts/bench-crate-edits.py"
+export CARGO_BUILD_JOBS=5
+(cd /path/to/checkout-at-4a69d987 && python "$bench" --direct-input)
+python "$bench" --direct-input
+```
+
+These cases change the interpreter's step budget and the simulated camera's near
+plane. Each rebuilds the corresponding integration test above with `--no-run`.
+The script counts test dependencies, including the XR screenshot harness.
+To see the runtime dependencies alone, run
+`cargo tree --locked -e normal,build -p space3d-graph --features platform`
+or `cargo tree --locked -e normal,build -p space3d-xr`.
 
 ## Editing dedicated server configuration and security
 
