@@ -7,7 +7,7 @@ use crate::frame::nodes::{
 use crate::frame::views::ViewData;
 use crate::node::{PassTarget, SceneDepthRef, SceneReads, ViewRole};
 use crate::output::{OutputEncoding, Tonemapper};
-use crate::overlay::{OverlayScene, OverlayStage, OverlayTarget, lock_overlay};
+use crate::overlay::{OverlaySceneInit, OverlayStage, OverlayTarget, lock_overlay};
 use crate::renderer::Renderer;
 
 impl Renderer {
@@ -458,7 +458,7 @@ impl Renderer {
             if stage != OverlayStage::HdrScene {
                 continue;
             }
-            let scene = OverlayScene {
+            let scene = OverlaySceneInit {
                 view: info,
                 mode: hdr.mode,
                 output: hdr.output,
@@ -468,7 +468,8 @@ impl Renderer {
                 view_bind_group,
                 scene_bind_group,
                 layouts,
-            };
+            }
+            .into();
             let mut o = lock_overlay(overlay);
             o.prepare_scene(&scene);
             o.prepare(device, queue, encoder, &target);

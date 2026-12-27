@@ -6052,6 +6052,7 @@ dependencies = [
  "space3d-render-math",
  "space3d-render-pipeline",
  "space3d-render-post",
+ "space3d-render-presentation",
  "space3d-render-resources",
  "space3d-render-settings",
  "space3d-tasks",
@@ -6169,6 +6170,17 @@ dependencies = [
  "space3d-rt",
  "space3d-tasks",
  "thiserror 2.0.21",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-render-presentation"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "space3d-render-pipeline",
+ "space3d-render-resources",
  "tracing",
  "wgpu",
 ]
