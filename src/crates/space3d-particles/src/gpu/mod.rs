@@ -419,7 +419,7 @@ impl GpuSim {
                     .extend(tables::job_words(ei, tail, records, g, tint, pose, scale));
                 records += cap.div_ceil(LANES);
                 out += cap;
-                let (lo, hi) = rt.entry_bounds(e, input.poses, layer.extent);
+                let (lo, hi) = rt.entry_bounds(e, input.poses, layer.extent, scale);
                 min = min.min(lo);
                 max = max.max(hi);
             }

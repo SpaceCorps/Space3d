@@ -734,7 +734,7 @@ impl Runtime {
     /// the CPU backend measures them): the emitter's path over the life window (its render
     /// position for local-space layers) grown by [`LayerSim::reach`] and the largest sprite
     /// (`sprite` world units per unit of size).
-    pub fn entry_bounds(&self, e: &Entry, poses: &[(Vec3, Quat)], sprite: f32) -> (Vec3, Vec3) {
+    pub fn entry_bounds(&self, e: &Entry, poses: &[(Vec3, Quat)], sprite: f32, draw_scale: f32) -> (Vec3, Vec3) {
         let i = e.instance as usize;
         let inst = &self.instances[i];
         let pose = poses.get(i).map_or(inst.pos, |p| p.0);
@@ -747,7 +747,7 @@ impl Runtime {
             }
         };
         let s = &e.sim;
-        let size = s.size.0.abs().max(s.size.1.abs()) * self.draw_tint_scale(e).1.abs() * sprite;
+        let size = s.size.0.abs().max(s.size.1.abs()) * draw_scale.abs() * sprite;
         let r = Vec3::splat(s.reach(inst.scale, speed) + size);
         (lo - r, hi + r)
     }
