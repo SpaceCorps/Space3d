@@ -9,11 +9,13 @@ use space3d_core::App;
 use space3d_db::Db;
 use space3d_dotnet_online::{Account, Address, Device, Trouble, clean_name, sign_in};
 use space3d_net::{Http, HttpConfig, RetryPolicy};
+use space3d_replication::PlayerId;
 use space3d_replication::api::{AccountKind, RegisterRequest, SessionTokens};
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::game::{GameDefinition, RoomSpec};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
 
 /// A game without anything to play: only accounts are asked for.
 struct NothingToPlay;
@@ -451,7 +453,73 @@ fn a_guest_whose_token_is_refused_is_refreshed_before_the_upgrade() {
     };
     let profile = api.register(&account).block().unwrap().unwrap().profile;
     assert_eq!((profile.player_id, profile.kind), (player, AccountKind::Password));
+    // The answer is the session from now on.
+    assert_eq!(api.session().unwrap().profile.kind, AccountKind::Password);
     api.me().block().unwrap().unwrap();
+}
+
+/// Wait until `server` has been asked for `path`: its answer can then be held back while the client changes.
+fn wait_until_asked(server: &Fake, path: &str) {
+    let since = Instant::now();
+    while !server.asked().iter().any(|asked| asked == path) {
+        assert!(since.elapsed() < Duration::from_secs(10), "{:?}", server.asked());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The session that `api` holds, made into one of another player.
+fn another_player(api: &PlayerServiceClient) -> SessionTokens {
+    let mut tokens = api.session().unwrap();
+    tokens.profile.player_id = PlayerId(2);
+    tokens.access_token = "b".into();
+    tokens
+}
+
+#[test]
+fn a_refused_call_is_not_sent_again_as_another_player() {
+    let (hold, held) = channel::<()>();
+    let server = Fake::start(move |path| match path {
+        "/v1/me" => {
+            // Until `hold` is dropped.
+            let _ = held.recv();
+            Answer::json(401, REFUSED)
+        }
+        _ => Answer::json(200, tokens("mia", i64::MAX)),
+    });
+    let api = guest(&server.url);
+    let call = api.me();
+    wait_until_asked(&server, "/v1/me");
+    api.set_session(Some(another_player(&api)));
+    drop(hold);
+    assert_eq!(call.block(), Some(Err(OnlineError::NotLoggedIn)));
+    assert_eq!(server.asked(), ["/v1/auth/guest", "/v1/me"]);
+}
+
+/// What `logout` leaves behind, and a login of another player, both stay.
+#[test]
+fn a_late_answer_to_an_upgrade_does_not_replace_what_came_meanwhile() {
+    for login in [false, true] {
+        let (hold, held) = channel::<()>();
+        let server = Fake::start(move |path| {
+            if path == "/v1/auth/register" {
+                let _ = held.recv();
+            }
+            Answer::json(200, tokens("ola", i64::MAX))
+        });
+        let api = guest(&server.url);
+        let account = RegisterRequest {
+            username: "ola".into(),
+            password: "correct horse battery".into(),
+            display_name: "Ola".into(),
+        };
+        let upgrade = api.register(&account);
+        wait_until_asked(&server, "/v1/auth/register");
+        let meanwhile = login.then(|| another_player(&api));
+        api.set_session(meanwhile.clone());
+        drop(hold);
+        upgrade.block().unwrap().unwrap();
+        assert_eq!(api.session(), meanwhile);
+    }
 }
 
 #[test]
