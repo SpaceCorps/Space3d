@@ -17,7 +17,7 @@ pub fn compute_mikktspace_tangents(mesh: &MeshData) -> (MeshData, Vec<[f32; 4]>)
 
 /// [`compute_mikktspace_tangents`], plus the source vertex of every output vertex (to carry
 /// other per-vertex streams, like a second UV set, through the split).
-pub(crate) fn mikktspace_with_sources(mesh: &MeshData) -> (MeshData, Vec<[f32; 4]>, Vec<u32>) {
+pub fn mikktspace_with_sources(mesh: &MeshData) -> (MeshData, Vec<[f32; 4]>, Vec<u32>) {
     let n = mesh.positions.len();
     let identity = || (0..n as u32).collect::<Vec<u32>>();
     let indexed = !mesh.indices.is_empty();

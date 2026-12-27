@@ -1,0 +1,13 @@
+[package]
+name = "space3d-graph-editor"
+description = "Space3d visual script editing, egui canvas and undo history"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-graph.workspace = true
+egui.workspace = true

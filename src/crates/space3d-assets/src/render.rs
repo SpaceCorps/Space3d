@@ -68,7 +68,7 @@ pub fn prepare_model(model: &ModelData, o: &ModelUploadOptions) -> PreparedModel
                     continue;
                 }
                 let prim = &mut mesh.primitives[p];
-                let (data, tangents, sources) = crate::edit::mesh::tangents::mikktspace_with_sources(&prim.mesh);
+                let (data, tangents, sources) = space3d_mesh_edit::mikktspace_with_sources(&prim.mesh);
                 if tangents.is_empty() {
                     continue;
                 }

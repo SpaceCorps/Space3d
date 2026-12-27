@@ -4,6 +4,7 @@
 
 mod common;
 
+mod export;
 mod gltf_materials;
 mod hot_reload;
 mod loaders;
