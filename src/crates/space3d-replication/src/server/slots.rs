@@ -25,6 +25,8 @@ pub(crate) struct Slot {
     pub(crate) identity: PlayerIdentity,
     pub(crate) state: SlotState,
     pub(crate) link: Option<(LinkId, Arc<dyn LinkTx>)>,
+    /// The socket closed before ingress delivered its last frames. Keep only the id, never a sender.
+    pub(crate) draining_link: Option<LinkId>,
     pub(crate) epoch: u32,
     /// Current resume secret (compared with `handshake::ct_eq`; rotated on every Welcome).
     pub(crate) resume_secret: [u8; 16],
@@ -76,6 +78,7 @@ impl Slot {
             identity,
             state: SlotState::Syncing,
             link: None,
+            draining_link: None,
             epoch: 1,
             resume_secret: [0; 16],
             joined_tick: tick,
@@ -182,7 +185,17 @@ impl SlotTable {
         self.slots[idx] = Some(slot);
     }
 
+    /// Stop accepting an in-flight leave when ingress reaches Closed or the slot changes hands.
+    pub(crate) fn finish_draining(&mut self, client: NetClientId) -> bool {
+        let Some(link) = self.get_mut(client).and_then(|s| s.draining_link.take()) else {
+            return false;
+        };
+        self.by_link.remove(&link);
+        true
+    }
+
     pub(crate) fn remove(&mut self, client: NetClientId) -> Option<Slot> {
+        self.finish_draining(client);
         let slot = self.slots.get_mut(usize::from(client.0))?.take()?;
         self.by_player.remove(&slot.identity.player);
         if let Some((link, _)) = &slot.link {
