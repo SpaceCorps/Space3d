@@ -37,11 +37,6 @@
 // type-erased registry operations are then unused.
 #![cfg_attr(not(any(feature = "server", feature = "client")), allow(dead_code))]
 
-pub mod components;
-pub mod input;
-pub mod mapping;
-pub mod messages;
-pub mod quant;
 pub mod registry;
 pub mod sim;
 pub mod stats;
@@ -78,15 +73,11 @@ pub use sim::{SimRole, SimSchedule, SimTime};
 pub use space3d_replication_protocol::{
     LinkId, MatchId, NetClientId, NetId, PlayerId, RoomId, Tick, ids, protocol, wire,
 };
+pub use space3d_replication_schema::{FastMap, components, input, mapping, messages, quant};
 pub use space3d_replication_transport::time;
 
 use space3d_core::hecs::Component;
 use space3d_core::{App, Plugin, Stage, SystemCtx};
-
-/// Deterministic fast hash map (fixed-key aHash: iteration order is reproducible across runs,
-/// which the harness' byte-level determinism relies on). Keys are server-assigned ids, so
-/// HashDoS is not a concern.
-pub type FastMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<ahash::AHasher>>;
 
 /// Shared protocol plugin: inserts [`ReplicationRegistry`] and [`SimSchedule`] and registers
 /// the built-in components. Add it (directly or via the game's protocol plugin) on the server,

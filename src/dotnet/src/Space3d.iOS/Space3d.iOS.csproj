@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Gem Hunt (templates/basic) as an iOS app. The engine is part of the app's program: a static library, linked in from
+    the XCFramework of `bash tools/build-engine.sh ios`. C#'s Main calls it as the desktop player does, and its loop,
+    winit's, starts UIKit and keeps the main thread (Program.cs). Info.plist names the engine's scene delegate, which
+    the iOS 27 SDK asks for. It needs the .NET workload `ios` and a Mac with Xcode, so nothing else builds it.
+  -->
+  <PropertyGroup>
+    <Space3dIosVersion Condition="'$(Space3dIosVersion)' == ''">27.3</Space3dIosVersion>
+    <TargetFramework>net11.0-ios$(Space3dIosVersion)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <ApplicationId>org.spacecorps.space3d.gemhunt</ApplicationId>
+    <ApplicationTitle>Gem Hunt</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <RootNamespace>Space3dApp</RootNamespace>
+    <!-- The game's code is written as for a game's project (tools/bundle/game.props). -->
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS8618</NoWarn>
+    <!-- So that the trace of what the game throws names the file and the line, as on a desktop. -->
+    <DebugType>embedded</DebugType>
+    <!-- On the simulator too, whose default trims nothing; a phone trims the libraries that say they can be. -->
+    <TrimMode>partial</TrimMode>
+    <!-- What the trimmer warns about is shown, and does not end the build of this first proof. -->
+    <ILLinkTreatWarningsAsErrors>false</ILLinkTreatWarningsAsErrors>
+    <!-- Xcode would pack the game's PNGs in Apple's own form, which the engine cannot read. -->
+    <OptimizePNGs>false</OptimizePNGs>
+    <Space3dGameFolder>$(MSBuildThisFileDirectory)../../templates/basic/</Space3dGameFolder>
+    <Space3dEngine>$(MSBuildThisFileDirectory)../../artifacts/ios/space3d_dotnet_native.xcframework</Space3dEngine>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Space3d.Hosting.iOS/Space3d.Hosting.iOS.csproj" />
+    <!-- Classes of a game are found by name, so the library that does it stays whole. -->
+    <TrimmerRootAssembly Include="Space3d" />
+    <Using Include="System;System.Collections.Generic;System.Linq;System.Numerics;Space3d" />
+    <Compile Include="$(Space3dGameFolder)src/**/*.cs" LinkBase="game" />
+    <!-- The game's files, under assets in the app's folder, where Program.cs reads them. -->
+    <BundleResource Include="$(Space3dGameFolder)assets/**/*" LogicalName="assets/%(RecursiveDir)%(Filename)%(Extension)" />
+    <NativeReference Include="$(Space3dEngine)">
+      <Kind>Static</Kind>
+      <!-- The whole library: C# finds its functions by name at run time, where the linker sees no use of them. -->
+      <ForceLoad>true</ForceLoad>
+      <!-- Those that the engine's crates name (rustc's native-static-libs), which the CI checks. One space each. -->
+      <Frameworks>AudioToolbox AVFAudio CoreAudio CoreFoundation CoreGraphics Foundation Metal QuartzCore Security UIKit</Frameworks>
+      <!-- Rust's standard library needs it; .NET adds it only for Mono. -->
+      <LinkerFlags>-liconv</LinkerFlags>
+    </NativeReference>
+  </ItemGroup>
+
+  <Target Name="Space3dNeedsTheEngine" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(Space3dEngine)')"
+           Text="There is no engine library for iOS: run `bash tools/build-engine.sh ios` on a Mac." />
+  </Target>
+</Project>

@@ -106,9 +106,9 @@ pub(crate) enum ViewTarget {
 #[derive(Clone)]
 pub(crate) struct ViewData {
     pub(super) target: ViewTarget,
-    /// The view's camera (index in `FrameState::cameras`).
+    /// The view's camera (index in `FramePlan::cameras`).
     pub(super) camera: usize,
-    /// The view's target group (`FrameState::groups`) and its role there.
+    /// The view's target group (`FramePlan::groups`) and its role there.
     pub(super) group: usize,
     pub(super) role: ViewRole,
     /// How the view's fragments encode their color (the pipelines' `S3D_OUTPUT`). A capture
@@ -717,9 +717,9 @@ impl FrameState {
         *out_cursor = 0;
         *visible_overflow = false;
 
-        for ci in 0..f.cameras.len() {
-            let cam = f.cameras[ci];
-            let plan = f.camera_plans[ci];
+        for ci in 0..f.plan.cameras.len() {
+            let cam = f.plan.cameras[ci];
+            let plan = f.plan.camera_plans[ci];
             let Some(gi) = plan.group else {
                 continue;
             };
@@ -742,7 +742,7 @@ impl FrameState {
                     }
                 }
             };
-            let group = &f.groups[gi];
+            let group = &f.plan.groups[gi];
             let display_size = group.display_size;
             // Scene views of intermediate groups render into the group's scene texture `S`;
             // Direct views and display views into the display target `D`.
@@ -783,7 +783,7 @@ impl FrameState {
             let frustum = Frustum::from_view_proj(&view_proj);
             let view_offset = f.views.len() * view_stride;
             // How fragments encode their color, and the clear color in that encoding.
-            let pg = plan.post_group.filter(|_| scene).map(|p| f.post_groups[p]);
+            let pg = plan.post_group.filter(|_| scene).map(|p| f.plan.post_groups[p]);
             let (output, exposure, tonemapper) = match pg {
                 Some(pg) => (pg.scene_output, pg.exposure, pg.tonemapper),
                 None if group.manual_srgb => (OutputEncoding::ManualSrgb, 1.0, Tonemapper::None),
@@ -850,13 +850,13 @@ impl FrameState {
                 _ => false,
             };
             if scene {
-                f.groups[gi].last_scene_view = Some(f.views.len());
+                f.plan.groups[gi].last_scene_view = Some(f.views.len());
             }
             // Views drawing into the group's scene-pass attachments (all views in Direct mode).
-            if scene || !f.groups[gi].intermediate() {
-                f.groups[gi].scene_views += 1;
+            if scene || !f.plan.groups[gi].intermediate() {
+                f.plan.groups[gi].scene_views += 1;
             }
-            let group = &f.groups[gi];
+            let group = &f.plan.groups[gi];
             let (color_format, samples) = if scene {
                 (group.scene_format, group.samples)
             } else if group.intermediate() {
