@@ -725,6 +725,11 @@ This is `tests/acceptance.rs`:
 
 The whole test takes about 8 s.
 
+For lobby lifecycle, ticket selection, queue widening and game build compatibility, run
+`cargo test --locked -p space3d-server-matchmaking --lib`. The player service keeps its
+existing module paths. Run `cargo test --locked -p space3d-server` to exercise allocation,
+the supervisor and the network endpoints together.
+
 ### 7.3 Load test
 
 For changes to bot configuration, metric parsing or report calculations, run
