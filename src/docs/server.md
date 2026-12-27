@@ -560,9 +560,9 @@ A host has one open lobby at a time. A lobby keeps the members who ask about it:
 for 5 minutes leaves it, and it closes when its host is that one. A lobby's room is its members'
 alone (quick play and backfill queues send nobody else there). Its players are on no team, their
 tickets carry their ratings, as quick play's do, and a member who asks about a started lobby late
-gets a new ticket while the room is there. `RoomSpec::is_lobby` tells a game that a room is a
-lobby's; the C# server records its matches on one team, so that they change no rating. A Rust
-game's results are rated as they are.
+gets a new ticket while the room is there, if they have not been in it (so a kick holds).
+`RoomSpec::is_lobby` tells a game that a room is a lobby's; the C# server records its matches on
+one team, so that they change no rating. A Rust game's results are rated as they are.
 
 Password logins count failures per (username, address) and per username (4× the per-address
 budget), and only failures.

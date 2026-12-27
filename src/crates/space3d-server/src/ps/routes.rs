@@ -806,7 +806,8 @@ async fn lobby_get(
 
 /// A member whose program was away when the lobby started (a hidden browser tab asks nothing) gets a new ticket for the
 /// same room while that room is there: the one made at the start is good for a short time only. One with half of its
-/// time or less to go is made anew.
+/// time or less to go is made anew. One who has been in the room gets no new one: somebody who was kicked out of it
+/// stays out.
 fn with_live_ticket(svc: &PlayerService, player: PlayerId, mut state: LobbyState) -> LobbyState {
     let now = svc.now_ms();
     let half = svc.config.player_service.join_ticket_ttl.as_millis() as i64 / 2;
@@ -816,9 +817,11 @@ fn with_live_ticket(svc: &PlayerService, player: PlayerId, mut state: LobbyState
     let room = old.room_id;
     let hosted = {
         let fleet = svc.fleet.lock();
-        let here = fleet
-            .room(room)
-            .filter(|entry| !entry.orphaned && fleet.moving(room, now) == super::fleet::Moving::No);
+        let here = fleet.room(room).filter(|entry| {
+            !entry.orphaned
+                && fleet.moving(room, now) == super::fleet::Moving::No
+                && !fleet.has_been_in_lobby_room(room, player)
+        });
         here.and_then(|entry| Some((fleet.server(&entry.server)?.clone(), entry.spec.clone()?)))
     };
     let member = state.members.iter().find(|member| member.player_id == player);

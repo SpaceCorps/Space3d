@@ -240,6 +240,13 @@ fn a_member_who_acts_or_asks_after_the_start_is_told_their_room() {
         seated.iter().all(|seat| seat.1.is_none() && seat.2 == Some(1500.0)),
         "{seated:?}"
     );
+
+    // Now that he has been in the room he gets no new ticket, so that whoever is kicked out of it stays out.
+    cluster.step_ticks(90 * 60);
+    let after = state(&cluster, &ben, &lobby.lobby_id)
+        .assignment
+        .expect("the ticket of the start");
+    assert_eq!(after.expires_ms, bens.expires_ms);
 }
 
 #[test]
