@@ -496,8 +496,9 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
 ### The server
 
 A release has it for Windows, Linux (x64) and macOS (Apple silicon): `space3d-dotnet-server-<system>.zip`, unpacked
-into the game's `space3d` folder as in [the bundle](#the-bundle). It plays the game of the folder that `dotnet build`
-makes, or of `game/` beside it (or else of `page/game/` there):
+into the game's `space3d` folder as in [the bundle](#the-bundle). It plays the game of the folder that it is given, such
+as `bin/page/game` of `dotnet build`; without one, that of `page/game/` beside it (the page of the game, as in the
+Docker image), or else of `game/` there:
 
 ```bash
 dotnet build -c Release
@@ -587,8 +588,8 @@ the page at that address.
   address), and a private range only when nothing but the proxy reaches the port.
 - **The page** is served with `Cache-Control: no-cache`: a browser asks each time whether a file is still the same, so
   a new build is taken at once. The files of a build are not compressed: the proxy does it (`encode` above), or put
-  `.br` files beside them, which the server sends to a browser that takes them. Hidden files are not served, and those
-  of `assets/` stay out of the build.
+  `.br` files beside them after each build, which the server sends to a browser that takes them (a build removes them:
+  they are of the files before). Hidden files are not served, and those of `assets/` stay out of the build.
 - **Not public:** the admin address stays inside the container (`127.0.0.1:9090`: drain, metrics, bans).
 - **Data:** the accounts are in the volume `/data` (writable by user 1654). Back it up, and run one server only.
 - **A leaked `SPACE3D_KEYS`** lets anyone be anyone: replace the value, and players sign in again by themselves. (To

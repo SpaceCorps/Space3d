@@ -6,7 +6,7 @@
 // on it. The build context is artifacts/image.
 import { spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { artifacts, root } from "./parts.mjs";
 import { built } from "./player.mjs";
@@ -34,6 +34,10 @@ run("tar", ["-xf", web, "-C", path.join(context, "space3d")]);
 // What `dotnet build` of the game makes (game.props): the page's parts, with the game in game/.
 cpSync(path.join(context, "space3d/page"), path.join(context, "bin/page"), { recursive: true });
 cpSync(await built(path.join(root, "samples/arena")), path.join(context, "bin/page/game"), { recursive: true });
+// A game/ left in the server's folder, as an earlier run there leaves one. The image plays the game of the page: it
+// would not start with this one.
+mkdirSync(path.join(context, "space3d/server/linux-x64/game"), { recursive: true });
+writeFileSync(path.join(context, "space3d/server/linux-x64/game/game.json"), "{}");
 run("docker", ["build", "-f", "space3d/server/Dockerfile", "-t", tag, "."], { stdio: "inherit" });
 console.log(`image: ${docker("image", "inspect", "-f", "{{.Size}}", tag)} bytes`);
 

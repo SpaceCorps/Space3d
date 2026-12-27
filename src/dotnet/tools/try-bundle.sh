@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Does what a person does who has the bundle (artifacts/bundle) and the .NET SDK, and nothing else: a new
 # game from the template, its build, its tests, and its desktop program if the bundle has a player for this
-# system. Then headless Chrome plays the page. In artifacts/try.
+# system. Then headless Chrome plays the page, and the game is built once more over it. In artifacts/try.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dotnet="${SPACE3D_DOTNET:-dotnet}"
@@ -31,3 +31,15 @@ for server in space3d/server/*/Space3d.Server space3d/server/*/Space3d.Server.ex
 done
 cd ../..
 if [ "${1:-}" != no-page ]; then node tools/play-template.mjs artifacts/try; fi
+# Built again over a page that only looks like the bundle's: a part of the same size and date, as one of an older
+# bundle can be, with a compressed copy made by hand. The part is copied anew, the copy goes, and game.json names the
+# server of Space3dServer.
+cd artifacts/try
+tr a-z A-Z < space3d/page/bundle.json > bin/page/bundle.json
+touch -r space3d/page/bundle.json bin/page/bundle.json
+echo old > bin/page/bundle.json.br
+"$dotnet" build -p:Space3dServer=https://game.example.com
+cmp space3d/page/bundle.json bin/page/bundle.json
+[ ! -e bin/page/bundle.json.br ] || { echo "bin/page/bundle.json.br is still there" >&2; exit 1; }
+node -e 'const { server } = JSON.parse(require("node:fs").readFileSync("bin/page/game/game.json", "utf8"));
+  if (server !== "https://game.example.com") throw new Error(`game.json names the server ${server}`)'
