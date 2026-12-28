@@ -13,6 +13,7 @@ space3d-editor-model.workspace = true
 space3d-editor-scene.workspace = true
 space3d-editor-tools.workspace = true
 space3d-editor-viewport.workspace = true
+space3d-editor-viewer.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true
 space3d-render.workspace = true
@@ -40,20 +41,16 @@ space3d-editor-reports.workspace = true
 space3d-host-bridge.workspace = true
 space3d-graph.workspace = true
 space3d-graph-editor.workspace = true
-# The storybook viewer lists the engine's UI stories too.
-space3d-stories = { workspace = true, features = ["ui"] }
+space3d-story-data.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-web-time.workspace = true
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-pollster.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen.workspace = true
 console_error_panic_hook.workspace = true
 web-sys = { workspace = true, features = ["Window", "Document", "Node", "Element", "HtmlCanvasElement"] }
 
 [dev-dependencies]
+# The viewer example runs the engine gallery and the tests use the story harness.
+space3d-stories = { workspace = true, features = ["ui"] }
 tempfile.workspace = true

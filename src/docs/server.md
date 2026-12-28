@@ -7,6 +7,9 @@ send state. This guide covers how to run it, deploy it, configure it and scale i
 - **Design and internals:** [`src/docs/design/game-server.md`](design/game-server.md).
 - **Crates:**
   - `space3d-server` is native only: the process, the game server and the player service.
+  - `space3d-server-transport` owns the native WebSocket adapter, connection checks and game
+    callbacks. Existing imports through `space3d_server::game` and `space3d_server::gs` still work.
+    Run `cargo test --locked -p space3d-server-transport --lib` to test admission in isolation.
   - `space3d-replication` is shared by server and client, and compiles for `wasm32`: protocol,
     replication, prediction and interpolation.
 - **Example:** `src/examples/multiplayer_arena` is the smallest complete game.
@@ -840,6 +843,12 @@ This is `tests/acceptance.rs`:
 3. SIGTERM drains the server, which exits 0.
 
 The whole test takes about 8 s.
+
+For lobby lifecycle, ticket selection, queue widening and game build compatibility, run
+`cargo test --locked -p space3d-server-matchmaking --lib`. The player service keeps its
+existing module paths. For leases, room allocation, presence and fleet message encoding,
+run `cargo test --locked -p space3d-server-fleet --lib`. Run
+`cargo test --locked -p space3d-server` for the network endpoints, supervisor and transport.
 
 ### 7.3 Load test
 

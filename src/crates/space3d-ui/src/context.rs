@@ -389,7 +389,7 @@ pub(crate) fn begin_frame(
     }
     if !e.enabled {
         // No pass, so no release is a cancel of this frame's.
-        crate::input::publish_pointer_cancels(&e.ctx, Default::default());
+        crate::input::PointerCancels::default().publish(&e.ctx);
         return;
     }
     let ppp = native_ppp * e.ctx.zoom_factor();
@@ -449,7 +449,7 @@ pub(crate) fn begin_frame(
             ..Default::default()
         },
     );
-    crate::input::publish_pointer_cancels(&e.ctx, cancels);
+    cancels.publish(&e.ctx);
     e.pixels_per_point = ppp;
     e.screen_size_px = size;
     e.available_rect = screen;
@@ -572,7 +572,14 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
         pixels_per_point: ppp,
     };
     let natives = crate::textures::resolve_native_views(sys.resources);
-    crate::overlay::lock(overlay).set_frame(primitives, ppp, output.textures_delta, natives);
+    {
+        let mut ui = crate::overlay::lock(overlay);
+        ui.base_vertex = sys
+            .resources
+            .get::<Renderer>()
+            .is_some_and(|r| r.capabilities().base_vertex);
+        ui.set_frame(primitives, ppp, output.textures_delta, natives);
+    }
     if cursor_changed && let Some(window_cursor) = sys.resources.get_mut::<space3d_platform::WindowCursor>() {
         window_cursor.icon = winit_cursor(new_cursor);
         if let Some(e) = sys.resources.get_mut::<EguiContext>() {

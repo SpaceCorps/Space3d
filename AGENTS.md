@@ -58,10 +58,13 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-replication-transport` | Transport traits, in-memory links, link conditioning, network clocks, traffic budgets and statistics |
 | `space3d-replication` | multiplayer netcode shared by client + server (wasm-clean): transports, protocol, delta snapshots, interest, prediction/reconciliation, interpolation, test harness |
 | `space3d-replication-stall-tests` | tests of a server that falls behind its clients (nobody punished, everyone back in step), and of one that runs several or no ticks in an update (snapshots keep coming, predictions hold) |
+| `space3d-server-fleet` | Fleet messages, leases, server presence and room allocation |
 | `space3d-server-load` | Native headless client load tests, metrics sampling and service-level objectives |
+| `space3d-server-matchmaking` | Native lobby state, queue matching and build compatibility for server allocation |
 | `space3d-server-ops` | Native process lifecycle, clocks, health probes and metrics |
 | `space3d-server-admission` | Token buckets and secret comparison shared by the gateway and replication server |
 | `space3d-server-security` | Native server configuration, secrets, room tickets, passwords, rate limits and bans |
+| `space3d-server-transport` | Native game callbacks, WebSocket links and connection admission |
 | `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see src/docs/server.md |
 | `space3d-server-erasure` | Deleting a player's account and what is stored about them from the player service's database, in one transaction (native) |
 | `space3d-server-erasure-tests` | tests of account deletion: what goes and stays, that nothing brings it back, bans and running rooms |
@@ -79,11 +82,13 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
 | `space3d-metal-sim` | Apple's Simulator only: its Metal aborts on indirect command buffers, which wgpu 31 tries while it opens a device (gfx-rs/wgpu#11504); this makes it answer no, and the renderer calls it |
 | `space3d-ui-theme` | egui density presets, style synchronization and theme previews without the renderer |
+| `space3d-ui-input` | egui event translation, key repeat, IME and pointer cancellation without the renderer |
 | `space3d-ui` | egui integration, debug overlay, profiler |
 | `space3d-editor-model` | Model editing, mesh operations, face picking and offscreen preview without the editor host |
 | `space3d-editor-scene` | Editor scene operations, component access and undo history without the editor host |
 | `space3d-editor-tools` | Texture and project panels, egui widgets and file jobs without the editor host |
 | `space3d-editor-viewport` | editor cameras, surface picking and transform gizmos |
+| `space3d-editor-viewer` | Storybook viewer plugin, offscreen apps and live views |
 | `space3d-editor-browser` | Asset folder scans, the thumbnail cache, tile selection and drag payloads |
 | `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see src/docs/editor.md |
 | `space3d-editor-protocol` | the JSON messages between a framed editor and its page (Studio) |
@@ -102,13 +107,14 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-view-icons` | for editors: icons of lights, cameras and empty things |
 | `space3d-view-guides` | for editors: lines of a light's direction or range and a camera's view |
 | `space3d-story-data` | story definitions, knob values, filtering and setup without the gallery or renderer |
-| `space3d-stories` | storybook: registry + viewer + batch screenshotting |
+| `space3d-stories` | Engine stories, gallery and batch screenshots |
 | `space3d-render-lod` | Camera-driven mesh level selection and fallback while meshes upload |
 | `space3d-render-resources` | GPU assets, node contracts, device capabilities and ray tracing |
 | `space3d-render-extract` | ECS batching, material caching and instance uploads |
 | `space3d-render-post` | post-processing, screen effects and transient texture pool |
 | `space3d-render-lighting` | directional shadow fit, skybox and environment bindings |
 | `space3d-test-image` | image comparisons and PNG I/O without app or renderer dependencies |
+| `space3d-test-input` | input scripts, gesture builders, recording and replay without the headless renderer |
 | `space3d-test` | test harness: headless app, input simulation, golden screenshot diffing |
 | `space3d-dotnet-wire` | games in C#: the memory that Rust and .NET share, written by hand only here |
 | `space3d-dotnet-gen` | games in C#: makes the C#, JavaScript and Markdown files from that layout |

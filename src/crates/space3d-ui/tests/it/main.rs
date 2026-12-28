@@ -9,5 +9,6 @@ mod kinsoku;
 mod line_breaks;
 mod pointer;
 mod spans;
+mod text_geometry;
 mod theme;
 mod ui;

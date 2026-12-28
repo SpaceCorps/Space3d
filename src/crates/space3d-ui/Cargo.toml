@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+space3d-ui-input.workspace = true
 space3d-ui-theme.workspace = true
 bytemuck.workspace = true
 space3d-core.workspace = true
@@ -26,6 +27,6 @@ tracing-wasm.workspace = true
 
 [dev-dependencies]
 pollster.workspace = true
-# tests/kinsoku.rs: the golden screenshot story and the Cargo.lock guard.
+# tests/it/kinsoku.rs uses its own story and checks the patched dependency in Cargo.lock.
 space3d-stories.workspace = true
 toml.workspace = true

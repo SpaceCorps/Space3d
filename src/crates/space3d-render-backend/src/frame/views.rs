@@ -137,6 +137,24 @@ pub(crate) struct ViewData {
     pub(super) bind_group: usize,
 }
 
+/// Don't set up an indirect draw and compute job for a tiny ECS batch if every
+/// mesh is clearly outside this particular view. Large batches stay on the GPU.
+/// Test the full transformed sphere (including shear and an offset mesh origin).
+/// Ignore shadow size thresholds here and leave borderline cases to the shader.
+fn outside_view(matrices: &[[f32; 16]], order: &[u32], sphere: Sphere, frustum: &Frustum) -> bool {
+    order.iter().all(|&index| {
+        let m = Mat4::from_cols_array(&matrices[index as usize]);
+        let s = sphere.transformed(&m);
+        let point = s.center.extend(1.0);
+        // Include transform and plane magnitudes in the margin for large translated worlds.
+        let scale = m.w_axis.abs().max_element() + s.center.abs().max_element() + s.radius + 1.0;
+        frustum.planes.iter().any(|plane| {
+            let margin = 32.0 * f32::EPSILON * (scale + plane.w.abs());
+            plane.dot(point) < -s.radius - margin
+        })
+    })
+}
+
 /// ECS batches at or above this many instances are frustum-tested on all rayon workers.
 #[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_CULL: usize = 16_384;
@@ -196,6 +214,23 @@ pub(super) fn cull_mask(
         .zip(order.chunks(64))
         .map(|(w, items)| word(w, items))
         .sum()
+}
+
+#[test]
+fn early_rejection_keeps_edge_cases_and_mixed_batches() {
+    let frustum = Frustum::from_view_proj(&Mat4::IDENTITY);
+    let sphere = Sphere {
+        center: Vec3::new(-1.0, 0.0, 0.0),
+        radius: 0.5,
+    };
+    let matrices = [5.0, 2.5, 0.0, -4.0].map(|x| Mat4::from_translation(Vec3::new(x, 0.0, 0.5)).to_cols_array());
+    let outside = |indices: &[u32]| outside_view(&matrices, indices, sphere, &frustum);
+    assert!(outside(&[0, 3]));
+    assert!(!outside(&[0, 1])); // Tangent.
+    assert!(!outside(&[3, 0, 2])); // Last member overlaps.
+    let mut shear = Mat4::from_translation(Vec3::new(3.0, 0.0, 0.5));
+    shear.y_axis.x = 4.0;
+    assert!(!outside_view(&[shear.to_cols_array()], &[0], sphere, &frustum));
 }
 
 #[test]
@@ -375,7 +410,7 @@ impl FrameState {
         let multi = matches!(path, DrawPath::GpuMultiDraw | DrawPath::GpuMultiDrawCount);
         let mut opaque_end = None;
         let jobs_start = f.jobs.len();
-        // Current multi-draw run: (layout, class, material, run_base, draw cmd index, first args).
+        // Current multi-draw run: (layout, class, bound material, run_base, draw cmd index, first args).
         let mut run: Option<(u16, u8, u32, u64, usize, u32)> = None;
 
         for si in 0..f.scene.sources.len() {
@@ -409,7 +444,15 @@ impl FrameState {
             // GPU culling writes the visible instances into this view's region of
             // `cull_out`, which is bound as one storage binding: a region that would end
             // past it falls back to CPU culling for this view.
-            let run_key = (s.layout, s.class, s.material);
+            // A vertex-only shadow pipeline binds no material. Keep each mesh's
+            // culling job and indirect args, but share the draw across adjacent
+            // materials. Color and alpha-tested shadows still need their own bindings.
+            let bound_material = if depth && f.caster_pass(s.class) == crate::pipeline::PassKind::Depth {
+                0
+            } else {
+                s.material
+            };
+            let run_key = (s.layout, s.class, bound_material);
             let same_run = multi && matches!(run, Some((l, c, m, ..)) if (l, c, m) == run_key);
             let region_start = if multi && !same_run {
                 align_up(*out_cursor, 256)
@@ -421,6 +464,20 @@ impl FrameState {
             // culled and ordered on the CPU on every path.
             let sort = camera_view.filter(|_| f.scene.materials.sorts(&s));
             if gpu && s.cull != CullSource::None && fits && sort.is_none() {
+                // A source can be behind the player and still cast a shadow or be
+                // visible through a second camera. Never mark it hidden in the scene.
+                if culling && s.count <= 4 && matches!(s.buffer, SourceBuffer::Ecs) {
+                    let order = if f.scene.ecs_overflow {
+                        &f.scene.ecs_cut
+                    } else {
+                        &f.scene.ecs_order
+                    };
+                    let range = s.first as usize..(s.first + s.count) as usize;
+                    if outside_view(&f.scene.ecs_matrices, &order[range], s.mesh.sphere, frustum) {
+                        counts.culled += u64::from(s.count);
+                        continue;
+                    }
+                }
                 // GPU culling: reserve an output region, emit a job and an indirect draw.
                 if multi && !same_run {
                     *out_cursor = region_start;
@@ -443,7 +500,7 @@ impl FrameState {
                         kind,
                         ..base_cmd
                     });
-                    run = Some((s.layout, s.class, s.material, *out_cursor, cmd_index, f.args_count));
+                    run = Some((s.layout, s.class, bound_material, *out_cursor, cmd_index, f.args_count));
                     f.run_count += 1;
                 }
                 let region = *out_cursor;
@@ -480,11 +537,22 @@ impl FrameState {
                 }
                 let (kind, t_off, s_off, s_kind) = cull_job_encoding(s.cull);
                 let sp = s.mesh.sphere;
+                // Only the GPU address changes. Keep the original source in
+                // the sorted draw list, even when several meshes share a stream.
+                let (buffer, src_word) = match s.buffer {
+                    SourceBuffer::Explicit(slot) => {
+                        match f.scene.explicit[slot as usize].as_ref().and_then(|g| g.stream_offset) {
+                            Some(offset) => (SourceBuffer::Ecs, offset / 4),
+                            None => (s.buffer, 0),
+                        }
+                    }
+                    SourceBuffer::Ecs => (s.buffer, s.first * s.stride / 4),
+                };
                 f.jobs.push((
-                    s.buffer,
+                    buffer,
                     GpuCullJob {
                         sphere: [sp.center.x, sp.center.y, sp.center.z, sp.radius],
-                        src_word: s.first * s.stride / 4,
+                        src_word,
                         count: s.count,
                         stride_words: s.stride / 4,
                         kind,
@@ -582,13 +650,19 @@ impl FrameState {
                     }
                 }
                 SourceBuffer::Explicit(slot) => {
+                    // A stream may still need a direct draw (e.g. this view's
+                    // output region overflowed). Bind the same bytes as its GPU jobs.
+                    let (vb, offset) = match f.scene.explicit[slot as usize].as_ref().and_then(|g| g.stream_offset) {
+                        Some(offset) => (VertexSource::Ecs, u64::from(offset)),
+                        None => (VertexSource::Explicit(slot), 0),
+                    };
                     // Visible runs of culling blocks become one draw each, offset into
                     // the instance buffer (no `first_instance` needed).
                     let mut draw = |f: &mut FrameState, start: usize, end: usize| {
                         let end = end.min(s.count as usize);
                         f.draws.push(DrawCmd {
-                            vb: VertexSource::Explicit(slot),
-                            vb_offset: (start * s.stride as usize) as u64,
+                            vb,
+                            vb_offset: offset + (start * s.stride as usize) as u64,
                             kind: DrawKind::Direct {
                                 instances: (end - start) as u32,
                             },

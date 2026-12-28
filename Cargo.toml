@@ -87,15 +87,19 @@ space3d-input = { path = "src/crates/space3d-input" }
 space3d-gamepad = { path = "src/crates/space3d-gamepad" }
 space3d-platform = { path = "src/crates/space3d-platform" }
 space3d-ui-theme = { path = "src/crates/space3d-ui-theme" }
+space3d-ui-input = { path = "src/crates/space3d-ui-input" }
 space3d-ui = { path = "src/crates/space3d-ui" }
 space3d-editor-model = { path = "src/crates/space3d-editor-model" }
 space3d-editor-scene = { path = "src/crates/space3d-editor-scene" }
 space3d-editor-tools = { path = "src/crates/space3d-editor-tools" }
 space3d-editor-viewport = { path = "src/crates/space3d-editor-viewport" }
+space3d-editor-viewer = { path = "src/crates/space3d-editor-viewer" }
 space3d-editor-browser = { path = "src/crates/space3d-editor-browser" }
 space3d-editor = { path = "src/crates/space3d-editor" }
-space3d-stories = { path = "src/crates/space3d-stories" }
+# Only hosts that request the built-in catalog need physics and particle stories.
+space3d-stories = { path = "src/crates/space3d-stories", default-features = false }
 space3d-test-image = { path = "src/crates/space3d-test-image" }
+space3d-test-input = { path = "src/crates/space3d-test-input" }
 space3d-test = { path = "src/crates/space3d-test" }
 space3d-player-services = { path = "src/crates/space3d-player-services", default-features = false }
 space3d-replication-protocol = { path = "src/crates/space3d-replication-protocol" }
@@ -104,10 +108,13 @@ space3d-replication-transport = { path = "src/crates/space3d-replication-transpo
 space3d-replication = { path = "src/crates/space3d-replication" }
 space3d-server = { path = "src/crates/space3d-server" }
 space3d-server-erasure = { path = "src/crates/space3d-server-erasure" }
+space3d-server-fleet = { path = "src/crates/space3d-server-fleet" }
 space3d-server-load = { path = "src/crates/space3d-server-load" }
+space3d-server-matchmaking = { path = "src/crates/space3d-server-matchmaking" }
 space3d-server-ops = { path = "src/crates/space3d-server-ops" }
 space3d-server-admission = { path = "src/crates/space3d-server-admission" }
 space3d-server-security = { path = "src/crates/space3d-server-security", default-features = false }
+space3d-server-transport = { path = "src/crates/space3d-server-transport" }
 space3d-story-data = { path = "src/crates/space3d-story-data" }
 space3d-particle-data = { path = "src/crates/space3d-particle-data" }
 space3d-particle-sim = { path = "src/crates/space3d-particle-sim" }
