@@ -62,3 +62,30 @@ fn stream_dispatch_cpu() {
         );
     }
 }
+
+#[test]
+fn streamed_draws_share_culling_and_match_direct_pixels() {
+    let Some(mut app) = headless_app(192, 160) else { return };
+    fleet(&mut app, 44);
+    let best = best_path(&app);
+    set_path(&mut app, DrawPath::CpuDirect);
+    let reference = render_to_image(&mut app).expect("direct");
+    assert!(
+        reference
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[1] > 128 && p[1] > p[0])
+    );
+    for path in paths_up_to(best).into_iter().skip(1) {
+        set_path(&mut app, path);
+        let image = render_to_image(&mut app).expect("GPU");
+        let s = stats(&app);
+        assert!(reference.pixels == image.pixels, "{path:?}");
+        assert_eq!(s.draw_calls, 44);
+        assert_eq!(s.compute_dispatches, 3 + u32::from(path == DrawPath::GpuMultiDrawCount));
+        assert_eq!(s.instance_bytes_uploaded, 44 * 32 * 32);
+        assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
+    }
+}

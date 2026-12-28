@@ -537,11 +537,22 @@ impl FrameState {
                 }
                 let (kind, t_off, s_off, s_kind) = cull_job_encoding(s.cull);
                 let sp = s.mesh.sphere;
+                // Only the GPU address changes. Keep the original source in
+                // the sorted draw list, even when several meshes share a stream.
+                let (buffer, src_word) = match s.buffer {
+                    SourceBuffer::Explicit(slot) => {
+                        match f.scene.explicit[slot as usize].as_ref().and_then(|g| g.stream_offset) {
+                            Some(offset) => (SourceBuffer::Ecs, offset / 4),
+                            None => (s.buffer, 0),
+                        }
+                    }
+                    SourceBuffer::Ecs => (s.buffer, s.first * s.stride / 4),
+                };
                 f.jobs.push((
-                    s.buffer,
+                    buffer,
                     GpuCullJob {
                         sphere: [sp.center.x, sp.center.y, sp.center.z, sp.radius],
-                        src_word: s.first * s.stride / 4,
+                        src_word,
                         count: s.count,
                         stride_words: s.stride / 4,
                         kind,
@@ -639,13 +650,19 @@ impl FrameState {
                     }
                 }
                 SourceBuffer::Explicit(slot) => {
+                    // A stream may still need a direct draw (e.g. this view's
+                    // output region overflowed). Bind the same bytes as its GPU jobs.
+                    let (vb, offset) = match f.scene.explicit[slot as usize].as_ref().and_then(|g| g.stream_offset) {
+                        Some(offset) => (VertexSource::Ecs, u64::from(offset)),
+                        None => (VertexSource::Explicit(slot), 0),
+                    };
                     // Visible runs of culling blocks become one draw each, offset into
                     // the instance buffer (no `first_instance` needed).
                     let mut draw = |f: &mut FrameState, start: usize, end: usize| {
                         let end = end.min(s.count as usize);
                         f.draws.push(DrawCmd {
-                            vb: VertexSource::Explicit(slot),
-                            vb_offset: (start * s.stride as usize) as u64,
+                            vb,
+                            vb_offset: offset + (start * s.stride as usize) as u64,
                             kind: DrawKind::Direct {
                                 instances: (end - start) as u32,
                             },

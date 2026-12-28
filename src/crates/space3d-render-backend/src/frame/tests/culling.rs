@@ -413,3 +413,86 @@ fn offscreen_sources_skip_gpu_jobs_and_reenter_after_a_turn() {
         assert_eq!(app.resources.expect::<Renderer>().frame.jobs.len(), 2, "{path:?}");
     }
 }
+
+/// Two different strides share the tail after a matrix. Force a second
+/// view to run out of cull output space, so it must draw the same packed
+/// instances directly. Move the tail and switch to a dedicated buffer
+/// and back while checking both halves of the picture.
+#[test]
+fn stream_offsets_survive_direct_fallback_and_repacking() {
+    use crate::{BufferUsage, Camera3d, InstanceBuffer, InstanceTransformColor, InstancedMesh, Mesh3d};
+    use space3d_core::{MeshData, Transform};
+    let Some(mut app) = headless_app(192, 96) else { return };
+    let best = app.resources.expect::<Renderer>().capabilities().best_draw_path;
+    if !best.gpu_culling() {
+        return;
+    }
+    let mesh = app
+        .resources
+        .expect_mut::<RenderAssets>()
+        .add_mesh(MeshData::cube(0.55));
+    let material = Material::unlit(Vec4::ONE);
+    app.world
+        .spawn((Transform::from_xyz(0.0, 1.0, 0.0), Mesh3d(mesh), material.clone()));
+    let compact = |x| InstanceCompact::new(Vec3::new(x, 0.0, 0.0), glam::Quat::IDENTITY, 1.0);
+    let color = |x| {
+        InstanceTransformColor::new(
+            Mat4::from_translation(Vec3::new(x, -1.0, 0.0)),
+            Vec4::new(0.0, 1.0, 0.0, 1.0),
+        )
+    };
+    let a = app
+        .resources
+        .expect_mut::<InstanceBuffers>()
+        .insert(InstanceBuffer::from_vec(vec![compact(-1.0); 30], BufferUsage::Stream));
+    let b = app
+        .resources
+        .expect_mut::<InstanceBuffers>()
+        .insert(InstanceBuffer::from_vec(vec![color(1.0); 32], BufferUsage::Stream));
+    for instances in [a, b] {
+        app.world.spawn((InstancedMesh {
+            mesh,
+            material: material.clone(),
+            instances,
+        },));
+    }
+    for (x, order) in [(0.0, 0), (0.5, 1)] {
+        app.world.spawn((
+            Transform::from_xyz(0.0, 0.0, 4.0),
+            Camera3d {
+                viewport: Some([x, 0.0, 0.5, 1.0]),
+                order,
+                ..Camera3d::default()
+            },
+        ));
+    }
+    for n in [30, 600, 18, 0, 20] {
+        let buffers = app.resources.expect_mut::<InstanceBuffers>();
+        buffers
+            .get_mut::<InstanceCompact>(a)
+            .unwrap()
+            .replace(vec![compact(n as f32 * 0.001 - 1.0); n]);
+        buffers
+            .get_mut::<InstanceTransformColor>(b)
+            .unwrap()
+            .replace(vec![color(1.0 - n as f32 * 0.002); 32]);
+        set_path(&mut app, DrawPath::CpuDirect);
+        let reference = crate::render_to_image(&mut app).expect("direct");
+        app.resources.expect_mut::<Renderer>().frame.scene.max_storage_binding = 4096;
+        for path in paths_up_to(best).skip(1) {
+            set_path(&mut app, path);
+            let image = crate::render_to_image(&mut app).expect("GPU");
+            assert_eq!(differing_px(&reference, &image), 0, "{path:?}, {n} instances");
+            let r = app.resources.expect::<Renderer>();
+            assert_eq!(r.gpu_error_count(), 0);
+            let f = &r.frame;
+            let offset =
+                |h: crate::InstanceBufferHandle| f.scene.explicit[h.index() as usize].as_ref().unwrap().stream_offset;
+            assert_eq!(offset(a).is_some(), n > 0 && n <= 30);
+            assert!(offset(b).is_some());
+            assert!(f.draws.iter().any(|d| d.vb == VertexSource::Ecs
+                && d.vb_offset == u64::from(offset(b).unwrap())
+                && matches!(d.kind, DrawKind::Direct { instances: 32 })));
+        }
+    }
+}
