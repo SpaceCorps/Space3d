@@ -25,6 +25,11 @@
     <!-- So that the trace of what the game throws names the file and the line, as on a desktop. -->
     <DebugType>embedded</DebugType>
     <!--
+      And so that .NET's own exceptions say what happened, as on the page: .NET for iOS would leave the messages out
+      of a Release build, and show the names of their texts instead.
+    -->
+    <UseSystemResourceKeys Condition="'$(UseSystemResourceKeys)' == ''">false</UseSystemResourceKeys>
+    <!--
       For others (-c Release), the symbols name the sources from the game's folder, and say nothing of where that
       lies: not by Source Link either, which names the folder of the game's repository.
     -->
