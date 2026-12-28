@@ -17,7 +17,7 @@ The engine is a workspace of small crates: the core (an ECS with a fixed tick), 
 
 ## Status
 
-Space3d is at version 0.1. There are no prebuilt binaries or package-manager packages yet: you build the `space3d` tool from source with Rust 1.98 or newer, which takes a few minutes. The project is developed in the open on GitHub, where releases, issues and the full history live.
+[Download the Rust CLI or the .NET preview](/downloads/). You can also build the `space3d` tool from source. The project is developed in the open on GitHub, where releases, issues and the full history live.
 
 ## Where to go next
 

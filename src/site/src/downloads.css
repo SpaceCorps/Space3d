@@ -1,0 +1,153 @@
+.downloads {
+  padding-block: 32px 80px;
+}
+.dl-banner {
+  padding: clamp(24px, 4vw, 52px);
+  border-radius: 20px;
+  color: #fff;
+  background:
+    linear-gradient(90deg, #04070afa 1%, #04070ade 32%, #04070a15 78%),
+    url(/img/og.png) 63% 50% / cover no-repeat var(--space);
+}
+.dl-banner .dl-release {
+  color: var(--sc-green);
+  font: 500 0.9rem var(--font-mono);
+}
+.dl-banner h1 {
+  font-size: clamp(2.1rem, 5vw, 4rem);
+  line-height: 1.08;
+  letter-spacing: -0.055em;
+  margin: 18px 0 8px;
+}
+.dl-banner p {
+  font-size: 1.15rem;
+  color: #e2e4ed;
+  margin: 0 0 26px;
+}
+.dl-banner .dl-skip {
+  color: white;
+  margin-left: 22px;
+  white-space: nowrap;
+  font-size: 0.95rem;
+}
+.downloads section {
+  margin-top: 40px;
+  scroll-margin-top: 86px;
+}
+.downloads h2 {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: clamp(1.65rem, 3vw, 2.15rem);
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+  margin: 0;
+}
+.downloads section p,
+.dl-verify p {
+  color: var(--muted-foreground);
+  margin: 10px 0 20px;
+  max-width: 84ch;
+}
+.downloads code {
+  color: var(--foreground);
+  font-size: 0.93em;
+}
+.dl-platforms {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+.dl-platform {
+  background: var(--surface);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.downloads h3 {
+  margin: 0;
+  font-size: 1.22rem;
+  letter-spacing: -0.02em;
+}
+.dl-platform span,
+.dl-row span {
+  color: var(--muted-foreground);
+  font: 400 0.85rem var(--font-mono);
+}
+.dl-platform .dl-actions {
+  margin-top: 18px;
+}
+.dl-actions,
+.dl-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dl-row {
+  padding: 16px 0;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+}
+.dl-row span {
+  margin-left: 10px;
+}
+.dl-verify {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.dl-verify summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.dl-verify a {
+  display: block;
+  font: 0.9rem/2 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 880px) {
+  .dl-platforms {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .dl-platform {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    padding: 16px;
+  }
+  .dl-platform .dl-actions {
+    margin-top: 0;
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+}
+@media (max-width: 600px) {
+  .downloads {
+    padding-top: 16px;
+  }
+  .dl-banner {
+    background-image: linear-gradient(0deg, #04070afc, #04070ac9 60%, #04070a1a), url(/img/og.png);
+    padding-top: 94px;
+  }
+  .dl-banner .dl-skip {
+    display: block;
+    margin: 16px 0 0;
+  }
+  .dl-banner .btn {
+    padding: 10px 12px;
+  }
+  .dl-platform {
+    display: block;
+  }
+  .dl-platform .dl-actions {
+    margin-top: 12px;
+  }
+  .downloads .btn.sm {
+    min-height: 42px;
+  }
+  .dl-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

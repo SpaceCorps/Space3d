@@ -1,0 +1,84 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { desktop, downloads, releaseData } from "../src/downloads.mjs";
+
+const tag = "v0.3.0";
+const win = "space3d-v0.3.0-aarch64-pc-windows-msvc-signed.zip";
+const mac = "space3d-v0.3.0-aarch64-apple-darwin.tar.gz";
+const linux = "space3d-v0.3.0-x86_64-unknown-linux-gnu.tar.gz";
+const sdk = "space3d-dotnet-win-x64-signed.zip";
+
+test("the recommended CLI matches the detected platform and CPU", () => {
+  for (const [ua, hints, file] of [
+    ["Windows Win64 x64", { architecture: "arm", bitness: "64" }, win],
+    ["Macintosh Intel", { architecture: "arm" }, mac],
+    ["Linux x86_64", {}, linux],
+  ]) {
+    const html = downloads({ tag, names: [win, mac, linux] }, desktop(ua, hints));
+    assert.ok(
+      html.includes(
+        'class="btn" href="https://github.com/SpaceCorps/Space3d/releases/download/' +
+          tag +
+          "/" +
+          file +
+          '"',
+      ),
+    );
+  }
+});
+
+test("mobile and ambiguous Apple devices get the platform picker", () => {
+  for (const ua of ["Macintosh Intel", "Macintosh Mobile", "Linux Android", "iPhone", ""]) {
+    assert.match(downloads({ tag, names: [mac, linux] }, desktop(ua)), /Choose your platform/);
+  }
+});
+
+test("partial builds only advertise published files and never mislabel unsigned Windows downloads", () => {
+  const html = downloads({
+    tag,
+    names: [
+      win,
+      sdk,
+      sdk + ".sha256",
+      "space3d-dotnet-player-win-x64.zip",
+      "space3d-dotnet-linux-x64.zip",
+      "space3d-dotnet-web.tar.zst",
+    ],
+  });
+  assert.ok(html.indexOf("Native Rust") < html.indexOf(".NET wrapper"));
+  for (const name of [
+    win,
+    sdk,
+    sdk + ".sha256",
+    "space3d-dotnet-linux-x64.zip",
+    "space3d-dotnet-web.tar.zst",
+  ])
+    assert.ok(html.includes("/" + name + '"'));
+  assert.doesNotMatch(html, /apple-darwin|dotnet-player-|android.zip/);
+});
+
+test("a signed starter kit is a direct download even before hosted bundles arrive", () => {
+  const name = "space3d-dotnet-starter-win-x64-signed.zip";
+  const html = downloads({ tag, names: [name, name + ".sha256"] });
+  assert.match(html, /Starter kit/);
+  assert.ok(html.includes("download/v0.3.0/" + name + '"'));
+  assert.ok(html.includes(name + ".sha256"));
+});
+
+test("reject unsafe releases and ignore API URLs and incomplete uploads", () => {
+  const release = {
+    tag_name: tag,
+    assets: [
+      { name: sdk, size: 10, state: "uploaded", browser_download_url: "https://example.org" },
+      { name: win, size: 0, state: "uploaded" },
+      { name: mac, size: 10, state: "starter" },
+      { name: '"><script>', size: 10, state: "uploaded" },
+    ],
+  };
+  for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: 'v0.3.0"><script>' }]) {
+    assert.equal(releaseData({ ...release, ...bad }), null);
+  }
+  const html = downloads(releaseData(release));
+  assert.doesNotMatch(html, /example.org|<script>|msvc|apple-darwin/);
+  assert.ok(html.includes(sdk));
+});

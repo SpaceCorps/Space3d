@@ -9,7 +9,7 @@ path: cli
 
 ## Install
 
-Prebuilt binaries for Windows, macOS and Linux (x64 and arm64) are attached to every [GitHub Release](https://github.com/SpaceCorps/Space3d/releases) with SHA-256 checksums. The install scripts download the latest one, check the checksum and put `space3d` on your PATH:
+[Download the CLI for your platform](/downloads/) or see the [GitHub release](https://github.com/SpaceCorps/Space3d/releases/latest) for all builds and SHA-256 checksums. The install scripts download the latest one, check the checksum and put `space3d` on your PATH:
 
 ```sh
 # macOS / Linux

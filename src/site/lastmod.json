@@ -1,15 +1,15 @@
 {
  "/": {
-  "hash": "16ab0d98e3aaec59",
-  "date": "2026-12-14"
+  "hash": "8760ffa10cd3823f",
+  "date": "2026-12-28"
  },
  "/about/": {
-  "hash": "92b89a0b1f7b103e",
-  "date": "2026-12-04"
+  "hash": "4a7e493b85af1269",
+  "date": "2026-12-28"
  },
  "/agents/": {
-  "hash": "d15ca6df40a697e2",
-  "date": "2026-12-07"
+  "hash": "d7a6629f1df67ce2",
+  "date": "2026-12-28"
  },
  "/blog/": {
   "hash": "a1fae30018ef4c8c",
@@ -124,8 +124,8 @@
   "date": "2026-12-26"
  },
  "/cli/": {
-  "hash": "d44db1b8e21cfcfd",
-  "date": "2026-12-26"
+  "hash": "27d4ee32cc345fa6",
+  "date": "2026-12-28"
  },
  "/contact/": {
   "hash": "e22b2eca6cafc193",
@@ -271,6 +271,10 @@
   "hash": "fae68f2e5836838d",
   "date": "2026-12-26"
  },
+ "/downloads/": {
+  "hash": "60515632a8e7e3e6",
+  "date": "2026-12-28"
+ },
  "/examples.html": {
   "hash": "3dff8e23ab6ce95c",
   "date": "2026-12-26"
@@ -336,7 +340,7 @@
   "date": "2026-12-21"
  },
  "/privacy/": {
-  "hash": "579e5f622b195e39",
-  "date": "2026-12-06"
+  "hash": "81f6b428b57f154a",
+  "date": "2026-12-28"
  }
 }
