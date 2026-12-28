@@ -125,3 +125,17 @@ test("matching runtime takes precedence over CLI, without guessing CPU or signin
   const html = downloads({ tag: "v0.4.0", names }, desktop("Macintosh Intel"));
   assert.match(html, /Choose your platform/);
 });
+
+test("the Windows catalog and checksum belong to the same runtime", () => {
+  const cat = "space3d-runtime-win-x64-signed.cat";
+  const sum = cat + ".sha256";
+  for (const names of [
+    [cat, sum],
+    [...pair, cat],
+    [...pair, sum],
+  ]) {
+    assert.ok(!downloads({ tag: "v0.4.0", names }).includes(cat));
+  }
+  const html = downloads({ tag: "v0.4.0", names: [...pair, cat, sum] });
+  for (const name of [cat, sum]) assert.ok(html.includes("download/v0.4.0/" + name + '"'));
+});
