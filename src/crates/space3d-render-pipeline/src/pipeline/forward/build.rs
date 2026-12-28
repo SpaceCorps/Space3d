@@ -56,24 +56,24 @@ impl Pipelines {
         result
     }
 
-    /// Queue a speculative custom pipeline. A draw that wins the race still uses
+    /// Queue a speculative forward pipeline. A draw that wins the race still uses
     /// the ordinary synchronous path. Never wait for a worker or show a substitute.
     pub fn warm_forward(&mut self, device: &wgpu::Device, key: PipelineKey) {
         if self.forward.contains_key(&key) || self.warming.iter().any(|w| w.key == key) {
             return;
         }
-        let Some((handle, version)) = key.shader else {
-            self.forward(device, key);
-            return;
+        let source = if let Some((handle, version)) = key.shader {
+            let Some((_, source)) = self.custom.get(&handle).filter(|(v, _)| *v == version) else {
+                return;
+            };
+            Some(source.clone())
+        } else {
+            None
         };
-        let Some((_, source)) = self.custom.get(&handle).filter(|(v, _)| *v == version) else {
-            return;
-        };
-        let source = source.clone();
         let device = device.clone();
         let mut build = self.forward_build(key);
         let task = space3d_tasks::spawn_compute(move || {
-            let result = build.compile(&device, key, Some(&source));
+            let result = build.compile(&device, key, source.as_ref());
             (build, result)
         });
         self.warming.push(Warming { key, task });
@@ -92,7 +92,7 @@ impl Pipelines {
             // normal draw path with its diagnostics and fallback on first use.
             if let Some((build, Ok((pipeline, None)))) = work.task.poll()
                 && !self.forward.contains_key(&work.key)
-                && work.key.shader.is_some_and(|(h, v)| self.custom_version(h) == Some(v))
+                && work.key.shader.is_none_or(|(h, v)| self.custom_version(h) == Some(v))
             {
                 self.remember_module(work.key, build);
                 self.forward.insert(work.key, pipeline);
@@ -100,7 +100,7 @@ impl Pipelines {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    /// Forward pipeline jobs the renderer has yet to collect.
     pub fn warming_count(&self) -> usize {
         self.warming.len()
     }

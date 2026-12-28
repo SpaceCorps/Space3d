@@ -384,6 +384,53 @@ fn prewarm_builds_what_materials_draw_with() {
 }
 
 #[test]
+fn prewarm_background_keeps_first_draw_visible_and_reuses_builtins() {
+    use crate::{Camera3d, Mesh3d, PrewarmRequest};
+    use space3d_core::{MeshData, Transform};
+
+    let Some(mut app) = headless_app(32, 32) else { return };
+    app.world
+        .spawn((Transform::from_xyz(0.0, 0.0, 4.0), Camera3d::default()));
+    crate::render_to_image(&mut app).unwrap();
+    let mesh = app.resources.expect_mut::<RenderAssets>().add_mesh(MeshData::cube(1.0));
+    let green = Material::unlit(Vec4::new(0.0, 1.0, 0.0, 1.0));
+    let request = PrewarmRequest {
+        materials: vec![green.clone(), Material::additive(Vec4::ONE)],
+        ..Default::default()
+    };
+    let renderer = app.resources.expect_mut::<Renderer>();
+    let before = renderer.pipelines.pipeline_counts().0;
+    renderer.prewarm_background(&request, None);
+    let queued = renderer.pending_forward_pipelines();
+    renderer.prewarm_background(&request, None);
+    assert_eq!(renderer.pipelines.warming_count(), queued);
+    if renderer.capabilities().adapter.backend != wgpu::Backend::Gl && cfg!(not(target_arch = "wasm32")) {
+        assert!(queued >= 2);
+        assert_eq!(renderer.pipelines.pipeline_counts().0, before);
+    }
+    app.world.spawn((Transform::IDENTITY, Mesh3d(mesh), green));
+    let first = crate::render_to_image(&mut app).unwrap();
+    assert_eq!(first.get(16, 16), [0, 255, 0, 255]);
+    let renderer = app.resources.expect_mut::<Renderer>();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while renderer.pipelines.warming_count() > 0 {
+        renderer.pipelines.poll_pending(&renderer.device);
+        assert!(std::time::Instant::now() < until);
+        std::thread::yield_now();
+    }
+    let counts = renderer.pipelines.pipeline_counts();
+    renderer.prewarm(&request);
+    assert_eq!(
+        renderer.pipelines.pipeline_counts(),
+        counts,
+        "all requested variants already cached"
+    );
+    let later = crate::render_to_image(&mut app).unwrap();
+    assert_eq!(first, later);
+    assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
+}
+
+#[test]
 fn prewarm_custom_instances_before_first_visible_batch() {
     use crate::{Camera3d, CustomShader, InstanceBuffer, InstanceTransformColor, InstancedMesh, PrewarmRequest};
     use space3d_core::{MeshData, Transform};

@@ -340,7 +340,7 @@ impl FullscreenPass<'_> {
 
 /// A post pipeline: the full-screen triangle and fragment `entry` of `module`, writing `format`
 /// with the output kind `kind` (`S3D_POST_OUT`).
-fn fullscreen_pipeline(
+pub(super) fn fullscreen_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,

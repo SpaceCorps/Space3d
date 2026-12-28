@@ -58,12 +58,12 @@ impl Renderer {
         &mut self,
         request: &crate::renderer::PrewarmRequest,
         instance_assets: Option<&RenderAssets>,
+        background: bool,
     ) {
         let primary = self.primary_display();
         // Keep GL contexts and the single-threaded web renderer on their owning thread.
-        let background = instance_assets.is_some()
-            && cfg!(not(target_arch = "wasm32"))
-            && self.caps.adapter.backend != wgpu::Backend::Gl;
+        let workers = cfg!(not(target_arch = "wasm32")) && self.caps.adapter.backend != wgpu::Backend::Gl;
+        let background = workers && background;
         let Renderer {
             device,
             frame: f,
@@ -99,7 +99,7 @@ impl Renderer {
                 for &layout in &layouts {
                     // The materials area's key (class, texture kinds, globals) and caster.
                     let key = f.prewarm_material(device, pipelines, m, shader, layout, (format, samples, output));
-                    if background {
+                    if background || (workers && instance_assets.is_some() && key.shader.is_some()) {
                         pipelines.warm_forward(device, key);
                     } else {
                         pipelines.forward(device, key);
@@ -137,11 +137,19 @@ impl Renderer {
                 }
             }
         }
+        let mut warm_post = |format, manual_srgb| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if background {
+                post.prewarm_background(device, format, manual_srgb);
+                return;
+            }
+            post.prewarm(device, format, manual_srgb);
+        };
         for g in f.plan.groups.iter().filter(|g| g.intermediate()) {
-            post.prewarm(device, g.display_format, g.manual_srgb);
+            warm_post(g.display_format, g.manual_srgb);
             if g.target == GroupTarget::Primary {
                 for &format in &request.formats {
-                    post.prewarm(device, format, false);
+                    warm_post(format, false);
                 }
             }
         }
