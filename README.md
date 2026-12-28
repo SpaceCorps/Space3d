@@ -132,6 +132,10 @@ is available. Use [Storybook](src/docs/storybook.md) to isolate a scene or mater
 See the [platform setup guide](src/docs/platforms.md) for the WebAssembly toolchain, Android SDK and NDK,
 and Xcode on macOS. The [web build guide](src/docs/web-size.md) covers compression and hosting.
 
+**Can Rust games use a precompiled player?** The [Windows x64 starter](src/rust-player/README.md)
+builds a small Rust gameplay executable against the signed v0.3.0 engine DLL. It covers a single scene,
+input and movement. For the full engine API, use the Cargo workflow above.
+
 **Can I write a game in C#?** The [C# SDK preview](src/dotnet/README.md) exposes a subset of the
 engine on desktop, in the browser and on Android (on iOS as a first proof). Its API can change. Rust
 projects do not require .NET.
