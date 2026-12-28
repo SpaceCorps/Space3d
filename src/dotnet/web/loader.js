@@ -196,14 +196,15 @@ export async function load({ engine, dotnet, onError, onProblem }) {
     file: (path, bytes) => engine.file(path, bytes),
     /**
      * Start the game in this dll; what ran before is cleared away. `itsLines` is what the compile service wrote beside
-     * it. Of a multiplayer game, `server` and `name` are the address and the name as the page was told them, and
-     * `gameServer` the "server" of its game.json.
+     * it. Of a multiplayer game, `server` and `name` are the address and the name as the page was told them,
+     * `gameServer` the "server" of its game.json (or else where a game server's own page is), and `origin` where the
+     * page is.
      */
-    play(dll, seed = 1, itsLines = {}, { server, name, gameServer } = {}) {
+    play(dll, seed = 1, itsLines = {}, { server, name, gameServer, origin } = {}) {
       lines = itsLines;
       const error = rules.Load(dll, seed);
       if (error) throw new Error(error);
-      rules.Network(server ?? "", name ?? "", gameServer ?? "");
+      rules.Network(server ?? "", name ?? "", gameServer ?? "", origin ?? "");
       start();
       delete marks.tick;
       engine.begin();

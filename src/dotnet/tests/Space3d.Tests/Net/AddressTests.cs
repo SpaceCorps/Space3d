@@ -25,4 +25,27 @@ public class AddressTests
         Assert.Contains(why, thrown.Message);
         Assert.EndsWith("Write https://host or https://host:port.", thrown.Message);
     }
+
+    [Theory]
+    [InlineData("https://game.example.com")]
+    [InlineData("https://game.example.com:8443")]
+    [InlineData("http://192.168.0.2:7777")] // the sign-in then says that it wants https
+    [InlineData("https://127.example.com")]
+    [InlineData("http://127.0.0.1:7777")]
+    [InlineData("http://localhost:7777")]
+    [InlineData("http://[::1]:7777")]
+    public void A_page_takes_the_server_it_came_from(string origin) => Assert.Equal(origin, NetPlay.PageServer(origin));
+
+    [Theory]
+    [InlineData("http://localhost:4780")]
+    [InlineData("http://localhost")]
+    [InlineData("https://127.0.0.1")]
+    [InlineData("http://127.0.0.2:8080")]
+    [InlineData("http://[::1]:8080")]
+    [InlineData("http://game.localhost:4780")]
+    [InlineData("file://")]
+    [InlineData("null")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void A_page_of_this_computer_or_of_nowhere_takes_no_server(string? origin) => Assert.Null(NetPlay.PageServer(origin));
 }

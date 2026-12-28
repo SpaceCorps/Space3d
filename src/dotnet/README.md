@@ -293,10 +293,14 @@ public override void Tick()
   match that is over or found nobody, or a lobby that closed. (Not `!Net.Online`: that is true while a match is
   searched for and in a lobby, too, and `Net.Connect` stops the search or leaves the lobby.)
 - **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
-  `"server"` in `game.json`, else `http://127.0.0.1:7777`. With `https://host` (or `https://host:port`) the player gets
-  a guest account and joins a room by quick play, a match or a lobby; `http://` is only for this computer (`localhost`,
-  `127.0.0.1`, `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which
-  the server allows only when it listens on this computer alone.
+  `"server"` in `game.json`, else, on a web page, the address of the page itself (of a page of this computer only when
+  the game server serves it, or on port 7777, so that `tools/serve.mjs` and its like still go to the server there), else
+  `http://127.0.0.1:7777`.
+  `<Space3dServer>https://host</Space3dServer>` in the game's project file writes `"server"` into `game.json`, for the
+  program and for a page on another host. With `https://host` (or `https://host:port`) the player gets a guest account and
+  joins a room by quick play, a match or a lobby; `http://` is only for this computer (`localhost`, `127.0.0.1`,
+  `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which the server
+  allows only when it listens on this computer alone.
 - **Accounts.** One guest account for each device and server, made at the first join. All that is kept on the device is
   a random secret: on the desktop in `online.db` in the folder `Space3d` of the local application data
   (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
@@ -312,7 +316,8 @@ public override void Tick()
   name push each other out. Without one, each copy of the desktop program that runs at the same time takes an account of
   its own; two tabs of the page are one account, and push each other out.
 - **On the web page.** An `https` page can only reach an `https` or `wss` server, and a server on another origin has to
-  list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`). A browser stops a page
+  list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`); a server that
+  [serves the page](#put-it-online) needs neither. A browser stops a page
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
   server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
   (20 seconds), else anew, or not at all when it was a match or a lobby's room. A search for a match on such a page stops
@@ -556,8 +561,9 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
 ### The server
 
 A release has it for Windows, Linux (x64) and macOS (Apple silicon): `space3d-dotnet-server-<system>.zip`, unpacked
-into the game's `space3d` folder as in [the bundle](#the-bundle). It plays the game of the folder that `dotnet build`
-makes, or of `game/` beside it:
+into the game's `space3d` folder as in [the bundle](#the-bundle). It plays the game of the folder that it is given, such
+as `bin/page/game` of `dotnet build`; without one, that of `page/game/` beside it (the page of the game, as in the
+Docker image), or else of `game/` there:
 
 ```bash
 dotnet build -c Release
@@ -575,7 +581,8 @@ in `data/players.db` and also takes players with only a name (`ws://127.0.0.1:77
 does not start like that: on an address that other machines reach, behind a proxy named in
 `SPACE3D__SECURITY__TRUSTED_PROXIES`, or with `SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. For
 players elsewhere it wants `SPACE3D__ENV=production` and `SPACE3D__GAME__ALLOW_DEV_AUTH=false`, with two secrets ([put it online](#put-it-online);
-the Docker image sets both settings). The page of the game is `bin/page`, for any web server.
+the Docker image sets both settings). The page of the game is `bin/page`, for any web server, and the server can be
+that: with `SPACE3D__GAME__WEB_DIR=bin/page` it serves the page at `/` (as shipped, <http://127.0.0.1:7777/>).
 
 **A Docker image** of the server with the game is made from the Linux zip, without Rust or the .NET SDK in it:
 
@@ -583,8 +590,8 @@ the Docker image sets both settings). The page of the game is `bin/page`, for an
 docker build -f space3d/server/Dockerfile -t my-game-server .     # in the game's folder, after dotnet build -c Release
 ```
 
-It listens on port 7777 (`/healthz`, `/readyz`), has a health check, drains and ends on SIGTERM, and is set for
-production ([put it online](#put-it-online)).
+It listens on port 7777, where it serves the game's web page at `/` besides `/healthz` and `/readyz`; it has a health
+check, drains and ends on SIGTERM, and is set for production ([put it online](#put-it-online)).
 
 To play the sample, [samples/arena](samples/arena) (walk, greet with Space, a duel with M, friends by a code with H and
 J; on a phone a finger walks, Hi greets and a button deletes the account), after `tools/build-engine.sh native` and
@@ -606,7 +613,8 @@ then look for a duel and gather in a lobby.
 ### Put it online
 
 The image of the server runs as in production on port 7777; a proxy with TLS before it gives players `https://` and
-`wss://`. It needs two secrets of its own, made once and kept with the host:
+`wss://`. It serves the game's web page too (the `bin/page` of the build, at `/`), so this one server is all there is to
+host: no second web host and no CORS settings. It needs two secrets of its own, made once and kept with the host:
 
 ```bash
 openssl rand -base64 32     # SPACE3D_KEYS=k1:<this>
@@ -618,14 +626,18 @@ docker run -d --restart unless-stopped -p 127.0.0.1:7777:7777 -v game-data:/data
 ```
 
 ```text
-# Caddyfile: TLS, WebSocket and X-Forwarded-For come with it
+# Caddyfile: TLS, WebSocket and X-Forwarded-For come with it; encode makes the page's files smaller
 game.example.com {
     respond /internal/* 404
+    encode zstd gzip
     reverse_proxy 127.0.0.1:7777
 }
 ```
 
-Players then join with `Net.Connect("https://game.example.com")`, or with `--server` (`?server=`) and that address.
+Players then open <https://game.example.com/>: the page joins the server it came from. The desktop program takes the
+address from `<Space3dServer>https://game.example.com</Space3dServer>` in the game's project file, from
+`Net.Connect("https://game.example.com")` or from `--server`. With `<Space3dServer>` set, the page takes it too, so open
+the page at that address.
 
 | Variable | What |
 | --- | --- |
@@ -633,12 +645,17 @@ Players then join with `Net.Connect("https://game.example.com")`, or with `--ser
 | `SPACE3D_ADMIN_TOKENS` | For the admin address; 16 characters or more |
 | `SPACE3D__GAME__PUBLIC_URL` | `wss://HOST/play`: where tickets send players. Without it they are sent to their own machine |
 | `SPACE3D__SECURITY__TRUSTED_PROXIES` | Where the proxy connects from, such as `["172.16.0.0/12"]` for one on the Docker host |
-| `SPACE3D__PLAYER_SERVICE__CORS_ORIGINS` | For a web page on another origin, `["https://PAGE"]`: exact origins, `*` stops the server |
+| `SPACE3D__GAME__WEB_DIR` | The folder of the web page served at `/`: `/app/page` in the image. Empty: no page |
+| `SPACE3D__PLAYER_SERVICE__CORS_ORIGINS` | For a web page on another origin than the server's, `["https://PAGE"]`: exact origins, `*` stops the server |
 
 - **Another proxy** has to give the one port TLS, pass the WebSocket upgrade of `/play`, set `X-Forwarded-For`, wait
   more than 25 seconds for an answer and keep `/internal/` closed. Without trusted proxies all players count as the
   proxy's one address, which may hold 8 connections. Never trust `0.0.0.0/0` (players could then make up their
   address), and a private range only when nothing but the proxy reaches the port.
+- **The page** is served with `Cache-Control: no-cache`: a browser asks each time whether a file is still the same, so
+  a new build is taken at once. The files of a build are not compressed: the proxy does it (`encode` above), or put
+  `.br` files beside them after each build, which the server sends to a browser that takes them (a build removes them:
+  they are of the files before). Hidden files are not served, and those of `assets/` stay out of the build.
 - **Not public:** the admin address stays inside the container (`127.0.0.1:9090`: drain, metrics, bans).
 - **Data:** the accounts are in the volume `/data` (writable by user 1654). Back it up, and run one server only.
 - **A leaked `SPACE3D_KEYS`** lets anyone be anyone: replace the value, and players sign in again by themselves. (To
@@ -646,7 +663,7 @@ Players then join with `Net.Connect("https://game.example.com")`, or with `--ser
   drop `k1` 30 days later: an old key counts while it is listed.)
 - **Players get the whole game.dll**, rules of the room included: keep no keys or passwords in it.
 
-To try the image on one Linux machine, without TLS or secrets:
+To try the image on one Linux machine, without TLS or secrets, then open <http://127.0.0.1:7777/>:
 
 ```bash
 docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_AUTH=true \
@@ -740,7 +757,8 @@ desktop](#on-the-desktop)), and for the server of a multiplayer game `space3d-do
 ([the server](#the-server)).
 
 On Linux the tests need three libraries of the system: `libasound2 libudev1 libdbus-1-3` (on Ubuntu 24.04 `libasound2t64`).
-The page needs none of them. `bin/page` is plain files for any web server. Compress them there (brotli makes the page about a third of its size).
+The page needs none of them. `bin/page` is plain files for any web server, the game's own server too
+([put it online](#put-it-online)). Compress them there (brotli makes the page about a third of its size).
 `bash tools/try-bundle.sh` does the steps above with the files in `artifacts/bundle`, plays the program without a window
 and the page in headless Chrome.
 

@@ -42,7 +42,10 @@ const have = new Map();
 
 /** Fetch what is new in this build, then start the game. */
 async function play(space3d) {
-  const about = JSON.parse(new TextDecoder().decode(await bytes("game.json")));
+  const answer = await get("game.json");
+  const about = await answer.json();
+  // A game server marks its own pages: its player API is where they are, at whatever name and port.
+  const served = answer.headers.has("x-space3d-player-api") ? location.origin : undefined;
   if (about.bundle !== bundle.id)
     throw new Error(`This game was compiled for another bundle of the engine (${about.bundle}) than this page has (${bundle.id}). Compile it again, or play it with its own bundle.`);
   await Promise.all(Object.entries(about.files).map(async ([path, version]) => {
@@ -55,9 +58,10 @@ async function play(space3d) {
   }));
   show("");
   document.title = about.title ?? "Space3d";
-  // A multiplayer game joins the server of ?server=, or else the one its code or game.json names, as ?name=.
+  // A multiplayer game joins the server of ?server=, or else the one its code or game.json names, or else the one
+  // that serves this page, as ?name=.
   space3d.play(space3d.dll, about.seed ?? 1, space3d.lines,
-    { server: asked.get("server"), name: asked.get("name"), gameServer: about.server });
+    { server: asked.get("server"), name: asked.get("name"), gameServer: about.server ?? served, origin: location.origin });
 }
 
 let bundle;

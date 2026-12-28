@@ -449,7 +449,7 @@ impl Account {
             OnlineError::Net(_) => {
                 let mut why = format!("cannot reach {}", self.server);
                 if cfg!(target_arch = "wasm32") {
-                    why.push_str(" (the server must list this page's address in its CORS origins)");
+                    why.push_str(" (a page that the server does not serve has to be in its CORS origins)");
                 }
                 Trouble::Network(why)
             }

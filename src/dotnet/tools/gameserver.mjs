@@ -1,7 +1,7 @@
 // node tools/gameserver.mjs <system>
 // The server of a multiplayer game for <system> (win-x64, linux-x64, osx-arm64), self-contained, in
 // artifacts/gameserver/<system>: Space3d.Server, the engine library of the server and the bundle they are for.
-// It plays the game of a folder, or of `game` beside it (bin/page/game of `dotnet build`).
+// It plays the game of a folder (bin/page/game of `dotnet build`), or of `page/game` or `game` beside it.
 //
 // The engine library comes from artifacts/server (`tools/build-engine.sh server`, on that system) or from
 // SPACE3D_SERVER_NATIVE; the bundle from SPACE3D_BUNDLE_ID, or from artifacts/references (build-dotnet.sh).

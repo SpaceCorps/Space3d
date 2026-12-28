@@ -40,7 +40,8 @@ public static class Net
 
     /// <summary>
     /// Join a room of the game's server. The address is the player program's <c>--server</c> (on the page
-    /// <c>?server=</c>), or else <paramref name="url"/>, or else the "server" of game.json, or else
+    /// <c>?server=</c>), or else <paramref name="url"/>, or else the "server" of game.json, or else, on a web page,
+    /// where the page is, if the game server serves it or it is of another computer, or else
     /// <c>http://127.0.0.1:7777</c>. <c>https://host[:port]</c> is a server with accounts (<c>http://</c> only for this
     /// computer): the player is a guest account, kept on this device, and the server gives it a room. <c>ws://</c> or
     /// <c>wss://</c> with <c>/play</c> is the developer's way, with just a name, which a server allows only on this
@@ -242,7 +243,9 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     const int MostName = 32;
     /// <summary>The longest code that is sent: the server's codes have six characters.</summary>
     const int MostCode = 32;
-    const string Local = "http://127.0.0.1:7777";
+    const string LocalPort = "7777", Local = $"http://127.0.0.1:{LocalPort}";
+    /// <summary>The server when nothing names one: where the page is, or else <see cref="Local"/>.</summary>
+    string Otherwise => PageServer(engine.PageOrigin) ?? Local;
 
     /// <summary>What a game asked for.</summary>
     enum Goal
@@ -323,7 +326,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
 
     /// <summary>The account that saved data and a new name are for.</summary>
     NetWho Who => new(
-        server ?? (engine.Server ?? engine.GameServer ?? Local).Trim(),
+        server ?? (engine.Server ?? engine.GameServer ?? Otherwise).Trim(),
         Short(renamed ?? given ?? engine.PlayerName), Short(engine.PlayerName), engine.DataFolder);
 
     public void Load(string key, System.Action<string?> loaded, System.Action<string>? failed)
@@ -424,7 +427,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     void Go(string? url, string? called, Goal goal, string mode, string code = "", int most = 0)
     {
         if (goal != Goal.Join) CheckMode(mode);
-        var address = (engine.Server ?? url ?? engine.GameServer ?? Local).Trim();
+        var address = (engine.Server ?? url ?? engine.GameServer ?? Otherwise).Trim();
         var developer = address.StartsWith("ws://", StringComparison.Ordinal) || address.StartsWith("wss://", StringComparison.Ordinal);
         if (developer && goal != Goal.Play)
         {
@@ -478,6 +481,27 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     /// than a command has room for.
     /// </summary>
     static string Short(string? name) => name is null ? "" : name.Length <= 256 ? name : name[..256];
+
+    /// <summary>
+    /// The server that a web page at <paramref name="origin"/> takes when nothing names one: the page's own, as a
+    /// game's server serves its page. Not for a page of this computer, which a tool such as <c>tools/serve.mjs</c>
+    /// serves while the server is at <see cref="Local"/>; but on that port it is the server itself, at whatever name.
+    /// Null for none. (A game server says of its own page that it is one, at any port: web/main.js.)
+    /// </summary>
+    internal static string? PageServer(string? origin)
+    {
+        // Such as https://host:8443; a page of no origin (a file, a sandboxed frame) says "null".
+        var start = origin?.StartsWith("https://", StringComparison.Ordinal) == true ? 8
+            : origin?.StartsWith("http://", StringComparison.Ordinal) == true ? 7 : 0;
+        if (start == 0) return null;
+        var authority = origin![start..];
+        var colon = authority.LastIndexOf(':');
+        // The colons of an address such as [::1] are not the port's.
+        var (host, port) = colon > authority.LastIndexOf(']') ? (authority[..colon], authority[(colon + 1)..]) : (authority, "");
+        var here = host is "localhost" or "[::1]" || host.EndsWith(".localhost", StringComparison.Ordinal)
+            || (host.StartsWith("127.", StringComparison.Ordinal) && host.All(c => char.IsAsciiDigit(c) || c == '.'));
+        return !here || port == LocalPort ? origin : null;
+    }
 
     /// <summary>
     /// A server with accounts is <c>https://host[:port]</c>, or <c>http://</c> for this computer: what goes to another

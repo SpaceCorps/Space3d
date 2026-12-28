@@ -120,7 +120,7 @@ impl GatekeeperConfig {
                 .iter()
                 .filter_map(|c| Cidr::parse(c).ok())
                 .collect(),
-            allowed_origins: config.game.allowed_origins.clone(),
+            allowed_origins: config.allowed_origins(),
             leeway: Duration::from_secs(5),
             game: Some(game),
             max_ip_strikes: 5,

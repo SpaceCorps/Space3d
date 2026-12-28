@@ -26,8 +26,9 @@ empty_room_ttl = "30s"
 drain_timeout = "15m"
 max_catchup_ticks = 3
 allow_dev_auth = false       # only honoured on loopback binds
-allowed_origins = []         # ["https://play.example.com"]
+allowed_origins = []         # ["https://play.example.com"]; with web_dir, public_url's origin too
 room_inbox = 8192
+web_dir = ""                 # the game's web page, served at / ("" = none): its folder, holding index.html
 
 [limits]
 max_message_bytes = "16KiB"
