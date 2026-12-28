@@ -4,7 +4,8 @@ name: C# games on Android
 # src/dotnet/tools/build-engine.sh: it needs only Android's own libraries, has the functions that NativeActivity and C# look
 # for, and is aligned for 16 KB pages, which Google Play asks for. Then the Android part of the bundle is packed, and
 # from that zip alone, without Rust, the game of its template is published as an author does it. The APK is checked
-# (src/dotnet/tools/check-apk.sh) and played on an emulator, where a finger rolls the ball.
+# (src/dotnet/tools/check-apk.sh) and played on an emulator, where a finger rolls the ball. The arena sample as an app
+# then plays with a desktop player on a server of the runner, and deletes its account (try-android-multiplayer.mjs).
 on:
   push:
     branches: [main]
@@ -12,12 +13,16 @@ on:
             "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/**",
             "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/parts.mjs",
             "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/try-android.mjs",
+            "src/dotnet/tools/try-android-multiplayer.mjs", "src/dotnet/tools/screen.mjs", "src/dotnet/samples/arena/**",
+            "src/dotnet/src/Space3d.Server/**", "src/dotnet/src/Space3d.Player/**", ".github/actions/dotnet-tools/**",
             "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   pull_request:
     paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
             "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/**",
             "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/parts.mjs",
             "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/try-android.mjs",
+            "src/dotnet/tools/try-android-multiplayer.mjs", "src/dotnet/tools/screen.mjs", "src/dotnet/samples/arena/**",
+            "src/dotnet/src/Space3d.Server/**", "src/dotnet/src/Space3d.Player/**", ".github/actions/dotnet-tools/**",
             "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   workflow_dispatch:
 
@@ -167,5 +172,72 @@ jobs:
           path: |
             src/dotnet/artifacts/pictures
             src/dotnet/artifacts/apk
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Two players in one game, one of them on the phone: the arena sample as an app on the emulator, and a desktop player,
+  # on a server that this runner runs. The phone walks under a finger, greets, comes back after half a minute away and
+  # deletes its account (src/dotnet/tools/try-android-multiplayer.mjs).
+  multiplayer:
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/dotnet-tools
+        with: { web: "false" }
+      - name: A software graphics card, for the desktop player
+        run: sudo apt-get install -y mesa-vulkan-drivers
+      - name: The server, the engine of the desktop player and the compiler of games
+        run: |
+          bash src/dotnet/tools/build-engine.sh server
+          bash src/dotnet/tools/build-engine.sh native
+          bash src/dotnet/tools/build-dotnet.sh
+      - uses: actions/download-artifact@v8
+        with: { name: space3d-dotnet-android, path: got }
+      - name: The .NET workload for Android, and the platform it builds for
+        working-directory: src/dotnet
+        run: |
+          dotnet workload install android --version 11.0.101.2
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" < /dev/null > /dev/null
+      - name: The arena as an app, with the template's android project
+        run: |
+          game="$RUNNER_TEMP/arena"
+          mkdir -p "$game/space3d"
+          unzip -q got/space3d-dotnet-android.zip -d "$game/space3d"
+          cp -r "$game/space3d/template/." "$game/"
+          rm -rf "$game/src" "$game/assets" "$game/tests"
+          cp -r src/dotnet/samples/arena/src src/dotnet/samples/arena/assets "$game/"
+          cp src/dotnet/global.json "$RUNNER_TEMP/"
+          cd "$game"
+          dotnet publish android -c Release -r android-x64 -p:ApplicationId=com.example.arena -p:ApplicationTitle=Arena \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
+          mkdir -p "$GITHUB_WORKSPACE/src/dotnet/artifacts/apk"
+          cp android/bin/Release/net11.0-android/android-x64/publish/com.example.arena-Signed.apk \
+            "$GITHUB_WORKSPACE/src/dotnet/artifacts/apk/"
+      - name: Hardware acceleration for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Two players, one of them on an emulator
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: "37.0"
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu lavapipe
+          script: node src/dotnet/tools/try-android-multiplayer.mjs src/dotnet/artifacts/apk/com.example.arena-Signed.apk
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: space3d-android-multiplayer
+          path: |
+            src/dotnet/artifacts/pictures
+            src/dotnet/artifacts/multiplayer-android/*.log
           if-no-files-found: ignore
           retention-days: 7

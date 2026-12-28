@@ -309,6 +309,7 @@ fn handle_join(
     server.slots.insert(slot);
     bind_link(server, client, &req, secret, now);
     server.stats.joins += 1;
+    tracing::debug!(room = %server.config.room, ?client, platform = ?hello.caps.platform, "player joined");
     send_welcome(server, client, &req, false);
     server
         .pending
