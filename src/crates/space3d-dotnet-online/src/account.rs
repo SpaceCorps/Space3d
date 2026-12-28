@@ -88,7 +88,9 @@ pub fn sign_in(
     spawn(async move {
         let Some(secret) = place.read().await? else {
             // Only a sign-in to delete the account makes none.
-            return Err(Trouble::Final(format!("this device has no account at {server}: nothing was deleted")));
+            return Err(Trouble::Final(format!(
+                "this device has no account at {server}: nothing was deleted"
+            )));
         };
         let mut account = Account {
             api,

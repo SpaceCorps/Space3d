@@ -352,20 +352,33 @@ impl PlayerServiceClient {
     /// match history. There is no undo: asking the player first is the game's job. On success the session is forgotten,
     /// and the guest credentials kept in `device` (the store given to [`DeviceCredentials::load_or_create`]) are
     /// removed: the next guest login makes a new account. Pass `None` when what that store holds is the key to another
-    /// account (a player who signed in with a password on a device that had played as a different guest).
+    /// account (a player who signed in with a password on a device that had played as a different guest). Drop the
+    /// [`DeviceCredentials`] that you hold as well, and take [`DeviceCredentials::load_or_create`] again before the
+    /// next guest login: a login with the deleted account's secret makes an account that this device keeps no way into.
+    ///
+    /// An answer that is lost on the way (a timeout, a broken link, a 5xx) is asked for once more. When this still
+    /// fails, the account may be deleted all the same: asking again is safe.
     pub fn delete_account(&self, device: Option<&space3d_db::KvStore>) -> Task<Result<(), OnlineError>> {
-        let player = self.session.lock().as_ref().map(|s| s.profile.player_id);
-        let deleted = self.authed_empty(Method::DELETE, "/v1/me".into());
-        let (session, device) = (self.session.clone(), device.cloned());
+        let Some(call) = self.new_call() else {
+            return ready(Err(OnlineError::NotLoggedIn));
+        };
+        let request = HttpRequest::new(Method::DELETE, self.url("/v1/me"));
+        let (this, device) = (self.clone(), device.cloned());
         spawn(async move {
-            deleted
-                .wait()
-                .await
-                .unwrap_or(Err(OnlineError::Net(NetError::Closed)))?;
+            let mut answer = this.send_authed(request.clone(), call).await;
+            // The service may have done it and the answer got lost: asked again with the same token, it answers as
+            // before.
+            if answer
+                .as_ref()
+                .is_err_and(|e| e.is_retryable() && e.status() != Some(429))
+            {
+                answer = this.send_authed(request, call).await;
+            }
+            answer?;
             // Only what was deleted is forgotten: another player may have signed in meanwhile.
             {
-                let mut session = session.lock();
-                if session.as_ref().map(|s| s.profile.player_id) == player {
+                let mut session = this.session.lock();
+                if session.as_ref().is_some_and(|s| s.profile.player_id == call.player) {
                     *session = None;
                 }
             }

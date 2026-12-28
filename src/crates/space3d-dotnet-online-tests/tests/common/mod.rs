@@ -124,6 +124,12 @@ impl Answer {
             body: body.into(),
         }
     }
+
+    /// The request arrives, and the connection closes without an answer.
+    #[allow(dead_code, reason = "not every test program of this crate loses an answer")]
+    pub fn lost() -> Self {
+        Self::json(0, "")
+    }
 }
 
 /// A server on this machine that answers each request as the test says, and keeps the paths it was asked for.
@@ -177,6 +183,9 @@ fn serve(stream: TcpStream, answer: &impl Fn(&str) -> Answer, asked: &Mutex<Vec<
     reader.read_exact(&mut vec![0; length])?;
     asked.lock().unwrap().push(path.clone());
     let answer = answer(&path);
+    if answer.status == 0 {
+        return Ok(());
+    }
     let location = answer
         .location
         .map_or(String::new(), |to| format!("location: {to}\r\n"));

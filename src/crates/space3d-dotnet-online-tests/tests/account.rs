@@ -376,6 +376,21 @@ fn a_refresh_ahead_that_does_not_come_through_costs_nothing() {
 }
 
 #[test]
+fn a_deletion_whose_answer_is_lost_is_asked_again() {
+    let deletions = AtomicUsize::new(0);
+    let server = Fake::start(move |path| match path {
+        // The first one reaches the server, and its answer does not come back.
+        "/v1/me" if deletions.fetch_add(1, Ordering::SeqCst) == 0 => Answer::lost(),
+        "/v1/me" => Answer::json(204, ""),
+        _ => Answer::json(200, tokens("kim", i64::MAX)),
+    });
+    let api = guest(&server.url);
+    api.delete_account(None).block().unwrap().unwrap();
+    assert!(!api.is_logged_in());
+    assert_eq!(server.asked(), ["/v1/auth/guest", "/v1/me", "/v1/me"]);
+}
+
+#[test]
 fn a_session_that_the_server_has_ended_is_gone() {
     let server = Fake::start(|path| match path {
         "/v1/auth/guest" => Answer::json(200, tokens("erin", i64::MAX)),
