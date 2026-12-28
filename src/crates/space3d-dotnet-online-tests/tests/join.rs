@@ -752,7 +752,11 @@ fn a_redirect_is_not_followed() {
 
 #[test]
 fn a_server_that_says_to_ask_at_once_is_not_hammered() {
-    let server = Fake::start(|_| {
+    // When each request came.
+    let came = Arc::new(Mutex::new(Vec::new()));
+    let kept = came.clone();
+    let server = Fake::start(move |_| {
+        kept.lock().unwrap().push(Instant::now());
         Answer::json(
             429,
             r#"{"code":"rate_limited","message":"slow down","retry_after_ms":0}"#,
@@ -761,8 +765,16 @@ fn a_server_that_says_to_ask_at_once_is_not_hammered() {
     let folder = tempfile::tempdir().unwrap();
     let mut player = Player::new(protocol(false));
     player.sign_in(&server.url, "", folder.path(), "play");
-    run_for(&mut [&mut player], Duration::from_secs(3));
-    let asked = server.asked().len();
+    // The three seconds start with the first request: a new device makes its secret before it asks.
+    let started = Instant::now();
+    while came.lock().unwrap().is_empty() {
+        assert!(started.elapsed() < SOON, "it never asked");
+        run_for(&mut [&mut player], Duration::from_millis(4));
+    }
+    let first = came.lock().unwrap()[0];
+    let three = Duration::from_secs(3);
+    run_for(&mut [&mut player], three.saturating_sub(first.elapsed()));
+    let asked = came.lock().unwrap().iter().filter(|&&at| at - first < three).count();
     assert!((2..=7).contains(&asked), "{asked} requests in 3 seconds");
 }
 

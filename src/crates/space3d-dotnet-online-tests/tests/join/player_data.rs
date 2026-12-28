@@ -141,16 +141,31 @@ fn a_load_and_a_sign_in_into_a_room_sign_in_once_between_them() {
         let url = format!("http://{}", silent.local_addr().unwrap());
         let folder = tempfile::tempdir().unwrap();
         let mut player = Player::new(protocol(false));
-        for load in [load_first, !load_first] {
+        let call = |player: &Player, load: bool| {
             if load {
                 player.data(wire::NET_LOAD, &url, "", folder.path(), 1, &["settings"]);
             } else {
                 player.sign_in(&url, "", folder.path(), "play");
             }
-            run_for(&mut [&mut player], Duration::from_millis(700));
-        }
-        let requests: Vec<_> = std::iter::from_fn(|| silent.accept().ok()).collect();
-        assert_eq!(requests.len(), 1, "the load first: {load_first}");
+        };
+        call(&player, load_first);
+        // A new device makes its secret before it asks, and a busy machine takes a while for that. The first request
+        // is held open: closing it would end that sign-in, and the other call would try for itself.
+        let started = Instant::now();
+        let _first = loop {
+            if let Ok((request, _)) = silent.accept() {
+                break request;
+            }
+            assert!(started.elapsed() < SOON, "no sign-in, the load first: {load_first}");
+            run_for(&mut [&mut player], Duration::from_millis(4));
+        };
+        call(&player, !load_first);
+        run_for(&mut [&mut player], Duration::from_millis(700));
+        let second = silent.accept().map(|_| ());
+        assert!(
+            second.is_err_and(|err| err.kind() == std::io::ErrorKind::WouldBlock),
+            "a second sign-in, the load first: {load_first}"
+        );
     }
 }
 
