@@ -233,7 +233,10 @@ fn split_processes_register_play_checkpoint_lose_a_server_and_restore_elsewhere(
     w.gss.push(game_server(gs2_dir.path(), "gs-2", &ps_url));
     let fleet_ok = w.pump_until(Duration::from_secs(15), |w| {
         let fleet = handle.service.fleet.lock();
-        registered(&w.gss[0]) && fleet.server("gs-1").is_none_or(|s| s.state == ServerState::Dead)
+        // gs-2 alive too: a stall of the test's thread can let its 2 s lease run out, until its next heartbeat.
+        registered(&w.gss[0])
+            && fleet.server("gs-2").is_some_and(|s| s.state == ServerState::Ready)
+            && fleet.server("gs-1").is_none_or(|s| s.state == ServerState::Dead)
     });
     assert!(fleet_ok, "gs-1 lease expired and gs-2 registered");
 
