@@ -467,6 +467,32 @@ build without password authentication. For the eight secret-loading scenarios, r
 `cargo test --locked --profile iterate -p space3d-server-secrets-tests --test it`.
 Both targets build independently of the server executable and database.
 
+For a change to the token bucket, start with
+`cargo test --locked --profile iterate -p space3d-server-admission`.
+The replication server owns the per-link buckets. The gateway chooses its
+keys and limits. Both supply the clock. Settings use protocol IDs directly
+and no longer pull in the replication drivers.
+
+Use the same benchmark script from the changed checkout in both trees.
+Run `python src/scripts/bench-crate-edits.py --server-settings` to change
+the default queue wait, then add `--parents` for the server library. Use
+`--bucket-test` to change the refill rate in a unit test. That edit only
+affects the test binary, so there is no corresponding parent rebuild.
+
+| Edit and test target | Packages before → after | Warm median before → after |
+|---|---:|---:|
+| Queue wait, server security | 203 → 95 | 2.55 → 2.34 s |
+| Queue wait, server | 258 → 259 | 13.24 → 8.64 s |
+| Refill fixture, replication → server admission | 209 → 1 | 5.47 → 1.19 s |
+
+These Windows runs compared `4a69d987` with `71f14418` using the shared
+cache and five Cargo jobs. Each median pools six samples across two rounds
+with the order reversed. Eight attempts with lock waits were discarded.
+Other jobs were active. The server samples ranged from 7.98 to 43.41 s
+before and 6.70 to 22.98 s after. Treat the server timings as noisy.
+The clearest improvement is the independent refill test. With default
+features disabled, the security package count fell from 198 to 54.
+
 The server still exposes `space3d_server::config`, `space3d_server::security` and
 `space3d_server::game::RoomSpec`. Run `cargo test --locked --profile iterate -p space3d-server`
 to check the integration with the room manager and player service.

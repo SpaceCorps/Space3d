@@ -6,7 +6,7 @@ namespace Space3d;
 
 internal static class Wire
 {
-    public const ulong Hash = 0x17154f589277c700;
+    public const ulong Hash = 0xca5659c3863df882;
     public const int MaxActions = 32;
     public const int MaxEvents = 1024;
     public const int MaxRows = 16384;
@@ -51,6 +51,7 @@ internal static class Wire
     public const int NetOnline = 2;
     public const int NetReconnecting = 3;
     public const int NetSearching = 4;
+    public const int NetLobby = 5;
     public const int NetCame = 1;
     public const int NetWent = 2;
     public const int NetChanged = 3;
@@ -103,6 +104,14 @@ internal static class Op
     public const uint NetMyScore = 19;
     /// <summary>url text, name text, profile text, folder text, mode text</summary>
     public const uint NetMatch = 20;
+    /// <summary>url text, name text, profile text, folder text, mode text, most u32</summary>
+    public const uint NetHost = 21;
+    /// <summary>url text, name text, profile text, folder text, code text</summary>
+    public const uint NetJoin = 22;
+    /// <summary>ready u32</summary>
+    public const uint NetReady = 23;
+    /// <summary></summary>
+    public const uint NetStartLobby = 24;
     /// <summary>path text, from u32 gives length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))</summary>
     public const uint Describe = 64;
     /// <summary>count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) gives count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3)</summary>
@@ -113,10 +122,12 @@ internal static class Op
     public const uint NetPoll = 67;
     /// <summary>id u32, state u32 gives there u32, then the bytes</summary>
     public const uint NetState = 68;
-    /// <summary>gives owns u32, status u32, reason text, name text, waited f32</summary>
+    /// <summary>gives owns u32, status u32, reason text, name text, waited f32, lobby u32</summary>
     public const uint NetAccount = 69;
     /// <summary>gives there u32, id u32, outcome u32, then text, or for DATA_SCORES: count u32, count x (rank lo u32, rank hi u32, score lo u32, score hi u32, me u32, name text)</summary>
     public const uint NetData = 70;
+    /// <summary>gives there u32, then code text, hosting u32, most u32, me lo u32, me hi u32, count u32, count x (player lo u32, player hi u32, ready u32, host u32, name text)</summary>
+    public const uint NetLobbyState = 71;
 }
 
 [StructLayout(LayoutKind.Explicit, Size = 48)]

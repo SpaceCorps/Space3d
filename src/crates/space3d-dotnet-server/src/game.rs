@@ -158,11 +158,25 @@ impl GameDefinition for CsGame {
         }
     }
 
-    /// C# games have no lobbies, and the room of one would break what a mode says: all of its players on one team,
-    /// and up to 256 of them. Teams without a match are a lobby's.
+    /// Teams without a match are a lobby's room. It keeps what its mode says: a mode without teams, whose room takes
+    /// its members (on no team) and no more players than the mode does. A mode with teams has no lobbies: its rooms
+    /// are matches, with full teams.
     fn validate_spec(&self, spec: &RoomSpec) -> Result<(), String> {
-        if spec.match_id.is_none() && !spec.teams.is_empty() {
-            return Err("this game has no lobbies".into());
+        if !spec.is_lobby() {
+            return Ok(());
+        }
+        let Some(mode) = self.modes.iter().find(|mode| mode.name == spec.mode) else {
+            return Err(format!("this game has no mode '{}'", spec.mode));
+        };
+        if mode.teams != 0 || spec.teams.len() != 1 {
+            return Err(format!("the mode '{}' has teams, so it has no lobbies", mode.name));
+        }
+        if spec.max_players > mode.seats() {
+            return Err(format!(
+                "a room of '{}' takes {} players at most",
+                mode.name,
+                mode.seats()
+            ));
         }
         Ok(())
     }
@@ -179,6 +193,7 @@ impl GameDefinition for CsGame {
             max_players: spec.max_players.into(),
             mode: spec.mode.as_ptr(),
             mode_len: spec.mode.len() as u32,
+            lobby: spec.is_lobby().into(),
         };
         let room = Room::new(self.callbacks, &info).unwrap_or_else(|e| fail(&format!("no room: {e}")));
         // SAFETY: promised to `new`.
@@ -197,6 +212,7 @@ impl GameDefinition for CsGame {
             room_id: spec.room_id,
             mode: spec.mode.clone(),
             started_ms: created.unwrap_or_else(|| SystemUnixClock.now_ms()),
+            lobby: spec.is_lobby(),
             ended: false,
             best: HashMap::new(),
         };
@@ -211,8 +227,8 @@ impl GameDefinition for CsGame {
             data: Data::new(info.tick_hz),
             results,
             started: false,
-            // A match of a mode without teams is one team for the player service: the game is told of none. Teams
-            // that a room has all the same (a queue of a config file with several) stay.
+            // A match or a lobby of a mode without teams is one team for the player service: the game is told of
+            // none. Teams that a room has all the same (a queue of a config file with several) stay.
             teamless: spec.teams.len() == 1 && self.modes.iter().any(|mode| mode.name == spec.mode && mode.teams == 0),
         };
         app.add_system_named(Stage::Update, "cs::room", move |ctx| rules.run(ctx));
@@ -312,7 +328,7 @@ struct Rules {
     data: Data,
     results: Results,
     started: bool,
-    /// The room is a match of a mode without teams.
+    /// The room is a match's or a lobby's, of a mode without teams.
     teamless: bool,
 }
 

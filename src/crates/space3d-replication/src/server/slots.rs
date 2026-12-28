@@ -49,8 +49,10 @@ pub(crate) struct Slot {
     pub(crate) pongs: Vec<(u16, u64, Duration)>,
     /// Downstream budget in bytes/s.
     pub(crate) down_rate: u32,
-    /// Snapshot every `divider`-th send tick (flow control halves the rate).
+    /// Snapshots at least `divider` send intervals apart (flow control halves the rate).
     pub(crate) divider: u32,
+    /// Tick of the last snapshot built for this slot.
+    pub(crate) snapshot_tick: Tick,
     /// Backlog above `backlog_kick_bytes` since.
     pub(crate) backlog_high_since: Option<Duration>,
     /// Latest `InputWindow::view_delay_q8` (lag compensation).
@@ -95,6 +97,7 @@ impl Slot {
             pongs: Vec::new(),
             down_rate: config.client_bandwidth,
             divider: 1,
+            snapshot_tick: Tick::ZERO,
             backlog_high_since: None,
             view_delay_q8: 0,
             interest_hint: None,

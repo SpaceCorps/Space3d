@@ -96,7 +96,7 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
             var made = (NetRoom)Activator.CreateInstance(game.Protocol.Room)!;
             var hosted = new HostedRoom(made, game.Protocol);
             var mode = info->ModeLength == 0 ? "play" : Encoding.UTF8.GetString(info->Mode, (int)info->ModeLength);
-            made.Attach(hosted, game.Protocol, info->Room, info->Seed, info->TickHz, mode);
+            made.Attach(hosted, game.Protocol, info->Room, info->Seed, info->TickHz, mode, info->Lobby != 0);
             *room = GCHandle.ToIntPtr(GCHandle.Alloc(hosted));
             return 0;
         }

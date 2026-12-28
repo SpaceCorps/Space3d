@@ -6406,6 +6406,7 @@ dependencies = [
  "space3d-replication-protocol",
  "space3d-replication-schema",
  "space3d-replication-transport",
+ "space3d-server-admission",
  "thiserror 2.0.21",
  "tracing",
  "web-time",
@@ -6602,6 +6603,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-server-admission"
+version = "0.2.0"
+
+[[package]]
 name = "space3d-server-load"
 version = "0.2.0"
 dependencies = [
@@ -6664,7 +6669,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "space3d-replication",
+ "space3d-replication-protocol",
+ "space3d-server-admission",
  "space3d-tasks",
  "tempfile",
  "thiserror 2.0.21",

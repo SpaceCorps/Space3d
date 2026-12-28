@@ -10,7 +10,7 @@ use crate::game::RoomSpec;
 use crate::gs::fleet::{FleetDown, FleetUp, Heartbeat, OpOrigin, ServerRegistration};
 use crate::gs::rooms::{RoomOrigin, RoomStatus};
 use space3d_replication::{PlayerId, RoomId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Server liveness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +207,8 @@ pub struct FleetRegistry {
     rooms: BTreeMap<RoomId, RoomEntry>,
     fences: BTreeMap<RoomId, Fence>,
     presence: BTreeMap<PlayerId, RoomId>,
+    /// Who has been in each lobby's room, for as long as the room is known (see [`Self::has_been_in_lobby_room`]).
+    lobby_visits: BTreeSet<(RoomId, PlayerId)>,
     reservations: Vec<Reservation>,
     lease_ttl_ms: i64,
     /// Orphaned rooms are forgotten after this (their checkpoints are too old to restore).
@@ -229,6 +231,7 @@ impl FleetRegistry {
             rooms: BTreeMap::new(),
             fences: BTreeMap::new(),
             presence: BTreeMap::new(),
+            lobby_visits: BTreeSet::new(),
             reservations: Vec::new(),
             lease_ttl_ms,
             orphan_ttl_ms,
@@ -448,6 +451,10 @@ impl FleetRegistry {
                 Vec::new()
             }
             FleetUp::PlayerJoined { room_id, player } => {
+                let spec = self.rooms.get(&room_id).and_then(|e| e.spec.as_ref());
+                if spec.is_some_and(RoomSpec::is_lobby) {
+                    self.lobby_visits.insert((room_id, player));
+                }
                 // A rejoin (resume / new link) is not a new seat.
                 let fresh = self.presence.insert(player, room_id) != Some(room_id);
                 // The seat moves from the reservation to presence (the room's own reservation
@@ -567,6 +574,7 @@ impl FleetRegistry {
         self.fences
             .retain(|room, f| *room != id || f.origin != RoomOrigin::Unknown);
         self.presence.retain(|_, r| *r != id);
+        self.lobby_visits.retain(|(room, _)| *room != id);
         self.reservations.retain(|r| r.room != Some(id));
         self.recount_reserved();
     }
@@ -634,6 +642,11 @@ impl FleetRegistry {
     pub fn room_of(&self, player: PlayerId) -> Option<(RoomId, String)> {
         let room = self.presence.get(&player)?;
         self.rooms.get(room).map(|e| (*room, e.server.clone()))
+    }
+
+    /// Whether `player` has been in the lobby's room `room`.
+    pub fn has_been_in_lobby_room(&self, room: RoomId, player: PlayerId) -> bool {
+        self.lobby_visits.contains(&(room, player))
     }
 
     /// A room entry.

@@ -4,7 +4,7 @@
 use super::netaddr::Cidr;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use space3d_replication::PlayerId;
+use space3d_replication_protocol::PlayerId;
 use std::net::IpAddr;
 use std::sync::Arc;
 
