@@ -37,6 +37,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       ref: ${{ steps.tag.outputs.ref }}
+      runtimes: ${{ steps.tag.outputs.runtimes }}
     steps:
       - id: tag
         env:
@@ -45,7 +46,9 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"; exit 0; fi
           # Release can fail before it publishes: then there is nothing to add to, and this fails too.
-          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName
+          runtimes=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq \
+            '[.assets[] | select(.name | startswith("space3d-runtime-")) | {key: .name, value: .digest}] | from_entries | @json')
+          echo "runtimes=$runtimes" >> "$GITHUB_OUTPUT"
           { echo "tag=$TAG"; echo "ref=refs/tags/$TAG"; } >> "$GITHUB_OUTPUT"
 
   build:
@@ -87,6 +90,8 @@ jobs:
         env:
           # Also applies to past tags whose manifest reader uses the Windows default encoding.
           PYTHONUTF8: "1"
+          TAG: ${{ needs.which.outputs.tag }}
+          RUNTIMES: ${{ needs.which.outputs.runtimes }}
         shell: bash
         run: |
           set -eu
@@ -97,6 +102,52 @@ jobs:
             export GIT_CONFIG_VALUE_0
           fi
           git rev-parse --verify HEAD
+          # A tagged checkout may predate this workflow. Use its staging API without
+          # --archive so existing Rust SDKs keep their exact bytes and filenames.
+          if [[ -n "$TAG" && "${{ matrix.part }}" == native ]]; then
+            sdk=$(python3 - <<'PY'
+          import hashlib, json, os, shutil, subprocess, tempfile, urllib.request, zipfile
+          from pathlib import Path
+          from urllib.parse import quote
+
+          assets = json.loads(os.environ["RUNTIMES"])
+          rid = {"Windows": "win-x64", "Linux": "linux-x64", "macOS": "osx-arm64"}[os.environ["RUNNER_OS"]]
+          name = f"space3d-runtime-{rid}.zip"
+          if rid == "win-x64" and "space3d-runtime-win-x64-signed.zip" in assets:
+              name = "space3d-runtime-win-x64-signed.zip"
+          if name not in assets:
+              raise SystemExit(0)
+
+          tag = os.environ["TAG"]
+          url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/{quote(tag, safe="")}/{name}'
+          archive = Path("src/dotnet/artifacts/bundle") / name
+          archive.parent.mkdir(parents=True, exist_ok=True)
+          with urllib.request.urlopen(url, timeout=120) as src, archive.open("xb") as dest:
+              shutil.copyfileobj(src, dest)
+          with archive.open("rb") as src:
+              if "sha256:" + hashlib.file_digest(src, "sha256").hexdigest() != assets[name]:
+                  raise SystemExit(f"Release digest mismatch for {name}")
+          sdk = tempfile.mkdtemp(prefix="published-sdk-", dir=os.environ["RUNNER_TEMP"])
+          with zipfile.ZipFile(archive) as package:
+              manifest = json.loads(package.read("manifest.json"))
+              if manifest["commit"] != subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip():
+                  raise SystemExit(f"{name} was not built from {tag}")
+              if manifest["rustc"] != subprocess.check_output(["rustc", "-vV"], text=True).strip():
+                  raise SystemExit(f"{name} requires a different Rust compiler")
+              package.extractall(sdk)
+          print(sdk)
+          PY
+            )
+            if [[ -n "$sdk" ]]; then
+              # desktop_runtime.py checks every extracted file against the manifest.
+              export SPACE3D_RUNTIME_SDK="$sdk"
+              cd src/dotnet
+              bash tools/build-engine.sh native
+              "${SPACE3D_DOTNET:-dotnet}" build src/Space3d.Testing -c Release --nologo
+              node tools/pack.mjs native
+              exit 0
+            fi
+          fi
           bash src/dotnet/tools/bundle.sh "${{ matrix.part }}"
       - uses: actions/upload-artifact@v7
         with:
@@ -301,7 +352,14 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { path: src/dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
       - name: The Rust SDK, .NET SDK and desktop player carry identical engines
-        run: python3 src/dotnet/tools/desktop_runtime.py --verify win-x64 linux-x64 osx-arm64
+        run: |
+          cd src/dotnet/artifacts/bundle
+          # The tagged verifier expects the original Windows filename.
+          if [[ -f space3d-runtime-win-x64-signed.zip ]]; then
+            ln space3d-runtime-win-x64-signed.zip space3d-runtime-win-x64.zip
+            trap 'rm space3d-runtime-win-x64.zip' EXIT
+          fi
+          python3 ../../tools/desktop_runtime.py --verify win-x64 linux-x64 osx-arm64
       - name: Checksums for individual desktop SDK downloads
         working-directory: src/dotnet/artifacts/bundle
         run: |
@@ -312,7 +370,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.which.outputs.tag }}
-        run: gh release upload "$TAG" src/dotnet/artifacts/bundle/space3d-dotnet-* src/dotnet/artifacts/bundle/space3d-runtime-*.zip* --clobber
+        working-directory: src/dotnet/artifacts/bundle
+        run: |
+          # A local publication may have finished while the matrix was running.
+          # Recheck before writing, and never clobber any runtime or its checksum.
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          release = json.loads(subprocess.check_output(["gh", "release", "view", tag, "--json", "assets"]))
+          assets = {asset["name"]: asset["digest"] for asset in release["assets"]}
+          missing = []
+          for sdk in Path.cwd().glob("space3d-runtime-*.zip"):
+              name = sdk.name
+              if name == "space3d-runtime-win-x64.zip" and "space3d-runtime-win-x64-signed.zip" in assets:
+                  raise SystemExit("Signed Windows runtime appeared during this run. Start a new run.")
+              checksum = name + ".sha256"
+              if name in assets:
+                  if assets[name] != "sha256:" + Path(checksum).read_text().split()[0]:
+                      raise SystemExit(f"Published {name} differs. Start a new run.")
+              elif checksum in assets:
+                  raise SystemExit(f"Orphaned {checksum}. Check the release before uploading.")
+              else:
+                  missing.append(name)
+              if checksum not in assets:
+                  missing.append(checksum)
+          if missing:
+              subprocess.run(["gh", "release", "upload", tag, *missing], check=True)
+          PY
+          gh release upload "$TAG" space3d-dotnet-* --clobber
 
   # The part for iOS, added after the others, with its line in the sums. Its job needs a Mac and an Xcode that the
   # runner's image has as a release candidate only: when one of them is missing, the release has the other parts all
