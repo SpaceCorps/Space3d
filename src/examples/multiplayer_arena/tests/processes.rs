@@ -17,7 +17,7 @@
 
 mod common;
 
-use common::{Proc, Server, bot, free_port, http_get, server_cmd, wait_ready};
+use common::{PortTaken, Proc, Server, bot, free_port, http_get, on_free_ports, server_cmd, wait_ready};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -144,6 +144,10 @@ struct Split {
 impl Split {
     /// Start every process, `extra_env` set on each, and wait until all are ready.
     fn start(extra_env: &[(&str, &str)]) -> Self {
+        on_free_ports(|| Self::try_start(extra_env))
+    }
+
+    fn try_start(extra_env: &[(&str, &str)]) -> Result<Self, PortTaken> {
         let dir = tempfile::tempdir().unwrap();
         let queues = r#"[{ name = "arena", mode = "arena", teams = 1, team_size = 16, min_players = 1, max_wait = "5s", backfill = true, params = { persistent = "true" } }]"#;
         let fleet_token = "process-test-fleet-token-0123456789";
@@ -165,7 +169,7 @@ impl Split {
             .env("SPACE3D__ADMIN__BIND", format!("127.0.0.1:{ps_admin}"));
         common(&mut cmd);
         let mut ps = Proc::spawn("player-service", cmd);
-        wait_ready(&mut ps, ps_admin, "player service");
+        wait_ready(&mut ps, ps_admin, "player service")?;
         let mut game_servers: Vec<GameServer> = ["gs-1", "gs-2"]
             .into_iter()
             .map(|id| {
@@ -192,14 +196,14 @@ impl Split {
             })
             .collect();
         for gs in &mut game_servers {
-            wait_ready(&mut gs.proc, gs.admin, "game server");
+            wait_ready(&mut gs.proc, gs.admin, "game server")?;
         }
-        Self {
+        Ok(Self {
             ps,
             ps_url: format!("http://127.0.0.1:{ps_port}"),
             game_servers,
             _dir: dir,
-        }
+        })
     }
 
     /// Wait until one room holds `players`: `(index of its game server, room id)`.

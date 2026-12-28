@@ -3,9 +3,11 @@
 //! them.
 #![allow(dead_code)]
 
+use std::hash::{BuildHasher, RandomState};
 use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -13,18 +15,18 @@ use std::time::{Duration, Instant};
 ///
 /// Not `bind(0)`: that hands out an ephemeral port, which the OS may give to any outbound
 /// connection (readiness polls, bot WebSockets, other suites) before the child binds it. Ports
-/// come from below the ephemeral range (macOS/BSD 49152+, Linux 32768+), spread by pid so
-/// parallel test binaries don't overlap, and unique within this process via a counter; each
-/// candidate is checked to be bindable right now.
+/// come from below the ephemeral range (macOS/BSD 49152+, Linux 32768+), from a random place in
+/// it for each test process (cargo-nextest runs the tests side by side, one process each), and
+/// unique within this process via a counter; each candidate is checked to be bindable right now.
 pub fn free_port() -> u16 {
     use std::sync::atomic::{AtomicU16, Ordering};
     const BASE: u16 = 20_000;
     const SPAN: u16 = 12_000; // 20000..32000
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    let offset = (std::process::id() % 97) as u16 * 120;
+    static OFFSET: LazyLock<u16> = LazyLock::new(|| (RandomState::new().hash_one(0) % u64::from(SPAN)) as u16);
     for _ in 0..SPAN {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let port = BASE + (offset + n) % SPAN;
+        let port = BASE + (*OFFSET + n % SPAN) % SPAN;
         if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
             return port;
         }
@@ -201,22 +203,45 @@ pub fn ready(admin: u16) -> bool {
     http_get(admin, "/readyz").is_some_and(|(ok, _)| ok)
 }
 
-/// Wait until `proc`'s `/readyz` (on `admin`) answers 200.
+/// A server that was started found a port it was to bind taken: [`free_port`] only finds one that is free at that
+/// moment, so a start with other ports may do better. Holds what the server printed.
+pub struct PortTaken(pub String);
+
+/// Run `start`, and again with other ports while one it picked was taken in the meantime.
+pub fn on_free_ports<T>(mut start: impl FnMut() -> Result<T, PortTaken>) -> T {
+    let mut taken = String::new();
+    for _ in 0..5 {
+        match start() {
+            Ok(started) => return started,
+            Err(PortTaken(output)) => {
+                eprintln!("a port was taken between picking and binding it, starting again:\n{output}");
+                taken = output;
+            }
+        }
+    }
+    panic!("five starts found a port taken; the last one:\n{taken}");
+}
+
+/// Wait until `proc`'s `/readyz` (on `admin`) answers 200, or it says that a port it was to bind is taken.
 ///
 /// Generous deadline: a debug-build server starting next to a busy machine (parallel suites,
 /// other builds; load averages of 30+) has taken over 15 s to become ready. A server that is
-/// actually broken still fails the test, just later. A server that already exited (e.g. its
-/// port was taken) fails at once, and either way the failure carries the process's output:
-/// "did not become ready" alone cannot tell a crash from a slow start.
-pub fn wait_ready(proc: &mut Proc, admin: u16, what: &str) {
+/// actually broken still fails the test, just later. A server that already exited fails at once,
+/// and either way the failure carries the process's output: "did not become ready" alone cannot
+/// tell a crash from a slow start.
+pub fn wait_ready(proc: &mut Proc, admin: u16, what: &str) -> Result<(), PortTaken> {
     let end = Instant::now() + Duration::from_secs(60);
     while !ready(admin) {
-        if let Some(status) = proc.exited() {
-            panic!(
-                "{what} exited ({status}) before it became ready; output:
-{}",
-                proc.output()
-            );
+        if proc.exited().is_some() {
+            // Also the lines that the readers had not yet taken.
+            let status = proc.wait(Duration::from_secs(5)).expect("it has exited");
+            let output = proc.output();
+            // "Address already in use" of Linux and macOS, and Windows's word for it.
+            let in_use = ["os error 98)", "os error 48)", "os error 10048)"];
+            if output.contains("failed to bind") && in_use.iter().any(|error| output.contains(error)) {
+                return Err(PortTaken(output));
+            }
+            panic!("{what} exited ({status}) before it became ready; output:\n{output}");
         }
         assert!(
             Instant::now() < end,
@@ -226,6 +251,7 @@ pub fn wait_ready(proc: &mut Proc, admin: u16, what: &str) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    Ok(())
 }
 
 pub fn wait_exit(child: &mut Child, deadline: Duration) -> Option<ExitStatus> {
@@ -270,6 +296,10 @@ pub struct Server {
 impl Server {
     /// Start with extra `SPACE3D__*` overrides and wait for `/readyz`.
     pub fn start(extra_env: &[(&str, &str)]) -> Self {
+        on_free_ports(|| Self::try_start(extra_env))
+    }
+
+    fn try_start(extra_env: &[(&str, &str)]) -> Result<Self, PortTaken> {
         let dir = tempfile::tempdir().unwrap();
         let (port, admin) = (free_port(), free_port());
         let mut cmd = server_cmd(dir.path());
@@ -281,13 +311,13 @@ impl Server {
             cmd.env(k, v);
         }
         let mut proc = Proc::spawn("server", cmd);
-        wait_ready(&mut proc, admin, "server");
-        Self {
+        wait_ready(&mut proc, admin, "server")?;
+        Ok(Self {
             proc,
             port,
             admin,
             _dir: dir,
-        }
+        })
     }
 
     /// SIGTERM and wait for the drain; the exit status (output: `self.proc`).
