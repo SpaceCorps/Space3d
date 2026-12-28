@@ -18,7 +18,9 @@ if (!process.argv[2]) {
   process.exit(1);
 }
 const app = path.resolve(process.argv[2]);
-const id = execFileSync("plutil", ["-extract", "CFBundleIdentifier", "raw", path.join(app, "Info.plist")], { encoding: "utf8" }).trim();
+// The app's own ID, the game's. `-o -`: plutil prints it, and leaves the file as it is.
+const plist = path.join(app, "Info.plist");
+const id = execFileSync("plutil", ["-extract", "CFBundleIdentifier", "raw", "-o", "-", plist], { encoding: "utf8" }).trim();
 const program = path.basename(app, ".app");
 const pictures = path.join(artifacts, "pictures");
 const stdout = path.join(pictures, "ios-stdout.log"), stderr = path.join(pictures, "ios-stderr.log");
