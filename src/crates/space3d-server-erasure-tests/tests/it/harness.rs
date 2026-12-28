@@ -23,6 +23,8 @@ pub fn secrets() -> Secrets {
 
 pub struct Ps {
     pub app: App,
+    /// Where a game server of the same process keeps its files; goes after the app.
+    _data: tempfile::TempDir,
     pub url: String,
     pub clock: ManualUnixClock,
     pub http: Http,
@@ -34,11 +36,23 @@ impl Ps {
     }
 
     pub fn start_with(db: &Db, secrets: Secrets) -> Self {
+        Self::start_as(Role::PlayerService, db, secrets)
+    }
+
+    /// A player service with a game server in the same process, as games ship it.
+    pub fn start_all_in_one(db: &Db) -> Self {
+        Self::start_as(Role::AllInOne, db, secrets())
+    }
+
+    fn start_as(role: Role, db: &Db, secrets: Secrets) -> Self {
+        let data = tempfile::tempdir().expect("a folder");
         let mut config = ServerConfig {
-            role: Role::PlayerService,
+            role,
             server_id: "ps-test".into(),
             ..Default::default()
         };
+        config.game.bind = "127.0.0.1:0".parse().unwrap();
+        config.persistence.data_dir = data.path().to_path_buf();
         config.player_service.bind = "127.0.0.1:0".parse().unwrap();
         config.admin.bind = "127.0.0.1:0".parse().unwrap();
         config.player_service.password_auth = true;
@@ -57,6 +71,7 @@ impl Ps {
         let url = app.resources.expect::<PlayerServiceHandle>().url();
         Self {
             app,
+            _data: data,
             url,
             clock,
             http: Http::new(),

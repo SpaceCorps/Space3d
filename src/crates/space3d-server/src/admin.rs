@@ -9,7 +9,8 @@
 //! GET  /admin/v1/rooms/{id}                 RoomDetail (players, per-client rtt/bandwidth)
 //! POST /admin/v1/rooms/{id}/close           {reason}
 //! POST /admin/v1/rooms/{id}/checkpoint      force a checkpoint
-//! GET  /admin/v1/players[?q=prefix]         connected players (game server) / search (player service)
+//! GET  /admin/v1/players[?q=prefix]         connected players (game server) / accounts (player service; with `q` in
+//!                                           all-in-one too)
 //! POST /admin/v1/players/{id}/kick          {reason}
 //! DELETE /admin/v1/players/{id}             player service: delete the account and what is stored about it
 //! POST /admin/v1/bans                       {player?|cidr?, duration_s?, reason}  (player service: persisted + pushed)
@@ -342,7 +343,10 @@ struct PlayerRow {
 }
 
 async fn players(State(state): State<AdminState>, Query(q): Query<PlayersQuery>) -> Res<Vec<PlayerRow>> {
-    if let Some(rooms) = &state.rooms {
+    // A prefix searches the accounts, also where this process hosts rooms too: that is how an operator finds the one
+    // that a player asks them to delete.
+    let search = q.q.is_some() && state.players.is_some();
+    if let Some(rooms) = state.rooms.as_ref().filter(|_| !search) {
         let mut out = Vec::new();
         for s in rooms.list() {
             out.extend(s.player_ids.iter().map(|p| PlayerRow {

@@ -20,3 +20,4 @@ space3d-replication = { workspace = true, features = ["harness"] }
 space3d-tasks.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true

@@ -240,6 +240,28 @@ fn the_client_deletes_the_account_and_forgets_the_device() {
     assert_eq!(credentials(&device), Some(secret));
 }
 
+/// An all-in-one server, as games ship it: the operator finds the account that a player asks about by its name.
+#[test]
+fn an_operator_finds_an_account_by_name_and_deletes_it() {
+    let db = Db::open_in_memory();
+    let ps = Ps::start_all_in_one(&db);
+    let client = ps.guest(&DeviceCredentials::generate(), "Annika");
+    let id = client.session().unwrap().profile.player_id;
+    let (status, found) = ps.admin(Method::GET, "/admin/v1/players?q=Ann", None);
+    assert_eq!(status, 200, "{found}");
+    assert!(found.contains(&id.to_string()), "{found}");
+    // Without a prefix it lists who is in a room, as before.
+    assert_eq!(ps.admin(Method::GET, "/admin/v1/players", None), (200, "[]".into()));
+    assert_eq!(
+        ps.admin(Method::DELETE, &format!("/admin/v1/players/{id}"), None).0,
+        204
+    );
+    assert_eq!(
+        ps.admin(Method::GET, "/admin/v1/players?q=Ann", None),
+        (200, "[]".into())
+    );
+}
+
 /// A table with a column for a player is one that deletion has to know about.
 #[test]
 fn every_table_with_a_players_column_is_handled() {

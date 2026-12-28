@@ -575,7 +575,7 @@ These live on `admin.bind`.
 | `GET /admin/v1/rooms`, `GET /admin/v1/rooms/{id}` | room list and detail: phase, players, tick cost, entities |
 | `POST /admin/v1/rooms/{id}/close` | Close a room. Body: `{"reason": "…"}`, optional. |
 | `POST /admin/v1/rooms/{id}/checkpoint` | Checkpoint now. Returns 202. |
-| `GET /admin/v1/players` | connected players |
+| `GET /admin/v1/players` | connected players; with `?q=Ann`, the accounts whose name or username starts so (where the player service runs) |
 | `POST /admin/v1/players/{id}/kick` | Kick a player from every room of the server |
 | `DELETE /admin/v1/players/{id}` | PS: delete a player's account and what is stored about them ([§5.1](#51-deleting-an-account)). 204, also when asked again; 404 when there is no account of that id. |
 | `POST /admin/v1/bans`, `GET /admin/v1/bans`, `DELETE /admin/v1/bans/{id}` | Body: `{"player": "<id>"}` or `{"cidr": "10.0.0.0/8"}`, plus `"reason"` and an optional `"duration_s"`. The PS persists bans and pushes them to every GS. A player ban removes the player from every room they are in and refuses their resumes (`Disconnect(Banned)`); an IP/CIDR ban also closes connections already open from that range. |
