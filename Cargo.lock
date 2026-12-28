@@ -6168,7 +6168,7 @@ dependencies = [
 
 [[package]]
 name = "space3d-pipeline-cache"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pollster",
  "space3d-tasks",
