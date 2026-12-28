@@ -190,6 +190,16 @@ fn add_bot(app: &mut App, url: &str, name: &str, script: &[&str]) {
             if !ctx.time().tick.is_multiple_of(30) {
                 return;
             }
+            // Not before the server knows every bot: it keeps no history, so a line said before another bot joined
+            // would never reach that one.
+            let bots = ctx.resources.expect::<Bots>().0.len();
+            if ctx
+                .resources
+                .get::<ChatServer>()
+                .is_some_and(|chat| chat.names.len() < bots)
+            {
+                return;
+            }
             let mut outgoing = Vec::new();
             for bot in ctx.resources.expect_mut::<Bots>().0.iter_mut().filter(|b| b.open) {
                 if let Some(line) = bot.script.get(bot.next_line) {
