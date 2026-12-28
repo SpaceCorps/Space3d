@@ -2,10 +2,10 @@
 
 use crate::harness::{Ps, count, err, ok, row_id, secrets, stored};
 use serde_json::{Value, json};
-use space3d_db::Db;
+use space3d_db::{Db, KvStore};
 use space3d_net::Method;
 use space3d_replication::api::{PutPlayerDataRequest, RegisterRequest};
-use space3d_replication::services::DeviceCredentials;
+use space3d_replication::services::{DeviceCredentials, OnlineError};
 use space3d_replication::{MatchId, PlayerId, RoomId};
 use space3d_server::gs::fleet::DataWrite;
 use space3d_server::gs::room::{MatchResult, PlayerResult};
@@ -209,6 +209,35 @@ fn a_password_account_frees_its_name_and_forgets_its_password() {
     // The name is anyone's again.
     let new = ok(ps.client().register(&register));
     assert_ne!(new.profile.player_id, tokens.profile.player_id);
+}
+
+/// What the device keeps as its guest credentials.
+fn credentials(device: &KvStore) -> Option<DeviceCredentials> {
+    let stored = device.get::<DeviceCredentials>(DeviceCredentials::KEY).block();
+    stored.expect("task").expect("read")
+}
+
+#[test]
+fn the_client_deletes_the_account_and_forgets_the_device() {
+    let db = Db::open_in_memory();
+    let ps = Ps::start(&db);
+    let device = Db::open_in_memory().kv("space3d.device");
+    let secret = ok(DeviceCredentials::load_or_create(&device));
+    let client = ps.guest(&secret, "alice");
+    let id = client.session().unwrap().profile.player_id;
+
+    ok(client.delete_account(Some(&device)));
+    assert!(!client.is_logged_in());
+    assert_eq!(credentials(&device), None);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM accounts WHERE id = ?1", row_id(id)), 0);
+    assert_eq!(err(client.delete_account(Some(&device))), OnlineError::NotLoggedIn);
+
+    // Without the store, what it holds stays.
+    let secret = ok(DeviceCredentials::load_or_create(&device));
+    let client = ps.guest(&secret, "bob");
+    assert_ne!(client.session().unwrap().profile.player_id, id);
+    ok(client.delete_account(None));
+    assert_eq!(credentials(&device), Some(secret));
 }
 
 /// A table with a column for a player is one that deletion has to know about.

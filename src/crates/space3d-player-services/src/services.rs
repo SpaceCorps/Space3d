@@ -300,6 +300,37 @@ impl PlayerServiceClient {
         self.authed(Method::PATCH, "/v1/me".into(), Some(req))
     }
 
+    /// Delete the signed-in player's account, for good (`DELETE /v1/me`): their name, saved data, leaderboard rows and
+    /// match history. There is no undo: asking the player first is the game's job. On success the session is forgotten,
+    /// and the guest credentials kept in `device` (the store given to [`DeviceCredentials::load_or_create`]) are
+    /// removed: the next guest login makes a new account. Pass `None` when what that store holds is the key to another
+    /// account (a player who signed in with a password on a device that had played as a different guest).
+    pub fn delete_account(&self, device: Option<&space3d_db::KvStore>) -> Task<Result<(), OnlineError>> {
+        let player = self.session.lock().as_ref().map(|s| s.profile.player_id);
+        let deleted = self.authed_empty(Method::DELETE, "/v1/me".into());
+        let (session, device) = (self.session.clone(), device.cloned());
+        spawn(async move {
+            deleted
+                .wait()
+                .await
+                .unwrap_or(Err(OnlineError::Net(NetError::Closed)))?;
+            // Only what was deleted is forgotten: another player may have signed in meanwhile.
+            {
+                let mut session = session.lock();
+                if session.as_ref().map(|s| s.profile.player_id) == player {
+                    *session = None;
+                }
+            }
+            if let Some(device) = device {
+                // The account is gone either way: credentials that stay here open nothing of it.
+                if let Some(Err(e)) = device.delete(DeviceCredentials::KEY).wait().await {
+                    tracing::warn!(target: "space3d_replication::services", error = %e, "device credentials not removed");
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Read one of the player's data keys.
     pub fn get_data(&self, key: &str) -> Task<Result<PlayerDataEntry, OnlineError>> {
         self.authed(Method::GET, format!("/v1/me/data/{}", encode(key)), None::<&()>)

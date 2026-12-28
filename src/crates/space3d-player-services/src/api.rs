@@ -11,6 +11,7 @@
 //! POST /v1/auth/logout           RefreshRequest             → 204
 //! GET  /v1/me                                               → Profile
 //! PATCH /v1/me                   UpdateProfileRequest       → Profile
+//! DELETE /v1/me                                             → 204 (the account and what is stored about it)
 //! GET  /v1/me/data/{key}                                    → PlayerDataEntry
 //! PUT  /v1/me/data/{key}         PutPlayerDataRequest       → PlayerDataEntry (client_writable_keys only)
 //! POST /v1/matchmaking/tickets   MatchmakeRequest           → MatchmakeResponse
