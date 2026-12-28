@@ -671,8 +671,12 @@ mod tests {
         poll_until(&mut app, "instances", |app| instance_roots(&app.world).len() == 3);
         let spawned = app.resources.expect_mut::<AssetJobs>().take_spawned();
         assert_eq!(spawned.len(), 2);
-        let (a, b) = (spawned[0], spawned[1]);
-        assert_eq!(app.world.get::<&Transform>(a).unwrap().translation.x, 10.0);
+        // The files are read in the background and may be done in either order.
+        let at = |x: f32| {
+            let there = |e: &Entity| app.world.get::<&Transform>(*e).unwrap().translation.x == x;
+            spawned.iter().copied().find(there).unwrap()
+        };
+        let (a, b) = (at(10.0), at(20.0));
         assert_eq!(app.world.get::<&Name>(child_of(&app.world, b)).unwrap().0, "Leaf");
         assert!(
             app.world.satisfies::<&Mesh3d>(child_of(&app.world, a)),

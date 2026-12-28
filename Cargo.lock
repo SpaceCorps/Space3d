@@ -6080,7 +6080,7 @@ dependencies = [
 
 [[package]]
 name = "space3d-net-files-tests"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d-net",
  "tempfile",
@@ -6689,7 +6689,7 @@ version = "0.3.0"
 
 [[package]]
 name = "space3d-server-erasure"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "space3d-db",
@@ -6698,7 +6698,7 @@ dependencies = [
 
 [[package]]
 name = "space3d-server-erasure-tests"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6769,7 +6769,7 @@ dependencies = [
 
 [[package]]
 name = "space3d-server-page-tests"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d-core",
  "space3d-db",
@@ -6877,7 +6877,7 @@ dependencies = [
 
 [[package]]
 name = "space3d-tasks-tests"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d-tasks",
 ]
