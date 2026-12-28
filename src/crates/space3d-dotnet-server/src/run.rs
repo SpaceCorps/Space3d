@@ -2,7 +2,9 @@
 
 use crate::abi::Callbacks;
 use crate::{CsGame, check_deployment};
+use space3d_server::config::QueueConfig;
 use space3d_server::{GameDefinition, NoGame, ServerError, ServerMain};
+use std::fmt::Write;
 
 /// The built-in settings of `Space3d.Server`, under `--config` and `SPACE3D__SECTION__KEY`.
 pub const DEFAULTS: &str = include_str!("defaults.toml");
@@ -18,7 +20,10 @@ pub(crate) fn run(game: Option<Callbacks>, args: &[u8]) -> u8 {
     match game {
         // SAFETY: promised to `s3ds_run`.
         Some(callbacks) => match unsafe { CsGame::new(callbacks) } {
-            Ok(game) => serve(ServerMain::from_args(game, list, Some(DEFAULTS)), asks),
+            Ok(game) => {
+                let defaults = defaults(&game.queues());
+                serve(ServerMain::from_args(game, list, Some(&defaults)), asks)
+            }
             Err(error) => {
                 eprintln!("Space3d.Server: {error}");
                 2
@@ -30,6 +35,28 @@ pub(crate) fn run(game: Option<Callbacks>, args: &[u8]) -> u8 {
             2
         }
     }
+}
+
+/// The built-in settings with the queues of the game's modes, so that `[[matchmaking.queues]]` of a config file
+/// replace those. Their names need no escapes ([`CsGame`] takes no other).
+fn defaults(queues: &[QueueConfig]) -> String {
+    let mut text = DEFAULTS.to_owned();
+    for queue in queues {
+        let QueueConfig {
+            name,
+            mode,
+            teams,
+            team_size,
+            min_players,
+            ..
+        } = queue;
+        let _ = write!(
+            text,
+            "\n[[matchmaking.queues]]\nname = \"{name}\"\nmode = \"{mode}\"\nteams = {teams}\n\
+             team_size = {team_size}\nmin_players = {min_players}\n"
+        );
+    }
+    text
 }
 
 /// Whether these arguments ask something and start no server, so that no game is needed.
