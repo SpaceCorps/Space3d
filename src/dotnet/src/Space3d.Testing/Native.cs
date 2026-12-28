@@ -9,20 +9,8 @@ internal static unsafe partial class Native
 
     static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Find);
 
-    /// <summary>SPACE3D_NATIVE, or next to this program, or artifacts/native above it.</summary>
-    static nint Find(string name, Assembly assembly, DllImportSearchPath? _)
-    {
-        if (name != Library) return 0;
-        if (Environment.GetEnvironmentVariable("SPACE3D_NATIVE") is { Length: > 0 } given) return NativeLibrary.Load(given);
-        var file = OperatingSystem.IsWindows() ? $"{Library}.dll" : OperatingSystem.IsMacOS() ? $"lib{Library}.dylib" : $"lib{Library}.so";
-        if (File.Exists(Path.Combine(AppContext.BaseDirectory, file))) return NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, file));
-        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder != null; folder = folder.Parent)
-        {
-            var path = Path.Combine(folder.FullName, "artifacts", "native", file);
-            if (File.Exists(path)) return NativeLibrary.Load(path);
-        }
-        throw new DllNotFoundException($"{file} is not there. It comes with the bundle, or from tools/build-engine.sh native.");
-    }
+    static nint Find(string name, Assembly assembly, DllImportSearchPath? _) =>
+        name == Library ? DesktopRuntime.Load(assembly) : 0;
 
     [LibraryImport(Library)] public static partial nint s3d_new(delegate* unmanaged[Cdecl]<nint, int> start, delegate* unmanaged[Cdecl]<nint, int> tick, nint who);
     [LibraryImport(Library)] public static partial void s3d_free(nint app);

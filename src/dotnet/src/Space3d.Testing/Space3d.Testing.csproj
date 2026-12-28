@@ -5,6 +5,7 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../DesktopRuntime.cs" />
     <ProjectReference Include="../Space3d/Space3d.csproj" />
   </ItemGroup>
 </Project>
