@@ -1114,6 +1114,7 @@ fn galley_from_rows(
     elided: bool,
     intrinsic_size: Vec2,
 ) -> Galley {
+    let legacy = super::legacy_metrics();
     let mut first_row_min_height = job.first_row_min_height;
     let mut cursor_y = 0.0;
 
@@ -1131,17 +1132,13 @@ fn galley_from_rows(
         for glyph in &mut row.glyphs {
             let format = &job.sections[glyph.section_index as usize].format;
 
-            // `font_ascent` is the ascent of the *primary* face, i.e. this row's
-            // baseline. Every glyph goes on it, whichever fallback face it came from,
-            // so that mixed scripts (latin and CJK, say) share one baseline.
-            glyph.pos.y = glyph.font_ascent
-                // Apply valign to the difference in height of the entire row,
-                // and the line height of this glyph (which is the font height, unless explicitly set):
-                + format.valign.to_factor() * (max_row_height - glyph.line_height)
-                // If the line height was set explicitly (e.g. taller than the font),
-                // we always center the text within that line height, like CSS does.
-                // When `line_height` is not set, this is zero.
-                + 0.5 * (glyph.line_height - glyph.font_height);
+            let valign = format.valign.to_factor() * (max_row_height - glyph.line_height);
+            glyph.pos.y = if legacy {
+                glyph.font_face_ascent + valign + 0.5 * (glyph.font_height - glyph.font_face_height)
+            } else {
+                // All faces share the primary baseline. Center an explicit line height.
+                glyph.font_ascent + valign + 0.5 * (glyph.line_height - glyph.font_height)
+            };
 
             glyph.pos.y = point_scale.round_to_pixel(glyph.pos.y);
         }
@@ -1246,11 +1243,12 @@ fn tessellate_row(
     tessellate_glyphs(point_scale, job, row, &mut mesh);
     let glyph_vertex_end = mesh.vertices.len();
 
+    let legacy = super::legacy_metrics();
     if format_summary.any_underline {
         add_row_hline(point_scale, row, &mut mesh, |glyph| {
             let format = &job.sections[glyph.section_index as usize].format;
             let stroke = format.underline;
-            let y = glyph.font_rect().bottom();
+            let y = if legacy { glyph.logical_rect() } else { glyph.font_rect() }.bottom();
             (stroke, y)
         });
     }
@@ -1259,7 +1257,7 @@ fn tessellate_row(
         add_row_hline(point_scale, row, &mut mesh, |glyph| {
             let format = &job.sections[glyph.section_index as usize].format;
             let stroke = format.strikethrough;
-            let y = glyph.font_rect().center().y;
+            let y = if legacy { glyph.logical_rect() } else { glyph.font_rect() }.center().y;
             (stroke, y)
         });
     }
@@ -1330,12 +1328,13 @@ fn add_row_backgrounds(
         }
     };
 
+    let legacy = super::legacy_metrics();
     let mut run_start: Option<(&TextFormat, Rect)> = None;
     let mut last_rect = Rect::NAN;
 
     for glyph in &row.glyphs {
         let format = &job.sections[glyph.section_index as usize].format;
-        let rect = glyph.font_rect();
+        let rect = if legacy { glyph.logical_rect() } else { glyph.font_rect() };
 
         if !has_background(format) {
             end_run(run_start.take(), last_rect.right());

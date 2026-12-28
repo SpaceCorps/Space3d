@@ -45,6 +45,40 @@ impl Rules for Pointers {
     }
 }
 
+/// Binary API major in the upper 16 bits, backward-compatible minor in the lower 16.
+#[unsafe(no_mangle)]
+pub extern "C" fn s3d_abi_version() -> u32 {
+    1 << 16
+}
+
+/// Native extensions must use the exact same copies of these crates as the engine.
+/// Only the C functions above and below are a stable binary interface.
+#[cfg(feature = "sdk")]
+pub mod sdk {
+    /// Build capability only. The driver and GPU must also support DLSS.
+    pub const DLSS_COMPILED: bool = cfg!(all(
+        feature = "sdk",
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ));
+    #[cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")))]
+    pub use ash;
+    pub use bytemuck;
+    pub use egui;
+    pub use postcard;
+    pub use reqwest;
+    pub use serde;
+    pub use serde_json;
+    pub use space3d as engine;
+    pub use space3d_render_geometry as geometry;
+    pub use space3d_render_pipeline as pipeline;
+    pub use space3d_replication as replication;
+    pub use space3d_server as server;
+    pub use tracing;
+    pub use tracing_log;
+    pub use tracing_subscriber;
+}
+
 /// The layout this engine was built with.
 #[unsafe(no_mangle)]
 pub extern "C" fn s3d_hash() -> u64 {

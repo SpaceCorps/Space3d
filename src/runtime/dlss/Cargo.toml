@@ -1,0 +1,27 @@
+[workspace]
+members = ["ash", "wgpu", "sdk"]
+resolver = "3"
+
+[package]
+name = "space3d-dlss"
+version = "0.4.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sdk = { path = "sdk" }
+wgpu = { path = "wgpu" }
+dlss_wgpu = "=7.0.0"
+uuid = "1"
+
+# The provider must use the exact same Vulkan and wgpu types as the engine.
+[patch.crates-io]
+ash = { path = "ash" }
+wgpu = { path = "wgpu" }
+
+[profile.dlss]
+inherits = "release"
+debug = 0

@@ -586,7 +586,7 @@ impl Renderer {
                 None => (&scene, generation),
             };
             #[cfg(all(
-                feature = "dlss",
+                any(feature = "dlss", feature = "dlss-provider"),
                 target_arch = "x86_64",
                 any(target_os = "windows", target_os = "linux")
             ))]
@@ -610,13 +610,13 @@ impl Renderer {
             };
             let input = PostGroupInput {
                 #[cfg(all(
-                    feature = "dlss",
+                    any(feature = "dlss", feature = "dlss-provider"),
                     target_arch = "x86_64",
                     any(target_os = "windows", target_os = "linux")
                 ))]
                 resolved: resolved.as_ref().map(|(v, g)| (v, *g)),
                 #[cfg(not(all(
-                    feature = "dlss",
+                    any(feature = "dlss", feature = "dlss-provider"),
                     target_arch = "x86_64",
                     any(target_os = "windows", target_os = "linux")
                 )))]

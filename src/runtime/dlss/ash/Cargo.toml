@@ -1,0 +1,8 @@
+[package]
+name = "ash"
+version = "0.38.0+1.3.281"
+edition = "2024"
+publish = false
+
+[dependencies]
+sdk = { path = "../sdk" }

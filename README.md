@@ -16,12 +16,31 @@ Build a scene in the editor, render it with **wgpu**, and test gameplay one tick
 
 ## Quickstart
 
+For desktop games, download the **Rust runtime SDK** and CLI for your platform from
+[Space3D 0.4.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.4.0).
+Verify the archive checksum and, on Windows, the publisher signature on the engine.
+Extract the SDK, set `SPACE3D_SDK` to its absolute path and install Rust with rustup and Python 3.11+.
+
+```sh
+space3d new pilot --runtime
+cd pilot
+python build.py --test
+python build.py --run
+```
+
+Change `game.rs` and run the test again. Add `--release` to optimize gameplay.
+The engine stays optimized in both modes. The [runtime guide](src/runtime/README.md)
+also covers native Rust extensions, which require the SDK's exact compiler.
+For C#, use the [.NET SDK](src/dotnet/README.md) from the same release.
+
+### Build from source
+
 Install [Rust](https://rustup.rs/) 1.98 or newer. On Linux, install the [native development libraries](src/docs/platforms.md#desktop) first.
 Use a [prebuilt CLI](https://github.com/SpaceCorps/Space3d/releases/latest) or build it from source with Cargo.
 
 ```sh
-cargo install --locked --git https://github.com/SpaceCorps/Space3d --tag v0.3.0 space3d-cli
-space3d new my_game --rev v0.3.0
+cargo install --locked --git https://github.com/SpaceCorps/Space3d --tag v0.4.0 space3d-cli
+space3d new my_game --rev v0.4.0
 cd my_game
 space3d run
 ```
@@ -43,8 +62,8 @@ The [getting started guide](src/docs/getting-started.md) walks through the gener
 
 ## Use the same release across projects
 
-The CLI and the engine are separate dependencies. The quickstart pins both to
-[v0.3.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.3.0). Pass `--rev v0.3.0`
+The CLI and the engine are separate dependencies. The source example pins both to
+[v0.4.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.4.0). Pass `--rev v0.4.0`
 to `space3d new` with any template to pin the engine and its text layout patch together.
 
 For an existing Rust workspace, keep your feature selections and use the same Git URL
@@ -53,10 +72,10 @@ default engine features can use the following entries in its root `Cargo.toml`.
 
 ```toml
 [workspace.dependencies]
-space3d = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.3.0" }
+space3d = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.4.0" }
 
 [patch.crates-io]
-epaint = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.3.0" }
+epaint = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.4.0" }
 ```
 
 Member crates can then use `space3d.workspace = true` in `[dependencies]`.
@@ -131,10 +150,6 @@ is available. Use [Storybook](src/docs/storybook.md) to isolate a scene or mater
 
 See the [platform setup guide](src/docs/platforms.md) for the WebAssembly toolchain, Android SDK and NDK,
 and Xcode on macOS. The [web build guide](src/docs/web-size.md) covers compression and hosting.
-
-**Can Rust games use a precompiled player?** The [Windows x64 starter](src/rust-player/README.md)
-builds a small Rust gameplay executable against the signed v0.3.0 engine DLL. It covers a single scene,
-input and movement. For the full engine API, use the Cargo workflow above.
 
 **Can I write a game in C#?** The [C# SDK preview](src/dotnet/README.md) exposes a subset of the
 engine on desktop, in the browser and on Android (on iOS as a first proof). Its API can change. Rust

@@ -12,9 +12,41 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="$(MSBuildThisFileDirectory)Space3d.dll;$(MSBuildThisFileDirectory)Space3d.Testing.dll" />
-    <None Include="$(MSBuildThisFileDirectory)*space3d_dotnet_native.*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+    <Space3dManaged Include="$(MSBuildThisFileDirectory)Space3d.dll;$(MSBuildThisFileDirectory)Space3d.Testing.dll" />
+    <Space3dRuntime Include="$(MSBuildThisFileDirectory)runtime/**/*" />
+    <None Include="@(Space3dRuntime)" Link="runtime/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="Always" />
     <Using Include="System.Numerics;Space3d;Space3d.Testing" />
     <Compile Include="../src/**/*.cs" />
   </ItemGroup>
+  <!-- The release zips have fixed timestamps. Compare small manifests to notice upgrades,
+       even when the binary has the same size, without hashing the engine on each edit. -->
+  <Target Name="Space3dTestReferences" BeforeTargets="PrepareForBuild">
+    <GetFileHash Files="$(MSBuildThisFileDirectory)bundle.json">
+      <Output TaskParameter="Hash" PropertyName="Space3dNewRuntime" />
+    </GetFileHash>
+    <GetFileHash Files="$(TargetDir)runtime/bundle.json" Condition="Exists('$(TargetDir)runtime/bundle.json')">
+      <Output TaskParameter="Hash" PropertyName="Space3dOldRuntime" />
+    </GetFileHash>
+    <!-- Give MSBuild fresh reference timestamps on an upgrade. Otherwise it can keep
+         the old managed DLLs and assembly versions in the test program's deps.json. -->
+    <ItemGroup>
+      <Space3dReference Include="@(Space3dManaged->'$(IntermediateOutputPath)space3d/%(Filename)%(Extension)')" />
+      <Reference Include="@(Space3dReference)" />
+    </ItemGroup>
+    <Copy SourceFiles="@(Space3dManaged)" DestinationFiles="@(Space3dReference)"
+          Condition="'$(Space3dOldRuntime)' != '$(Space3dNewRuntime)' Or !Exists('$(IntermediateOutputPath)space3d/Space3d.dll') Or !Exists('$(IntermediateOutputPath)space3d/Space3d.Testing.dll')">
+      <Output TaskParameter="CopiedFiles" ItemName="Space3dUpdated" />
+    </Copy>
+    <Touch Files="@(Space3dUpdated)" Condition="'@(Space3dUpdated)' != ''" />
+    <PropertyGroup>
+      <MSBuildAllProjects>$(MSBuildAllProjects);@(Space3dReference)</MSBuildAllProjects>
+    </PropertyGroup>
+  </Target>
+  <Target Name="Space3dTestRuntime" AfterTargets="Build">
+    <Copy SourceFiles="@(Space3dRuntime)"
+          DestinationFiles="@(Space3dRuntime->'$(TargetDir)runtime/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="$([System.String]::Equals('$(Space3dOldRuntime)', '$(Space3dNewRuntime)'))" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)bundle.json" DestinationFolder="$(TargetDir)runtime"
+          Condition="'$(Space3dOldRuntime)' != '$(Space3dNewRuntime)'" />
+  </Target>
 </Project>
