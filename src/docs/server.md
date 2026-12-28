@@ -590,7 +590,9 @@ A player can delete their account and what the player service keeps about them. 
 is one call, [`Net.DeleteAccount`](../dotnet/README.md#multiplayer) in C# and
 `PlayerServiceClient::delete_account` in Rust. Both send `DELETE /v1/me` with the player's
 access token and then forget the secret that the device keeps. Neither asks anything: the game
-asks the player first.
+asks the player first. The Rust call takes the `KvStore` that
+`DeviceCredentials::load_or_create` was given, or `None` when what it holds is the key to another
+account (a password login on a device that had played as a different guest).
 
 `DELETE /v1/me` takes the bearer token and nothing else (there are no cookies, so no page of
 another site can make the request), is rate limited as every route is, and answers 204, also
