@@ -1,5 +1,5 @@
 use super::*;
-use crate::gs::fleet::Capacity;
+use crate::messages::Capacity;
 
 fn reg(id: &str, region: &str, cap: u32) -> FleetUp {
     FleetUp::Register(ServerRegistration {
@@ -304,8 +304,8 @@ fn a_stale_copy_is_superseded_and_never_takes_the_room_back() {
 /// Ops a copy made after the point the live copy restored from are now dropped (acked).
 #[test]
 fn ops_of_a_stale_copy_after_the_restore_point_are_dropped() {
-    use crate::gs::fleet::OpOrigin;
-    use crate::gs::rooms::RoomTick;
+    use crate::messages::OpOrigin;
+    use crate::rooms::RoomTick;
     let at = |epoch: u32, tick: u32| RoomTick { epoch, tick };
     let score = |op: &str, origin: Option<OpOrigin>| FleetUp::SubmitScore {
         op_id: op.into(),
