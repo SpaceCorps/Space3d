@@ -104,6 +104,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-axis-widget` | for editors: the small axes in a corner of the view |
 | `space3d-view-icons` | for editors: icons of lights, cameras and empty things |
 | `space3d-view-guides` | for editors: lines of a light's direction or range and a camera's view |
+| `space3d-showcase` | Deterministic graphics assets and scenes shared by Storybook, the example and performance tests |
 | `space3d-story-data` | story definitions, knob values, filtering and setup without the gallery or renderer |
 | `space3d-stories` | Engine stories, gallery and batch screenshots |
 | `space3d-render-lod` | Camera-driven mesh level selection and fallback while meshes upload |

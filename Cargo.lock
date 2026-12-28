@@ -2057,6 +2057,7 @@ name = "graphics_showcase"
 version = "0.2.0"
 dependencies = [
  "space3d",
+ "space3d-showcase",
 ]
 
 [[package]]
@@ -6754,6 +6755,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-showcase"
+version = "0.2.0"
+dependencies = [
+ "space3d-assets",
+ "space3d-core",
+ "space3d-particles",
+ "space3d-render",
+]
+
+[[package]]
 name = "space3d-stories"
 version = "0.2.0"
 dependencies = [
@@ -6765,6 +6776,7 @@ dependencies = [
  "space3d-particles",
  "space3d-physics",
  "space3d-render",
+ "space3d-showcase",
  "space3d-story-data",
  "space3d-test",
  "space3d-ui",
