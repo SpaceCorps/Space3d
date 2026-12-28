@@ -7,13 +7,12 @@
 //! [`crate::panics_are_isolated`].
 
 use crate::files::{IoJobs, sanitize_file_name, write_file_with};
-use crate::sub_app::{LiveView, PendingRenderer, panic_message, panics_are_isolated};
+use crate::sub_app::{DriverWork, LiveView, panic_message, panics_are_isolated};
 use crate::widgets::{fill_drag, fill_slider, panel_frame, panel_title, property, section, visible_scroll_bars};
 use space3d_core::{App, Plugin, Stage, SystemCtx, Time};
 use space3d_platform::InputPlugin;
 use space3d_render::RenderPlugin;
 use space3d_stories::{Knob, KnobKind, KnobValue, KnobValues, Story, Storybook};
-use space3d_tasks::TaskState;
 use space3d_ui::{EguiContext, UiPlugin, set_tool_dock_area};
 use std::panic::AssertUnwindSafe;
 use std::time::Duration;
@@ -123,9 +122,9 @@ pub struct StorybookViewer {
     /// Tick count of "Step N".
     pub step_count: u64,
     view: Option<LiveView>,
-    /// Renderers still being created for views already closed: browsing never waits for one;
-    /// dropping the viewer does (see [`PendingRenderer`]).
-    retired: Vec<PendingRenderer>,
+    /// What closed views still have running (see [`DriverWork`]): browsing never waits for it;
+    /// dropping the viewer does.
+    retired: Vec<DriverWork>,
     dirty: bool,
     since_build: f64,
     pending_steps: u64,
@@ -195,8 +194,8 @@ impl StorybookViewer {
     }
 
     fn close_view(&mut self) {
-        let pending = self.view.take().and_then(LiveView::into_pending_renderer);
-        self.retired.extend(pending);
+        let work = self.view.take().map(LiveView::into_driver_work);
+        self.retired.extend(work);
     }
 
     /// Selected story.
@@ -312,7 +311,7 @@ impl StorybookViewer {
         for (_, r) in self.writes.poll() {
             self.status = r.unwrap_or_else(|e| e);
         }
-        self.retired.retain_mut(|r| r.state() == TaskState::Pending);
+        self.retired.retain_mut(DriverWork::is_pending);
         self.since_build += dt.as_secs_f64();
         if self.dirty && (!pointer_down || self.since_build > 0.35) {
             self.rebuild();
