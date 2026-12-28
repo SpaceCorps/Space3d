@@ -1,10 +1,12 @@
-"""Verify the archive formats that Rust emits on desktop targets."""
+"""Verify Cargo dependency paths and Rust metadata archives for desktop SDKs."""
+import json
 import runpy
 import tempfile
 import unittest
 from pathlib import Path
 
-metadata_only = runpy.run_path(str(Path(__file__).with_name("build-runtime.py")))["metadata_only"]
+driver = runpy.run_path(str(Path(__file__).with_name("build-runtime.py")))
+metadata_only = driver["metadata_only"]
 
 
 def member(name, data):
@@ -12,6 +14,29 @@ def member(name, data):
 
 
 class MetadataTests(unittest.TestCase):
+    def test_target_and_host_metadata(self):
+        def artifact(kind, path):
+            return json.dumps({"reason": "compiler-artifact", "target": {"kind": [kind]}, "filenames": [str(path)]})
+
+        target = Path("build/target/runtime/deps").resolve()
+        host = Path("build/runtime/deps").resolve()
+        for directory in (target, host):
+            with self.subTest(directory=directory):
+                lines = [
+                    artifact("lib", target / "libspace3d_core-123.rlib"),
+                    artifact("lib", target.parent / "libspace3d_dotnet_native.rlib"),
+                    artifact("proc-macro", directory / "libderive-456.so"),
+                    artifact("proc-macro", directory / "libderive-789.so"),
+                    artifact("custom-build", host.parent / "build" / "build-script"),
+                ]
+                _, _, _, search = driver["runtime_artifacts"]("\n".join(lines))
+                expected = [target] if directory == target else [target, host]
+                self.assertEqual(search, expected)
+                flags = ["-L", f"dependency={target}"]
+                if directory == host:
+                    flags.extend(["-L", f"dependency={host}"])
+                self.assertEqual(driver["dependency_flags"](search), flags)
+
     def test_isolated_metadata(self):
         for name, prefix in [("lib.rmeta/", b""), ("#1/12", b"lib.rmeta\0\0\0")]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
