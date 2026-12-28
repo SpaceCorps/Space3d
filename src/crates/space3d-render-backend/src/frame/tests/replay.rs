@@ -320,7 +320,7 @@ impl crate::RenderNode for KindNode {
                     targets: &[Some(t.color_target(None))],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: space3d_pipeline_cache::of(ctx.device).as_ref(),
             });
             self.pipelines.push((t, pipeline));
         }

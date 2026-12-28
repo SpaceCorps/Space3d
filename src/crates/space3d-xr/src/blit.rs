@@ -127,7 +127,7 @@ impl EyeBlitter {
                     depth_stencil: None,
                     multisample: Default::default(),
                     multiview_mask: None,
-                    cache: None,
+                    cache: space3d_render::pipeline_cache::of(device).as_ref(),
                 })
             })
             .clone()

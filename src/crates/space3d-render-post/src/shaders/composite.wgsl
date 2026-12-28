@@ -297,9 +297,11 @@ fn post_sdr_scale(c: vec3<f32>) -> f32 {
     return max(max(c.r, max(c.g, c.b)), 1.0);
 }
 
-// Decorrelates the dither of the LDR intermediate L from the last pass's (both are hashed from
-// the frame's two dither seeds at the same pixel).
-const S3D_POST_DITHER_L: u32 = 0xA511E9B3u;
+// Seeds of the dither of the LDR intermediate L, the same in every frame. FXAA reads L, and where
+// two ways to smooth an edge are as good as each other ±1 LSB decides: with new noise in every
+// frame single pixels of edges jumped by up to 58 of 255 codes while nothing moved. What the last
+// pass adds (grain, its own dither) still moves.
+const S3D_POST_DITHER_L: vec2<u32> = vec2<u32>(0xA511E9B3u, 0xCDF2F417u);
 
 // The dither of the 8-bit LDR intermediate L (the composite's output when FXAA follows):
 // triangular, ±1 LSB in the encoded space, before the sRGB target quantizes. Without it L holds
@@ -307,7 +309,7 @@ const S3D_POST_DITHER_L: u32 = 0xA511E9B3u;
 // `rgb_in` is display-linear, and so is the result (L's format encodes).
 fn post_dither_intermediate(rgb_in: vec3<f32>, px_f: vec2<f32>) -> vec3<f32> {
     let px = vec2<u32>(px_f);
-    let n = post_hash01(px, post_seeds.y ^ S3D_POST_DITHER_L) - post_hash01(px, post_seeds.z ^ S3D_POST_DITHER_L);
+    let n = post_hash01(px, S3D_POST_DITHER_L.x) - post_hash01(px, S3D_POST_DITHER_L.y);
     let e = s3d_linear_to_srgb(clamp(rgb_in, vec3<f32>(0.0), vec3<f32>(1.0))) + vec3<f32>(n / 255.0);
     return s3d_srgb_to_linear(clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)));
 }

@@ -56,6 +56,45 @@ impl UploadBudget {
     }
 }
 
+/// What a frame does about pipelines it needs for the first time (resource, inserted by
+/// `space3d_render::RenderPlugin`; the default waits for them).
+///
+/// The driver compiles a pipeline for every combination of shader, instance layout, material
+/// class, texture kinds and pass, the first time something is drawn with it, and takes 50 ms to
+/// several seconds for each. The renderer has all those a frame misses compiled at the same time
+/// on worker threads. By default the frame waits for them, so that it is complete; that is one
+/// long frame.
+///
+/// With `background` no frame waits. What needs a pipeline that is still being compiled is not
+/// drawn (and casts no shadow) until it is there, some frames later;
+/// `space3d_render::RenderStats::pending_pipelines` counts what is missing, so a loading screen
+/// knows when it may go. When only frame-wide options change that are compiled into every
+/// pipeline (`LightingSettings` and the filter of the casting light's shadow), everything is
+/// drawn with its earlier pipeline meanwhile.
+///
+/// It covers the pipelines of meshes (color, G-buffer and shadow passes), not those of
+/// post-processing and render nodes. In the browser, which compiles pipelines on its own, and
+/// on GL, which has one context for everything, there are no worker threads: `background` has
+/// no effect there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PipelineBuilds {
+    /// Go on without the pipelines that are still being compiled.
+    pub background: bool,
+    /// Do so on a headless renderer too. Off, a headless renderer always waits, so a capture
+    /// never shows a scene with parts missing.
+    pub headless: bool,
+}
+
+impl PipelineBuilds {
+    /// Compile in the background, on windowed renderers.
+    pub fn background() -> Self {
+        Self {
+            background: true,
+            headless: false,
+        }
+    }
+}
+
 /// Global frame options (resource, inserted by `space3d_render::RenderPlugin`). Changes apply to the
 /// next frame.
 #[derive(Clone, Debug, PartialEq)]

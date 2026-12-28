@@ -113,7 +113,7 @@ impl GpuSort {
                 module: &module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: space3d_render::pipeline_cache::of(device).as_ref(),
             })
         };
         Self {

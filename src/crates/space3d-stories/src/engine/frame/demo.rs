@@ -122,9 +122,10 @@ impl PhaseBands {
         let [x0, y0, x1, y1] = band.rect;
         let [r, g, b, a] = band.color;
         let z = match band.kind {
-            BandKind::Sky => 1.0f32,
-            BandKind::Backdrop => 0.9999,
-            _ => 0.0,
+            // Reversed: 0 is the far plane.
+            BandKind::Sky => 0.0f32,
+            BandKind::Backdrop => 0.0001,
+            _ => 1.0,
         };
         let color = match band.kind {
             BandKind::Flat | BandKind::Backdrop => format!("vec4<f32>({r:?}, {g:?}, {b:?}, {a:?})"),
@@ -271,10 +272,10 @@ impl SoftParticles {
                 let up = vec3<f32>(view.view[0].y, view.view[1].y, view.view[2].y);
                 let world = p.xyz + (right * c.x + up * c.y) * p.w;
                 var out: Out;
-                out.pos = view.view_proj * vec4<f32>(world, 1.0);
+                out.pos = s3d_clip(world);
                 out.uv = c;
                 out.color = COLORS[i];
-                out.view_depth = -(view.view * vec4<f32>(world, 1.0)).z;
+                out.view_depth = s3d_view_depth_of(world);
                 return out;
             }}
             @fragment fn fs(in: Out) -> @location(0) vec4<f32> {{

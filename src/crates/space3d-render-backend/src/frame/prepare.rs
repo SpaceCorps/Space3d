@@ -99,11 +99,7 @@ impl Renderer {
                 for &layout in &layouts {
                     // The materials area's key (class, texture kinds, globals) and caster.
                     let key = f.prewarm_material(device, pipelines, m, shader, layout, (format, samples, output));
-                    if background {
-                        pipelines.warm_forward(device, key);
-                    } else {
-                        pipelines.forward(device, key);
-                    }
+                    pipelines.request(device, key);
                 }
             }
         };
@@ -144,6 +140,9 @@ impl Renderer {
                     post.prewarm(device, format, false);
                 }
             }
+        }
+        if !background && f.wait_for_pipelines {
+            pipelines.finish(device);
         }
     }
 
@@ -381,7 +380,7 @@ impl Renderer {
         f.upload(device, encoder, up, out_cursor, wg_word, &mut cpu_reallocs);
         post.flush(device, encoder, up);
         drop(span);
-        let _span = crate::timing::part("render.prepare.bind_groups");
+        let span = crate::timing::part("render.prepare.bind_groups");
 
         // Custom-shader pipelines whose (asynchronous, browser) validation failed since the
         // last frame fall back to the built-in shader before anything is drawn with them.
@@ -394,6 +393,15 @@ impl Renderer {
         f.targets.prepare_feedback(device, assets, frame_index, feedback);
         f.prepare_material_bind_groups(device, assets, pipelines, white, white_sampler);
         f.prepare_cull_bind_groups(device, pipelines, frame_index);
+        drop(span);
+        let _span = crate::timing::part("render.prepare.pipelines");
+        f.request_pipelines(device, pipelines);
+        if f.wait_for_pipelines {
+            pipelines.finish(device);
+        } else {
+            pipelines.collect(device);
+        }
+        stats.pending_pipelines = pipelines.building() as u32;
 
         let caps_after = f.capacities();
         cpu_reallocs += caps_before
@@ -444,7 +452,7 @@ impl FrameState {
         if material_casts(m) {
             let pass = caster_pass(class);
             for d in &self.depth_views {
-                pipelines.depth(
+                pipelines.request_depth(
                     device,
                     crate::pipeline::PipelineKey {
                         pass,

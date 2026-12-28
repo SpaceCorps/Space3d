@@ -87,6 +87,11 @@ fn fx_depth(suv: vec2<f32>) -> f32 {
     return textureSampleLevel(s3d_scene_depth_tex, s3d_scene_sampler, fx_snap(suv), 0.0).x;
 }
 
+// Whether nothing was drawn where the device depth is `d`.
+fn fx_is_sky(d: f32) -> bool {
+    return d <= S3D_FAR_DEPTH;
+}
+
 // View-space position (camera looks down -z) of the scene at `suv` with device depth `d`.
 fn fx_view_pos(suv: vec2<f32>, d: f32) -> vec3<f32> {
     // At the center of the pixel the depth belongs to, never between pixels.
@@ -138,7 +143,7 @@ fn fx_normal(suv: vec2<f32>, p: vec3<f32>) -> vec3<f32> {
 fn fs_ao(in: FullscreenOut) -> @location(0) vec4<f32> {
     let suv = fx_ao_suv(in.pos.xy);
     let d = fx_depth(suv);
-    if (d >= 1.0) {
+    if (fx_is_sky(d)) {
         return vec4<f32>(1.0);
     }
     let p = fx_view_pos(suv, d);
@@ -201,9 +206,9 @@ fn fs_ao(in: FullscreenOut) -> @location(0) vec4<f32> {
             let t1 = clamp((dot(h1v, n) - tol) / tol, 0.0, 1.0);
             let w0 = clamp(l0 * falloff_mul + falloff_add, 0.0, 1.0) * t0;
             let w1 = clamp(l1 * falloff_mul + falloff_add, 0.0, 1.0) * t1;
-            // Sky (depth 1) and out-of-view samples do not occlude.
-            let in0 = all(uv0 > vec2<f32>(0.0)) && all(uv0 < vec2<f32>(1.0)) && d0 < 1.0;
-            let in1 = all(uv1 > vec2<f32>(0.0)) && all(uv1 < vec2<f32>(1.0)) && d1 < 1.0;
+            // Sky and out-of-view samples do not occlude.
+            let in0 = all(uv0 > vec2<f32>(0.0)) && all(uv0 < vec2<f32>(1.0)) && !fx_is_sky(d0);
+            let in1 = all(uv1 > vec2<f32>(0.0)) && all(uv1 < vec2<f32>(1.0)) && !fx_is_sky(d1);
             s0 = mix(low0, s0, select(0.0, w0, in0));
             s1 = mix(low1, s1, select(0.0, w1, in1));
             hc0 = max(hc0, s0);
@@ -314,7 +319,7 @@ fn fx_trace(p: vec3<f32>, dir: vec3<f32>, jitter: f32) -> vec4<f32> {
         }
         let ds = fx_depth(suv);
         let ray_z = 1.0 / mix(k0, k1, t);
-        if (ds < 1.0) {
+        if (!fx_is_sky(ds)) {
             let scene_z = fx_lin(ds);
             let delta = ray_z - scene_z;
             if (delta > 0.004 * ray_z && delta < thick + 0.03 * ray_z) {
@@ -346,7 +351,7 @@ fn fx_trace(p: vec3<f32>, dir: vec3<f32>, jitter: f32) -> vec4<f32> {
         let suv = mix(a.xy, b.xy, m);
         let ds = fx_depth(suv);
         let ray_z = 1.0 / mix(k0, k1, m);
-        if (ds < 1.0 && ray_z > fx_lin(ds)) {
+        if (!fx_is_sky(ds) && ray_z > fx_lin(ds)) {
             t_hi = m;
         } else {
             t_lo = m;
@@ -405,7 +410,7 @@ fn fx_ssr_contribution(frag: vec2<f32>) -> vec3<f32> {
     let size = fx_scene_size();
     let suv = frag / size;
     let d = fx_depth(suv);
-    if (d >= 1.0) {
+    if (fx_is_sky(d)) {
         return vec3<f32>(0.0);
     }
     let g = textureLoad(fx_gbuf, px, 0);
@@ -475,7 +480,7 @@ fn fx_refl_blur(in: FullscreenOut, axis: vec2<f32>) -> vec4<f32> {
     let pc = fx_view_pos(suv, fx_depth(suv));
     let radius = i32(fx.ssr_b.w);
     let center = textureLoad(fx_ao, px, 0).rgb;
-    if (radius <= 0 || fx_depth(suv) >= 1.0) {
+    if (radius <= 0 || fx_is_sky(fx_depth(suv))) {
         return vec4<f32>(center, 1.0);
     }
     var sum = center;
@@ -487,7 +492,7 @@ fn fx_refl_blur(in: FullscreenOut, axis: vec2<f32>) -> vec4<f32> {
             let quv = (vec2<f32>(q) + 0.5) / size;
             let dq = fx_depth(quv);
             let pq = fx_view_pos(quv, dq);
-            let w = exp(-f32(i * i) / (f32(radius * radius) + 1.0)) * exp(-abs(pq.z - pc.z) / (0.02 * -pc.z + 0.05)) * select(1.0, 0.0, dq >= 1.0);
+            let w = exp(-f32(i * i) / (f32(radius * radius) + 1.0)) * exp(-abs(pq.z - pc.z) / (0.02 * -pc.z + 0.05)) * select(1.0, 0.0, fx_is_sky(dq));
             sum += textureLoad(fx_ao, q, 0).rgb * w;
             wsum += w;
         }
@@ -513,14 +518,12 @@ fn fs_apply(in: FullscreenOut) -> @location(0) vec4<f32> {
     var col = textureLoad(fx_scene, px, 0);
     let d = fx_depth(suv);
     let rot = fx_view_rot();
-    if (d >= 1.0) {
+    if (fx_is_sky(d)) {
         // Sky: fog by elevation.
         if (fx_has(FX_FOG)) {
             let vuv = fx_view_uv(suv);
             let ndc = vec2<f32>(vuv.x * 2.0 - 1.0, 1.0 - vuv.y * 2.0);
-            let near = view.inv_proj_rot * vec4<f32>(ndc, 0.0, 1.0);
-            let far = view.inv_proj_rot * vec4<f32>(ndc, 1.0, 1.0);
-            let dir = normalize(far.xyz / far.w - near.xyz / near.w);
+            let dir = normalize(s3d_ray(ndc));
             let amount = clamp(fx.fog_sky.x, 0.0, 1.0) * exp(-fx.fog_sky.y * max(dir.y, 0.0)) * clamp(fx.fog_shape.w, 0.0, 1.0);
             col = vec4<f32>(mix(col.rgb, fx_fog_color(dir), amount), col.a);
         }

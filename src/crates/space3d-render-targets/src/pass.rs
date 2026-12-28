@@ -71,7 +71,7 @@ pub enum ReadMode {
     Attached,
     /// A single-sample SceneRead pass without a depth attachment (GL): depth sampled only.
     Sampled,
-    /// Resolve the multisampled depth (minimum of the samples) into a single-sample depth,
+    /// Resolve the multisampled depth (the nearest of the samples) into a single-sample depth,
     /// then [`Self::Attached`] on the resolved color.
     Resolved,
     /// Inside the multisampled scene pass, far dummy bound: no soft fade.
