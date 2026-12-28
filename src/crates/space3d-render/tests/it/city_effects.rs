@@ -440,3 +440,35 @@ fn tiled_meshes_keep_their_texture_scale() {
     let p = MeshData::plane_tiled(10.0, 2.0);
     assert!(p.uvs.iter().all(|uv| uv[0] <= 5.0 && uv[1] <= 5.0) && p.uvs.iter().any(|uv| uv[0] == 5.0));
 }
+
+#[test]
+fn lens_focus_motion_first_frame_and_cuts() {
+    let Some(mut app) = headless_app(W, H) else { return };
+    // Two adjacent colours at the same depth. The sharp edge lies at the image centre.
+    for sign in [-1.0, 1.0] {
+        wall(
+            &mut app,
+            Vec3::splat(if sign > 0.0 { 1.0 } else { 0.0 }),
+            Vec3::new(5.0 * sign, 0., 0.),
+            Vec2::splat(10.),
+        );
+    }
+    let cam = camera(&mut app, Vec3::Z * 5., Vec3::ZERO, plain());
+    let base = render(&mut app);
+    set_post(&mut app, cam, plain().with_depth_of_field(5., 10.));
+    assert_eq!(max_diff(&base, &render(&mut app)), 0);
+    set_post(&mut app, cam, plain().with_depth_of_field(1., 10.));
+    let blurred = render(&mut app);
+    assert!(blurred.get(W / 2 - 1, H / 2)[0] > 40);
+    assert!(blurred.get(W / 2, H / 2)[0] < 235);
+    set_post(&mut app, cam, plain().with_motion_blur(1.));
+    assert_eq!(max_diff(&base, &render(&mut app)), 0, "first frame");
+    app.world.insert_one(cam, Transform::from_xyz(0.4, 0., 5.)).unwrap();
+    let moving = render(&mut app);
+    let still = render(&mut app);
+    assert!(max_diff(&moving, &still) > 60, "camera moved");
+    assert_eq!(max_diff(&still, &render(&mut app)), 0, "no lingering blur");
+    app.world.insert_one(cam, Transform::from_xyz(-2.5, 0., 5.)).unwrap();
+    let cut = render(&mut app);
+    assert_eq!(max_diff(&cut, &render(&mut app)), 0, "large cut");
+}

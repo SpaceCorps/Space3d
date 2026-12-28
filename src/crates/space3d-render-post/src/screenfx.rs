@@ -52,7 +52,7 @@ pub(crate) mod bits {
     pub const RT_SHADOW: u32 = 8;
 }
 
-/// Matches `Fx` in screenfx.wgsl (368 bytes, one 512-byte slot per group).
+/// Matches `Fx` in screenfx.wgsl (448 bytes, one 512-byte slot per group).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuFx {
@@ -79,11 +79,14 @@ pub(crate) struct GpuFx {
     pub rt_prev_vp: [[f32; 4]; 4],
     /// x: history valid, y: blend factor of the current frame, z: camera moved.
     pub rt_hist: [f32; 4],
+    pub lens: [f32; 4],
+    pub lens_prev_vp: [[f32; 4]; 4],
 }
 
 /// Which effects run for a post group this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FxPlan {
+    pub lens: bool,
     pub fog: bool,
     /// SSAO or ray-traced AO (`rt_ao`) fills the AO target.
     pub ao: bool,
@@ -113,7 +116,7 @@ impl FxPlan {
     }
 
     pub fn any(self) -> bool {
-        self.fog || self.ao || self.ssr || self.rt_refl || self.rt_shadow
+        self.lens || self.fog || self.ao || self.ssr || self.rt_refl || self.rt_shadow
     }
     /// The camera needs its G-buffer-lite this frame.
     pub fn gbuffer(self) -> bool {
@@ -145,6 +148,7 @@ pub(crate) fn plan(
     let rt_ao = rt_caps && s.rt.ao_on();
     let rt_shadow = rt_caps && ssr_caps && s.rt.shadows_on();
     FxPlan {
+        lens: s.lens_enabled(),
         fog: s.fog.enabled,
         ao: rt_ao || (s.ssao.enabled && s.ssao.intensity > 0.0),
         ssr: !rt_refl && s.ssr.enabled && ssr_caps && s.ssr.intensity > 0.0,
@@ -177,6 +181,9 @@ impl GpuFx {
     /// target size, `frame` the jitter seed of SSR.
     pub fn new(s: &PostProcess, plan: FxPlan, rect: [u32; 4], ao_size: (u32, u32), frame: u64) -> Self {
         let mut p = Self::zeroed();
+        if plan.lens {
+            p.lens = s.lens();
+        }
         let mut flags = 0;
         if plan.fog {
             flags |= bits::FOG;
@@ -381,6 +388,13 @@ pub struct FxInput<'a> {
     pub view_proj: glam::Mat4,
 }
 
+/// Camera motion needs only the previous matrix, independent of traced reflections.
+struct MotionSample {
+    frame: u64,
+    rect: [u32; 4],
+    view_proj: glam::Mat4,
+}
+
 /// Pipelines, layouts and the camera G-buffers of the city effects.
 pub struct ScreenFx {
     bgl: wgpu::BindGroupLayout,
@@ -391,6 +405,7 @@ pub struct ScreenFx {
     pipelines: FastMap<(Kind, wgpu::TextureFormat), wgpu::RenderPipeline>,
     gbuffers: FastMap<Entity, GBuffer>,
     history: FastMap<Entity, ReflHistory>,
+    motion: FastMap<Entity, MotionSample>,
     /// 1×1 stand-ins: AO = 1 (white), G-buffer = 0 (no reflection).
     white: wgpu::TextureView,
     black: wgpu::TextureView,
@@ -542,6 +557,7 @@ impl ScreenFx {
             pipelines: FastMap::default(),
             gbuffers: FastMap::default(),
             history: FastMap::default(),
+            motion: FastMap::default(),
             white: texel_texture(device, queue, AO_FORMAT, [255; 4]),
             black: texel_texture(device, queue, GBUFFER_FORMAT, [0; 4]),
             rt: None,
@@ -560,6 +576,7 @@ impl ScreenFx {
         self.slots = 0;
         self.counted.clear();
         self.gbuffers.retain(|_, g| g.last_used + 3 > frame);
+        self.motion.retain(|_, h| h.frame + 1 >= frame);
         self.history.retain(|_, h| h.last_used + 3 > frame);
     }
 
@@ -806,8 +823,8 @@ mod tests {
     }
 
     #[test]
-    fn gpu_fx_is_368_bytes_and_fits_a_slot() {
-        assert_eq!(std::mem::size_of::<GpuFx>(), 368);
+    fn gpu_fx_is_448_bytes_and_fits_a_slot() {
+        assert_eq!(std::mem::size_of::<GpuFx>(), 448);
         assert!(std::mem::size_of::<GpuFx>() as u64 <= SLOT);
     }
 

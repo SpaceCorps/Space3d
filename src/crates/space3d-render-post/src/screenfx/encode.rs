@@ -19,6 +19,24 @@ impl ScreenFx {
             ao_size(&input.settings.ssao, input.scene_size)
         };
         let mut params = GpuFx::new(&input.settings, plan, input.rect, ao_dims, input.frame);
+        if params.lens[0] > 0.0 {
+            let current = MotionSample {
+                frame: input.frame,
+                rect: input.rect,
+                view_proj: input.view_proj,
+            };
+            match self.motion.insert(input.camera, current) {
+                Some(prev)
+                    if prev.frame + 1 == input.frame
+                        && prev.rect == input.rect
+                        && prev.view_proj != input.view_proj
+                        && prev.view_proj.is_finite() =>
+                {
+                    params.lens_prev_vp = prev.view_proj.to_cols_array_2d();
+                }
+                _ => params.lens[0] = 0.0,
+            }
+        }
         // Temporal accumulation of the traced reflections: the history of this camera.
         let mut hist_pair: Option<(wgpu::TextureView, wgpu::TextureView)> = None;
         if plan.rt_refl {

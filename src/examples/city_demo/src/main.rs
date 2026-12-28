@@ -386,6 +386,8 @@ fn setup(ctx: &mut SystemCtx) {
         ..ColorGrading::default()
     };
     let post = PostProcess::default()
+        .with_motion_blur(knob("CITY_SHUTTER", 0.0))
+        .with_depth_of_field(knob("CITY_FOCUS", 20.0), knob("CITY_DEFOCUS", 0.0))
         .with_tonemapper(Tonemapper::AgX)
         .with_exposure(knob("CITY_EXPOSURE", -0.86))
         .with_bloom(
