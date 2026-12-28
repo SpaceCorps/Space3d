@@ -122,7 +122,7 @@ An unconnected `Entity` input means the script's own entity (`SelfEntity`).
 
 | from → to | how |
 |---|---|
-| input → graphs | `GraphActions::press("jump")` / `release`; consumed by the next tick, so a press is never lost or seen twice whatever the frame rate. Feature `platform`: fed from `space3d_platform::ActionMap` / `ActionState`. |
+| input → graphs | `GraphActions::press("jump")` / `release`; consumed by the next tick, so a press is never lost or seen twice whatever the frame rate. With the `platform` feature, register `InputPlugin` before `GraphPlugin` to feed actions from `space3d_input::ActionMap` and `ActionState`. Windowed games can use the same types through `space3d_platform`. |
 | physics → graphs | `Events<GraphCollision>`; feature `physics` forwards `space3d_physics::CollisionEvent`s (sensors are triggers). |
 | Rust → graphs | `GraphEvents::send(name, payload)` (delivered next tick) |
 | graphs → Rust | `Events<GraphEvent>` (every event a graph sent), `GraphLog`, `Events<GraphSound>`, `ScriptState::vars`, `EntityVars` |

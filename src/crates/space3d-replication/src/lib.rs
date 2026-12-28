@@ -38,8 +38,6 @@
 #![cfg_attr(not(any(feature = "server", feature = "client")), allow(dead_code))]
 
 pub mod registry;
-pub mod sim;
-pub mod stats;
 pub mod transport;
 
 #[cfg(feature = "client")]
@@ -50,10 +48,10 @@ pub mod client;
 pub mod server;
 
 #[cfg(feature = "api")]
-pub mod api;
+pub use space3d_player_services::api;
 // Owned by the space3d-server builder (src/docs/design/game-server.md §3.1).
 #[cfg(all(feature = "api", feature = "client"))]
-pub mod services;
+pub use space3d_player_services::services;
 
 #[cfg(feature = "harness")]
 pub mod harness;
@@ -73,8 +71,8 @@ pub use sim::{SimRole, SimSchedule, SimTime};
 pub use space3d_replication_protocol::{
     LinkId, MatchId, NetClientId, NetId, PlayerId, RoomId, Tick, ids, protocol, wire,
 };
-pub use space3d_replication_schema::{FastMap, components, input, mapping, messages, quant};
-pub use space3d_replication_transport::time;
+pub use space3d_replication_schema::{FastMap, components, input, mapping, messages, quant, sim};
+pub use space3d_replication_transport::{stats, time};
 
 use space3d_core::hecs::Component;
 use space3d_core::{App, Plugin, Stage, SystemCtx};

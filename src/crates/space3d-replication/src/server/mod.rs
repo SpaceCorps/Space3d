@@ -2,14 +2,16 @@
 //! per room `App`. The gateway (`space3d-server`) or the harness feeds it through a bounded
 //! [`NetInbox`]; it answers through each link's [`LinkTx`].
 //!
-//! Per room tick (one `App::update(step)` = exactly one fixed tick):
+//! Per room update. `space3d-server` runs exactly one fixed tick in each (`App::update(step)`);
+//! a room driven by frame time (a listen server, a test) runs none, one or several. An update is
+//! a **send tick** when at least `send_interval` ticks have passed since the last one.
 //!
 //! | stage | system | work |
 //! |---|---|---|
 //! | PreUpdate | `replication::server_receive` | drain [`NetInbox`] (≤ `max_inbound_per_tick`): joins/resumes → Welcome/Reject + events; packets → acks, RTT, inputs → `InputBuffer`, messages → `Events<FromClient<M>>`, control; closes → resume grace |
-//! | FixedUpdate | `replication::server_tick` | `tick += 1`; write `PlayerInput<I>` (buffered / repeated / neutral) onto `ControlledBy` entities; run [`crate::sim::SimSchedule`]; quantize-authoritative write-back |
+//! | FixedUpdate | `replication::server_tick` | any tick after the first of an update quantizes what the one before left; `tick += 1`; write `PlayerInput<I>` (buffered / repeated / neutral) onto `ControlledBy` entities; run [`crate::sim::SimSchedule`] |
 //! | PostUpdate | `core::propagate_transforms` (core) | |
-//! | Render | `replication::server_collect` | on send ticks: assign `NetId`s, detect despawns, encode every replicated component once, compare bytes → `changed_tick` |
+//! | Render | `replication::server_collect` | quantize-authoritative write-back; on send ticks: assign `NetId`s, detect despawns, encode every replicated component once, compare bytes → `changed_tick` |
 //! | Render | `replication::server_send` | on send ticks, per client: interest → priority → budgeted snapshot + queued messages + pongs → `LinkTx::send`; flow control on backlog |
 //!
 //! The headless server has no renderer, so `Stage::Render` runs after every game `PostUpdate`
@@ -22,11 +24,12 @@ pub mod handshake;
 pub mod inputs;
 pub mod interest;
 pub mod lagcomp;
-pub mod priority;
 pub mod receive;
 pub mod send;
 pub mod slots;
 mod stall;
+
+pub use space3d_replication_transport::priority;
 
 use crate::protocol::WireLimits;
 use crate::protocol::control::Notice;
@@ -235,7 +238,8 @@ pub struct ServerNetConfig {
     pub room_epoch: u32,
     /// `Hello::game_id` accepted by this room.
     pub game_id: String,
-    /// Snapshot every `send_interval` ticks (default 2 → 30 Hz at 60 Hz).
+    /// Ticks between snapshots (default 2 → 30 Hz at 60 Hz). A room that runs several ticks in
+    /// an update sends at most once in it, and never sooner than this after the last time.
     pub send_interval: u8,
     /// Slots (default 16).
     pub max_clients: u16,
@@ -460,6 +464,12 @@ pub struct NetServer {
     pub(crate) pending: Vec<PendingEvent>,
     pub(crate) messages: Vec<QueuedMessage>,
     pub(crate) tick_started_at: Duration,
+    /// The last send tick, and whether this update is one (see [`NetServer::begin_send`]).
+    last_send: Tick,
+    pub(crate) send_due: bool,
+    /// A tick ran and `server_collect` has not quantized since: a tick that finds this set is
+    /// not the first of its update, and quantizes before it simulates.
+    pub(crate) unquantized: bool,
     stall: stall::StallWatch,
 }
 
@@ -490,8 +500,26 @@ impl NetServer {
             pending: Vec::new(),
             messages: Vec::new(),
             tick_started_at: Duration::ZERO,
+            last_send: Tick::ZERO,
+            send_due: false,
+            unquantized: false,
             stall: Default::default(),
         }
+    }
+
+    /// Decide, once per update, whether its tick is a send tick, for `server_collect` and
+    /// `server_send` alike: at least `send_interval` ticks have passed since the last one. An
+    /// update runs none, one or several ticks, so this cannot be read off the tick number: a room
+    /// driven by frame time would step over every multiple of `send_interval` for as long as its
+    /// frame rate holds.
+    pub(crate) fn begin_send(&mut self) -> bool {
+        let interval = u32::from(self.config.send_interval.max(1));
+        // Wrapping: a tick set back (a restored room) is due at once.
+        self.send_due = self.tick.0.wrapping_sub(self.last_send.0) >= interval;
+        if self.send_due {
+            self.last_send = self.tick;
+        }
+        self.send_due
     }
 
     /// Settings.

@@ -24,6 +24,31 @@ public sealed class ReplicatedAttribute : Attribute
 [AttributeUsage(AttributeTargets.Struct)]
 public sealed class NetInputAttribute : Attribute;
 
+/// <summary>
+/// A mode of the game, on its <see cref="NetRoom"/> class: what <see cref="Net.Connect"/> and <see cref="Net.Match"/>
+/// ask for by name. <c>[NetMode("play", Players = 8)]</c> is rooms of up to 8 players, each on their own;
+/// <c>[NetMode("duel", Teams = 2, TeamSize = 1)]</c> is matches of two teams of one player each. Without
+/// <see cref="Players"/> or teams a room takes 16 players. A game without any has the one mode "play" with 16.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+public sealed class NetModeAttribute(string mode) : Attribute
+{
+    /// <summary>The name: 1 to 32 of <c>A-Z a-z 0-9 _ . -</c>.</summary>
+    public string Mode { get; } = mode;
+
+    /// <summary>
+    /// The players that a room takes, on no team. A match of <see cref="Net.Match"/> starts when it is full, or
+    /// after a minute with at least two.
+    /// </summary>
+    public int Players { get; set; }
+
+    /// <summary>The teams of a match, with <see cref="TeamSize"/>. A match starts when every team is full.</summary>
+    public int Teams { get; set; }
+
+    /// <summary>The players of a team.</summary>
+    public int TeamSize { get; set; }
+}
+
 /// <summary>Who may send a message.</summary>
 public enum SentBy
 {
@@ -94,3 +119,15 @@ public readonly record struct NetEntity(ulong Id)
 
 /// <summary>A player in a room.</summary>
 public readonly record struct NetPlayer(ulong Id, string Name);
+
+/// <summary>
+/// How a player did in a match, for <see cref="NetRoom.EndMatch"/>: their score, and their place, where 1 is first
+/// (players with one place share it) and 0 is none.
+/// </summary>
+public readonly record struct NetResult(NetPlayer Player, long Score, int Place = 0);
+
+/// <summary>
+/// A row of a leaderboard (<see cref="Net.Leaderboard"/>): the rank, where 1 is the best and players with one score share
+/// it, the player's name, their score, and whether the row is this player's.
+/// </summary>
+public readonly record struct NetScore(long Rank, string Name, long Score, bool Me);

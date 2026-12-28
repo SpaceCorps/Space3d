@@ -7,7 +7,11 @@
 // time: they need not start together, and a busy computer only makes it longer.
 // They give only a name and join at ws://. With --accounts they sign in with guest accounts at http:// and join by
 // quick play; a ticket sends them through the proxy, so the cut takes both, and both have to come back. Then both
-// play once more, and each, and the room, have to load what was saved the first time.
+// play once more, and each, and the room, have to load what was saved the first time, and each has to read from the
+// leaderboard the score that the room submitted then. Desktop players then both press M, and have to be matched into a
+// duel, one on each team. Then alice makes a lobby with H, bob types its code, both say ready, and the two of them have
+// to get a room of their own, which the server knows for a lobby's. With --web the page is also asked for a game of
+// another origin, which it has to refuse.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh; --web also tools/build-site.mjs. With --image the server is the Docker
 // image of tools/try-image.mjs, on the network of this computer (Linux); with --accounts as it is set for production.
@@ -15,6 +19,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { open, sleep } from "./chrome.mjs";
@@ -47,6 +52,29 @@ function keys(there, back, offset) {
 }
 const KEYS = { alice: keys("ArrowRight", "ArrowLeft", 0), bob: keys("ArrowUp", "ArrowDown", 30) };
 const names = Object.keys(KEYS);
+
+/** Keys pressed one after another, the first at tick `at`; a number among them waits that many ticks. */
+function presses(at, ...pressed) {
+  let steps = "";
+  for (const key of pressed) {
+    if (typeof key === "number") at += key;
+    else {
+      steps += `${at} ${key} down\n${at + 2} ${key} up\n`;
+      at += 4;
+    }
+  }
+  return steps;
+}
+
+/** What types a lobby's code in the arena: up and down choose each letter, right goes on to the next one. */
+function spell(code) {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return [...code].flatMap((letter, place) => {
+    const at = letters.indexOf(letter);
+    const turns = Array(Math.min(at, letters.length - at)).fill(at <= letters.length / 2 ? "ArrowUp" : "ArrowDown");
+    return place ? ["ArrowRight", ...turns] : turns;
+  });
+}
 
 /** The same for alice on the page, until told to stop. */
 function playOn(chrome) {
@@ -124,6 +152,30 @@ async function until(what, done, seconds, needed) {
   }
 }
 
+/**
+ * The page is asked for a game of another origin, which lets any page read it: it has to take nothing from there, as a
+ * game's dll runs with all that the page's origin keeps, such as a player's account.
+ */
+async function refusesAnotherOrigin(page, needed) {
+  let asked = 0;
+  const elsewhere = createServer((_, response) => {
+    asked++;
+    response.writeHead(200, { "access-control-allow-origin": "*" }).end("{}");
+  });
+  await new Promise((ready, failed) => elsewhere.once("error", failed).listen(0, "127.0.0.1", ready));
+  const game = `http://127.0.0.1:${elsewhere.address().port}/`;
+  const browser = await open(`${page}?game=${encodeURIComponent(game)}`, path.join(out, "elsewhere"), { width: 640, height: 360 });
+  try {
+    await until("the page refused the game", () => browser.lines.some((line) => line.includes("is of another origin")), 180, needed);
+    if (asked) throw new Error(`the page asked another origin for its game, ${asked} times`);
+    console.log("the page takes no game from another origin");
+  } finally {
+    await browser.close();
+    elsewhere.closeAllConnections();
+    elsewhere.close();
+  }
+}
+
 const count = (text, part) => text.split(part).length - 1;
 
 /** How often a player was greeted by `name`, and the most that the server has counted for it. */
@@ -186,6 +238,7 @@ try {
       return false;
     }
   }, 60, [server]);
+  if (web) await refusesAnotherOrigin(pages.url, [server]);
 
   // alice is told the address, through the proxy; bob reads it from his game.json.
   const bobs = path.join(out, "bob");
@@ -275,6 +328,9 @@ try {
     const joins = (name) => Math.max(0, ...[...server.said().matchAll(new RegExp(`arena: ${name} has joined (\\d+) times`, "g"))].map((found) => Number(found[1])));
     const counted = names.map(joins);
     if (counted.includes(0)) throw new Error("the room counted no joins");
+    // The room's scores go to the player service after its tick, and the next run reads the board at once: give them
+    // the time to arrive.
+    await sleep(3000);
     const again = [];
     if (chrome) {
       const mark = chrome.lines.length;
@@ -288,12 +344,64 @@ try {
       started.push(one);
       again.push(one);
     }
-    await until("each loaded what the first run saved", () =>
-      again.every((one) => one.said().includes("arena: saved visit 2")) && names.every((name, at) => joins(name) > counted[at]),
-      180, [server, ...again]);
+    await until("each loaded what the first run saved, and read the leaderboard", () =>
+      again.every((one) => one.said().includes("arena: saved visit 2") && one.said().includes("arena: most greetings: ")) &&
+      names.every((name, at) => joins(name) > counted[at]), 180, [server, ...again]);
+    // The room put each player's greetings of the first run on the board: at least as many as any player saw.
+    for (const one of again) {
+      const name = one.name.replace("-again", "");
+      const seen = Math.max(...players.map((player) => greetings(player.said(), name).counted));
+      const mine = Number(one.said().match(/arena: my best visit: (\d+) greetings/)?.[1]);
+      const board = one.said().split("\n").find((line) => line.includes("arena: most greetings: ")) ?? "";
+      if (!(mine >= seen) || !board.includes(`${name} ${mine}`) || names.some((other) => !board.includes(`${other} `)))
+        throw new Error(`${one.name} should read at least ${seen} greetings of its own on the board, and read ${mine}: ${board}`);
+    }
     for (const one of again) one.stop?.();
     await Promise.all(again.map((one) => one.ended));
     console.log("each player, and the room for them, loaded in a second run what was saved in the first");
+    console.log("each player read from the leaderboard the score that the room submitted");
+    if (!web) {
+      const duellists = names.map((name) => {
+        const file = path.join(out, `${name}-duel-keys.txt`);
+        writeFileSync(file, "180 KeyM down\n182 KeyM up\n");
+        const one = start(`${name}-duel`, program, [...where[name], "--name", name, "--keys", file], {
+          SPACE3D_HEADLESS: "640x360", SPACE3D_AUDIO: "mock", SPACE3D_DATA_DIR: path.join(out, "data"), SPACE3D_EXIT_AFTER_FRAMES: "10800",
+        });
+        started.push(one);
+        return one;
+      });
+      await until("both were matched into a duel, one on each team", () =>
+        [0, 1].every((team) => new RegExp(`arena: \\w+ is on team ${team} of a duel`).test(server.said())), 180, [server, ...duellists]);
+      for (const one of duellists) one.stop();
+      await Promise.all(duellists.map((one) => one.ended));
+      console.log("both looked for a duel, and were matched into one, on a team each");
+
+      const gathering = (name, keys) => {
+        const file = path.join(out, `${name}-lobby-keys.txt`);
+        writeFileSync(file, keys);
+        const one = start(`${name}-lobby`, program, [...where[name], "--name", name, "--keys", file], {
+          SPACE3D_HEADLESS: "640x360", SPACE3D_AUDIO: "mock", SPACE3D_DATA_DIR: path.join(out, "data"), SPACE3D_EXIT_AFTER_FRAMES: "10800",
+        });
+        started.push(one);
+        return one;
+      };
+      const host = gathering("alice", presses(180, "KeyH", "Enter"));
+      const code = () => host.said().match(/arena: lobby ([A-Z0-9]{6}): /)?.[1];
+      await until("alice had a lobby", () => code() !== undefined, 180, [server, host]);
+      // bob says ready before he is in it, which counts once he is.
+      const guest = gathering("bob", presses(180, "KeyJ", ...spell(code()), "Enter", 30, "Enter"));
+      // Both are online after their lobby, and see each other there: the one room of the two of them.
+      const together = (one, other) => {
+        const lobby = one.said().lastIndexOf(`arena: lobby ${code()}: `);
+        const since = one.said().slice(lobby);
+        return lobby >= 0 && since.includes("arena: Online") && since.includes(`arena: ${other} is here`);
+      };
+      const byLobby = () => ["alice", "bob"].every((name) => server.said().includes(`arena: ${name} came by a lobby`));
+      await until("both gathered, and got one room", () => together(host, "bob") && together(guest, "alice") && byLobby(), 180, [server, host, guest]);
+      for (const one of [host, guest]) one.stop();
+      await Promise.all([host.ended, guest.ended]);
+      console.log("alice made a lobby, bob typed its code, and both got one room");
+    }
   }
 
   // Cutting the connection is no fault of the page; anything else that it logs as an error is, but for one line: on its
@@ -304,9 +412,9 @@ try {
   if (unsaved >= 0) wrong.splice(unsaved, 1);
   if (wrong.length) throw new Error(`the page logged errors:\n${wrong.join("\n")}`);
 
-  // Signed in players are in a room of quick play, with an account kept in their folder.
-  const mode = accounts ? "play" : "dev";
-  if (!new RegExp(`mode(=|":")${mode}\\b`).test(server.said())) throw new Error(`the server opened no room of the mode ${mode}`);
+  // Signed in players are in a room of quick play, with an account kept in their folder; the developer's room is of
+  // the mode "play" too.
+  if (!/mode(=|":")play\b/.test(server.said())) throw new Error("the server opened no room of the mode play");
   if (accounts && !existsSync(path.join(out, "data", "online.db"))) throw new Error("no account was kept in SPACE3D_DATA_DIR");
 
   // The server ends when it is drained, and it saw nothing go wrong.

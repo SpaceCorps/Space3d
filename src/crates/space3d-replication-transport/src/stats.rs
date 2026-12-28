@@ -1,5 +1,6 @@
 //! Connection and room statistics (read by games, the admin API and Prometheus export).
 
+use space3d_replication_protocol::protocol::handshake::DisconnectCode;
 use std::time::Duration;
 
 /// Per-connection statistics (client side: `NetClient::stats`; server side: `NetServer::stats`).
@@ -131,14 +132,14 @@ pub struct RoomNetStats {
 
 impl RoomNetStats {
     /// Count a disconnect with `code`.
-    pub fn count_disconnect(&mut self, code: crate::protocol::handshake::DisconnectCode) {
+    pub fn count_disconnect(&mut self, code: DisconnectCode) {
         if let Some(n) = self.disconnects.get_mut(code as usize) {
             *n += 1;
         }
     }
 
     /// Disconnects counted with `code`.
-    pub fn disconnects_with(&self, code: crate::protocol::handshake::DisconnectCode) -> u64 {
+    pub fn disconnects_with(&self, code: DisconnectCode) -> u64 {
         self.disconnects.get(code as usize).copied().unwrap_or(0)
     }
 }

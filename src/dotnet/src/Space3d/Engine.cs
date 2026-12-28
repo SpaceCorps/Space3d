@@ -52,6 +52,9 @@ internal sealed unsafe class Engine
                 $"The engine (layout {theirs:x16}) and Space3d.dll (layout {Wire.Hash:x16}) are not from the same build.");
     }
 
+    /// <summary><see cref="Wire.AppRuns"/> for a tick, else the news that the app left the screen or came back.</summary>
+    public uint AppState => Header->AppState;
+
     /// <summary>After the rules: tell the engine what is there for it.</summary>
     public void Finish()
     {
@@ -139,6 +142,17 @@ internal sealed unsafe class Engine
         End(words);
     }
 
+    public void ScreenButton(int action, Corner corner, string label)
+    {
+        var words = Command(Op.ScreenButton, 8 + Room(label));
+        words.UInt((uint)action);
+        words.UInt((uint)corner);
+        words.Text(label);
+        End(words);
+    }
+
+    public void Quit() => End(Command(Op.Quit, 0));
+
     public void Bind(int action, int part, Key? key)
     {
         var name = key?.ToString() ?? "";
@@ -176,16 +190,36 @@ internal sealed unsafe class Engine
 
     public void NetLeave() => End(Command(Op.NetLeave, 0));
 
-    public void NetSignIn(string url, string name, string profile, string folder, string mode)
+    public void NetSignIn(in NetWho who, string mode) => Join(Op.NetSignIn, who, mode);
+
+    public void NetMatch(in NetWho who, string mode) => Join(Op.NetMatch, who, mode);
+
+    public void NetJoin(in NetWho who, string code) => Join(Op.NetJoin, who, code);
+
+    /// <summary>A command whose last text is <paramref name="last"/>: a mode, or the code of a lobby.</summary>
+    void Join(uint op, in NetWho who, string last)
     {
-        var words = Command(Op.NetSignIn, Room(url) + Room(name) + Room(profile) + Room(folder) + Room(mode));
-        words.Text(url);
-        words.Text(name);
-        words.Text(profile);
-        words.Text(folder);
-        words.Text(mode);
+        var words = For(op, who, Room(last));
+        words.Text(last);
         End(words);
     }
+
+    public void NetHost(in NetWho who, string mode, int most)
+    {
+        var words = For(Op.NetHost, who, Room(mode) + 4);
+        words.Text(mode);
+        words.UInt((uint)most);
+        End(words);
+    }
+
+    public void NetReady(bool ready)
+    {
+        var words = Command(Op.NetReady, 4);
+        words.UInt(ready ? 1u : 0u);
+        End(words);
+    }
+
+    public void NetStartLobby() => End(Command(Op.NetStartLobby, 0));
 
     public void NetSignOut() => End(Command(Op.NetSignOut, 0));
 
@@ -203,6 +237,23 @@ internal sealed unsafe class Engine
         words.UInt(request);
         words.Text(key);
         words.Text(value);
+        End(words);
+    }
+
+    public void NetLeaderboard(in NetWho who, uint request, string board, int top)
+    {
+        var words = For(Op.NetLeaderboard, who, 8 + Room(board));
+        words.UInt(request);
+        words.Text(board);
+        words.UInt((uint)top);
+        End(words);
+    }
+
+    public void NetMyScore(in NetWho who, uint request, string board)
+    {
+        var words = For(Op.NetMyScore, who, 4 + Room(board));
+        words.UInt(request);
+        words.Text(board);
         End(words);
     }
 
@@ -273,7 +324,15 @@ internal sealed unsafe class Engine
         return length;
     }
 
-    /// <summary>The next answer of a load or a save, copied to <paramref name="to"/>; its length.</summary>
+    /// <summary>Who is in the lobby that the player is in, copied to <paramref name="to"/>; its length.</summary>
+    public int NetLobbyState(byte[] to)
+    {
+        var length = Ask(Op.NetLobbyState, 0);
+        new ReadOnlySpan<byte>(region + Wire.CallAt, length).CopyTo(to);
+        return length;
+    }
+
+    /// <summary>The next answer of a load, a save or a leaderboard, copied to <paramref name="to"/>; its length.</summary>
     public int NetData(byte[] to)
     {
         var length = Ask(Op.NetData, 0);

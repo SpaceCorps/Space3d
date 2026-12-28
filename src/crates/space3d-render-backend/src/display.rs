@@ -2,7 +2,7 @@
 //!
 //! The scene is already rendered in HDR ([`crate::HdrMode`]); without this it is tonemapped into
 //! 0..1 and presented in an 8-bit sRGB window. With [`HdrOutput`] asked for, and a surface and
-//! display that can, the window becomes a float surface in an extended-range color space and:
+//! display that can, the window switches to an HDR color space and:
 //!
 //! * frames render into a float target of the window's size, where 1.0 is **SDR white**;
 //! * the composite tonemaps with the display's headroom ([`crate::Tonemapper::apply_hdr`]):
@@ -32,13 +32,13 @@ impl SurfaceState {
             return;
         }
         let (format, view_format) = match hdr {
-            Some(_) => (HDR_FORMAT, HDR_FORMAT),
+            Some(h) => (h.format, HDR_FORMAT),
             None => self.sdr_formats,
         };
         self.hdr = hdr;
         self.config.format = format;
         self.config.color_space = hdr.map_or(wgpu::SurfaceColorSpace::Auto, |h| h.color_space);
-        self.config.view_formats = if view_format != format {
+        self.config.view_formats = if hdr.is_none() && view_format != format {
             vec![view_format]
         } else {
             vec![]
@@ -72,6 +72,12 @@ impl SurfaceState {
 }
 
 impl Renderer {
+    /// Supply the native display capability query when the graphics API does not expose it.
+    pub fn set_hdr_display_query(&mut self, query: fn() -> wgpu::DisplayHdrInfo) {
+        self.hdr.display_query = Some(query);
+        self.hdr.forget_surface();
+    }
+
     /// Before a frame is planned: read [`HdrOutput`], look at the display and switch the window
     /// between SDR and HDR. Costs nothing while the output is off.
     pub(crate) fn update_display(&mut self, output: HdrOutput, res: Option<&mut HdrCalibration>) {

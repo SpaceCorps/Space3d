@@ -77,3 +77,22 @@ impl ByteBudget {
 pub fn distance_falloff(d: f32, reference: f32) -> f32 {
     1.0 / (1.0 + d.max(0.0) / reference.max(f32::EPSILON))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_packet_costs_at_most_one_extra_burst() {
+        let mut budget = ByteBudget::new(1000, 100);
+        budget.consume(500);
+        assert!(budget.in_debt());
+        assert_eq!(budget.available(), 0);
+        budget.refill(Duration::from_millis(100));
+        assert!(!budget.in_debt());
+        assert_eq!(budget.available(), 0);
+        budget.refill(Duration::from_millis(300));
+        assert!(budget.is_full());
+        assert_eq!(budget.available(), 100);
+    }
+}

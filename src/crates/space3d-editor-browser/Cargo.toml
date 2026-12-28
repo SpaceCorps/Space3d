@@ -1,0 +1,20 @@
+[package]
+name = "space3d-editor-browser"
+description = "Space3d asset browser, background directory scans and texture thumbnails"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-editor-tools.workspace = true
+space3d-assets.workspace = true
+space3d-core.workspace = true
+space3d-tasks.workspace = true
+egui.workspace = true
+tracing.workspace = true
+web-time.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

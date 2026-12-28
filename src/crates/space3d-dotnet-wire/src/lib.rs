@@ -124,6 +124,9 @@ block! {
         width: f32,
         /// How high it is.
         height: f32,
+        /// [`APP_RUNS`] on a tick. With [`APP_PAUSED`] or [`APP_RESUMED`] the rules run for that news alone: no
+        /// tick.
+        app_state: u32,
     }
 }
 
@@ -301,6 +304,13 @@ numbers! {
         /// Where a text stands on the screen.
         CORNER_CENTRE = 4,
 
+        /// The rules run for a tick.
+        APP_RUNS = 0,
+        /// The app left the screen, as on a phone: no tick comes until it is back.
+        APP_PAUSED = 1,
+        /// The app is back.
+        APP_RESUMED = 2,
+
         /// The connection of a multiplayer game: not connected.
         NET_OFFLINE = 0,
         /// Connecting, or the things of the room are still coming.
@@ -309,6 +319,10 @@ numbers! {
         NET_ONLINE = 2,
         /// The link broke, and the player comes back into the room.
         NET_RECONNECTING = 3,
+        /// Looking for a match (NET_MATCH): not in a room yet.
+        NET_SEARCHING = 4,
+        /// In a lobby (NET_HOST, NET_JOIN), until its host starts it.
+        NET_LOBBY = 5,
 
         /// A record of `NET_POLL`: a thing came (`id, mine, name, look, position, rotation, scale`).
         NET_CAME = 1,
@@ -325,6 +339,8 @@ numbers! {
         DATA_VALUE = 1,
         /// The value is saved, or nothing was saved under the key.
         DATA_DONE = 2,
+        /// The rows of a leaderboard follow in place of the text.
+        DATA_SCORES = 3,
     }
 }
 
@@ -413,7 +429,8 @@ ops! {
     /// empty name keeps the account's own, an empty profile takes the first that no running copy holds; the folder
     /// keeps the account on a desktop, and is empty on the web.
     NET_SIGN_IN = 13, "url text, name text, profile text, folder text, mode text";
-    /// Stop that, and leave the room that it joined.
+    /// Stop that (or a NET_MATCH, NET_HOST or NET_JOIN): leave the room that it joined or the lobby, or give up the
+    /// search.
     NET_SIGN_OUT = 14, "";
     /// Read a key of the player's saved data, signing in as NET_SIGN_IN would when need be; no room is needed. The
     /// answer, with the same id, comes by NET_DATA.
@@ -422,6 +439,27 @@ ops! {
     NET_SAVE = 16, "url text, name text, profile text, folder text, id u32, key text, value text";
     /// The account takes this name; without a sign-in, the next one does.
     NET_NAME = 17, "url text, name text, profile text, folder text";
+    /// Read the best `top` players of a leaderboard, signing in as NET_LOAD does; the rows come by NET_DATA.
+    NET_LEADERBOARD = 18, "url text, name text, profile text, folder text, id u32, board text, top u32";
+    /// Read the player's own row of a leaderboard, likewise: one row, or none while they are not on it.
+    NET_MY_SCORE = 19, "url text, name text, profile text, folder text, id u32, board text";
+    /// Sign in as NET_SIGN_IN does, look for a match of the mode, and join its room. Its status is NET_SEARCHING until
+    /// there is one; a match that is lost, or not found, ends as NET_OFFLINE.
+    NET_MATCH = 20, "url text, name text, profile text, folder text, mode text";
+    /// Sign in as NET_SIGN_IN does, make a lobby of the mode for at most so many players, and wait in it. Its status is
+    /// NET_LOBBY, and NET_LOBBY_STATE says who is in it; once its host starts it, the player joins its room. A lobby
+    /// room that is lost ends as NET_OFFLINE.
+    NET_HOST = 21, "url text, name text, profile text, folder text, mode text, most u32";
+    /// Likewise, but join the lobby that has this code.
+    NET_JOIN = 22, "url text, name text, profile text, folder text, code text";
+    /// In a lobby: whether the player is ready. Elsewhere it does nothing.
+    NET_READY = 23, "ready u32";
+    /// In a lobby that the player hosts: start it, so that everyone goes into one room. Elsewhere it does nothing.
+    NET_START_LOBBY = 24, "";
+    /// Put a button on the screen for an action, or change it; an empty label takes it away.
+    SCREEN_BUTTON = 25, "action u32, corner u32, label text";
+    /// Close the window, or on Android the app. An iPhone app and a web page stay.
+    QUIT = 26, "";
 
     /// What a scene file holds. It can be longer than one answer: ask again from where the last one ended.
     DESCRIBE = 64, "path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))";
@@ -434,10 +472,16 @@ ops! {
     /// A replicated struct of a networked thing, with entities as the numbers of the network.
     NET_STATE = 68, "id u32, state u32 -> there u32, then the bytes";
     /// The sign-in of a server with accounts. While `owns` is 1, its status (NET_OFFLINE and the others) and reason
-    /// count, not those of NET_POLL. The name is the player's as the server has it, empty until signed in.
-    NET_ACCOUNT = 69, "-> owns u32, status u32, reason text, name text";
-    /// The next answer of a NET_LOAD or a NET_SAVE, if there is one; the outcome is DATA_FAILED or another of those.
-    NET_DATA = 70, "-> there u32, id u32, outcome u32, text";
+    /// count, not those of NET_POLL. The name is the player's as the server has it, empty until signed in; `waited` is
+    /// how long the search for a match has been, in seconds (0 when there is none); `lobby` is 0 when the player is in
+    /// no lobby, and otherwise a number that changes whenever NET_LOBBY_STATE says something else.
+    NET_ACCOUNT = 69, "-> owns u32, status u32, reason text, name text, waited f32, lobby u32";
+    /// The next answer of a NET_LOAD, a NET_SAVE, a NET_LEADERBOARD or a NET_MY_SCORE, if there is one; the outcome is
+    /// DATA_FAILED or another of those. DATA_SCORES gives rows in place of the text, best first.
+    NET_DATA = 70, "-> there u32, id u32, outcome u32, then text, or for DATA_SCORES: count u32, count x (rank lo u32, rank hi u32, score lo u32, score hi u32, me u32, name text)";
+    /// The lobby that the player is in: its code, whether they host it, how many it takes, their own account's number,
+    /// and who is in it, in the order they came.
+    NET_LOBBY_STATE = 71, "-> there u32, then code text, hosting u32, most u32, me lo u32, me hi u32, count u32, count x (player lo u32, player hi u32, ready u32, host u32, name text)";
 }
 
 /// A 64-bit number (FNV-1a) over all of the above.

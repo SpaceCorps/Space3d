@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The version of this interface. C# refuses another one.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 5;
 
 /// What [`LoadedFn`] is told: the value is there, nothing is saved, or it could not be read.
 pub const LOADED_VALUE: u32 = 0;
@@ -26,6 +26,36 @@ pub struct RoomInfo {
     pub seed: u64,
     pub tick_hz: f64,
     pub max_players: u32,
+    /// The room's mode, `mode_len` bytes of UTF-8.
+    pub mode: *const u8,
+    pub mode_len: u32,
+    /// 1 for the room of a lobby: its players gathered by a code.
+    pub lobby: u32,
+}
+
+/// A mode of the game, as a `[NetMode]` of it says.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct ModeEntry {
+    /// The name, `name_len` bytes of UTF-8: 1 to 32 of `A-Z a-z 0-9 _ . -`.
+    pub name: *const u8,
+    pub name_len: u32,
+    /// The teams of a room; 0: none, and its players are each on their own.
+    pub teams: u32,
+    /// The players of a team, or of a room without teams.
+    pub team_size: u32,
+}
+
+/// One line of the results of a match ([`s3ds_end_match`]).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct MatchPlayer {
+    pub player: u64,
+    pub score: i64,
+    /// 1 is the winner; 0: not placed.
+    pub place: u32,
+    /// -1: no team.
+    pub team: i32,
 }
 
 pub type RoomNewFn = unsafe extern "C" fn(
@@ -39,12 +69,15 @@ pub type RoomFreeFn = unsafe extern "C" fn(room: *mut c_void);
 /// Start, and a tick (`what` is the tick then).
 pub type RoomCallFn =
     unsafe extern "C" fn(room: *mut c_void, ctx: *mut c_void, what: u32, error: *mut u8, error_room: u32) -> u32;
+/// A player came: their name, the team that their ticket names (-1: none) and their rating (1500 when unknown).
 pub type JoinedFn = unsafe extern "C" fn(
     room: *mut c_void,
     ctx: *mut c_void,
     player: u64,
     name: *const u8,
     name_len: u32,
+    team: i32,
+    rating: f64,
     error: *mut u8,
     error_room: u32,
 ) -> u32;
@@ -76,8 +109,9 @@ pub type LoadedFn = unsafe extern "C" fn(
     error_room: u32,
 ) -> u32;
 
-/// What the C# program gives: the protocol of its game and functions into it. The protocol is only read by
-/// [`crate::CsGame::new`]; the functions and `context` have to be valid for as long as the server runs.
+/// What the C# program gives: the protocol and the modes of its game, and functions into it. The protocol and the
+/// modes are only read by [`crate::CsGame::new`]; the functions and `context` have to be valid for as long as the
+/// server runs.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct Callbacks {
@@ -96,6 +130,9 @@ pub struct Callbacks {
     pub loaded: LoadedFn,
     /// Its context is [`Self::context`]: the movement is the same in every room.
     pub movement: MoveFn,
+    /// The modes of the game, `mode_count` of them; with none it has the one mode "play", of 16 players.
+    pub modes: *const ModeEntry,
+    pub mode_count: u32,
 }
 
 /// The version of the interface ([`ABI`]).
@@ -349,4 +386,91 @@ pub unsafe extern "C" fn s3ds_kick(ctx: *mut c_void, player: u64, reason: *const
         let reason = slice(reason, len);
         on(ctx, 0, |room| u32::from(room.kick(player, reason)))
     }
+}
+
+/// Put a player's score on the leaderboard `board`, after this tick; a board keeps each player's highest, so only one
+/// that is higher than the room's earlier ones goes out. 1 if it is a player and a key.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`; `board` is valid for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_submit_score(
+    ctx: *mut c_void,
+    player: u64,
+    board: *const u8,
+    len: u32,
+    score: i64,
+) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        let board = slice(board, len);
+        on(ctx, 0, |room| u32::from(room.submit_score(player, board, score)))
+    }
+}
+
+/// The match of the room is over: its result goes to the player service after this tick, which records one for each
+/// match of the room and rates it once, and the room takes no new players. `winning_team` is -1 for none. 1 if the
+/// lines are results: players, places of at most 65535, teams of at most 65535.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`; `players` is valid for reading `count` of them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_end_match(
+    ctx: *mut c_void,
+    players: *const MatchPlayer,
+    count: u32,
+    winning_team: i32,
+) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        let players = if count == 0 || players.is_null() {
+            &[]
+        } else {
+            std::slice::from_raw_parts(players, count as usize)
+        };
+        on(ctx, 0, |room| u32::from(room.end_match(players, winning_team)))
+    }
+}
+
+/// Close the room after this tick: its players are disconnected for good, with `why`, and `left` is called for each.
+/// 1 if the room is there.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`; `why` is valid for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_close(ctx: *mut c_void, why: *const u8, len: u32) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe {
+        let why = slice(why, len);
+        on(ctx, 0, |room| {
+            room.close(why);
+            1
+        })
+    }
+}
+
+/// 1 while new players are let into the room.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_is_open(ctx: *mut c_void) -> u32 {
+    // SAFETY: promised by the caller.
+    unsafe { on(ctx, 0, |room| u32::from(room.is_open())) }
+}
+
+/// Whether new players are let into the room (0: not). A server that stops keeps its rooms closed, and a room whose
+/// match ended stays closed.
+///
+/// # Safety
+///
+/// As [`Callbacks`] documents for `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3ds_set_open(ctx: *mut c_void, open: u32) {
+    // SAFETY: promised by the caller.
+    unsafe { on(ctx, (), |room| room.set_open(open != 0)) }
 }

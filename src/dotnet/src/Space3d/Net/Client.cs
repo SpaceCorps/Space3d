@@ -19,6 +19,13 @@ public enum NetStatus
     /// The connection broke and comes back. The things stay where they were, unless the way back leads into a new room.
     /// </summary>
     Reconnecting = Wire.NetReconnecting,
+    /// <summary>Waiting for other players of a match (<see cref="Net.Match"/>); <see cref="Net.Waited"/> says how long.</summary>
+    Searching = Wire.NetSearching,
+    /// <summary>
+    /// In a lobby (<see cref="Net.Host"/>, <see cref="Net.Join"/>) until its host starts it; <see cref="Net.Lobby"/>
+    /// says who is there.
+    /// </summary>
+    Lobby = Wire.NetLobby,
 }
 
 /// <summary>
@@ -38,16 +45,71 @@ public static class Net
     /// computer): the player is a guest account, kept on this device, and the server gives it a room. <c>ws://</c> or
     /// <c>wss://</c> with <c>/play</c> is the developer's way, with just a name, which a server allows only on this
     /// computer. The name is <c>--name</c>, or else <paramref name="name"/>, or else the account's own (on the
-    /// developer's way a made one), at most 32 characters (32 bytes on the developer's way). Asking for the same
-    /// again while on the way or in the room does nothing, so <c>if (!Net.Online) Net.Connect();</c> in <c>Tick</c>
-    /// is fine: tries start at least two seconds apart, and <see cref="Why"/> says meanwhile why the last one failed.
+    /// developer's way a made one), at most 32 characters (32 bytes on the developer's way). A server with accounts
+    /// gives a room of <paramref name="mode"/>, one of the game's <see cref="NetModeAttribute"/>s ("play" for a game
+    /// without any); the developer's way has one room of its own. Asking for the same again while on the way or in
+    /// the room does nothing, so <c>if (Net.Status == NetStatus.Offline) Net.Connect();</c> in <c>Tick</c> is fine:
+    /// tries start at least two seconds apart, and <see cref="Why"/> says meanwhile why the last one failed. (Not
+    /// <c>!Net.Online</c>: that is true while <see cref="Match"/> searches too, which <c>Connect</c> would stop.)
     /// Written so, a game comes back after a <see cref="NetRoom.Kick"/> too, and after the same account joined from
     /// elsewhere (two copies with one <c>--name</c> then push each other out in turn): connect once in <c>Start</c>
     /// where that is not wanted.
     /// </summary>
-    public static void Connect(string? url = null, string? name = null) => Play.Connect(url, name);
+    public static void Connect(string? url = null, string? name = null, string mode = "play") =>
+        Play.Connect(url, name, mode);
 
-    /// <summary>Leave the room, or stop on the way into one. Its things go.</summary>
+    /// <summary>
+    /// Look for a match of <paramref name="mode"/>, one of the game's <see cref="NetModeAttribute"/>s:
+    /// <see cref="NetStatus.Searching"/> until enough players of similar rating look for one too, then into a room of
+    /// their own, as <see cref="Connect"/> goes. The server is <c>--server</c>, or else <paramref name="url"/>, or else
+    /// that of the last <see cref="Connect"/> or <c>Match</c>, or else the one that <see cref="Connect"/> would take.
+    /// It needs accounts: with a <c>ws://</c> address nothing changes, and a warning says so. The name is that of
+    /// <see cref="Connect"/>. A search that finds nobody in time ends as <see cref="NetStatus.Offline"/> with
+    /// <see cref="Why"/> "no match found", and a match that is lost is over: nothing puts the player into another room.
+    /// <see cref="Leave"/> stops the search. Calling it again for the same mode while searching or in the match does
+    /// nothing.
+    /// </summary>
+    public static void Match(string mode, string? url = null) => Play.Match(mode, url);
+
+    /// <summary>Seconds that <see cref="Match"/> has waited for other players; 0 when not searching.</summary>
+    public static float Waited => Play.Waited;
+
+    /// <summary>
+    /// Make a lobby for friends and wait in it (<see cref="NetStatus.Lobby"/>): <see cref="Lobby"/> then has its code,
+    /// which they give to <see cref="Join"/>. When its host starts it (<see cref="StartLobby"/>), everyone in it goes
+    /// into one room of <paramref name="mode"/>, on no team: at most <paramref name="maxPlayers"/> of them, and no more
+    /// than the mode takes. A mode with teams has no lobbies, since its matches have full teams (<see cref="Match"/>):
+    /// then nothing changes, and a warning says so, as <see cref="Why"/> does when offline. The server, the name and the
+    /// account are those of <see cref="Match"/>; lobbies need accounts too, so on the developer's <c>ws://</c> way
+    /// nothing changes either. A room of a lobby that is lost is over. <see cref="Leave"/> leaves the lobby, which closes
+    /// it when its host does; a program that the server has not heard from for 5 minutes leaves it too. The same again,
+    /// in the lobby or in its room, changes nothing: for a new lobby from there, call <see cref="Leave"/> first.
+    /// </summary>
+    public static void Host(string mode = "play", int maxPlayers = 8, string? url = null) =>
+        Play.Host(mode, maxPlayers, url);
+
+    /// <summary>
+    /// Go into the lobby with this code, in capitals or not, and wait in it as <see cref="Host"/> says. A code that no
+    /// lobby has, a lobby that started and a full one end as <see cref="NetStatus.Offline"/> with <see cref="Why"/>.
+    /// </summary>
+    public static void Join(string code, string? url = null) => Play.Join(code, url);
+
+    /// <summary>The lobby that the player waits in, or null. It is a new one each time something in it changes.</summary>
+    public static NetLobby? Lobby => Play.Lobby;
+
+    /// <summary>
+    /// In a lobby: say that this player is ready, or is not. The others see it; nothing starts by it. Elsewhere it does
+    /// nothing.
+    /// </summary>
+    public static void Ready(bool ready = true) => Play.Ready(ready);
+
+    /// <summary>
+    /// For the host of a lobby: start it, so that everyone in it goes into one room, ready or not. A start that the
+    /// server refuses leaves them in the lobby, and <see cref="Why"/> says why. Elsewhere it does nothing.
+    /// </summary>
+    public static void StartLobby() => Play.StartLobby();
+
+    /// <summary>Leave the room or the lobby, or stop on the way into one, or looking for a match. Its things go.</summary>
     public static void Leave() => Play.Leave();
 
     public static NetStatus Status => Play.Status;
@@ -55,7 +117,7 @@ public static class Net
     /// <summary>In the room.</summary>
     public static bool Online => Status == NetStatus.Online;
 
-    /// <summary>This player, once in a room.</summary>
+    /// <summary>This player, once in a room or a lobby.</summary>
     public static NetPlayer? Me => Play.Me;
 
     /// <summary>Why the connection broke or ended. While the same is tried again, why the last try did.</summary>
@@ -77,7 +139,8 @@ public static class Net
     /// Read what is saved for this player under <paramref name="key"/> (1 to 64 of <c>A-Z a-z 0-9 _ . -</c>).
     /// <paramref name="loaded"/> gets it in a later tick, null when nothing is saved; <paramref name="failed"/> gets
     /// why it cannot be read. It signs in by itself, no room is needed: at the address of the last
-    /// <see cref="Connect"/>, or else the one that it would take. Only a server with accounts keeps anything.
+    /// <see cref="Connect"/> or <see cref="Match"/>, or else the one that <see cref="Connect"/> would take. Only a
+    /// server with accounts keeps anything.
     /// </summary>
     public static void Load(string key, System.Action<string?> loaded, System.Action<string>? failed = null) =>
         Play.Load(key, loaded, failed);
@@ -91,6 +154,22 @@ public static class Net
     /// </summary>
     public static void Save(string key, string value, System.Action? saved = null, System.Action<string>? failed = null) =>
         Play.Save(key, value, saved, failed);
+
+    /// <summary>
+    /// Read the leaderboard <paramref name="board"/>, which is named as a key of <see cref="Load"/> is, and which rooms
+    /// write (<see cref="NetRoom.SubmitScore"/>). <paramref name="got"/> gets its best <paramref name="top"/> players
+    /// (1 to 100), best first, in a later tick, none for a board without scores; <paramref name="failed"/> gets why it
+    /// cannot be read. It signs in by itself, as <see cref="Load"/> does.
+    /// </summary>
+    public static void Leaderboard(string board, System.Action<NetScore[]> got, int top = 10,
+        System.Action<string>? failed = null) => Play.Leaderboard(board, got, top, failed);
+
+    /// <summary>
+    /// Read this player's row of the leaderboard <paramref name="board"/>, as <see cref="Leaderboard"/> does:
+    /// <paramref name="got"/> gets null while they are not on it.
+    /// </summary>
+    public static void MyScore(string board, System.Action<NetScore?> got, System.Action<string>? failed = null) =>
+        Play.MyScore(board, got, failed);
 
     /// <summary>Call this each time <see cref="Status"/> changes.</summary>
     public static void OnStatus(System.Action<NetStatus> handle) => Play.StatusChanged += handle;
@@ -142,9 +221,18 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
 {
     /// <summary>The most bytes of a name on the developer's way (the engine's limit).</summary>
     const int MostName = 32;
+    /// <summary>The longest code that is sent: the server's codes have six characters.</summary>
+    const int MostCode = 32;
     const string Local = "http://127.0.0.1:7777";
-    /// <summary>The mode that rooms of a server with accounts are asked for.</summary>
-    const string Mode = "play";
+
+    /// <summary>What a game asked for.</summary>
+    enum Goal
+    {
+        Play,
+        Match,
+        Host,
+        Join,
+    }
 
     sealed class Held
     {
@@ -163,18 +251,38 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     ulong me;
     string name = "";
     int connects;
-    /// <summary>The address and name that were asked for, until <see cref="Leave"/>.</summary>
-    (string Address, string? Name)? asked;
+    /// <summary>
+    /// What was asked for, until <see cref="Leave"/>: a room of quick play, a match, a lobby of one's own for at most
+    /// <c>Most</c>, or the one with <c>Code</c>.
+    /// </summary>
+    (string Address, string? Name, string Mode, Goal Goal, string Code, int Most)? asked;
     /// <summary>The name that <see cref="Net.Name"/> set; <see cref="given"/> is the last one Connect was given.</summary>
     string? renamed, given;
-    /// <summary>The server of the last Connect, where saved data is too.</summary>
+    /// <summary>The server of the last Connect or Match, where saved data is too.</summary>
     string? server;
-    /// <summary>The loads and saves that wait for their answer, by their number.</summary>
-    readonly Dictionary<uint, (System.Action<string?> Done, System.Action<string>? Failed, string What)> calls = [];
+    /// <summary>The last warning of a match that cannot be looked for: a game may ask in every tick.</summary>
+    string? warned;
+    /// <summary>
+    /// Why C# refused a match or a lobby while in no room. The engine knows nothing of it, so it is said over the engine's
+    /// answer until something else is asked for.
+    /// </summary>
+    string? refused;
+    /// <summary>
+    /// The calls of the player service that wait for their answer, by their number: what takes the value of a load (null
+    /// after a save) or the rows of a leaderboard.
+    /// </summary>
+    readonly Dictionary<uint, (System.Action<string?>? Value, System.Action<NetScore[]>? Rows, System.Action<string>? Failed,
+        string What)> calls = [];
     uint requests;
+
+    /// <summary>The engine's number of what <see cref="Lobby"/> says, and this player's number there.</summary>
+    uint lobbySeen;
+    ulong lobbyMe;
 
     public NetStatus Status { get; private set; }
     public string Why { get; private set; } = "";
+    public float Waited { get; private set; }
+    public NetLobby? Lobby { get; private set; }
     public NetPlayer? Me => me == 0 ? null : new NetPlayer(me, name);
     public IReadOnlyList<Entity> Things => mains;
     public Entity? Mine => mains.Find(IsMine);
@@ -204,7 +312,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         ArgumentNullException.ThrowIfNull(loaded);
         SavedData.CheckKey(key);
         engine.NetLoad(Who, ++requests, key);
-        calls[requests] = (loaded, failed, "Net.Load");
+        calls[requests] = (loaded, null, failed, "Net.Load");
     }
 
     public void Save(string key, string value, System.Action? saved, System.Action<string>? failed)
@@ -212,12 +320,89 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         SavedData.CheckKey(key);
         SavedData.CheckValue(value);
         engine.NetSave(Who, ++requests, key, value);
-        calls[requests] = (_ => saved?.Invoke(), failed, "Net.Save");
+        calls[requests] = (_ => saved?.Invoke(), null, failed, "Net.Save");
     }
 
-    public void Connect(string? url, string? called)
+    public void Leaderboard(string board, System.Action<NetScore[]> got, int top, System.Action<string>? failed)
     {
+        ArgumentNullException.ThrowIfNull(got);
+        SavedData.CheckKey(board);
+        if (top is < 1 or > 100) throw new ArgumentException($"A leaderboard gives 1 to 100 players at once, not {top}.");
+        engine.NetLeaderboard(Who, ++requests, board, top);
+        calls[requests] = (null, got, failed, "Net.Leaderboard");
+    }
+
+    public void MyScore(string board, System.Action<NetScore?> got, System.Action<string>? failed)
+    {
+        ArgumentNullException.ThrowIfNull(got);
+        SavedData.CheckKey(board);
+        engine.NetMyScore(Who, ++requests, board);
+        calls[requests] = (null, rows => got(rows.Length > 0 ? rows[0] : null), failed, "Net.MyScore");
+    }
+
+    public void Connect(string? url, string? called, string mode = "play") => Go(url, called, Goal.Play, mode);
+
+    /// <summary>With the name of the last <see cref="Connect"/>, and at its server unless another is given.</summary>
+    public void Match(string mode, string? url) => Go(url ?? server, given, Goal.Match, mode);
+
+    public void Host(string mode, int maxPlayers, string? url)
+    {
+        CheckMode(mode);
+        if (maxPlayers < 1) throw new ArgumentException($"A lobby takes one player at least, not {maxPlayers}.");
+        // A game without [NetMode]s has the one mode "play", with 16 players.
+        NetModeSpec[] modes = protocol.Modes.Length > 0 ? protocol.Modes : [new("play", 0, 16)];
+        var at = Array.FindIndex(modes, one => one.Name == mode);
+        if (at < 0) Refuse($"This game has no mode '{mode}', so no lobby of it.");
+        else if (modes[at].Teams > 0)
+            Refuse($"'{mode}' has teams, so it has no lobbies: its matches have full teams, which Net.Match makes.");
+        else Go(url ?? server, given, Goal.Host, mode, most: Math.Min(maxPlayers, modes[at].TeamSize));
+    }
+
+    public void Join(string code, string? url)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var typed = code.Trim().ToUpperInvariant();
+        // A code that a player typed: said as the server would say it, and nothing to stop the game for.
+        if (typed.Length is 0 or > MostCode) Refuse($"There is no lobby with the code '{Short(typed)}'.");
+        else Go(url ?? server, given, Goal.Join, "", typed);
+    }
+
+    public void Ready(bool ready)
+    {
+        if (Lobby != null) engine.NetReady(ready);
+    }
+
+    public void StartLobby()
+    {
+        if (Lobby is { Hosting: true }) engine.NetStartLobby();
+    }
+
+    static void CheckMode(string mode)
+    {
+        if (!NetProtocol.IsModeName(mode))
+            throw new ArgumentException($"A mode is named with 1 to 32 of A-Z a-z 0-9 _ . -: not {mode}.");
+    }
+
+    /// <summary>Ask for what cannot be: the game is told why, and warned once. Where the player is, they stay.</summary>
+    void Refuse(string why)
+    {
+        if (Status == NetStatus.Offline) Why = refused = why;
+        if (why != warned) Log.Warn(why);
+        warned = why;
+    }
+
+    void Go(string? url, string? called, Goal goal, string mode, string code = "", int most = 0)
+    {
+        if (goal != Goal.Join) CheckMode(mode);
         var address = (engine.Server ?? url ?? engine.GameServer ?? Local).Trim();
+        var developer = address.StartsWith("ws://", StringComparison.Ordinal) || address.StartsWith("wss://", StringComparison.Ordinal);
+        if (developer && goal != Goal.Play)
+        {
+            // Matches and lobbies need accounts, which the developer's way has none of.
+            var what = goal == Goal.Match ? "matches" : "lobbies";
+            Refuse($"{address} has no {what}: they need accounts, so write https://host.");
+            return;
+        }
         var wanted = engine.PlayerName ?? called;
         // Net.Name counts over the name given here, set before the first Connect too, until another name is given.
         if (wanted != null && wanted != given)
@@ -225,10 +410,11 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
             if (given != null) renamed = null;
             given = wanted;
         }
-        var again = asked == (address, wanted);
+        var wish = (address, wanted, mode, goal, code, most);
+        var again = asked == wish;
         // The same again while on the way, or there, changes nothing.
         if (Status != NetStatus.Offline && again) return;
-        if (address.StartsWith("ws://", StringComparison.Ordinal) || address.StartsWith("wss://", StringComparison.Ordinal))
+        if (developer)
         {
             name = Cut(renamed ?? wanted ?? $"player-{Random.Shared.Next(1000, 10000)}");
             engine.NetSignOut();
@@ -239,13 +425,22 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
             CheckAccounts(address);
             name = "";
             // An account keeps its name unless one is given; without --name a desktop copy takes a profile of its own.
-            engine.NetSignIn(address, Short(renamed ?? wanted), Short(engine.PlayerName), engine.DataFolder, Mode);
+            var who = new NetWho(address, Short(renamed ?? wanted), Short(engine.PlayerName), engine.DataFolder);
+            switch (goal)
+            {
+                case Goal.Match: engine.NetMatch(who, mode); break;
+                case Goal.Host: engine.NetHost(who, mode, most); break;
+                case Goal.Join: engine.NetJoin(who, code); break;
+                default: engine.NetSignIn(who, mode); break;
+            }
         }
-        (asked, server) = ((address, wanted), address);
+        (asked, server) = (wish, address);
         connects++;
         // Trying the same again: why the last try failed stays said until this one ends.
-        (me, Why) = (0, again ? Why : "");
-        Set(NetStatus.Connecting);
+        (me, Why, Waited) = (0, again && refused == null ? Why : "", 0);
+        refused = null;
+        (Lobby, lobbySeen) = (null, 0);
+        Set(goal == Goal.Match ? NetStatus.Searching : NetStatus.Connecting);
     }
 
     /// <summary>
@@ -278,7 +473,9 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
 
     public void Leave()
     {
-        asked = null;
+        (asked, refused) = (null, null);
+        Waited = 0;
+        (Lobby, lobbySeen) = (null, 0);
         engine.NetSignOut();
         engine.NetLeave();
     }
@@ -381,6 +578,9 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         var signInWhy = account.Text();
         // The developer's way has no account: its name is the one it joined with.
         if (account.Text() is { Length: > 0 } called && server?.StartsWith("ws", StringComparison.Ordinal) != true) name = called;
+        var waited = account.Float();
+        var lobby = account.UInt();
+        if (lobby != lobbySeen) (Lobby, lobbySeen) = (lobby == 0 ? null : ReadLobby(), lobby);
         NetStatus next;
         bool more;
         do
@@ -394,9 +594,11 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
             if (connects == before)
             {
                 if (owns) (next, why) = (signIn, signInWhy);
-                // On the way back into a room the engine knows no player yet: this one stays.
-                if (player != 0 || !(owns && next == NetStatus.Reconnecting)) me = player;
-                Why = why;
+                // In a lobby the player is the account. On the way back into a room the engine knows no player yet:
+                // this one stays.
+                if (owns && next == NetStatus.Lobby) me = lobbyMe;
+                else if (player != 0 || !(owns && next == NetStatus.Reconnecting)) me = player;
+                (Why, Waited) = (next == NetStatus.Offline ? refused ?? why : why, waited);
             }
             while (!answer.AtEnd) Record(answer);
         }
@@ -405,7 +607,27 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         Answers();
     }
 
-    /// <summary>The loads and saves that were answered since the last tick.</summary>
+    /// <summary>The engine's lobby, and this player's number in it.</summary>
+    NetLobby? ReadLobby()
+    {
+        var answer = new Reader(answered, engine.NetLobbyState(answered));
+        if (answer.Int() == 0) return null;
+        var code = answer.Text();
+        var hosting = answer.Int() != 0;
+        var most = answer.Int();
+        lobbyMe = answer.UInt() | (ulong)answer.UInt() << 32;
+        var players = new NetLobbyPlayer[answer.Int()];
+        for (var i = 0; i < players.Length; i++)
+        {
+            var id = answer.UInt() | (ulong)answer.UInt() << 32;
+            var ready = answer.Int() != 0;
+            var host = answer.Int() != 0;
+            players[i] = new NetLobbyPlayer(new NetPlayer(id, answer.Text()), ready, host);
+        }
+        return new NetLobby(code, hosting, most, players);
+    }
+
+    /// <summary>The loads, saves and leaderboards that were answered since the last tick.</summary>
     void Answers()
     {
         while (calls.Count > 0)
@@ -414,14 +636,30 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
             if (answer.Int() == 0) break;
             var request = answer.UInt();
             var outcome = answer.Int();
-            var text = answer.Text();
+            // Read whole before a handler runs.
+            var rows = outcome == Wire.DataScores ? Scores(answer) : [];
+            var text = outcome == Wire.DataScores ? "" : answer.Text();
             if (!calls.Remove(request, out var call)) continue;
             world.Doing = $"the answer to {call.What}";
-            if (outcome == Wire.DataValue) call.Done(text);
-            else if (outcome == Wire.DataDone) call.Done(null);
+            if (outcome == Wire.DataScores) call.Rows?.Invoke(rows);
+            else if (outcome == Wire.DataValue) call.Value?.Invoke(text);
+            else if (outcome == Wire.DataDone) call.Value?.Invoke(null);
             else if (call.Failed != null) call.Failed(text);
             else Log.Warn($"{call.What} failed: {text}");
         }
+    }
+
+    static NetScore[] Scores(Reader answer)
+    {
+        var rows = new NetScore[answer.Int()];
+        for (var i = 0; i < rows.Length; i++)
+        {
+            var rank = answer.UInt() | (ulong)answer.UInt() << 32;
+            var score = answer.UInt() | (ulong)answer.UInt() << 32;
+            var me = answer.Int() != 0;
+            rows[i] = new NetScore((long)rank, answer.Text(), (long)score, me);
+        }
+        return rows;
     }
 
     void Record(Reader answer)

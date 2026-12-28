@@ -2,15 +2,21 @@
 //!
 //! `Net.Connect("https://host")` of a game is a guest account at the server's player service, kept on this device by
 //! a random secret ([`Device`]), and a place in a room by quick play, joined with the ticket that the service gives.
+//! `Net.Match` is a place in the queue of a mode instead, and the room of the match that the service makes.
+//! `Net.Host` and `Net.Join` are a lobby, where friends who have its code wait until its host starts it, and then the
+//! room that the service makes for them.
 //! The engine's client of that room is `space3d-dotnet-client`. Nothing here is for the developer's `ws://` address.
-//! `Net.Load`, `Net.Save` and `Net.Name` are the account's saved data and name, with a room or without one.
+//! `Net.Load`, `Net.Save` and `Net.Name` are the account's saved data and name, `Net.Leaderboard` and `Net.MyScore` the
+//! server's leaderboards: each works with a room or without one.
 //!
-//! [`add`] answers `NET_SIGN_IN`, `NET_SIGN_OUT`, `NET_ACCOUNT`, `NET_LOAD`, `NET_SAVE`, `NET_NAME` and `NET_DATA`,
-//! and takes one step a frame: nothing waits.
+//! [`add`] answers `NET_SIGN_IN`, `NET_MATCH`, `NET_HOST`, `NET_JOIN`, `NET_READY`, `NET_START_LOBBY`,
+//! `NET_SIGN_OUT`, `NET_ACCOUNT`, `NET_LOBBY_STATE`, `NET_LOAD`, `NET_SAVE`, `NET_NAME`, `NET_LEADERBOARD`,
+//! `NET_MY_SCORE` and `NET_DATA`, and takes one step a frame: nothing waits.
 
 mod account;
 mod address;
 mod device;
+mod lobby;
 mod name;
 mod requests;
 mod saves;
