@@ -180,3 +180,122 @@ fn overlay_encoder_cpu() {
         eprintln!("{count} meshes median {:.3} us p95 {:.3} us", samples[50], samples[94]);
     }
 }
+
+#[test]
+fn atlas_patch_matches_full_upload_across_repeated_captures() {
+    let Ok(renderer) = pollster::block_on(Renderer::new_headless(16, 16)) else {
+        return;
+    };
+    let mut app = App::new();
+    app.add_plugin(RenderPlugin::default());
+    app.insert_resource(renderer);
+    app.world.spawn((Transform::IDENTITY, Camera3d::default()));
+    let overlay = app
+        .resources
+        .init::<RenderOverlays>()
+        .insert("atlas", 0, EguiOverlay::new(false));
+    let jobs = || vec![quad(0, 0.0, Rect::EVERYTHING)];
+    lock(&overlay).set_frame(jobs(), 1.0, textures(), Vec::new());
+    let first = render_to_image(&mut app).expect("initial texture");
+    assert_eq!(first.get(12, 4), [255, 0, 0, 255]);
+
+    let id = TextureId::Managed(0);
+    let dot = |pos, color| {
+        egui::epaint::ImageDelta::partial(
+            pos,
+            egui::ColorImage::filled([1, 1], color),
+            egui::TextureOptions::NEAREST,
+        )
+    };
+    let mut delta = egui::TexturesDelta::default();
+    delta
+        .set
+        .insert(id, [dot([1, 0], Color32::GREEN)].into_iter().collect());
+    lock(&overlay).set_frame(jobs(), 1.0, delta, Vec::new());
+    assert!(lock(&overlay).patches.contains_key(&id));
+    let patched = render_to_image(&mut app).expect("one changed texel");
+    assert_eq!(patched.get(12, 4), [0, 255, 0, 255]);
+    assert_eq!(patched.get(4, 4), [255, 0, 0, 255]);
+    let again = render_to_image(&mut app).expect("same frame twice");
+
+    // Force a full upload by issuing two edits, including an overlapping one.
+    let mut delta = egui::TexturesDelta::default();
+    delta.set.insert(
+        id,
+        [dot([1, 0], Color32::BLUE), dot([1, 0], Color32::GREEN)]
+            .into_iter()
+            .collect(),
+    );
+    lock(&overlay).set_frame(jobs(), 1.0, delta, Vec::new());
+    assert!(!lock(&overlay).patches.contains_key(&id));
+    let full = render_to_image(&mut app).expect("full mirror");
+    for y in 0..16 {
+        for x in 0..16 {
+            assert_eq!(patched.get(x, y), full.get(x, y));
+            assert_eq!(again.get(x, y), full.get(x, y));
+        }
+    }
+}
+
+#[test]
+#[ignore = "CPU cost of updating a managed font texture on a real device"]
+fn atlas_upload_cpu() {
+    let Ok(renderer) = pollster::block_on(Renderer::new_headless(16, 16)) else {
+        return;
+    };
+    let (device, queue) = (renderer.device(), renderer.queue());
+    let target = OverlayTarget {
+        size: (16, 16),
+        scale_factor: 1.0,
+        kind: OverlayTargetKind::Offscreen,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+    };
+    let id = TextureId::Managed(0);
+    let frame = |delta| {
+        let mut changes = egui::TexturesDelta::default();
+        changes.set.insert(id, [delta].into_iter().collect());
+        changes
+    };
+    let mut overlay = EguiOverlay::new(false);
+    let opts = egui::TextureOptions::LINEAR;
+    for (atlas, patch) in [
+        ([2048, 32], [10, 16]),
+        ([2048, 256], [32, 24]),
+        ([2048, 512], [256, 64]),
+    ] {
+        let full = egui::epaint::ImageDelta::full(egui::ColorImage::filled(atlas, Color32::BLACK), opts);
+        overlay.set_frame(Vec::new(), 1.0, frame(full), Vec::new());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        overlay.prepare(device, queue, &mut encoder, &target);
+        queue.submit([encoder.finish()]);
+        let mut samples = [Vec::new(), Vec::new()];
+        for n in 0..440 {
+            let mode = usize::from(matches!(n % 4, 1 | 2));
+            let ink = if n % 2 == 0 { Color32::WHITE } else { Color32::RED };
+            let delta = egui::epaint::ImageDelta::partial([7, 3], egui::ColorImage::filled(patch, ink), opts);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            overlay.set_frame(Vec::new(), 1.0, frame(delta), Vec::new());
+            // Exercise the same full upload as a renderer that missed a frame.
+            if mode == 0 {
+                overlay.patches.clear();
+            }
+            let start = std::time::Instant::now();
+            overlay.prepare(device, queue, &mut encoder, &target);
+            let us = start.elapsed().as_secs_f64() * 1e6;
+            queue.submit([encoder.finish()]);
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("wait for upload");
+            if n >= 40 {
+                samples[mode].push(us);
+            }
+        }
+        for (name, mut times) in ["full", "patch"].into_iter().zip(samples) {
+            times.sort_by(f64::total_cmp);
+            eprintln!(
+                "{atlas:?} {patch:?} {name} prepare us p50 {:.3} p95 {:.3} p99 {:.3}",
+                times[100], times[190], times[198]
+            );
+        }
+    }
+}
