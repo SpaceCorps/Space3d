@@ -386,7 +386,7 @@ impl Way {
         if Key::of(&who).is_some_and(|theirs| self.key() == Some(theirs)) {
             self.leaving = true;
         }
-        self.saves.ask(id, who, What::Delete(None));
+        self.saves.ask(id, who, What::Delete);
     }
 
     /// The account of `who` is to take the name of `who`.

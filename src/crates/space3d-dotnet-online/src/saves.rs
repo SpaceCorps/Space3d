@@ -3,7 +3,6 @@
 //! answered with why; nothing is tried again.
 
 use crate::account::Score;
-use crate::device::Kept;
 use crate::requests::MOST_WHY;
 use crate::signer::Signer;
 use crate::way::Build;
@@ -16,7 +15,7 @@ pub(crate) const MOST_VALUE: usize = 16 * 1024;
 /// The most calls that wait their turn.
 const MOST_WAITING: usize = 64;
 /// What a call for an account that is being deleted is answered with.
-const DELETING: &str = "the account is being deleted";
+pub(crate) const DELETING: &str = "the account is being deleted";
 
 /// Who a call is for: the account that a sign-in with these takes.
 pub(crate) struct Who {
@@ -59,8 +58,8 @@ pub(crate) enum What {
     MyScore(String),
     /// The name of the account becomes that of [`Who`].
     Rename,
-    /// The account is deleted. Where the device keeps its secret is filled in when the call starts.
-    Delete(Option<Kept>),
+    /// The account is deleted.
+    Delete,
 }
 
 /// What a call found.
@@ -140,7 +139,7 @@ impl Saves {
             && self.deletes(&key)
         {
             match what {
-                What::Delete(_) => self.again.push((key, id)),
+                What::Delete => self.again.push((key, id)),
                 What::Rename => {}
                 _ => self.answers.push_back(Answer::new(id, Err(DELETING.into()))),
             }
@@ -150,7 +149,7 @@ impl Saves {
             let same =
                 |other: &Who| (&other.url, &other.profile, &other.folder) == (&who.url, &who.profile, &who.folder);
             self.waiting.retain(|(id, other, _)| *id != 0 || !same(other));
-        } else if !matches!(what, What::Delete(_))
+        } else if !matches!(what, What::Delete)
             && self.waiting.iter().filter(|(id, ..)| *id != 0).count() >= MOST_WAITING
         {
             let why = "too many loads, saves and leaderboards wait their turn";
@@ -172,7 +171,7 @@ impl Saves {
             || self
                 .waiting
                 .iter()
-                .any(|(_, who, what)| matches!(what, What::Delete(_)) && Key::of(who).as_ref() == Some(key))
+                .any(|(_, who, what)| matches!(what, What::Delete) && Key::of(who).as_ref() == Some(key))
     }
 
     /// A sign-in of the way into a room.
@@ -280,18 +279,7 @@ impl Saves {
         if signing_in == Some(&key) {
             return false;
         }
-        // A deletion forgets the secret too: where that is kept is settled before anything is sent.
-        let kept = if matches!(what, What::Delete(_)) {
-            let Some(build) = build else {
-                return false;
-            };
-            match signer.kept(build, &server, &who.folder, &who.profile) {
-                Ok(kept) => Some(kept),
-                Err(trouble) => return self.refuse(trouble.why().into()),
-            }
-        } else {
-            None
-        };
+        let delete = matches!(what, What::Delete);
         let account = self.account.as_ref().filter(|(of, _)| *of == key);
         let signed = match account {
             Some((_, account)) => Signed::Have(account.clone()),
@@ -304,21 +292,21 @@ impl Saves {
                 let Some(build) = build else {
                     return false;
                 };
-                // What is to be deleted is not renamed first.
-                let name = if kept.is_some() { "" } else { &who.name };
-                match signer.sign_in(build, &server, &who.folder, &who.profile, name) {
+                // What is to be deleted is not renamed first, nor made.
+                let task = if delete {
+                    signer.sign_in_to_delete(build, &server, &who.folder, &who.profile)
+                } else {
+                    signer.sign_in(build, &server, &who.folder, &who.profile, &who.name)
+                };
+                match task {
                     Ok(task) => Signed::SigningIn(task),
                     Err(trouble) => return self.refuse(trouble.why().into()),
                 }
             }
         };
-        let Some((id, who, mut what)) = self.waiting.pop_front() else {
+        let Some((id, who, what)) = self.waiting.pop_front() else {
             return false;
         };
-        let delete = kept.is_some();
-        if delete {
-            what = What::Delete(kept);
-        }
         self.busy = Some(Busy {
             id,
             key,
@@ -334,7 +322,7 @@ impl Saves {
     fn refuse(&mut self, why: String) -> bool {
         match self.waiting.pop_front() {
             Some((0, ..)) | None => {}
-            Some((id, who, What::Delete(_))) => match Key::of(&who) {
+            Some((id, who, What::Delete)) => match Key::of(&who) {
                 Some(key) => self.answer_deletion(id, &key, Some(&why)),
                 None => self.answers.push_back(Answer::new(id, Err(why))),
             },
@@ -354,7 +342,7 @@ fn server(who: &Who, what: &What) -> Result<Address, String> {
     if who.url.starts_with("ws://") || who.url.starts_with("wss://") {
         let needs = match what {
             What::Leaderboard(..) | What::MyScore(_) => "leaderboards need",
-            What::Delete(_) => "deleting an account needs",
+            What::Delete => "deleting an account needs",
             _ => "saved data needs",
         };
         return Err(format!("{needs} a server with accounts: connect with https://host"));
@@ -388,8 +376,7 @@ async fn run(signed: Signed, name: String, what: What) -> Done {
             row.map(|row| Found::Scores(row.into_iter().collect()))
         }
         What::Rename => account.rename(&name).await.map(|()| Found::Value(None)),
-        What::Delete(Some(kept)) => account.delete(&kept).await.map(|()| Found::Value(None)),
-        What::Delete(None) => Err("it is not known where the account is kept".into()),
+        What::Delete => account.delete().await.map(|()| Found::Value(None)),
     };
     Done {
         account: Some(account),

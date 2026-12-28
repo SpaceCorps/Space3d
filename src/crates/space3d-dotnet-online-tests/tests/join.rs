@@ -338,6 +338,20 @@ impl Player {
         self.game().commands.push((op, words.0));
     }
 
+    /// [`Self::data`] of a copy that runs with `--name kim`, which is its profile: copies with one name have one
+    /// account, as the tabs of a browser have.
+    fn data_of_kim(&self, op: u32, url: &str, folder: &Path, id: u32, texts: &[&str]) {
+        let mut words = Writer::default();
+        for text in [url, "kim", "kim", folder.to_str().unwrap()] {
+            words.text(text);
+        }
+        words.u32(id);
+        for text in texts {
+            words.text(text);
+        }
+        self.game().commands.push((op, words.0));
+    }
+
     /// The best `top` of a board, asked as `Net.Leaderboard` asks.
     fn leaderboard(&self, url: &str, folder: &Path, id: u32, board: &str, top: u32) {
         let mut words = Writer::default();
@@ -1094,6 +1108,67 @@ fn a_deletion_that_does_not_reach_the_server_leaves_the_account() {
     player.data(wire::NET_DELETE_ACCOUNT, ws, "", folder.path(), 5, &[]);
     let needs = "deleting an account needs a server with accounts: connect with https://host";
     assert_eq!(player.answers(2), [done(4), failed(5, needs)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (0, 0));
+}
+
+/// Two running copies with one account, as two browser tabs have: the one that did not delete it does not make it anew.
+#[test]
+fn another_running_copy_does_not_bring_a_deleted_account_back() {
+    let db = Db::open_in_memory();
+    let server = server(free_port(), db.clone());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.data_of_kim(wire::NET_SAVE, url, folder.path(), 1, &["settings", "loud"]);
+    assert_eq!(one.answers(1), [done(1)]);
+    two.data_of_kim(wire::NET_LOAD, url, folder.path(), 2, &["settings"]);
+    assert_eq!(two.answers(1), [value(2, "loud")]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (1, 1));
+
+    one.data_of_kim(wire::NET_DELETE_ACCOUNT, url, folder.path(), 3, &[]);
+    assert_eq!(one.answers(1), [done(3)]);
+    // The other one saves by itself, as a game does: it does not sign in again, nor for a deletion of its own.
+    two.data_of_kim(wire::NET_SAVE, url, folder.path(), 4, &["settings", "quiet"]);
+    two.data_of_kim(wire::NET_DELETE_ACCOUNT, url, folder.path(), 5, &[]);
+    let gone = "the account was deleted on this device";
+    assert_eq!(two.answers(2), [failed(4, gone), failed(5, gone)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (0, 0));
+
+    // Connecting anew is a sign-in of its own, with a new account.
+    two.sign_in(url, "kim", folder.path(), "play");
+    run_until(&mut [&mut two], "in a room", SOON, |g| g[0].status == wire::NET_ONLINE);
+    two.data_of_kim(wire::NET_LOAD, url, folder.path(), 6, &["settings"]);
+    assert_eq!(two.answers(1), [done(6)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (1, 1));
+}
+
+/// A deletion asked for before the first sign-in makes no account to delete: at the wrong server, it would say "done".
+#[test]
+fn a_device_without_an_account_is_told_so() {
+    let db = Db::open_in_memory();
+    let server = server(free_port(), db.clone());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    player.data(wire::NET_DELETE_ACCOUNT, url, "", folder.path(), 1, &[]);
+    let none = format!("this device has no account at {url}: nothing was deleted");
+    assert_eq!(player.answers(1), [failed(1, &none)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (0, 0));
+}
+
+#[test]
+fn a_deletion_during_a_search_ends_it() {
+    let db = Db::open_in_memory();
+    let wait = Duration::from_secs(60);
+    let server = matching(free_port(), db.clone(), 2, 1, wait, Seats::default());
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.look_for(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut player], "searching", SOON, |g| searching(g[0]));
+    player.data(wire::NET_DELETE_ACCOUNT, &server.url, "", folder.path(), 1, &[]);
+    assert_eq!(player.answers(1), [done(1)]);
+    run_until(&mut [&mut player], "not searching", SOON, |g| {
+        !g[0].owns && g[0].status == wire::NET_OFFLINE
+    });
+    run_for(&mut [&mut player], Duration::from_millis(1500));
     assert_eq!((accounts(&db), secrets(folder.path())), (0, 0));
 }
 

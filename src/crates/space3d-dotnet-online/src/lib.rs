@@ -21,7 +21,7 @@ mod way;
 
 pub use account::{Account, Trouble, sign_in};
 pub use address::Address;
-pub use device::Device;
+pub use device::{Device, Secret};
 pub use name::clean_name;
 
 use space3d_core::{App, Stage};
