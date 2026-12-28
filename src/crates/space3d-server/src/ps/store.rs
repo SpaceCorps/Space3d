@@ -14,6 +14,7 @@ use space3d_db::rusqlite::{self, Connection};
 use space3d_db::{Db, DbError};
 use space3d_replication::api::{AccountKind, LeaderboardRow, PlayerDataEntry};
 use space3d_replication::{PlayerId, RoomId};
+pub use space3d_server_erasure::Erased;
 use space3d_tasks::Task;
 use std::sync::Arc;
 
@@ -26,9 +27,15 @@ pub enum StoreError {
     /// Optimistic version mismatch.
     #[error("version mismatch")]
     VersionMismatch,
-    /// Not found.
+    /// Not found, or of a deleted account.
     #[error("not found")]
     NotFound,
+    /// A ban stands in the way; its reason.
+    #[error("banned: {0}")]
+    Banned(String),
+    /// The account of this device was deleted a short while ago.
+    #[error("account deleted")]
+    AccountDeleted,
     /// Database failure.
     #[error("db: {0}")]
     Db(String),
@@ -74,6 +81,8 @@ pub struct Account {
     pub created_ms: i64,
     /// Banned until (unix ms).
     pub banned_until_ms: Option<i64>,
+    /// The last sign-in with a secret or a password (unix ms); refreshes do not count.
+    pub last_login_ms: Option<i64>,
 }
 
 /// A stored checkpoint: `(saved unix ms, bytes)`.
@@ -98,14 +107,18 @@ pub enum Rotation {
     Invalid,
 }
 
-/// Storage operations used by the player service.
+/// Storage operations used by the player service. What comes for a deleted account (data, scores, match results,
+/// sessions) is refused or left out.
 pub trait PlayerStore: Send + Sync + 'static {
-    /// Find the guest bound to `device_hash` (SHA-256 of `device_id:device_secret`) or create it.
+    /// Find the guest bound to `device_hash` (SHA-256 of `device_id:device_secret`) or create it. None is created for
+    /// a device whose account was deleted less than `hold_ms` ago ([`StoreError::AccountDeleted`]), or while banned, as
+    /// long as the ban lasts ([`StoreError::Banned`]).
     fn guest(
         &self,
         device_hash: [u8; 32],
         display_name: Option<String>,
         now_ms: i64,
+        hold_ms: i64,
     ) -> Task<Result<Account, StoreError>>;
     /// Create a password account (or upgrade the `upgrade` guest).
     fn create_password(
@@ -122,7 +135,7 @@ pub trait PlayerStore: Send + Sync + 'static {
     fn account(&self, id: PlayerId) -> Task<Result<Option<Account>, StoreError>>;
     /// Rename.
     fn set_display_name(&self, id: PlayerId, name: String) -> Task<Result<Account, StoreError>>;
-    /// Accounts whose display name or username starts with `prefix` (admin search).
+    /// Accounts whose display name or username starts with `prefix`, ignoring the case of ASCII letters (admin search).
     fn search_accounts(&self, prefix: String, limit: u32) -> Task<Result<Vec<Account>, StoreError>>;
     /// Store a new refresh token hash in `family`.
     fn insert_refresh(
@@ -140,6 +153,13 @@ pub trait PlayerStore: Send + Sync + 'static {
         expires_ms: i64,
         now_ms: i64,
     ) -> Task<Result<Rotation, StoreError>>;
+    /// Whose refresh token this is while it can be rotated (not used, revoked or expired). Changes nothing.
+    fn refresh_owner(&self, token_hash: [u8; 32], now_ms: i64) -> Task<Result<Option<PlayerId>, StoreError>>;
+    /// Delete `player`'s account and what is stored about them in one transaction ([`space3d_server_erasure`]).
+    /// `actor` (who asked) goes to the audit log.
+    fn delete_account(&self, player: PlayerId, actor: String, now_ms: i64) -> Task<Result<Erased, StoreError>>;
+    /// The ids of the deleted accounts: their access tokens are refused.
+    fn deleted_accounts(&self) -> Task<Result<Vec<PlayerId>, StoreError>>;
     /// Revoke a family (logout / theft).
     fn revoke_family(&self, family: [u8; 16]) -> Task<Result<(), StoreError>>;
     /// Revoke the family of a refresh token (logout); returns the family if the token existed.
@@ -202,6 +222,8 @@ pub trait PlayerStore: Send + Sync + 'static {
     fn add_ban(&self, ban: Ban, now_ms: i64) -> Task<Result<Ban, StoreError>>;
     /// Remove a ban.
     fn remove_ban(&self, id: u64) -> Task<Result<bool, StoreError>>;
+    /// Forget the devices of accounts that were deleted more than `hold_ms` ago and that no ban holds.
+    fn forget_devices(&self, hold_ms: i64, now_ms: i64) -> Task<Result<(), StoreError>>;
     /// Append to the audit log.
     fn audit(
         &self,

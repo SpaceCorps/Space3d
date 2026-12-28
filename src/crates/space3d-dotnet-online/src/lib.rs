@@ -7,11 +7,11 @@
 //! room that the service makes for them.
 //! The engine's client of that room is `space3d-dotnet-client`. Nothing here is for the developer's `ws://` address.
 //! `Net.Load`, `Net.Save` and `Net.Name` are the account's saved data and name, `Net.Leaderboard` and `Net.MyScore` the
-//! server's leaderboards: each works with a room or without one.
+//! server's leaderboards, and `Net.DeleteAccount` the end of the account: each works with a room or without one.
 //!
 //! [`add`] answers `NET_SIGN_IN`, `NET_MATCH`, `NET_HOST`, `NET_JOIN`, `NET_READY`, `NET_START_LOBBY`,
 //! `NET_SIGN_OUT`, `NET_ACCOUNT`, `NET_LOBBY_STATE`, `NET_LOAD`, `NET_SAVE`, `NET_NAME`, `NET_LEADERBOARD`,
-//! `NET_MY_SCORE` and `NET_DATA`, and takes one step a frame: nothing waits.
+//! `NET_MY_SCORE`, `NET_DELETE_ACCOUNT` and `NET_DATA`, and takes one step a frame: nothing waits.
 
 mod account;
 mod address;
@@ -25,7 +25,7 @@ mod way;
 
 pub use account::{Account, Trouble, sign_in};
 pub use address::Address;
-pub use device::Device;
+pub use device::{Device, Secret};
 pub use name::clean_name;
 
 use space3d_core::{App, Stage};

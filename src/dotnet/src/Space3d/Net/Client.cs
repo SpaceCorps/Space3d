@@ -171,6 +171,25 @@ public static class Net
     public static void MyScore(string board, System.Action<NetScore?> got, System.Action<string>? failed = null) =>
         Play.MyScore(board, got, failed);
 
+    /// <summary>
+    /// Delete this player's account, for good: the server removes their name, saved data, leaderboard rows and match
+    /// history, and the device forgets the secret of the account. There is no undo and nothing asks here: have the
+    /// player confirm first. The server is <c>--server</c>, or else <paramref name="url"/>, or else that of the last
+    /// <see cref="Connect"/>, <see cref="Match"/>, <see cref="Host"/> or <see cref="Join"/>, or else the one that
+    /// <see cref="Connect"/> would take: a game whose players pick a server names it here, or connects first.
+    /// <paramref name="deleted"/> is called in a later tick once it is done, <paramref name="failed"/> with why when it
+    /// is not: the device has no account at that server (none is made to be deleted), or the server cannot be reached.
+    /// Then the account may be deleted all the same, as the answer can be lost on the way, and asking again is safe. It
+    /// signs in by itself, as <see cref="Load"/> does, and once it is done the room or lobby that the player joined is
+    /// left. Loads, saves and leaderboards asked for before the answer fail. The next <see cref="Connect"/>,
+    /// <see cref="Match"/>, <see cref="Host"/>, <see cref="Join"/>, <see cref="Load"/>, <see cref="Save"/>,
+    /// <see cref="Leaderboard"/> or <see cref="MyScore"/> makes a new, empty account, so a game that does one of these
+    /// in every tick stops doing that first. Another running copy of the game that was signed in to the account (another
+    /// browser tab) does not sign in again: its calls fail until it connects anew or starts again.
+    /// </summary>
+    public static void DeleteAccount(System.Action? deleted = null, System.Action<string>? failed = null,
+        string? url = null) => Play.DeleteAccount(deleted, failed, url);
+
     /// <summary>Call this each time <see cref="Status"/> changes.</summary>
     public static void OnStatus(System.Action<NetStatus> handle) => Play.StatusChanged += handle;
 
@@ -269,7 +288,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     string? refused;
     /// <summary>
     /// The calls of the player service that wait for their answer, by their number: what takes the value of a load (null
-    /// after a save) or the rows of a leaderboard.
+    /// after a save or a deletion) or the rows of a leaderboard.
     /// </summary>
     readonly Dictionary<uint, (System.Action<string?>? Value, System.Action<NetScore[]>? Rows, System.Action<string>? Failed,
         string What)> calls = [];
@@ -339,6 +358,17 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         engine.NetMyScore(Who, ++requests, board);
         calls[requests] = (null, rows => got(rows.Length > 0 ? rows[0] : null), failed, "Net.MyScore");
     }
+
+    public void DeleteAccount(System.Action? deleted, System.Action<string>? failed, string? url)
+    {
+        // Another server than that of the last Connect, when the game names one (and --server over both, as for Connect).
+        var who = url == null ? Who : Who with { Url = (engine.Server ?? url).Trim() };
+        engine.NetDeleteAccount(who, ++requests);
+        calls[requests] = (_ => { Forget(); deleted?.Invoke(); }, null, failed, "Net.DeleteAccount");
+    }
+
+    /// <summary>What was kept of an account that is gone: the next one starts without its names.</summary>
+    void Forget() => (asked, renamed, given, name) = (null, null, null, "");
 
     public void Connect(string? url, string? called, string mode = "play") => Go(url, called, Goal.Play, mode);
 
@@ -627,7 +657,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         return new NetLobby(code, hosting, most, players);
     }
 
-    /// <summary>The loads, saves and leaderboards that were answered since the last tick.</summary>
+    /// <summary>The loads, saves, leaderboards and deletions that were answered since the last tick.</summary>
     void Answers()
     {
         while (calls.Count > 0)

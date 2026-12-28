@@ -292,6 +292,8 @@ public override void Tick()
   a random secret: on the desktop in `online.db` in the folder `Space3d` of the local application data
   (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
   can read, so give a game an origin of its own. There is no password and no recovery: lose the file, lose the account.
+- **Deleting it.** Both app stores require that a player can delete their account in the game, a guest account too:
+  `Net.DeleteAccount`, below.
 - **Name.** `--name` (`?name=`), else the one given to `Net.Connect`, else the account's own (`Guest-` and six
   characters for a new one). `Net.Name` reads it and sets it: the account is renamed at once when signed in, else at the
   next sign-in, and the name set stays over the one given to `Net.Connect` until that gives another one. A room keeps
@@ -406,6 +408,39 @@ if (Net.Lobby is { } lobby)      // Net.Status is Lobby
 - **Limits.** Quick play and started lobbies together may make 6 rooms a minute for one account, 3 at once, and started
   lobbies 24 a minute for one address, 12 at once. Joins that fail (a wrong code, a full lobby) are limited too: 10 a
   minute for one account and 30 for one address. Beyond a limit, `Net.Why` says "too many tries, wait a moment".
+
+### Deleting the account
+
+```csharp
+// After the player said yes to "Delete your account and everything saved with it? This cannot be undone."
+playing = false;   // first stop what calls Net.Connect, Net.Load or Net.Save by itself
+Net.DeleteAccount(
+    deleted: () => Log.Info("your account is deleted"),
+    failed: why => Log.Warn($"your account may not be deleted: {why}"));
+```
+
+- **What it does.** The server removes the account's name, saved data, leaderboard rows and match history, the device
+  forgets the account's secret, and the room or lobby is left. It signs in by itself, as `Net.Load` does, so it works
+  with a room or without one.
+- **Which server.** `--server` (`?server=`), else the `url` given to `Net.DeleteAccount`, else that of the last
+  `Net.Connect`, `Net.Match`, `Net.Host` or `Net.Join`, else the one that `Net.Connect` would take: a game whose players
+  pick their server names it, or connects first. No account is made only to be deleted: a device that has none there is
+  told so by `failed`.
+- **Ask first.** Nothing asks the player: a confirmation is the game's job. There is no undo.
+- **What a game has to stop.** The next `Net.Connect`, `Net.Match`, `Net.Host`, `Net.Join`, `Net.Load`, `Net.Save`,
+  `Net.Leaderboard` or `Net.MyScore` makes a new, empty account. A game that does one of these by itself (`Net.Connect`
+  in `Tick`, an autosave, a board on its menu) stops that before it deletes, or it has a new account at once.
+- **Other running copies.** A second copy that was signed in to the account (another browser tab) cannot bring it back:
+  the server gives a deleted account's device no new account while the old one's access tokens would count
+  (`session_ttl`, an hour unless set), and once the secret is removed the copy does not sign in again. Its calls fail
+  until it connects anew or starts again.
+- **Deleted by the operator.** A game whose account the operator deletes is told "the account of this device was
+  deleted" for that hour, after which it makes a new one; `Net.DeleteAccount` on it answers that it is done.
+- **When it fails** (no server, or the player is banned), `failed` says why. When the server was not reached, the
+  account may be deleted all the same, as the answer can be lost on the way (the game asks once more before it gives
+  up): asking again is safe. Loads, saves and leaderboards asked for while it is under way fail too.
+- **Without the game.** Google Play also asks for a web page: what the server's operator can do for it, and what the
+  server keeps, is in the [server guide](../docs/server.md#51-deleting-an-account).
 
 ### What is saved
 

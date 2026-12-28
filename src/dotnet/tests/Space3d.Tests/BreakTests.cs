@@ -28,6 +28,16 @@ public class BreakTests
         Assert.Equal("", game.Error);
     }
 
+    [Fact]
+    public void A_disposed_game_leaves_no_engine_to_write_into()
+    {
+        var game = Play.Game("public class G : Game;", ("thing", Play.Box));
+        Assert.True(game.Step());
+        game.Dispose();
+        // Its memory is free now: a room's Log.Warn, or whatever logs next, is not to reach it.
+        Assert.Null(Engine.Current);
+    }
+
     [Theory]
     [InlineData("\"Nobody\": {}", "there is no `class Nobody : Behaviour`")]
     [InlineData("\"Known\": {\"Speed\": \"fast\"}", "Known.Speed of \"thing\" is not a Single")]

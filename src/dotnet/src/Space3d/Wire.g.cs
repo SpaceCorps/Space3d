@@ -6,7 +6,7 @@ namespace Space3d;
 
 internal static class Wire
 {
-    public const ulong Hash = 0xe76d3c1fcb27f5e5;
+    public const ulong Hash = 0x61b67740eb911032;
     public const int MaxActions = 32;
     public const int MaxEvents = 1024;
     public const int MaxRows = 16384;
@@ -119,6 +119,8 @@ internal static class Op
     public const uint ScreenButton = 25;
     /// <summary></summary>
     public const uint Quit = 26;
+    /// <summary>url text, name text, profile text, folder text, id u32</summary>
+    public const uint NetDeleteAccount = 27;
     /// <summary>path text, from u32 gives length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))</summary>
     public const uint Describe = 64;
     /// <summary>count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) gives count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3)</summary>

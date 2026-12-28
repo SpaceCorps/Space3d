@@ -22,6 +22,7 @@ path = "src/bin/space3d-server.rs"
 # --target wasm32-unknown-unknown` stays green.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 space3d-core.workspace = true
+space3d-server-erasure.workspace = true
 space3d-server-fleet.workspace = true
 space3d-server-load.workspace = true
 space3d-server-matchmaking.workspace = true
