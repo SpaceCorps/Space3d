@@ -38,7 +38,7 @@ struct View {
     sky_params: vec4<f32>,      // intensity, enabled, 0, 0
     // (proj * view rotation)^-1, computed in f64 on the CPU: clip -> world-space offset from the
     // camera (no camera position in it, so it is exact at any distance from the origin).
-    // `unproject(ndc, 1) - unproject(ndc, 0)` (each divided by w) is the pixel's world direction.
+    // `s3d_ray(ndc)` is the world direction of a pixel from it.
     // `inv_view_proj` is the f32 inverse of `view_proj`: it carries the camera position and is
     // badly conditioned far from the origin; prefer this for directions.
     inv_proj_rot: mat4x4<f32>,

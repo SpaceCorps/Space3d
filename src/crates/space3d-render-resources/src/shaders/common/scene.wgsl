@@ -17,7 +17,8 @@ fn s3d_scene_uv(frag_xy: vec2<f32>) -> vec2<f32> {
     return (frag_xy - view.viewport.xy) / view.viewport.zw;
 }
 
-// Device depth of the scene at pixel `px` (1.0 without depth).
+// Device depth of the scene at pixel `px`: 1 at the near plane, `S3D_FAR_DEPTH` where nothing was
+// drawn (and everywhere without depth).
 fn s3d_scene_depth(px: vec2<i32>) -> f32 {
     let size = vec2<f32>(textureDimensions(s3d_scene_depth_tex));
     return textureSampleLevel(s3d_scene_depth_tex, s3d_scene_sampler, (vec2<f32>(px) + 0.5) / size, 0.0).x;
@@ -30,9 +31,14 @@ fn s3d_view_depth_at(px: vec2<i32>) -> f32 {
     return -v.z / v.w;
 }
 
-// Positive view-space distance of a world position.
+// Positive view-space distance of a world position (counted from the camera, see `s3d_clip`).
 fn s3d_view_depth_of(world: vec3<f32>) -> f32 {
-    return -(view.view * vec4<f32>(world, 1.0)).z;
+    return s3d_view_depth_from_eye(world - view.camera_pos.xyz);
+}
+
+// The same of an offset from the camera (in world axes).
+fn s3d_view_depth_from_eye(offset: vec3<f32>) -> f32 {
+    return -dot(vec3<f32>(view.view[0].z, view.view[1].z, view.view[2].z), offset);
 }
 
 // Soft fade of a fragment at view distance `frag_view_depth` against the scene: 0 on contact,
@@ -44,9 +50,9 @@ fn s3d_soft_fade(px: vec2<i32>, frag_view_depth: f32, softness: f32) -> f32 {
     return clamp((s3d_view_depth_at(px) - frag_view_depth) / softness, 0.0, 1.0);
 }
 
-// Manual LessEqual depth test (passes without depth attached): true when hidden.
+// Manual depth test (passes without depth attached): true when the scene is nearer.
 fn s3d_scene_occluded(px: vec2<i32>, frag_device_depth: f32) -> bool {
-    return s3d_depth_valid() && frag_device_depth > s3d_scene_depth(px);
+    return s3d_depth_valid() && frag_device_depth < s3d_scene_depth(px);
 }
 
 // The view's post exposure in stops (0 without auto exposure).

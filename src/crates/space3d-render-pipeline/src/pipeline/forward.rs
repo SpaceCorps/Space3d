@@ -8,7 +8,6 @@ mod compose;
 mod tests;
 mod validation;
 
-pub(super) use build::Warming;
 pub use compose::forward_shader;
 pub(super) use compose::texture_wgsl;
 #[cfg(test)]

@@ -225,7 +225,7 @@ impl Motion {
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                cache: None,
+                cache: space3d_pipeline_cache::of(device).as_ref(),
                 multiview_mask: None,
             })
         };

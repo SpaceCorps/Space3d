@@ -81,7 +81,12 @@ fn scene_bind_group(
 
 impl SceneInputs {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, layouts: &FrameLayouts) -> Self {
-        let far_depth = constant_texture(device, queue, "space3d far depth", 1.0);
+        let far_depth = constant_texture(
+            device,
+            queue,
+            "space3d far depth",
+            space3d_render_pipeline::pipeline::FAR_DEPTH,
+        );
         let exposure = constant_texture(device, queue, "space3d exposure (0 EV)", 0.0);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("space3d scene depth"),

@@ -340,8 +340,78 @@ that one frame.
   until the upload).
 
 The budget bounds the copies the renderer makes. It does not bound what `add_mesh` itself
-does on the caller's thread (bounds, extension vertices), nor pipelines built at first draw
-(`Renderer::prewarm`).
+does on the caller's thread (bounds, extension vertices), nor the compiling of pipelines (next
+section).
+
+## Compiling pipelines
+
+```rust
+app.insert_resource(PipelineBuilds::background());              // no frame waits for the driver
+let left = app.resources.expect::<RenderStats>().pending_pipelines;
+```
+
+The driver compiles a pipeline for every combination of shader, instance layout, material class,
+texture kinds and pass that a scene draws with, 50 ms to several seconds of one processor for
+each. Before a frame records its passes it asks for all of them, and those that are missing are
+compiled at the same time, each on a thread of its own (as many as there are processors besides
+the frame's, at most 12). These are threads of the renderer, not `rayon`'s: work that a frame
+hands to that pool would otherwise wait behind a compiler. They stay when they have nothing to
+do, because a thread that ends can block a graphics driver on Windows (`docs/build-speed.md`,
+"Not solved").
+
+* **By default the frame waits** for what it misses, so it is complete. The first frame of a
+  scene, or the one in which a new kind of material appears, takes as long as the slowest
+  pipeline instead of all of them together.
+* **`PipelineBuilds { background, headless }`** (resource). With `background: true` no frame
+  waits. A draw whose pipeline is still being compiled is left out, in the color pass as in the
+  G-buffer and the shadow maps, and drawn from the first frame on that has it.
+* **Frame-wide options** are part of every forward pipeline: `LightingSettings::shading` and
+  `normal_maps`, and the filter of the casting light's shadow (none, when no light casts any
+  more). When one changes, everything is drawn with the pipelines it had until the new ones
+  are there, instead of not at all.
+* **`RenderStats::pending_pipelines`** counts what was still being compiled at the end of the
+  frame. A loading screen that waits for 0 (after a frame that had the scene in it) shows a
+  complete scene.
+* **Headless.** A headless renderer waits unless `headless: true`, so captures show the whole
+  scene. A windowed capture that draws the views again waits too.
+* **Where there are no threads for it.** On GL one context does everything, and in the browser
+  pipelines are handed to the browser, which compiles them on its own: `background` changes
+  nothing there, and `Renderer::prewarm` on a loading screen is the way.
+* Only pipelines of meshes are compiled like this. Those of post-processing, lighting bakes,
+  particles and render nodes are built where they are first used.
+
+A custom shader that does not build is reported from the frame that collects its first pipeline
+(`Renderer::shader_error`), and each of its pipelines is replaced by the built-in one.
+
+### Keeping them between runs
+
+```rust
+app.insert_resource(PipelineCacheFolder(cache_folder.join("pipelines"))); // before the first frame
+```
+
+With a folder to keep them in, the pipelines of one run are there for the next one, which takes
+them from the file in milliseconds. This is wgpu's `PIPELINE_CACHE`, which only Vulkan has;
+elsewhere the folder has no effect (browsers, Metal and Direct3D drivers keep caches of their
+own). A program that draws without an app, or calls `Renderer::prewarm` before the first frame,
+opens the cache itself with `Renderer::open_pipeline_cache`.
+
+* All pipelines of a device share one cache: the renderer's, those of post-processing, lighting
+  bakes and particles, and those of a render node that asks for it
+  (`cache: space3d::render::pipeline_cache::of(device).as_ref()` in the descriptor).
+* Each graphics card has a file of its own in the folder. The renderer writes it in the
+  background when nothing new was compiled for three seconds, and once more when it is dropped.
+  `Renderer::save_pipeline_cache` writes it now, for a program that ends with
+  `std::process::exit`.
+* The folder has to be one that only the user's own programs write to, such as one of the game
+  in the user's cache folder. Drivers do not check well what they are given, so a file is used
+  only if it is byte for byte what this version of the engine wrote for this card with this
+  driver: its header names them and has a checksum of everything after it. Any other file counts
+  as none, without a message. It is written under another name and then renamed, so nobody sees
+  half of one.
+* Shaders that changed stay in the file. When it gets larger than 64 MiB it is started anew.
+
+`space3d-pipeline-cache` has the file format and the reason why handing it to the driver is
+sound.
 
 `lod::simplify(&data, &extras, cell)` makes the coarser mesh by vertex clustering: the vertices
 inside each cube of side `cell` become one (the one nearest their middle, with their normals
@@ -483,10 +553,9 @@ written before still compile and read the same values. Rebuild a pixel's world *
 offset from the camera with it, not with `inv_view_proj`:
 
 ```wgsl
-let near = view.inv_proj_rot * vec4<f32>(ndc, 0.0, 1.0);
-let far = view.inv_proj_rot * vec4<f32>(ndc, 1.0, 1.0);
-let dir = far.xyz / far.w - near.xyz / near.w;                // world direction (not normalised)
-let world = view.camera_pos.xyz + near.xyz / near.w;          // the pixel's point on the near plane
+let dir = s3d_ray(ndc);                                       // world direction (not normalised)
+let near = view.inv_proj_rot * vec4<f32>(ndc, 1.0, 1.0);      // 1 is the near plane, see "Depth"
+let world = view.camera_pos.xyz + near.xyz / near.w;          // the pixel's point on it
 ```
 
 (`view.inv_proj`, which reconstructs *view-space* positions from depth, has no translation in it
@@ -503,13 +572,44 @@ on average for an eye drifting 0.03 units per frame) as the eye drifts, and the 
 follows that rotation faithfully. For a camera far from the origin build the rotation from
 yaw/pitch (as `tests/sky_precision.rs` does) or from an offset relative to a local origin.
 
-**What this does not fix: depth.** Geometry is still transformed in absolute `f32` world space
-(`clip = view_proj · model · position` in `forward.wgsl` and `depth.wgsl`), so at ~430 000 units
-the product carries ~0.03 clip units of rounding that changes with every camera pose, and the
-Depth32Float compare picks different winners for surfaces a few units apart (z-fighting of thin
-plates, station pops). Camera-relative rendering (subtracting the camera position from model
-translations in `f64`/split floats) is planned next; until it lands, scenes that need fine depth
-resolution should still sit near the origin (`migration.md` §12).
+**Depth.** Camera views place vertices relative to the camera, too
+(`shaders/common/clip.wgsl`):
+
+```text
+offset = mat3(model) · position + (model translation − camera_pos)
+clip   = proj · (mat3(view) · offset, 1)
+```
+
+The product `view_proj · world` it replaces rounds clip z and clip w each by itself, by something
+else for every camera pose: 1e-4 two kilometres from the origin, 0.03 at 430 000 units. Divided by
+a near plane of 0.1 that is worth centimetres of depth a few units away, and the Depth32Float
+compare picked different winners for surfaces close behind each other whenever the camera moved
+(a poster on a wall, plates on a hull). `crates/space3d-render/tests/it/depth_precision.rs` holds
+two planes 2 mm apart, 2.1 km from the origin, for 200 frames of a moving camera: with the old
+product 60 of them had wrong pixels, a quarter of all pixels in all; now none has.
+
+Sprites, strips and distortion meshes go the same way, and hooks, nodes and overlays call
+`s3d_clip(world)` or `s3d_clip_from_eye(offset)` (in `VIEW_WGSL` and in every forward shader).
+Depth views (`depth.wgsl`, shadow maps) still use their light matrix.
+
+The depth buffer of a camera is **reversed**: 1 at the near plane, 0 at the far one, and 0 where
+nothing was drawn (`Projection::matrix`, `S3D_FAR_DEPTH` in WGSL). A perspective puts most of its
+depth range close to its far end, and a float has most of its steps close to 0: this way round the
+two cancel out. The other way round two surfaces needed `6e-8 · distance² / near` between them to be
+told apart (6 mm at 100 units with near 0.1, 15 cm at 500); now it is about `1e-7 · distance`, less
+than a tenth of a millimetre anywhere in a town. `depth_precision.rs` holds two planes 5 mm apart,
+300 units away. (On WebGL2 the depth range of the clip space is −1..1, which takes the gain away: there
+it is as it was before.) What this means for your own nodes:
+
+* `PassTarget::depth_stencil(compare, …)` speaks of distances (`Less` is nearer) and turns the
+  comparison round itself, so nodes written before keep working;
+* what shall lie behind everything goes to `vec4<f32>(ndc, S3D_FAR_DEPTH, 1.0)`, and the direction of a
+  pixel is `s3d_ray(ndc)`;
+* `s3d_scene_depth(px)` is `S3D_FAR_DEPTH` in the sky, and more is nearer; `s3d_view_depth_at`,
+  `s3d_soft_fade` and `s3d_scene_occluded` are as they were.
+
+What stays: world positions are `f32`, so at 430 000 units a model or the camera moves in steps of
+0.03, all of them alike for one camera pose.
 
 **How it is guarded.** `src/crates/space3d-render/tests/sky_precision.rs` renders a high-frequency
 procedural star/nebula cubemap (512² faces: nebula noise, grain and single-texel stars, so there
@@ -629,13 +729,13 @@ on the device and the view (`PassTarget::depth_access`):
 |---|---|---|---|---|---|
 | 1 | yes (Metal, Vulkan, DX12, WebGPU) | any | SceneRead pass, depth attached read-only and sampled | `ReadOnlyAttached` | yes |
 | 1 | no (WebGL2 / GLES) | any | SceneRead pass, no depth attachment: test manually (`s3d_scene_occluded`) | `SampledOnly` | yes |
-| 4 | yes | 1 | the depth is resolved (minimum of the samples), then the SceneRead pass on the resolved color | `ReadOnlyAttached` | yes |
+| 4 | yes | 1 | the depth is resolved (the nearest of the samples), then the SceneRead pass on the resolved color | `ReadOnlyAttached` | yes |
 | 4 | yes | > 1 | inside the multisampled scene pass (a later view would load multisampled content without the single-sample pass's draws) | `None` (far dummy) | no; hardware depth test |
 | 4 | no | any | inside the multisampled scene pass (GLES 3.0 cannot sample multisampled depth) | `None` | no |
 
 Write shaders that handle all three accesses: `s3d_depth_valid()` is false with `None`,
 `s3d_soft_fade` then returns 1 and `s3d_scene_occluded` false; use
-`target.depth_stencil(compare, false)` (it is `None` without a depth attachment). The minimum of
+`target.depth_stencil(compare, false)` (it is `None` without a depth attachment). The nearest of
 the samples is conservative: readers behind partially covered silhouette pixels are hidden
 (slight edge aliasing instead of halos: a silhouette in front of a large, bright additive glow
 stair-steps where the same edge over the sky is anti-aliased — the Look's enemy wing over its
@@ -844,7 +944,7 @@ cost nothing while no subscriber takes trace spans.
 
 | name | part of `render::render_frame` |
 |---|---|
-| `render.prepare` | extraction and everything uploaded for the frame; its parts are `render.prepare.extract`, `.views`, `.nodes`, `.upload`, `.bind_groups`; the particles' share of the nodes is `render.prepare.nodes.particles` |
+| `render.prepare` | extraction and everything uploaded for the frame; its parts are `render.prepare.extract`, `.views`, `.nodes`, `.upload`, `.bind_groups`, `.pipelines` (waiting for the pipelines the frame misses); the particles' share of the nodes is `render.prepare.nodes.particles` |
 | `render.compute` | encoding the GPU culling compute pass |
 | `render.depth_views` | encoding the depth views (shadow maps) |
 | `render.views` | encoding the camera views and the post groups |
