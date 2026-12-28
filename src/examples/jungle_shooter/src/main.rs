@@ -5,7 +5,6 @@
 //! the README.
 
 mod autoplay;
-mod collide;
 mod enemies;
 mod flora;
 mod fx;
@@ -33,6 +32,7 @@ use crate::math::moved_to;
 use crate::player::Player;
 use crate::session::{Feedback, Intent, Mode, Session};
 use crate::sound::{Cue, Sounds};
+use jungle_world::collide;
 use space3d::audio::Audio;
 use space3d::particles::prelude::*;
 use space3d::prelude::*;

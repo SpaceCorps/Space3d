@@ -280,6 +280,65 @@ backend or a GPU. To time an executable rebuild after changing the parallel
 matrix gather threshold (31,744, 33,792 and the original 32,768 instances),
 run `python src/scripts/bench-shadow-edit.py --gather`.
 
+## Testing the jungle example
+
+In `src/examples`, `jungle-world` owns the ground height, stream, paths,
+collision grid, movement queries and ray casts. Only `glam` is a direct dependency.
+The game constructs the meshes and registers the obstacles. This keeps plant
+placement and walking on the same terrain. For example, a player wading in
+the stream stands on the bed while a shot hits the water surface.
+
+Run `cargo test -p jungle-world` to change those rules. Follow up with
+`cargo test -p jungle_shooter` for the meshes, player, ruins and headless game.
+The command to play is unchanged.
+
+| Edit and binary | Packages before / after | Before | After |
+|---|---|---:|---:|
+| Step height, focused tests | 419 / 9 | 4.62 s | 1.46 s |
+| Step height, game tests | 419 / 420 | 4.62 s | 5.77 s |
+| Step height, playable game | 419 / 420 | 4.70 s | 6.86 s |
+| Player radius, playable game | 419 / 420 | 4.85 s | 4.28 s |
+
+Before extraction, the game test binary contained the collision tests. The
+first two rows share that baseline. A step-height change now rebuilds both
+the world library and its consumer when building the game. A player-only
+change still compiles just the game. Prefer the smaller target for iterating
+on collisions. Expect a cost when taking the same edit through to play.
+
+These are pooled medians of two Windows rounds. Each cell has six accepted
+samples except the game tests after extraction, which have five. The script
+discarded 15 step-height attempts and seven player-radius attempts that waited
+on Cargo locks. Other machine load varied too. One accepted game test rebuild
+took 18.40 s. Counts include the root and build dependencies, plus dev
+dependencies for tests.
+
+Run the following from the changed checkout with a clean checkout of
+`4a69d987` at `../story-before`. Use a primed shared cache. The test benchmark
+rebuilds the selected test binary without running it. The game benchmark uses
+`cargo build --locked --profile iterate -p jungle_shooter --bin jungle_shooter`.
+
+```bash
+export CARGO_BUILD_JOBS=5 CARGO_NET_OFFLINE=true
+bench="$PWD/src/scripts/bench-crate-edits.py"
+before() {
+    (cd ../story-before && python "$bench" --jungle-world && python "$bench" --jungle-build)
+}
+after() {
+    python "$bench" --jungle-world
+    python "$bench" --jungle-world --parents
+    python "$bench" --jungle-build
+}
+before
+after
+after
+before
+
+# A separate control edit in the player, with the opposite order.
+python "$bench" --jungle-player
+(cd ../story-before && python "$bench" --jungle-player && python "$bench" --jungle-player)
+python "$bench" --jungle-player
+```
+
 ## Editing input, particles and editor tools
 
 Keep existing game imports. For a quick feedback loop, run
