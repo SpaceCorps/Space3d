@@ -129,7 +129,7 @@ impl Renderer {
                     .view_targets(v, f.views[v].group, &f.view_infos[v], frame_graphics, format);
                 forward(f, pipelines, t.scene.color, t.scene.samples, t.scene.output);
                 for i in 0..nodes.len() {
-                    let c = &nodes.nodes[i];
+                    let c = &nodes.entries()[i];
                     f.slot_targets.clear();
                     f.slot_targets.extend(c.slots.iter().map(|slot| t.slot(slot)));
                     let valid = c.valid_mask(&t);
