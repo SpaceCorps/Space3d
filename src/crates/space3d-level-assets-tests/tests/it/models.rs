@@ -16,9 +16,7 @@ const GRAY: Vec4 = Vec4::new(0.8, 0.8, 0.8, 1.0);
 fn a_model_shows_with_its_materials_once_it_is_there() {
     // The file is read once the frames below have shown that nothing is there before it is.
     let gate = Gate::default();
-    let folder = Folder::default()
-        .with("models/two.glb", glb(5.0))
-        .held(gate.clone());
+    let folder = Folder::default().with("models/two.glb", glb(5.0)).held(gate.clone());
     let mut app = game(folder);
     let e = app
         .world

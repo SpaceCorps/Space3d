@@ -61,7 +61,10 @@ fn engine_ticks_while_slow_query_runs() {
     }
     // The engine ran those frames with the query unanswered, and none of them waited for the database: the worker was
     // still held when the test let it go.
-    assert!(!app.resources.contains::<SlowResult>(), "a frame waited for the database");
+    assert!(
+        !app.resources.contains::<SlowResult>(),
+        "a frame waited for the database"
+    );
     assert!(release.send(()).is_ok(), "a frame waited for the database");
     while !app.resources.contains::<SlowResult>() {
         step(&mut app, &mut frames);

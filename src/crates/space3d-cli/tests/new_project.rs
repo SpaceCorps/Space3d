@@ -113,9 +113,13 @@ fn hyphenated_project_resolves() {
     assert!(main.contains("space3d::main!(my_game::build);"));
     // Full dependency resolution (not `--no-deps`): the mobile crate must find the game package. For this machine's
     // platform only, or cargo would download the crates of every platform here, in the middle of the test.
-    let out = run(Command::new(env!("CARGO"))
-        .current_dir(&dir)
-        .args(["metadata", "--format-version", "1", "--filter-platform", &host()]));
+    let out = run(Command::new(env!("CARGO")).current_dir(&dir).args([
+        "metadata",
+        "--format-version",
+        "1",
+        "--filter-platform",
+        &host(),
+    ]));
     assert!(out.contains(r#""name":"my-game-mobile""#), "{out}");
     // Kinsoku: the generated `[patch.crates-io]` gives egui this checkout's epaint.
     assert!(!out.contains("was not used"), "{out}");
