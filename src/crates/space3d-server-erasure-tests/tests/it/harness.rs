@@ -6,7 +6,7 @@ use space3d_net::{Http, HttpRequest, Method};
 use space3d_replication::PlayerId;
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::clock::{ManualUnixClock, SystemUnixClock, UnixClock};
-use space3d_server::config::{Role, ServerConfig};
+use space3d_server::config::{QueueConfig, Role, ServerConfig};
 use space3d_server::ps::store::StoreError;
 use space3d_server::ps::{PlayerService, PlayerServiceHandle};
 use space3d_server::security::Secrets;
@@ -57,6 +57,13 @@ impl Ps {
         config.admin.bind = "127.0.0.1:0".parse().unwrap();
         config.player_service.password_auth = true;
         config.player_service.client_writable_keys = vec!["settings".into()];
+        config.matchmaking.queues = vec![QueueConfig {
+            name: "duel".into(),
+            mode: "duel".into(),
+            teams: 2,
+            team_size: 1,
+            ..Default::default()
+        }];
         // Start the manual clock at real time so client-side expiry checks agree with it.
         let clock = ManualUnixClock::at(SystemUnixClock.now_ms());
         let app = ServerMain::with_config(NoGame, config)

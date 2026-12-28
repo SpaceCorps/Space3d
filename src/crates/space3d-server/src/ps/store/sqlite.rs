@@ -8,11 +8,11 @@ use crate::security::netaddr::Cidr;
 use space3d_db::rusqlite::{self, Connection, OptionalExtension, params};
 use space3d_replication::api::{AccountKind, LeaderboardRow, PlayerDataEntry};
 use space3d_replication::{PlayerId, RoomId};
-use space3d_server_erasure::{banned_device, is_erased, release_device};
+use space3d_server_erasure::{banned_device, is_erased, note_named, release_device};
 use space3d_tasks::Task;
 use std::collections::HashSet;
 
-const ACCOUNT_COLS: &str = "id, kind, display_name, username, rating, created_ms, banned_until_ms";
+const ACCOUNT_COLS: &str = "id, kind, display_name, username, rating, created_ms, banned_until_ms, last_login_ms";
 
 fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let kind: String = r.get(1)?;
@@ -28,6 +28,7 @@ fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         rating: r.get(4)?,
         created_ms: r.get(5)?,
         banned_until_ms: r.get(6)?,
+        last_login_ms: r.get(7)?,
     })
 }
 
@@ -247,9 +248,12 @@ impl PlayerStore for SqliteStore {
 
     fn search_accounts(&self, prefix: String, limit: u32) -> Task<Result<Vec<Account>, StoreError>> {
         self.tx(move |c| {
-            let pattern = format!("{}%", prefix.replace(['%', '_'], ""));
+            // `%` and `_` of a name stand for themselves: a username may have `_` in it.
+            let literal = prefix.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            let pattern = format!("{literal}%");
             let mut stmt = c.prepare_cached(&format!(
-                "SELECT {ACCOUNT_COLS} FROM accounts WHERE display_name LIKE ?1 OR username LIKE ?1
+                "SELECT {ACCOUNT_COLS} FROM accounts
+                 WHERE display_name LIKE ?1 ESCAPE '\\' OR username LIKE ?1 ESCAPE '\\'
                  ORDER BY created_ms LIMIT ?2"
             ))?;
             let rows = stmt
@@ -466,6 +470,10 @@ impl PlayerStore for SqliteStore {
                 result.ended_ms,
                 serde_json::to_string(&stored)?
             ])?;
+            let players = stored.players.iter().map(|p| p.player);
+            for player in players.chain(stored.scores.iter().map(|(_, player, _)| *player)) {
+                note_named(c, player, result.match_id.0)?;
+            }
             // Ratings: team Elo over the players that have accounts (bots/dev players are skipped).
             let mut rated = Vec::new();
             // The winning team, or without one every player of placement 1 who is on no team: a tie for first.
@@ -657,6 +665,10 @@ impl PlayerStore for SqliteStore {
             }
             Ok(Ban { id: id as u64, ..ban })
         })
+    }
+
+    fn forget_unbanned_devices(&self, now_ms: i64) -> Task<Result<(), StoreError>> {
+        self.tx(move |c| Ok(space3d_server_erasure::forget_unbanned_devices(c, now_ms)?))
     }
 
     fn remove_ban(&self, id: u64) -> Task<Result<bool, StoreError>> {

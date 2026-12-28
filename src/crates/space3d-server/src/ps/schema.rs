@@ -27,8 +27,10 @@
 //!   reason TEXT NOT NULL, created_by TEXT, created_ms INTEGER NOT NULL);
 //! CREATE TABLE audit_log(id INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, actor TEXT NOT NULL,
 //!   action TEXT NOT NULL, detail TEXT);
-//! -- v103 (space3d_server_erasure): the ids of deleted accounts
+//! -- v103 (space3d_server_erasure): the ids of deleted accounts, and the indexes by which a deletion finds rows
 //! CREATE TABLE deleted_accounts(id INTEGER PRIMARY KEY, deleted_ms INTEGER NOT NULL, device_hash BLOB);
+//! CREATE TABLE match_names(player TEXT NOT NULL, match_id INTEGER NOT NULL, PRIMARY KEY(player, match_id))
+//!   WITHOUT ROWID;                                    -- who a stored match result names (player = PlayerId hex)
 //! -- leaderboards: space3d_db::Leaderboard tables (player key = PlayerId hex)
 //! ```
 

@@ -340,6 +340,13 @@ struct PlayerRow {
     player_id: PlayerId,
     room: Option<RoomId>,
     display_name: Option<String>,
+    // Of a search only: what an operator can hold against what a player says about their account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_login_ms: Option<i64>,
 }
 
 async fn players(State(state): State<AdminState>, Query(q): Query<PlayersQuery>) -> Res<Vec<PlayerRow>> {
@@ -353,6 +360,9 @@ async fn players(State(state): State<AdminState>, Query(q): Query<PlayersQuery>)
                 player_id: *p,
                 room: Some(s.room_id),
                 display_name: None,
+                username: None,
+                created_ms: None,
+                last_login_ms: None,
             }));
         }
         return Ok(Json(out));
@@ -376,6 +386,9 @@ async fn players(State(state): State<AdminState>, Query(q): Query<PlayersQuery>)
                 player_id: a.id,
                 room: fleet.room_of(a.id).map(|(r, _)| r),
                 display_name: Some(a.display_name),
+                username: a.username,
+                created_ms: Some(a.created_ms),
+                last_login_ms: a.last_login_ms,
             })
             .collect(),
     ))

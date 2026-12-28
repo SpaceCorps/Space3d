@@ -145,8 +145,14 @@ impl PlayerService {
         fleet_token: String,
         bans: BanList,
     ) -> space3d_tasks::Task<Result<Arc<Self>, crate::ServerError>> {
+        // A deleted account does not stay readable in the file.
+        let overwriting = db.with_connection(|c| Ok(space3d_server_erasure::overwrite_deleted(c)?));
         let migrated = db.migrate(schema::migrations());
         space3d_tasks::spawn(async move {
+            overwriting
+                .wait()
+                .await
+                .ok_or_else(|| crate::ServerError::Other("db worker gone".into()))??;
             migrated
                 .wait()
                 .await
@@ -713,6 +719,13 @@ impl space3d_core::Plugin for PlayerServicePlugin {
             if sessions.is_none() && now.saturating_sub(last_sessions) >= SESSIONS_METRIC_EVERY_MS {
                 last_sessions = now;
                 sessions = Some(svc.store.active_sessions(now));
+                // The device of a banned account that was deleted is remembered while the ban lasts, no longer.
+                let forgotten = svc.store.forget_unbanned_devices(now);
+                space3d_tasks::spawn(async move {
+                    if let Some(Err(e)) = forgotten.wait().await {
+                        tracing::warn!(error = %e, "devices of lifted bans not forgotten");
+                    }
+                });
             }
             let out = std::mem::take(&mut *svc.fleet_out.lock());
             let hub = ctx.resources.expect::<FleetHub>();

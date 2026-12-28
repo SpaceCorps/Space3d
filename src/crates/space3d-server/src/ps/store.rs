@@ -78,6 +78,8 @@ pub struct Account {
     pub created_ms: i64,
     /// Banned until (unix ms).
     pub banned_until_ms: Option<i64>,
+    /// The last sign-in with a secret or a password (unix ms); refreshes do not count.
+    pub last_login_ms: Option<i64>,
 }
 
 /// A stored checkpoint: `(saved unix ms, bytes)`.
@@ -128,7 +130,7 @@ pub trait PlayerStore: Send + Sync + 'static {
     fn account(&self, id: PlayerId) -> Task<Result<Option<Account>, StoreError>>;
     /// Rename.
     fn set_display_name(&self, id: PlayerId, name: String) -> Task<Result<Account, StoreError>>;
-    /// Accounts whose display name or username starts with `prefix` (admin search).
+    /// Accounts whose display name or username starts with `prefix`, ignoring the case of ASCII letters (admin search).
     fn search_accounts(&self, prefix: String, limit: u32) -> Task<Result<Vec<Account>, StoreError>>;
     /// Store a new refresh token hash in `family`.
     fn insert_refresh(
@@ -215,6 +217,8 @@ pub trait PlayerStore: Send + Sync + 'static {
     fn add_ban(&self, ban: Ban, now_ms: i64) -> Task<Result<Ban, StoreError>>;
     /// Remove a ban.
     fn remove_ban(&self, id: u64) -> Task<Result<bool, StoreError>>;
+    /// Forget the devices of deleted accounts that no ban holds any more.
+    fn forget_unbanned_devices(&self, now_ms: i64) -> Task<Result<(), StoreError>>;
     /// Append to the audit log.
     fn audit(
         &self,

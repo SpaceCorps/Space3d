@@ -7,6 +7,7 @@ use space3d_net::Method;
 use space3d_replication::PlayerId;
 use space3d_replication::services::{DeviceCredentials, OnlineError};
 use space3d_server::clock::UnixClock;
+use std::time::Duration;
 
 /// Ban `player` through the admin API; the ban's id.
 pub fn ban(ps: &Ps, player: PlayerId, duration_s: Option<u64>) -> u64 {
@@ -82,6 +83,41 @@ fn a_ban_that_runs_out_frees_the_device() {
     // Nothing of the device is remembered once it has an account again.
     let held = "SELECT COUNT(*) FROM deleted_accounts WHERE id = ?1 AND device_hash IS NOT NULL";
     assert_eq!(count(&db, held, row_id(id)), 0);
+}
+
+/// The hash of the device's secret is kept for the ban alone: when that ends or is lifted, the server forgets it, also
+/// when the device never comes back.
+#[test]
+fn a_device_is_forgotten_when_no_ban_holds_it() {
+    let db = Db::open_in_memory();
+    let mut ps = Ps::start(&db);
+    let banned = |duration_s| {
+        let id = ps
+            .guest(&DeviceCredentials::generate(), "gus")
+            .session()
+            .unwrap()
+            .profile
+            .player_id;
+        let ban_id = ban(&ps, id, duration_s);
+        let path = format!("/admin/v1/players/{id}");
+        assert_eq!(ps.admin(Method::DELETE, &path, None).0, 204);
+        (id, ban_id)
+    };
+    let ((lifted, ban_id), (ran_out, _), (lasts, _)) = (banned(None), banned(Some(60)), banned(Some(86_400)));
+    let held = |id| {
+        count(
+            &db,
+            "SELECT COUNT(*) FROM deleted_accounts WHERE id = ?1 AND device_hash IS NOT NULL",
+            row_id(id),
+        )
+    };
+    assert_eq!((held(lifted), held(ran_out), held(lasts)), (1, 1, 1));
+
+    let path = format!("/admin/v1/bans/{ban_id}");
+    assert_eq!(ps.admin(Method::DELETE, &path, None).0, 204);
+    ps.clock.set_ms(ps.clock.now_ms() + 3_600_000);
+    ps.app.update(Duration::from_millis(100));
+    assert_eq!((held(lifted), held(ran_out), held(lasts)), (0, 0, 1));
 }
 
 #[test]
