@@ -131,10 +131,14 @@ pub struct GameConfig {
     pub max_catchup_ticks: u32,
     /// Accept `HelloAuth::Dev` (refused unless `bind` is loopback).
     pub allow_dev_auth: bool,
-    /// Browser `Origin` allowlist (empty = any).
+    /// Browser `Origin` allowlist (empty = any). With `web_dir` the origin of `public_url` is
+    /// allowed as well ([`ServerConfig::allowed_origins`]).
     pub allowed_origins: Vec<String>,
     /// Room inbox capacity.
     pub room_inbox: usize,
+    /// Folder of the game's web page, which the server serves at `/`: on `player_service.bind`,
+    /// or on `bind` in a process without the player service (empty = no page).
+    pub web_dir: PathBuf,
 }
 
 impl Default for GameConfig {
@@ -155,6 +159,7 @@ impl Default for GameConfig {
             allow_dev_auth: false,
             allowed_origins: Vec::new(),
             room_inbox: 8192,
+            web_dir: PathBuf::new(),
         }
     }
 }
@@ -585,6 +590,25 @@ impl ServerConfig {
         self.game.public_url = self.game.public_url.replace("{server_id}", &self.server_id);
     }
 
+    /// The browser origins whose pages may join rooms (empty = any): `game.allowed_origins`
+    /// and, with `game.web_dir`, the origin of `game.public_url`, where this server's own page
+    /// is.
+    pub fn allowed_origins(&self) -> Vec<String> {
+        let mut origins = self.game.allowed_origins.clone();
+        if !origins.is_empty()
+            && self.web_dir().is_some()
+            && let Some(own) = page_origin(&self.game.public_url)
+        {
+            origins.push(own);
+        }
+        origins
+    }
+
+    /// The folder of the game's web page (`game.web_dir`), if the server is to serve one.
+    pub fn web_dir(&self) -> Option<&Path> {
+        Some(self.game.web_dir.as_path()).filter(|dir| !dir.as_os_str().is_empty())
+    }
+
     /// Whether this process runs the game-server role.
     pub fn runs_game_server(&self) -> bool {
         matches!(self.role, Role::AllInOne | Role::GameServer)
@@ -754,6 +778,21 @@ impl ServerConfig {
 mod environment;
 use environment::redact_url;
 pub use environment::{expand_env, expand_env_table, merge_tables, overlay_env};
+/// The `Origin` that a browser sends for a page at the host of `url`: `wss://host:443/play`
+/// gives `https://host`, `ws://host:7777/play` gives `http://host:7777`.
+fn page_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let (scheme, default_port) = match scheme {
+        "wss" | "https" => ("https", ":443"),
+        "ws" | "http" => ("http", ":80"),
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let host = host.strip_suffix(default_port).unwrap_or(host);
+    (!host.is_empty()).then(|| format!("{scheme}://{}", host.to_ascii_lowercase()))
+}
+
 /// Parse `"250ms"`, `"30s"`, `"15m"`, `"24h"`, `"30d"` (also `"us"`, `"ns"`, fractions like
 /// `"1.5s"`, and a bare `"0"`).
 pub fn parse_duration(s: &str) -> Result<Duration, ConfigError> {

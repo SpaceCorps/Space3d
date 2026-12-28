@@ -3,6 +3,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
+#[path = "join/deletion.rs"]
+mod deletion;
 #[path = "join/lobbies.rs"]
 mod lobbies;
 #[path = "join/matches.rs"]

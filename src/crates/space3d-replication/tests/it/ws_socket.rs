@@ -1,7 +1,12 @@
 //! A room and a client over a real loopback WebSocket (`space3d_net::WsServer` ↔
-//! `WsConnector`), with the system clock: validates the WS client transport end to end. The
-//! production gateway (`space3d-server`'s `WsServerTransport` + gatekeeper) is tested there;
-//! this test bridges `WsServer` events to the room inbox directly, the way the harness does.
+//! `WsConnector`): validates the WS client transport end to end. The production gateway
+//! (`space3d-server`'s `WsServerTransport` + gatekeeper) is tested there; this test bridges
+//! `WsServer` events to the room inbox directly, the way the harness does.
+//!
+//! The sockets are real, the time is not: both apps run on one virtual clock, one tick of game
+//! time per turn of the loop, however long the runner takes for the turn. On the system clock a
+//! runner that stretched the loop's short sleeps made room and client run at a few frames a
+//! second, and the positions compared here drifted past the bound.
 #![cfg(not(target_arch = "wasm32"))]
 
 use crate::common;
@@ -13,6 +18,7 @@ use space3d_replication::bots::{install_bot, scripted};
 use space3d_replication::prelude::*;
 use space3d_replication::server::handshake::{parse_hello, reject_packet};
 use space3d_replication::server::{JoinRequest, RoomInbound, room_channel};
+use space3d_replication::time::{ManualClock, NetClockHandle};
 use space3d_replication::transport::{CloseCode, Lane, LinkTx, PeerInfo, TransportCaps, TransportError};
 use space3d_replication::{LinkId, NetEntity};
 use std::collections::HashSet;
@@ -76,6 +82,10 @@ fn room_and_client_over_a_real_websocket() {
             },
         })
         .add_plugin(TestProtocol);
+    let clock = ManualClock::new();
+    for app in [&mut room, &mut client] {
+        app.insert_resource(NetClockHandle(Arc::new(clock.clone())));
+    }
     install_bot(&mut client, scripted(|_| Move { x: 1, z: 0 }));
     client.resources.expect_mut::<NetClient>().connect(ConnectTarget::Dev {
         url,
@@ -85,7 +95,6 @@ fn room_and_client_over_a_real_websocket() {
     let mut joined: HashSet<ClientId> = HashSet::new();
     let step = Duration::from_secs_f64(1.0 / 60.0);
     let started = Instant::now();
-    let mut last = Instant::now();
     let mut connected_for = 0u32;
     while started.elapsed() < Duration::from_secs(10) {
         for ev in ws.drain() {
@@ -130,11 +139,9 @@ fn room_and_client_over_a_real_websocket() {
                 }
             }
         }
-        let now = Instant::now();
-        let dt = now - last;
-        last = now;
-        room.update(dt);
-        client.update(dt);
+        clock.advance(step);
+        room.update(step);
+        client.update(step);
         let net = client.resources.expect::<NetClient>();
         if net.is_connected() && controlled(&client).is_some() {
             connected_for += 1;
@@ -142,13 +149,13 @@ fn room_and_client_over_a_real_websocket() {
                 break;
             }
         }
-        std::thread::sleep(step.saturating_sub(now.elapsed()));
+        // Time for the socket threads to carry what the two have sent.
+        std::thread::sleep(step);
     }
     let net = client.resources.expect::<NetClient>();
     assert!(net.is_connected(), "state {:?}", net.state());
-    // Client and room run on this one thread in a sleeping loop, so the measured RTT includes the
-    // test's own scheduling (201.8 ms on a shared macOS runner, over loopback): the bound only
-    // checks that the estimate is a sane loopback value, not a latency budget.
+    // The RTT is in game time: the turns of the loop that a ping and its answer wait for the
+    // socket threads. The bound only checks that the estimate is a sane loopback value.
     assert!(net.stats().rtt < Duration::from_secs(2), "{:?}", net.stats());
     // The pawn moved on the server, and the client predicts it close to the server's position
     // (plus its lead of a few ticks).
@@ -179,6 +186,7 @@ fn room_and_client_over_a_real_websocket() {
                 _ => {}
             }
         }
+        clock.advance(step);
         room.update(step);
         std::thread::sleep(Duration::from_millis(5));
     }

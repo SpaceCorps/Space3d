@@ -2,7 +2,7 @@
 
 Made by space3d-dotnet-gen from src/crates/space3d-dotnet-wire. Do not edit.
 
-Layout hash: `e76d3c1fcb27f5e5`
+Layout hash: `61b67740eb911032`
 
 ## Numbers
 
@@ -97,6 +97,7 @@ Below 64: commands. From 64 on: direct calls.
 | NET_START_LOBBY | 24 |  |
 | SCREEN_BUTTON | 25 | action u32, corner u32, label text |
 | QUIT | 26 |  |
+| NET_DELETE_ACCOUNT | 27 | url text, name text, profile text, folder text, id u32 |
 | DESCRIBE | 64 | path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value))) |
 | RAYS | 65 | count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) -> count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3) |
 | FLUSH | 66 | -> nothing |

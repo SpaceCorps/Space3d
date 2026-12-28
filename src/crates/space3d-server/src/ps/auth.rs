@@ -59,6 +59,14 @@ pub fn new_refresh_token() -> (String, [u8; 32]) {
     (token, hash)
 }
 
+/// How far past its end an access token still counts.
+const TOKEN_LEEWAY_MS: i64 = 5_000;
+
+/// How long an access token that is made now counts: its lifetime and the leeway of the check.
+pub(super) fn token_counts_ms(svc: &PlayerService) -> i64 {
+    svc.config.player_service.session_ttl.as_millis() as i64 + TOKEN_LEEWAY_MS
+}
+
 fn mint_access(svc: &PlayerService, account: &Account, family: [u8; 16]) -> (String, i64) {
     let now = svc.now_ms();
     let exp = now + svc.config.player_service.session_ttl.as_millis() as i64;
@@ -101,19 +109,30 @@ pub fn issue_session(
     })
 }
 
-/// Verify a bearer header value.
-pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<AuthedPlayer, ApiError> {
-    let unauthorized = |m: &str| ApiError {
+fn unauthorized(message: &str) -> ApiError {
+    ApiError {
         code: "unauthorized".into(),
-        message: m.into(),
+        message: message.into(),
         retry_after_ms: None,
-    };
+    }
+}
+
+/// The claims of a bearer header whose token the service signed and which has not expired. Whether the session still
+/// counts is for [`authenticate`].
+pub(super) fn bearer_claims(svc: &PlayerService, authorization: Option<&str>) -> Result<SessionClaims, ApiError> {
     let token = authorization
         .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
         .map(str::trim)
         .ok_or_else(|| unauthorized("missing bearer token"))?;
-    let claims: SessionClaims =
-        verify(&svc.keys, token, svc.now_ms(), 5_000).map_err(|e| unauthorized(&e.to_string()))?;
+    verify(&svc.keys, token, svc.now_ms(), TOKEN_LEEWAY_MS).map_err(|e| unauthorized(&e.to_string()))
+}
+
+/// Verify a bearer header value.
+pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<AuthedPlayer, ApiError> {
+    let claims = bearer_claims(svc, authorization)?;
+    if svc.is_deleted(claims.player) {
+        return Err(unauthorized("account deleted"));
+    }
     if svc.is_revoked(&claims.sid) {
         return Err(unauthorized("session revoked"));
     }
@@ -224,9 +243,11 @@ pub async fn guest_login(
     }
     let name = req.display_name.as_deref().map(sanitize_name).transpose()?;
     let hash = sha256(format!("{}:{}", req.device_id, req.device_secret.to_ascii_lowercase()).as_bytes());
+    // A device whose account was just deleted gets no new one while the old one's tokens count: a copy of the game that
+    // signs in during the deletion would make one with a secret that the deleting copy then forgets.
     let account = svc
         .store
-        .guest(hash, name, svc.now_ms())
+        .guest(hash, name, svc.now_ms(), token_counts_ms(svc))
         .wait()
         .await
         .ok_or_else(|| api_err(500, "internal", "worker gone"))?
@@ -395,8 +416,11 @@ pub async fn refresh(
         return Err(limited(15_000));
     }
     let old = sha256(req.refresh_token.as_bytes());
-    let (token, new) = new_refresh_token();
     let now = svc.now_ms();
+    // The account and its bans are read before the token is rotated, so that a read that fails, or a ban, leaves the
+    // token unused: a token that is rotated and not answered costs the session.
+    let account = refreshing_account(svc, old, now).await?;
+    let (token, new) = new_refresh_token();
     let exp = now + svc.config.player_service.refresh_ttl.as_millis() as i64;
     let rotation = svc
         .store
@@ -406,16 +430,9 @@ pub async fn refresh(
         .ok_or_else(|| api_err(500, "internal", "worker gone"))?
         .map_err(store_err)?;
     match rotation {
-        Rotation::Rotated { player, family } => {
-            let account = svc
-                .store
-                .account(player)
-                .wait()
-                .await
-                .ok_or_else(|| api_err(500, "internal", "worker gone"))?
-                .map_err(store_err)?
-                .ok_or_else(|| api_err(401, "unauthorized", "account gone"))?;
-            check_banned(svc, &account)?;
+        Rotation::Rotated { family, .. } => {
+            // Only a token that had an owner above can be rotated.
+            let account = account.ok_or_else(|| api_err(500, "internal", "a token without an owner"))?;
             if svc.is_revoked(&family) {
                 return Err(api_err(401, "unauthorized", "session revoked"));
             }
@@ -444,6 +461,22 @@ pub async fn refresh(
             Err(api_err(401, "unauthorized", "invalid refresh token"))
         }
     }
+}
+
+/// The account of a refresh token that can be rotated, unless it is banned. `None` for a token that is used, revoked,
+/// expired or unknown: the rotation says which, and revokes the family of one that is used twice.
+async fn refreshing_account(svc: &PlayerService, token_hash: [u8; 32], now: i64) -> Result<Option<Account>, ApiErr> {
+    let gone = || api_err(500, "internal", "worker gone");
+    let owner = svc.store.refresh_owner(token_hash, now).wait().await.ok_or_else(gone)?;
+    let Some(player) = owner.map_err(store_err)? else {
+        return Ok(None);
+    };
+    let account = svc.store.account(player).wait().await.ok_or_else(gone)?;
+    let account = account
+        .map_err(store_err)?
+        .ok_or_else(|| api_err(401, "unauthorized", "account gone"))?;
+    check_banned(svc, &account)?;
+    Ok(Some(account))
 }
 
 /// `POST /v1/auth/logout`: revoke the refresh token's family.

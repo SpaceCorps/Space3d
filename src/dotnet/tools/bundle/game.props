@@ -49,11 +49,18 @@
     <ItemGroup>
       <Space3dPart Include="$(MSBuildThisFileDirectory)page/**" />
       <Space3dGame Include="@(IntermediateAssembly->'%(FullPath)')" As="game.dll" />
-      <Space3dAsset Include="assets/**" />
+      <!-- A name with a dot at its start (.DS_Store, .gitkeep) is no part of the game: a server does not give it. -->
+      <Space3dAsset Include="assets/**" Exclude="assets/**/.*;assets/**/.*/**" />
       <Space3dGame Include="@(Space3dAsset->'%(FullPath)')" As="$([System.String]::Copy('%(Space3dAsset.Identity)').Replace('\', '/'))" />
     </ItemGroup>
     <RemoveDir Directories="$(Space3dPage)game" />
-    <Copy SourceFiles="@(Space3dPart)" DestinationFiles="@(Space3dPart->'$(Space3dPage)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <!-- Compressed copies beside the parts are of the files before, and a server would give them for the new ones. -->
+    <Delete Files="@(Space3dPart->'$(Space3dPage)%(RecursiveDir)%(Filename)%(Extension).br');@(Space3dPart->'$(Space3dPage)%(RecursiveDir)%(Filename)%(Extension).gz')" />
+    <!--
+      Copied each time, and not only what looks changed: every file of a bundle has the same date, so one of a newer
+      bundle with the same size (bundle.json always) would be taken for the one that is there.
+    -->
+    <Copy SourceFiles="@(Space3dPart)" DestinationFiles="@(Space3dPart->'$(Space3dPage)%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="@(Space3dGame)" DestinationFiles="@(Space3dGame->'$(Space3dPage)game/%(As)')" />
     <GetFileHash Files="@(Space3dGame)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="Space3dHashed" />
@@ -61,8 +68,10 @@
     <PropertyGroup>
       <Space3dFiles>@(Space3dHashed->'"%(As)": "%(FileHash)"', ', ')</Space3dFiles>
       <Space3dTitle>$(Title.Replace('\', '\\').Replace('"', '\"'))</Space3dTitle>
+      <!-- Space3dServer: where a multiplayer game's server is, for a game that is told no other address. -->
+      <Space3dServerEntry Condition="'$(Space3dServer)' != ''">, "server": "$(Space3dServer.Replace('\', '\\').Replace('"', '\"'))"</Space3dServerEntry>
     </PropertyGroup>
-    <WriteLinesToFile File="$(Space3dPage)game/game.json" Overwrite="true" Lines="{&quot;title&quot;: &quot;$(Space3dTitle)&quot;, &quot;bundle&quot;: &quot;$(Space3dBundleId)&quot;, &quot;dll&quot;: &quot;game.dll&quot;, &quot;files&quot;: {$(Space3dFiles)}}" />
+    <WriteLinesToFile File="$(Space3dPage)game/game.json" Overwrite="true" Lines="{&quot;title&quot;: &quot;$(Space3dTitle)&quot;, &quot;bundle&quot;: &quot;$(Space3dBundleId)&quot;, &quot;dll&quot;: &quot;game.dll&quot;, &quot;files&quot;: {$(Space3dFiles)}$(Space3dServerEntry)}" />
     <Message Importance="high" Text="The page of the game: $(Space3dPage)" />
   </Target>
 

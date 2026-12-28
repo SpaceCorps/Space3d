@@ -138,9 +138,10 @@ android)
   done
   ;;
 ios)
-  # For iPhones and for the simulator on Apple silicon, as static libraries in one XCFramework, which src/Space3d.iOS
-  # links into its program. `--print native-static-libs` leaves what each needs from the app in its log beside it.
-  # The deployment target is the app's minimum: it also holds for the C and assembly in the library.
+  # For iPhones and for the simulator on Apple silicon, as static libraries in one XCFramework, which the iOS apps of
+  # games link into their programs (tools/bundle/ios.props). `--print native-static-libs` leaves what each needs from the
+  # app in its log beside it. The deployment target is the app's minimum: it also holds for the C and assembly in the
+  # library.
   export IPHONEOS_DEPLOYMENT_TARGET=15.0
   rm -rf "$out/ios"
   mkdir -p "$out/ios"
@@ -151,7 +152,50 @@ ios)
     libraries+=(-library "$CARGO_TARGET_DIR/$target/release/libspace3d_dotnet_native.a")
   done
   xcodebuild -create-xcframework "${libraries[@]}" -output "$out/ios/space3d_dotnet_native.xcframework"
-  ls -l "$out/ios/space3d_dotnet_native.xcframework"/*
+  # What compiled it, for bundle.json: packing needs no Rust then (tools/pack.mjs).
+  rustc --version > "$out/ios/rustc.txt"
+  # What a game's app asks of the libraries, and they of ios.props. Here, so that no build of them, a release's too,
+  # goes without.
+  check_libraries() {
+    local library defined functions name target needs word framework frameworks flags count=0 missing=0
+    # Every function of the source but Android's: C# finds them by name.
+    functions="$(grep -rhoE --exclude=android.rs 'extern "C" fn s3d_[a-z0-9_]+' crates/space3d-dotnet-native/src | awk '{print $NF}')"
+    grep -qx s3d_window <<< "$functions" || { echo "the source was not searched rightly" >&2; return 1; }
+    for library in "$out"/ios/space3d_dotnet_native.xcframework/*/libspace3d_dotnet_native.a; do
+      defined="$(xcrun nm -gjU "$library" 2>/dev/null || true)"
+      for name in $functions; do
+        grep -qx "_$name" <<< "$defined" || { echo "$library lacks $name" >&2; missing=1; }
+      done
+      ls -l "$library"
+      count=$((count + 1))
+    done
+    [ "$count" = 2 ] || { echo "the XCFramework has $count libraries, not one for iPhones and one for the simulator" >&2; return 1; }
+    # What rustc says each library needs from iOS, the app must link: a missing framework of Objective-C classes would
+    # be missed by the linker, and end the app where it looks for a class.
+    frameworks=" $(sed -n 's|.*<Frameworks>\(.*\)</Frameworks>.*|\1|p' dotnet/tools/bundle/ios.props) "
+    flags=" $(sed -n 's|.*<LinkerFlags>\(.*\)</LinkerFlags>.*|\1|p' dotnet/tools/bundle/ios.props) "
+    for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+      needs="$(sed -n 's/.*native-static-libs: //p' "$out/ios/$target.log" | tail -n 1)"
+      [ -n "$needs" ] || { echo "no native-static-libs for $target" >&2; return 1; }
+      echo "$target needs: $needs"
+      framework=
+      for word in $needs; do
+        if [ -n "$framework" ]; then
+          [[ "$frameworks" == *" $word "* ]] || { echo "ios.props does not link $word.framework" >&2; missing=1; }
+          framework=
+          continue
+        fi
+        case "$word" in
+        -framework) framework=1 ;;
+        -lSystem | -lc | -lm | -lc++ | -lobjc) ;; # clang++, which links the app, or .NET brings these.
+        *) [[ "$flags" == *" $word "* ]] || { echo "ios.props does not link $word" >&2; missing=1; } ;;
+        esac
+      done
+    done
+    [ "$missing" = 0 ] || return 1
+    echo "checked: $(wc -w <<< "$functions" | tr -d ' ') s3d_ functions in both libraries, and ios.props links what they need"
+  }
+  check_libraries
   ;;
 *)
   echo "usage: $0 web|native|server|ios|android [arm64-v8a|x86_64]" >&2

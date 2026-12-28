@@ -24,6 +24,7 @@
 //! ```
 
 mod conn;
+mod files;
 mod ws;
 
 pub use conn::{ConnectionLimits, ConnectionStats, PeerKey};
@@ -99,8 +100,19 @@ impl HttpServer {
     /// another route). Directories serve their `index.html`; `.wasm` is sent as
     /// `application/wasm`. A precompressed `<file>.br` / `<file>.gz` next to a file is sent
     /// instead when the request accepts it (`Content-Encoding`, `Vary: Accept-Encoding`).
+    ///
+    /// Files and folders whose name starts with a dot are not served (404), but for `.well-known`, and no folder is
+    /// listed. On Windows a file is served only by the name that its folder lists: not by its short (8.3) name, nor
+    /// with a stream, dots or spaces behind it. Every answer says `Cache-Control: no-cache`: a client may keep a file,
+    /// but asks each time and gets `304` while it is the same, so that a new build is seen at once. The `ETag` comes
+    /// from the date and size of a file; files with dates of before 2000, which reproducible archives give, are told
+    /// apart by what they hold at the time of this call.
     pub fn serve_dir(mut self, route: &str, dir: impl AsRef<Path>) -> Self {
-        let svc = ServeDir::new(dir.as_ref()).precompressed_br().precompressed_gzip();
+        let dir = dir.as_ref();
+        let guard = axum::middleware::from_fn_with_state(files::Folder::read(dir), files::guard);
+        let svc = tower::ServiceBuilder::new()
+            .layer(guard)
+            .service(ServeDir::new(dir).precompressed_br().precompressed_gzip());
         let route = route.trim_end_matches('/');
         self.router = if route.is_empty() {
             self.router.fallback_service(svc)

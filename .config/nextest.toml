@@ -5,6 +5,12 @@
 # 10 minutes instead of holding the whole run.
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# The load test holds a real server to a snapshot rate and a tick time: no other test runs beside
+# it, or the rates are the rest of the suite's.
+[[profile.default.overrides]]
+filter = 'binary_id(space3d-server::it) & test(=e2e::load_test_smoke_over_real_sockets)'
+threads-required = "num-test-threads"
+
 # The nightly GPU tests on a software rasterizer (.github/workflows/gpu-tests.yml): three full-scene
 # tests take 6 to 10 minutes there, and lavapipe crashes about one test in 6000. A retried test is
 # listed as FLAKY; a real failure fails twice.

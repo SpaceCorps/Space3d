@@ -105,6 +105,10 @@ impl Default for ClientConfig {
             max_down_bytes_per_sec: 0,
             platform: if cfg!(target_arch = "wasm32") {
                 Platform::Web
+            } else if cfg!(target_os = "android") {
+                Platform::Android
+            } else if cfg!(target_os = "ios") {
+                Platform::Ios
             } else {
                 Platform::Desktop
             },

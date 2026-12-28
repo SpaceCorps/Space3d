@@ -1,0 +1,16 @@
+[package]
+name = "space3d-net-files-tests"
+description = "Tests of serving a folder over HTTP (space3d-net's HttpServer::serve_dir)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+space3d-net.workspace = true
+tempfile.workspace = true

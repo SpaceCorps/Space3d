@@ -179,7 +179,15 @@ dotnet publish android -c Release -p:AndroidPackageFormats=aab -p:AndroidKeyStor
 
 `android/Game.Android.csproj` has the app's ID (change `com.example.gemhunt` before you hand it out), title and version,
 `android/AndroidManifest.xml` its permissions and `android/Resources` its icon; it plays in landscape, either way round.
-Multiplayer is untried on phones.
+
+[Multiplayer](#multiplayer) works in the app as on a desktop, and a released game reaches its server over `https://`.
+While you develop, `adb reverse tcp:7777 tcp:7777` lets a phone on a cable, or an emulator, reach a server on your
+computer at the default address. CI plays [the arena](samples/arena) as an app against a desktop player: a finger walks
+it, a button on the screen greets, it comes back after Android froze it in the background and the server removed it, and
+it deletes its account, which both app stores want a game with accounts to offer
+([deleting the account](#deleting-the-account)). A server on the
+player's own network behind `https` (at a 192.168.x.x or 10.x address) would also need `ACCESS_LOCAL_NETWORK` of
+Android 17, asked for while the app runs, which the app does not do.
 
 Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it is
 `Escape` to the game, which may close with `App.Quit()` (the template pauses). What the game throws is shown over the
@@ -196,11 +204,82 @@ plays the template's app on a running x86_64 emulator: a finger drags, taps the 
 text must stay clear of an emulated camera cutout. Start that one with `-gpu lavapipe`, for with SwiftShader (emulator
 37.2) only one of the first frames reaches the screen. CI does all of this from the zip alone (`dotnet-android.yml`).
 
-## On iOS (a first proof)
+## On iOS
 
-Not a way to ship a game yet. `src/Space3d.iOS` is Gem Hunt as an app: the engine is a static library linked into the
-app's program, and C#'s `Main` runs the game as the desktop player does, while the engine's loop starts UIKit. It needs
-a Mac with Xcode 27.3 and the .NET workload `ios`. From the repository:
+A game made from the template also becomes an app for iPhones and iPads (iOS 15 and newer), and for the Simulator of a
+Mac with Apple silicon. It is the same C#: the engine's library is linked into the app, and `Program.cs` runs the game as
+the desktop player does. Releases after 0.2.0 bring what it takes as `space3d-dotnet-ios.zip`: the engine as an
+XCFramework, `Space3d.dll` and `Space3d.Hosting.dll`, `ios.props` (how a game becomes an app), `Program.cs` and the
+template.
+
+On the Mac you need the .NET SDK 11, its iOS workload, and Xcode 27.3 with an iOS Simulator; no Rust.
+
+```bash
+sudo dotnet workload install ios --version 11.0.101.2   # once; without sudo where .NET is in your home folder
+
+mkdir -p my-game/space3d && cd my-game
+unzip -qo ../space3d-dotnet-ios.zip -d space3d          # beside the other parts of the same release, if you have them
+cp -r space3d/template/. .                              # Gem Hunt, to start from
+dotnet build ios -c Release -p:RuntimeIdentifier=iossimulator-arm64
+```
+
+A game that you have already, made from the template, needs only the app's folder: unpack the zip into its `space3d`
+in the same way, and `cp -r space3d/template/ios .`, which changes none of its files. The app is called Gem Hunt, with
+the ID `com.example.gemhunt`, until you change that in `ios/Game.iOS.csproj`. `ios/Info.plist` says how iOS starts it
+(in landscape, either way round) and `ios/PrivacyInfo.xcprivacy` what it says about privacy.
+
+To run it on a simulator, with Apple's tools:
+
+```bash
+open -a Simulator                       # and start an iPhone in it, if none runs
+xcrun simctl install booted ios/bin/Release/net11.0-ios27.3/iossimulator-arm64/Game.iOS.app
+SIMCTL_CHILD_CFLOG_FORCE_STDERR=1 xcrun simctl launch --console-pty booted com.example.gemhunt
+```
+
+The last command shows what the app writes, until you stop it. What the game throws is shown over the picture too.
+
+An iPhone or iPad takes an app only when it is signed with the certificate and provisioning profile of an Apple account,
+which the bundle cannot bring. Without them, `dotnet build ios -c Release -p:RuntimeIdentifier=ios-arm64
+-p:EnableCodeSigning=false` shows that the app builds for them, and no more. With your own Apple account, you still have
+to do this, none of which has been tried here:
+
+1. Join the [Apple Developer Program](https://developer.apple.com/programs/) (paid, by the year).
+2. Change `com.example.gemhunt` to an ID of your own, and register it in your account.
+3. Make a certificate and a provisioning profile for that ID: a development one (with the phone's ID in it) for your own
+   iPhone, an Apple Distribution one for TestFlight and the App Store.
+4. To try the game on your own iPhone, connect it, switch on Developer Mode there (Settings, Privacy & Security; iOS 16
+   and newer), build with the development certificate and profile, and install the app with Xcode's `devicectl` (or in
+   its Devices and Simulators window):
+
+   ```bash
+   dotnet build ios -c Release -p:RuntimeIdentifier=ios-arm64 \
+     -p:CodesignKey="Apple Development: <your name> (<id>)" -p:CodesignProvision="<the development profile's name>"
+   xcrun devicectl list devices      # the iPhone's identifier
+   xcrun devicectl device install app --device <identifier> ios/bin/Release/net11.0-ios27.3/ios-arm64/Game.iOS.app
+   ```
+
+5. Give the app your icon: the template's is a placeholder, the three PNGs of `ios/Icons`. The App Store also wants one
+   of 1024×1024, which takes an asset catalog: put `ios/Assets.xcassets/AppIcon.appiconset` there and
+   `<AppIcon>AppIcon</AppIcon>` in `ios/Game.iOS.csproj`, and take the two `CFBundleIcons` entries out of
+   `ios/Info.plist`.
+6. Make the `.ipa` (it lands in `ios/bin/Release/net11.0-ios27.3/ios-arm64/publish/`), upload it to App Store Connect
+   with Apple's Transporter, and hand it out with TestFlight or send it to review:
+
+   ```bash
+   dotnet publish ios -c Release -p:RuntimeIdentifier=ios-arm64 -p:ArchiveOnBuild=true \
+     -p:CodesignKey="Apple Distribution: <your name> (<team>)" -p:CodesignProvision="<the profile's name>"
+   ```
+
+7. Answer App Store Connect's questions on privacy and encryption (the engine brings its own TLS, for multiplayer).
+   `ios/PrivacyInfo.xcprivacy` gives the reasons that .NET needs; the engine's own use of Apple's APIs has not been
+   checked against it. Add what your game and its packages use.
+
+No iPhone or iPad has run a game yet, and touch is untested there.
+
+From the repository, with Rust, on a Mac: `bash tools/bundle.sh ios` makes the zip in `artifacts/bundle`, and
+`bash tools/check-app.sh <app>` checks what a built app has in it. CI does both, and from the zip alone builds the
+template's app and plays it on a simulator (`dotnet-ios.yml`). `src/Space3d.iOS`, the first proof, builds Gem Hunt
+from the repository's own projects (CI no longer builds it):
 
 ```bash
 dotnet workload install ios --version 11.0.101.2
@@ -212,7 +291,8 @@ node tools/try-ios.mjs artifacts/dotnet/bin/Space3d.iOS/release_iossimulator-arm
 `try-ios.mjs` runs it on a new simulator, waits for C#'s ticks in the log and checks a picture of the screen. A build
 for iPhones (`-p:RuntimeIdentifier=ios-arm64`) needs a signature to run on one; `-p:EnableCodeSigning=false` builds it
 without. No iPhone has run it, and touch is untested there: `simctl` cannot tap a simulator. Its icon (`Icons/`) is
-plain files that `Info.plist` names; the App Store would want an asset catalog.
+plain files that `Info.plist` names; the App Store would want an asset catalog. Multiplayer is untried on iOS: the
+simulator shares the Mac's network, so it reaches a server at `127.0.0.1`, while an iPhone needs an `https://` one.
 
 ## Multiplayer
 
@@ -284,14 +364,20 @@ public override void Tick()
   match that is over or found nobody, or a lobby that closed. (Not `!Net.Online`: that is true while a match is
   searched for and in a lobby, too, and `Net.Connect` stops the search or leaves the lobby.)
 - **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
-  `"server"` in `game.json`, else `http://127.0.0.1:7777`. With `https://host` (or `https://host:port`) the player gets
-  a guest account and joins a room by quick play, a match or a lobby; `http://` is only for this computer (`localhost`,
-  `127.0.0.1`, `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which
-  the server allows only when it listens on this computer alone.
+  `"server"` in `game.json`, else, on a web page, the address of the page itself (of a page of this computer only when
+  the game server serves it, or on port 7777, so that `tools/serve.mjs` and its like still go to the server there), else
+  `http://127.0.0.1:7777`.
+  `<Space3dServer>https://host</Space3dServer>` in the game's project file writes `"server"` into `game.json`, for the
+  program and for a page on another host. With `https://host` (or `https://host:port`) the player gets a guest account and
+  joins a room by quick play, a match or a lobby; `http://` is only for this computer (`localhost`, `127.0.0.1`,
+  `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which the server
+  allows only when it listens on this computer alone.
 - **Accounts.** One guest account for each device and server, made at the first join. All that is kept on the device is
   a random secret: on the desktop in `online.db` in the folder `Space3d` of the local application data
   (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
   can read, so give a game an origin of its own. There is no password and no recovery: lose the file, lose the account.
+- **Deleting it.** Both app stores require that a player can delete their account in the game, a guest account too:
+  `Net.DeleteAccount`, below.
 - **Name.** `--name` (`?name=`), else the one given to `Net.Connect`, else the account's own (`Guest-` and six
   characters for a new one). `Net.Name` reads it and sets it: the account is renamed at once when signed in, else at the
   next sign-in, and the name set stays over the one given to `Net.Connect` until that gives another one. A room keeps
@@ -301,7 +387,8 @@ public override void Tick()
   name push each other out. Without one, each copy of the desktop program that runs at the same time takes an account of
   its own; two tabs of the page are one account, and push each other out.
 - **On the web page.** An `https` page can only reach an `https` or `wss` server, and a server on another origin has to
-  list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`). A browser stops a page
+  list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`); a server that
+  [serves the page](#put-it-online) needs neither. A browser stops a page
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
   server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
   (20 seconds), else anew, or not at all when it was a match or a lobby's room. A search for a match on such a page stops
@@ -406,6 +493,39 @@ if (Net.Lobby is { } lobby)      // Net.Status is Lobby
 - **Limits.** Quick play and started lobbies together may make 6 rooms a minute for one account, 3 at once, and started
   lobbies 24 a minute for one address, 12 at once. Joins that fail (a wrong code, a full lobby) are limited too: 10 a
   minute for one account and 30 for one address. Beyond a limit, `Net.Why` says "too many tries, wait a moment".
+
+### Deleting the account
+
+```csharp
+// After the player said yes to "Delete your account and everything saved with it? This cannot be undone."
+playing = false;   // first stop what calls Net.Connect, Net.Load or Net.Save by itself
+Net.DeleteAccount(
+    deleted: () => Log.Info("your account is deleted"),
+    failed: why => Log.Warn($"your account may not be deleted: {why}"));
+```
+
+- **What it does.** The server removes the account's name, saved data, leaderboard rows and match history, the device
+  forgets the account's secret, and the room or lobby is left. It signs in by itself, as `Net.Load` does, so it works
+  with a room or without one.
+- **Which server.** `--server` (`?server=`), else the `url` given to `Net.DeleteAccount`, else that of the last
+  `Net.Connect`, `Net.Match`, `Net.Host` or `Net.Join`, else the one that `Net.Connect` would take: a game whose players
+  pick their server names it, or connects first. No account is made only to be deleted: a device that has none there is
+  told so by `failed`.
+- **Ask first.** Nothing asks the player: a confirmation is the game's job. There is no undo.
+- **What a game has to stop.** The next `Net.Connect`, `Net.Match`, `Net.Host`, `Net.Join`, `Net.Load`, `Net.Save`,
+  `Net.Leaderboard` or `Net.MyScore` makes a new, empty account. A game that does one of these by itself (`Net.Connect`
+  in `Tick`, an autosave, a board on its menu) stops that before it deletes, or it has a new account at once.
+- **Other running copies.** A second copy that was signed in to the account (another browser tab) cannot bring it back:
+  the server gives a deleted account's device no new account while the old one's access tokens would count
+  (`session_ttl`, an hour unless set), and once the secret is removed the copy does not sign in again. Its calls fail
+  until it connects anew or starts again.
+- **Deleted by the operator.** A game whose account the operator deletes is told "the account of this device was
+  deleted" for that hour, after which it makes a new one; `Net.DeleteAccount` on it answers that it is done.
+- **When it fails** (no server, or the player is banned), `failed` says why. When the server was not reached, the
+  account may be deleted all the same, as the answer can be lost on the way (the game asks once more before it gives
+  up): asking again is safe. Loads, saves and leaderboards asked for while it is under way fail too.
+- **Without the game.** Google Play also asks for a web page: what the server's operator can do for it, and what the
+  server keeps, is in the [server guide](../docs/server.md#51-deleting-an-account).
 
 ### What is saved
 
@@ -512,8 +632,9 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
 ### The server
 
 A release has it for Windows, Linux (x64) and macOS (Apple silicon): `space3d-dotnet-server-<system>.zip`, unpacked
-into the game's `space3d` folder as in [the bundle](#the-bundle). It plays the game of the folder that `dotnet build`
-makes, or of `game/` beside it:
+into the game's `space3d` folder as in [the bundle](#the-bundle). It plays the game of the folder that it is given, such
+as `bin/page/game` of `dotnet build`; without one, that of `page/game/` beside it (the page of the game, as in the
+Docker image), or else of `game/` there:
 
 ```bash
 dotnet build -c Release
@@ -531,7 +652,8 @@ in `data/players.db` and also takes players with only a name (`ws://127.0.0.1:77
 does not start like that: on an address that other machines reach, behind a proxy named in
 `SPACE3D__SECURITY__TRUSTED_PROXIES`, or with `SPACE3D__GAME__PUBLIC_URL` elsewhere while it takes a name alone. For
 players elsewhere it wants `SPACE3D__ENV=production` and `SPACE3D__GAME__ALLOW_DEV_AUTH=false`, with two secrets ([put it online](#put-it-online);
-the Docker image sets both settings). The page of the game is `bin/page`, for any web server.
+the Docker image sets both settings). The page of the game is `bin/page`, for any web server, and the server can be
+that: with `SPACE3D__GAME__WEB_DIR=bin/page` it serves the page at `/` (as shipped, <http://127.0.0.1:7777/>).
 
 **A Docker image** of the server with the game is made from the Linux zip, without Rust or the .NET SDK in it:
 
@@ -539,11 +661,12 @@ the Docker image sets both settings). The page of the game is `bin/page`, for an
 docker build -f space3d/server/Dockerfile -t my-game-server .     # in the game's folder, after dotnet build -c Release
 ```
 
-It listens on port 7777 (`/healthz`, `/readyz`), has a health check, drains and ends on SIGTERM, and is set for
-production ([put it online](#put-it-online)).
+It listens on port 7777, where it serves the game's web page at `/` besides `/healthz` and `/readyz`; it has a health
+check, drains and ends on SIGTERM, and is set for production ([put it online](#put-it-online)).
 
 To play the sample, [samples/arena](samples/arena) (walk, greet with Space, a duel with M, friends by a code with H and
-J), after `tools/build-engine.sh native` and `server` and `tools/build-dotnet.sh`:
+J; on a phone a finger walks, Hi greets and a button deletes the account), after `tools/build-engine.sh native` and
+`server` and `tools/build-dotnet.sh`:
 
 ```bash
 node tools/player.mjs win-x64 samples/arena             # or linux-x64, osx-arm64
@@ -561,7 +684,8 @@ then look for a duel and gather in a lobby.
 ### Put it online
 
 The image of the server runs as in production on port 7777; a proxy with TLS before it gives players `https://` and
-`wss://`. It needs two secrets of its own, made once and kept with the host:
+`wss://`. It serves the game's web page too (the `bin/page` of the build, at `/`), so this one server is all there is to
+host: no second web host and no CORS settings. It needs two secrets of its own, made once and kept with the host:
 
 ```bash
 openssl rand -base64 32     # SPACE3D_KEYS=k1:<this>
@@ -573,14 +697,18 @@ docker run -d --restart unless-stopped -p 127.0.0.1:7777:7777 -v game-data:/data
 ```
 
 ```text
-# Caddyfile: TLS, WebSocket and X-Forwarded-For come with it
+# Caddyfile: TLS, WebSocket and X-Forwarded-For come with it; encode makes the page's files smaller
 game.example.com {
     respond /internal/* 404
+    encode zstd gzip
     reverse_proxy 127.0.0.1:7777
 }
 ```
 
-Players then join with `Net.Connect("https://game.example.com")`, or with `--server` (`?server=`) and that address.
+Players then open <https://game.example.com/>: the page joins the server it came from. The desktop program takes the
+address from `<Space3dServer>https://game.example.com</Space3dServer>` in the game's project file, from
+`Net.Connect("https://game.example.com")` or from `--server`. With `<Space3dServer>` set, the page takes it too, so open
+the page at that address.
 
 | Variable | What |
 | --- | --- |
@@ -588,12 +716,17 @@ Players then join with `Net.Connect("https://game.example.com")`, or with `--ser
 | `SPACE3D_ADMIN_TOKENS` | For the admin address; 16 characters or more |
 | `SPACE3D__GAME__PUBLIC_URL` | `wss://HOST/play`: where tickets send players. Without it they are sent to their own machine |
 | `SPACE3D__SECURITY__TRUSTED_PROXIES` | Where the proxy connects from, such as `["172.16.0.0/12"]` for one on the Docker host |
-| `SPACE3D__PLAYER_SERVICE__CORS_ORIGINS` | For a web page on another origin, `["https://PAGE"]`: exact origins, `*` stops the server |
+| `SPACE3D__GAME__WEB_DIR` | The folder of the web page served at `/`: `/app/page` in the image. Empty: no page |
+| `SPACE3D__PLAYER_SERVICE__CORS_ORIGINS` | For a web page on another origin than the server's, `["https://PAGE"]`: exact origins, `*` stops the server |
 
 - **Another proxy** has to give the one port TLS, pass the WebSocket upgrade of `/play`, set `X-Forwarded-For`, wait
   more than 25 seconds for an answer and keep `/internal/` closed. Without trusted proxies all players count as the
   proxy's one address, which may hold 8 connections. Never trust `0.0.0.0/0` (players could then make up their
   address), and a private range only when nothing but the proxy reaches the port.
+- **The page** is served with `Cache-Control: no-cache`: a browser asks each time whether a file is still the same, so
+  a new build is taken at once. The files of a build are not compressed: the proxy does it (`encode` above), or put
+  `.br` files beside them after each build, which the server sends to a browser that takes them (a build removes them:
+  they are of the files before). Hidden files are not served, and those of `assets/` stay out of the build.
 - **Not public:** the admin address stays inside the container (`127.0.0.1:9090`: drain, metrics, bans).
 - **Data:** the accounts are in the volume `/data` (writable by user 1654). Back it up, and run one server only.
 - **A leaked `SPACE3D_KEYS`** lets anyone be anyone: replace the value, and players sign in again by themselves. (To
@@ -601,7 +734,7 @@ Players then join with `Net.Connect("https://game.example.com")`, or with `--ser
   drop `k1` 30 days later: an old key counts while it is listed.)
 - **Players get the whole game.dll**, rules of the room included: keep no keys or passwords in it.
 
-To try the image on one Linux machine, without TLS or secrets:
+To try the image on one Linux machine, without TLS or secrets, then open <http://127.0.0.1:7777/>:
 
 ```bash
 docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_AUTH=true \
@@ -673,6 +806,8 @@ A game is tested without a window, tick by tick, and the same input gives the sa
 | `space3d-dotnet-<system>.zip` | `native/`: the engine as a library, `Space3d.Testing.dll`, `test.props`, `bundle.json` |
 | `space3d-dotnet-player-<system>.zip` | `player/<system>/`: the desktop player with .NET and the engine library, licences, `bundle.json` |
 | `space3d-dotnet-server-<system>.zip` | `server/<system>/`: the server of multiplayer games, as the player; for Linux also `server/Dockerfile` |
+| `space3d-dotnet-android.zip` | `android/`: the engine's libraries, the dlls, `MainActivity.cs`; `android.props` (how), `template/`. Made by `bash tools/bundle.sh android` |
+| `space3d-dotnet-ios.zip` | `ios/`: the engine as an XCFramework, the dlls, `Program.cs`; `ios.props` (how), `template/`. Made by `bash tools/bundle.sh ios`, on a Mac |
 | `space3d-dotnet-SHA256SUMS` | The sums of the others |
 
 `bundle.json` holds the version, the hash of the memory layout, the commit, the tools and the sum of each file. **Files of
@@ -695,7 +830,8 @@ desktop](#on-the-desktop)), and for the server of a multiplayer game `space3d-do
 ([the server](#the-server)).
 
 On Linux the tests need three libraries of the system: `libasound2 libudev1 libdbus-1-3` (on Ubuntu 24.04 `libasound2t64`).
-The page needs none of them. `bin/page` is plain files for any web server. Compress them there (brotli makes the page about a third of its size).
+The page needs none of them. `bin/page` is plain files for any web server, the game's own server too
+([put it online](#put-it-online)). Compress them there (brotli makes the page about a third of its size).
 `bash tools/try-bundle.sh` does the steps above with the files in `artifacts/bundle`, plays the program without a window
 and the page in headless Chrome.
 
@@ -719,9 +855,9 @@ and the page in headless Chrome.
 | `src/Space3d` | What games use. Knows no platform |
 | `src/Space3d.Browser` | .NET for the browser, trimmed by `games-may-use.xml`. The only project that knows the browser |
 | `src/Space3d.Testing` | `TestGame`: a game without a window |
-| `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and the Android app |
+| `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and the apps of phones |
 | `src/Space3d.Player` | The desktop player: the game's dll and files from a folder, `--watch`, scripted keys |
-| `src/Space3d.iOS` | Gem Hunt as an iOS app, the engine linked in; `src/Space3d.Hosting.iOS` is `GameHost` built for iOS |
+| `src/Space3d.iOS` | The first proof of iOS: Gem Hunt as an app; `src/Space3d.Hosting.iOS` is `GameHost` built for iOS |
 | `src/Space3d.Server` | The server of a multiplayer game: loads its dll into the engine's server |
 | `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
 | `samples/arena` | The multiplayer sample: shared, server and player C# files, two scene files |
@@ -733,7 +869,7 @@ and the page in headless Chrome.
 | `tools/gameserver.mjs` | Makes the server of multiplayer games for a system |
 | `tools/try-multiplayer.mjs`, `tools/try-image.mjs` | Check a multiplayer game end to end (desktop and page), and the server's Docker image |
 | `tools/check-apk.sh`, `tools/try-android.mjs` | Check an Android APK, and play the template's app on an emulator |
-| `tools/try-ios.mjs` | Runs the iOS app on a simulator and checks its log and a picture |
+| `tools/check-app.sh`, `tools/try-ios.mjs` | Check an iOS app, and play the template's app on a simulator |
 | `tools/measure` | The measurements of `docs/PROOF.md` |
 | `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |
 | `artifacts` | Everything that is built, not in git. Several GB with the cargo folder of the prebuilt engine |

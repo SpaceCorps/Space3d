@@ -1,6 +1,6 @@
 //! SQLite row mapping and transactional implementation of the player store.
 
-use super::{Account, PlayerStore, Rotation, SqliteStore, StoreError, StoredCheckpoint};
+use super::{Account, Erased, PlayerStore, Rotation, SqliteStore, StoreError, StoredCheckpoint};
 use crate::gs::fleet::DataWrite;
 use crate::gs::room::MatchResult;
 use crate::security::bans::{Ban, BanTarget};
@@ -8,9 +8,11 @@ use crate::security::netaddr::Cidr;
 use space3d_db::rusqlite::{self, Connection, OptionalExtension, params};
 use space3d_replication::api::{AccountKind, LeaderboardRow, PlayerDataEntry};
 use space3d_replication::{PlayerId, RoomId};
+use space3d_server_erasure::{banned_device, deleted_device, is_erased, note_named, release_device};
 use space3d_tasks::Task;
+use std::collections::HashSet;
 
-const ACCOUNT_COLS: &str = "id, kind, display_name, username, rating, created_ms, banned_until_ms";
+const ACCOUNT_COLS: &str = "id, kind, display_name, username, rating, created_ms, banned_until_ms, last_login_ms";
 
 fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let kind: String = r.get(1)?;
@@ -26,6 +28,7 @@ fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         rating: r.get(4)?,
         created_ms: r.get(5)?,
         banned_until_ms: r.get(6)?,
+        last_login_ms: r.get(7)?,
     })
 }
 
@@ -47,7 +50,7 @@ fn new_player_id(c: &Connection) -> Result<PlayerId, StoreError> {
             .prepare_cached("SELECT id FROM accounts WHERE id = ?1")?
             .query_row([id as i64], |r| r.get(0))
             .optional()?;
-        if taken.is_none() {
+        if taken.is_none() && !is_erased(c, PlayerId(id))? {
             return Ok(PlayerId(id));
         }
     }
@@ -144,6 +147,7 @@ impl PlayerStore for SqliteStore {
         device_hash: [u8; 32],
         display_name: Option<String>,
         now_ms: i64,
+        hold_ms: i64,
     ) -> Task<Result<Account, StoreError>> {
         self.tx(move |c| {
             let existing: Option<i64> = c
@@ -157,6 +161,13 @@ impl PlayerStore for SqliteStore {
                     PlayerId(id as u64)
                 }
                 None => {
+                    if let Some(reason) = banned_device(c, &device_hash, now_ms)? {
+                        return Err(StoreError::Banned(reason));
+                    }
+                    if deleted_device(c, &device_hash, now_ms.saturating_sub(hold_ms))? {
+                        return Err(StoreError::AccountDeleted);
+                    }
+                    release_device(c, &device_hash)?;
                     let id = new_player_id(c)?;
                     let name = display_name.unwrap_or_else(|| format!("Guest-{}", &id.to_string()[..6]));
                     c.prepare_cached(
@@ -241,9 +252,12 @@ impl PlayerStore for SqliteStore {
 
     fn search_accounts(&self, prefix: String, limit: u32) -> Task<Result<Vec<Account>, StoreError>> {
         self.tx(move |c| {
-            let pattern = format!("{}%", prefix.replace(['%', '_'], ""));
+            // `%` and `_` of a name stand for themselves: a username may have `_` in it.
+            let literal = prefix.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            let pattern = format!("{literal}%");
             let mut stmt = c.prepare_cached(&format!(
-                "SELECT {ACCOUNT_COLS} FROM accounts WHERE display_name LIKE ?1 OR username LIKE ?1
+                "SELECT {ACCOUNT_COLS} FROM accounts
+                 WHERE display_name LIKE ?1 ESCAPE '\\' OR username LIKE ?1 ESCAPE '\\'
                  ORDER BY created_ms LIMIT ?2"
             ))?;
             let rows = stmt
@@ -261,12 +275,53 @@ impl PlayerStore for SqliteStore {
         expires_ms: i64,
     ) -> Task<Result<(), StoreError>> {
         self.tx(move |c| {
+            // A sign-in that was under way while the account was deleted.
+            if is_erased(c, player)? {
+                return Err(StoreError::NotFound);
+            }
             c.prepare_cached(
                 "INSERT INTO refresh_tokens(token_hash, account_id, family, expires_ms) VALUES (?1, ?2, ?3, ?4)",
             )?
             .execute(params![&token_hash[..], player.0 as i64, &family[..], expires_ms])?;
             Ok(())
         })
+    }
+
+    fn refresh_owner(&self, token_hash: [u8; 32], now_ms: i64) -> Task<Result<Option<PlayerId>, StoreError>> {
+        self.tx(move |c| {
+            Ok(c.prepare_cached(
+                "SELECT account_id FROM refresh_tokens
+                 WHERE token_hash = ?1 AND rotated = 0 AND revoked = 0 AND expires_ms > ?2",
+            )?
+            .query_row(params![&token_hash[..], now_ms], |r| {
+                Ok(PlayerId(r.get::<_, i64>(0)? as u64))
+            })
+            .optional()?)
+        })
+    }
+
+    fn delete_account(&self, player: PlayerId, actor: String, now_ms: i64) -> Task<Result<Erased, StoreError>> {
+        let erasing = self.tx(move |c| Ok(space3d_server_erasure::erase(c, player, &actor, now_ms)?));
+        let db = self.db.clone();
+        space3d_tasks::spawn(async move {
+            let erased = erasing
+                .wait()
+                .await
+                .unwrap_or_else(|| Err(StoreError::Db("database worker gone".into())))?;
+            if erased == Erased::Now {
+                // Committed by now: what was deleted is in the log beside the file until it is folded in.
+                let folding = db.with_connection(|c| Ok(space3d_server_erasure::fold_into_file(c)?));
+                match folding.wait().await {
+                    Some(Ok(true)) => {}
+                    other => tracing::warn!(?other, "what was deleted stays in the database's log for now"),
+                }
+            }
+            Ok(erased)
+        })
+    }
+
+    fn deleted_accounts(&self) -> Task<Result<Vec<PlayerId>, StoreError>> {
+        self.tx(|c| Ok(space3d_server_erasure::erased(c)?))
     }
 
     fn rotate_refresh(
@@ -371,6 +426,9 @@ impl PlayerStore for SqliteStore {
         now_ms: i64,
     ) -> Task<Result<Vec<PlayerDataEntry>, StoreError>> {
         self.tx(move |c| {
+            if is_erased(c, player)? {
+                return Err(StoreError::NotFound);
+            }
             let keys: Vec<String> = writes.iter().map(|w| w.key.clone()).collect();
             if op_applied(c, &op_id)? {
                 return read_data(c, player, &keys);
@@ -409,6 +467,17 @@ impl PlayerStore for SqliteStore {
             if op_applied(c, &op_id)? {
                 return Ok(());
             }
+            // The players who deleted their account meanwhile: nothing of theirs is stored.
+            let mut gone = HashSet::new();
+            let players = result.players.iter().map(|p| p.player);
+            for player in players.chain(result.scores.iter().map(|(_, player, _)| *player)) {
+                if is_erased(c, player)? {
+                    gone.insert(player);
+                }
+            }
+            let mut stored = result.clone();
+            stored.players.retain(|p| !gone.contains(&p.player));
+            stored.scores.retain(|(_, player, _)| !gone.contains(player));
             c.prepare_cached(
                 "INSERT OR REPLACE INTO matches(id, room_id, mode, started_ms, ended_ms, result)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -419,25 +488,31 @@ impl PlayerStore for SqliteStore {
                 result.mode,
                 result.started_ms,
                 result.ended_ms,
-                serde_json::to_string(&result)?
+                serde_json::to_string(&stored)?
             ])?;
+            let players = stored.players.iter().map(|p| p.player);
+            for player in players.chain(stored.scores.iter().map(|(_, player, _)| *player)) {
+                note_named(c, player, result.match_id.0)?;
+            }
             // Ratings: team Elo over the players that have accounts (bots/dev players are skipped).
             let mut rated = Vec::new();
             // The winning team, or without one every player of placement 1 who is on no team: a tie for first.
             let mut winners = Vec::from_iter(result.winner_team);
             for (i, p) in result.players.iter().enumerate() {
-                c.prepare_cached(
-                    "INSERT OR REPLACE INTO match_players(match_id, account_id, team, score, placement, stats)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                )?
-                .execute(params![
-                    result.match_id.0 as i64,
-                    p.player.0 as i64,
-                    p.team,
-                    p.score,
-                    p.placement,
-                    p.stats.to_string()
-                ])?;
+                if !gone.contains(&p.player) {
+                    c.prepare_cached(
+                        "INSERT OR REPLACE INTO match_players(match_id, account_id, team, score, placement, stats)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    )?
+                    .execute(params![
+                        result.match_id.0 as i64,
+                        p.player.0 as i64,
+                        p.team,
+                        p.score,
+                        p.placement,
+                        p.stats.to_string()
+                    ])?;
+                }
                 // Free-for-all: every player is their own team; placement 1 wins.
                 let team = p.team.unwrap_or(1000 + i as u16);
                 if result.winner_team.is_none() && p.team.is_none() && p.placement == Some(1) {
@@ -451,7 +526,7 @@ impl PlayerStore for SqliteStore {
                 c.prepare_cached("UPDATE accounts SET rating = ?2 WHERE id = ?1")?
                     .execute(params![player.0 as i64, rating])?;
             }
-            for (board, player, score) in &result.scores {
+            for (board, player, score) in &stored.scores {
                 lb_submit(c, board, *player, *score, now_ms)?;
             }
             mark_applied(c, &op_id, now_ms)
@@ -467,6 +542,9 @@ impl PlayerStore for SqliteStore {
         now_ms: i64,
     ) -> Task<Result<(), StoreError>> {
         self.tx(move |c| {
+            if is_erased(c, player)? {
+                return Err(StoreError::NotFound);
+            }
             if op_applied(c, &op_id)? {
                 return Ok(());
             }
@@ -606,6 +684,13 @@ impl PlayerStore for SqliteStore {
                     .execute(params![p.0 as i64, ban.until_ms.unwrap_or(i64::MAX), ban.reason])?;
             }
             Ok(Ban { id: id as u64, ..ban })
+        })
+    }
+
+    fn forget_devices(&self, hold_ms: i64, now_ms: i64) -> Task<Result<(), StoreError>> {
+        self.tx(move |c| {
+            let since = now_ms.saturating_sub(hold_ms);
+            Ok(space3d_server_erasure::forget_devices(c, since, now_ms)?)
         })
     }
 

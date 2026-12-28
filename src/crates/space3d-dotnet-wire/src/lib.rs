@@ -460,6 +460,10 @@ ops! {
     SCREEN_BUTTON = 25, "action u32, corner u32, label text";
     /// Close the window, or on Android the app. An iPhone app and a web page stay.
     QUIT = 26, "";
+    /// Delete the player's account and what the server keeps about them, signing in as NET_LOAD does; the device
+    /// forgets the account's secret, and the room or lobby that a sign-in of that account joined is left. Calls for the
+    /// account that are asked before the answer fail. The answer, DATA_DONE or DATA_FAILED, comes by NET_DATA.
+    NET_DELETE_ACCOUNT = 27, "url text, name text, profile text, folder text, id u32";
 
     /// What a scene file holds. It can be longer than one answer: ask again from where the last one ended.
     DESCRIBE = 64, "path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))";
@@ -476,8 +480,8 @@ ops! {
     /// how long the search for a match has been, in seconds (0 when there is none); `lobby` is 0 when the player is in
     /// no lobby, and otherwise a number that changes whenever NET_LOBBY_STATE says something else.
     NET_ACCOUNT = 69, "-> owns u32, status u32, reason text, name text, waited f32, lobby u32";
-    /// The next answer of a NET_LOAD, a NET_SAVE, a NET_LEADERBOARD or a NET_MY_SCORE, if there is one; the outcome is
-    /// DATA_FAILED or another of those. DATA_SCORES gives rows in place of the text, best first.
+    /// The next answer of a NET_LOAD, a NET_SAVE, a NET_LEADERBOARD, a NET_MY_SCORE or a NET_DELETE_ACCOUNT, if there is
+    /// one; the outcome is DATA_FAILED or another of those. DATA_SCORES gives rows in place of the text, best first.
     NET_DATA = 70, "-> there u32, id u32, outcome u32, then text, or for DATA_SCORES: count u32, count x (rank lo u32, rank hi u32, score lo u32, score hi u32, me u32, name text)";
     /// The lobby that the player is in: its code, whether they host it, how many it takes, their own account's number,
     /// and who is in it, in the order they came.

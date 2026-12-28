@@ -1,7 +1,7 @@
 use super::*;
 
 /// The player looks for a match, and has for a while.
-fn searching(game: &Game) -> bool {
+pub(super) fn searching(game: &Game) -> bool {
     game.owns && game.status == wire::NET_SEARCHING && game.waited > 1.0
 }
 

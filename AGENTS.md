@@ -41,7 +41,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | crate | role |
 |---|---|
 | `space3d-core` | App, Plugin, ECS (hecs), Resources, Events, Stage schedule, fixed tickrate, Transform |
-| `space3d-tasks` | async runtime bridge (tokio native / wasm-bindgen-futures web), `Task`, `AsyncQueue` |
+| `space3d-tasks` | async runtime bridge (tokio native / wasm-bindgen-futures web), `Task`, `JoinOnDrop`, `AsyncQueue`; more tests in `space3d-tasks-tests` |
 | `space3d-render-readback` | Culling statistics and SDR/HDR frame transfers from the GPU |
 | `space3d-render-targets` | Camera grouping, viewport clipping, pass formats and reusable frame textures |
 | `space3d-render` | wgpu renderer: meshes, materials, cameras, lights, instancing, HDR frame modes + tonemapping, post (bloom, FXAA, vignette, CA, grain), RenderNode extension API, overlay stages, headless capture; see src/docs/graphics/ |
@@ -67,6 +67,8 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-server-security` | Native server configuration, secrets, room tickets, passwords, rate limits and bans |
 | `space3d-server-transport` | Native game callbacks, WebSocket links and connection admission |
 | `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see src/docs/server.md |
+| `space3d-server-erasure` | Deleting a player's account and what is stored about them from the player service's database, in one transaction (native) |
+| `space3d-server-erasure-tests` | tests of account deletion: what goes and stays, that nothing brings it back, bans and running rooms |
 | `space3d-db` | SQLite (rusqlite, native), KV + save slots + migrations, web fallback |
 | `space3d-workflow-templates` | Generate GitHub Actions workflows for game projects without an HTTP client |
 | `space3d-github` | GitHub REST: releases, issues (crash reports), CI templates |

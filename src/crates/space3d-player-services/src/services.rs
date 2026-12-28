@@ -348,6 +348,65 @@ impl PlayerServiceClient {
         self.authed(Method::PATCH, "/v1/me".into(), Some(req))
     }
 
+    /// Delete the signed-in player's account, for good (`DELETE /v1/me`): their name, saved data, leaderboard rows and
+    /// match history. There is no undo: asking the player first is the game's job. On success the session is forgotten,
+    /// and the guest credentials kept in `device` (the store given to [`DeviceCredentials::load_or_create`]) are
+    /// removed: the next guest login makes a new account. Pass `None` when what that store holds is the key to another
+    /// account (a player who signed in with a password on a device that had played as a different guest). Drop the
+    /// [`DeviceCredentials`] that you hold as well, and take [`DeviceCredentials::load_or_create`] again before the
+    /// next guest login: a login with the deleted account's secret is refused for as long as the account's access tokens
+    /// would count (`account_deleted`), and after that makes an account that this device keeps no way into.
+    ///
+    /// An answer that is lost on the way (a timeout, a broken link, a 5xx) is asked for once more, with the same token,
+    /// even if the session is gone by then. When this still fails, the account may be deleted all the same: asking again
+    /// is safe.
+    pub fn delete_account(&self, device: Option<&space3d_db::KvStore>) -> Task<Result<(), OnlineError>> {
+        let Some(call) = self.new_call() else {
+            return ready(Err(OnlineError::NotLoggedIn));
+        };
+        let request = HttpRequest::new(Method::DELETE, self.url("/v1/me"));
+        let (this, device) = (self.clone(), device.cloned());
+        spawn(async move {
+            // The token that went with the request, while its answer is not there.
+            let mut sent = None;
+            let mut answer = this.send_authed(request.clone(), call, &mut sent).await;
+            // The service may have done it and the answer got lost: asked again with the same token, it answers as
+            // before, also when the session is gone by now (another call of this player found its token refused).
+            if answer
+                .as_ref()
+                .is_err_and(|e| e.is_retryable() && e.status() != Some(429))
+            {
+                answer = match sent {
+                    Some(token) => {
+                        let again = this.send_with(request, &token).await.and_then(check);
+                        // The token has run out since: it tells nothing, and the first answer stands.
+                        match again.as_ref().err().and_then(OnlineError::status) {
+                            Some(401) => answer,
+                            _ => again,
+                        }
+                    }
+                    // Not sent at all: the refresh before it got no answer.
+                    None => this.send_authed(request, call, &mut None).await,
+                };
+            }
+            answer?;
+            // Only what was deleted is forgotten: another player may have signed in meanwhile.
+            {
+                let mut session = this.session.lock();
+                if session.as_ref().is_some_and(|s| s.profile.player_id == call.player) {
+                    *session = None;
+                }
+            }
+            if let Some(device) = device {
+                // The account is gone either way: credentials that stay here open nothing of it.
+                if let Some(Err(e)) = device.delete(DeviceCredentials::KEY).wait().await {
+                    tracing::warn!(target: "space3d_replication::services", error = %e, "device credentials not removed");
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Read one of the player's data keys.
     pub fn get_data(&self, key: &str) -> Task<Result<PlayerDataEntry, OnlineError>> {
         self.authed(Method::GET, format!("/v1/me/data/{}", encode(key)), None::<&()>)
@@ -598,7 +657,7 @@ impl PlayerServiceClient {
             return ready(Err(OnlineError::NotLoggedIn));
         };
         let this = self.clone();
-        spawn(async move { decode(this.send_authed(req, call).await?) })
+        spawn(async move { decode(this.send_authed(req, call, &mut None).await?) })
     }
 
     fn authed_empty(&self, method: Method, path: String) -> Task<Result<(), OnlineError>> {
@@ -607,18 +666,28 @@ impl PlayerServiceClient {
             return ready(Err(OnlineError::NotLoggedIn));
         };
         let this = self.clone();
-        spawn(async move { this.send_authed(req, call).await.map(drop) })
+        spawn(async move { this.send_authed(req, call, &mut None).await.map(drop) })
     }
 
-    async fn send_authed(&self, req: HttpRequest, call: Call) -> Result<HttpResponse, OnlineError> {
+    /// Send `req` as the player of `call`. `sent` is left with the token of a request whose answer is still to be
+    /// trusted: none when it was not sent, and none when the service did not take the token.
+    async fn send_authed(
+        &self,
+        req: HttpRequest,
+        call: Call,
+        sent: &mut Option<String>,
+    ) -> Result<HttpResponse, OnlineError> {
         let token = self.bearer(call).await?;
+        *sent = Some(token.clone());
         let res = self.send_with(req.clone(), &token).await?;
         if res.status != 401 {
             return check(res);
         }
         // Not taken: it ran out by the service's clock, or the service no longer knows it. One refresh, unless
         // another call has made it, and the call once more.
+        *sent = None;
         let tokens = self.renew(call, |now| now.access_token == token).await?;
+        *sent = Some(tokens.access_token.clone());
         check(self.send_with(req, &tokens.access_token).await?)
     }
 

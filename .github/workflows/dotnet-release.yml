@@ -16,7 +16,7 @@ on:
         required: true
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
-    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
+    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/check-app.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/templates/basic/ios/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
 
 permissions:
   contents: read
@@ -194,7 +194,73 @@ jobs:
           name: bundle-android
           path: src/dotnet/artifacts/bundle/*.zip
 
-  # Everything or nothing: a half bundle would be found by somebody.
+  # What iOS apps of games are built from: the engine for iPhones and for the simulator, built and checked on a Mac by
+  # build-engine.sh, the dlls and ios.props, with the id of the web part's bundle. An app is made from it before
+  # `upload-ios` adds it to the release.
+  ios:
+    needs: [which, build]
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+      # As in dotnet-ios.yml.
+      XCODE: "27.3"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml pins the toolchain: add the targets to that one, not to `stable`.
+      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-dotnet@v6
+        with: { global-json-file: src/dotnet/global.json }
+      # The action gives up at the first time-out or reset of GitHub's API, which these Macs have now and then: so a
+      # second try, a minute later, as in dotnet-ios.yml.
+      - uses: actions/download-artifact@v8
+        id: web
+        continue-on-error: true
+        with: { name: bundle-web-Linux, path: got }
+      - if: steps.web.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/download-artifact@v8
+        if: steps.web.outcome == 'failure'
+        with: { name: bundle-web-Linux, path: got }
+      # A step of its own, in one line: so it fails when that Xcode is not there.
+      - name: Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" && xcodebuild -version
+      - name: The .NET workload for iOS
+        working-directory: src/dotnet
+        run: dotnet workload install ios --version 11.0.101.2
+      - name: The iOS library and its zip
+        run: |
+          node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
+          SPACE3D_BUNDLE_ID=$(tar -xOf got/web.tar page/bundle.json | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+          export SPACE3D_BUNDLE_ID
+          bash src/dotnet/tools/bundle.sh ios
+      # As an author does it, so that a release has no zip that makes no app: the game of its template, with the web
+      # part of the same release beside it, built for iPhones, unsigned, and checked (tools/check-app.sh).
+      - name: An app of the template from the zip, checked
+        run: |
+          game="$RUNNER_TEMP/my-game"
+          mkdir -p "$game/space3d"
+          tar -xf got/web.tar -C "$game/space3d"
+          unzip -qo src/dotnet/artifacts/bundle/space3d-dotnet-ios.zip -d "$game/space3d"
+          cp -r "$game/space3d/template/." "$game/"
+          # So that .NET takes the SDK of the workload above; the zips bring none of this.
+          cp src/dotnet/global.json "$RUNNER_TEMP/"
+          (cd "$game" && dotnet build ios -c Release -p:RuntimeIdentifier=ios-arm64 -p:EnableCodeSigning=false)
+          bash src/dotnet/tools/check-app.sh "$(find "$game/ios/bin" -type d -name '*.app' -path '*ios-arm64*' | sed -n 1p)"
+      # Not a `bundle-*` name: `upload` takes all of those, and does not wait for this job.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-bundle
+          path: src/dotnet/artifacts/bundle/*.zip
+
+  # Everything or nothing: a half bundle would be found by somebody. The part for iOS comes after it (`upload-ios`).
   upload:
     needs: [which, build, player, android]
     runs-on: ubuntu-latest
@@ -214,3 +280,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.which.outputs.tag }}
         run: gh release upload "$TAG" src/dotnet/artifacts/bundle/space3d-dotnet-* --clobber
+
+  # The part for iOS, added after the others, with its line in the sums. Its job needs a Mac and an Xcode that the
+  # runner's image has as a release candidate only: when one of them is missing, the release has the other parts all
+  # the same, and running the failed jobs again adds this one.
+  upload-ios:
+    needs: [which, upload, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.which.outputs.ref }}" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      # The files of `upload`, for the sums, and beside them the zip for iOS.
+      - uses: actions/download-artifact@v8
+        with: { path: src/dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
+      - uses: actions/download-artifact@v8
+        with: { name: ios-bundle, path: src/dotnet/artifacts/bundle }
+      - run: node src/dotnet/tools/pack.mjs sums
+      - name: Add it to the release
+        if: needs.which.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.which.outputs.tag }}
+        run: |
+          gh release upload "$TAG" --clobber \
+            src/dotnet/artifacts/bundle/space3d-dotnet-ios.zip src/dotnet/artifacts/bundle/space3d-dotnet-SHA256SUMS

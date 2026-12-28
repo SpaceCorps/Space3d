@@ -492,8 +492,9 @@ Tools:
 | `drain_timeout` | `"15m"` | Budget for matches to finish on SIGTERM |
 | `max_catchup_ticks` | 3 | Late ticks a room may run back to back before it skips |
 | `allow_dev_auth` | false | `Hello{Dev}` without a ticket. Refused unless `bind` is loopback. |
-| `allowed_origins` | `[]` | Browser `Origin` allowlist. Empty means any. |
+| `allowed_origins` | `[]` | Browser `Origin` allowlist. Empty means any. With `web_dir`, the origin of `public_url` is allowed as well. |
 | `room_inbox` | 8192 | Messages queued per room |
+| `web_dir` | `""` | Folder of the game's web page, served at `/` (empty: none). It must hold an `index.html`, or the server does not start. The page is on `player_service.bind`, or on `bind` in a process without the player service. Beside the player service every answer of that listener has `x-space3d-player-api: 1`, by which the page of a C# game takes its own address for the server's. Only paths that no route takes reach it, outside the API's per-IP rate limit. Files and folders whose name starts with a dot are not served, but for `.well-known`, and on Windows a file only by the name that its folder lists; every answer is `Cache-Control: no-cache` with an `ETag`. |
 
 ### `[limits]`: per connection
 
@@ -599,13 +600,108 @@ These live on `admin.bind`.
 | `GET /admin/v1/rooms`, `GET /admin/v1/rooms/{id}` | room list and detail: phase, players, tick cost, entities |
 | `POST /admin/v1/rooms/{id}/close` | Close a room. Body: `{"reason": "…"}`, optional. |
 | `POST /admin/v1/rooms/{id}/checkpoint` | Checkpoint now. Returns 202. |
-| `GET /admin/v1/players` | connected players |
+| `GET /admin/v1/players` | connected players; with `?q=Ann`, the accounts whose name or username starts so (where the player service runs, [§5.1](#51-deleting-an-account)) |
 | `POST /admin/v1/players/{id}/kick` | Kick a player from every room of the server |
+| `DELETE /admin/v1/players/{id}` | PS: delete a player's account and what is stored about them ([§5.1](#51-deleting-an-account)). 204, also when asked again; 404 when there is no account of that id. |
 | `POST /admin/v1/bans`, `GET /admin/v1/bans`, `DELETE /admin/v1/bans/{id}` | Body: `{"player": "<id>"}` or `{"cidr": "10.0.0.0/8"}`, plus `"reason"` and an optional `"duration_s"`. The PS persists bans and pushes them to every GS. A player ban removes the player from every room they are in and refuses their resumes (`Disconnect(Banned)`); an IP/CIDR ban also closes connections already open from that range. |
 | `POST /admin/v1/broadcast` | Body: `{"text": "…", "room": "<id>"?, "level": "info\|warn"?}` |
 | `POST /admin/v1/drain` | Same as SIGTERM: not ready, no new rooms, matches finish, final checkpoints, then the process exits 0 once the drain completes (idle, or `drain_timeout`) |
 | `GET /admin/v1/config`, `GET /admin/v1/schema` | Redacted effective config; the replication manifest, for diffing client builds |
 | `POST /admin/v1/backup` | PS: `VACUUM INTO` a timestamped copy under `data_dir` |
+
+### 5.1 Deleting an account
+
+A player can delete their account and what the player service keeps about them. In a game that
+is one call, [`Net.DeleteAccount`](../dotnet/README.md#multiplayer) in C# and
+`PlayerServiceClient::delete_account` in Rust. Both send `DELETE /v1/me` with the player's
+access token and then forget the secret that the device keeps. Neither asks anything: the game
+asks the player first. The Rust call takes the `KvStore` that
+`DeviceCredentials::load_or_create` was given, or `None` when what it holds is the key to another
+account (a password login on a device that had played as a different guest). Drop the
+`DeviceCredentials` value as well, and call `load_or_create` again before the next guest login. For
+as long as the access tokens of the deleted account would count (`session_ttl`, an hour unless set),
+a login with its secret is refused with `account_deleted`, so that another running copy of the game
+cannot make the account anew while the deletion is under way; after that, such a login makes an
+account that the device keeps no way into. Both clients ask once more, with the same token, when the
+answer is lost on the way; after a failure that says the server was not reached, the account may be
+deleted, and asking again is safe.
+
+`DELETE /v1/me` takes the bearer token and nothing else (there are no cookies, so no page of
+another site can make the request), is rate limited as every route is, and answers 204, also
+when the same token asks again. A banned player gets 403 as on every route: you delete their
+account when they ask you to.
+
+It is one transaction, so an account is deleted whole or not at all:
+
+| what is stored | what deletion does |
+|---|---|
+| the account: display name, username, password hash, rating, times | removed; the username is free again |
+| the hash of the device secret | kept while the access tokens would count, or while a ban lasts, then removed |
+| refresh tokens | removed; access tokens are refused from then on |
+| saved data | removed |
+| leaderboard rows | removed |
+| match history: the player's rows, and their entry in the stored results | removed; the other players' entries stay |
+| the ids by which repeats of the player's own writes are told apart | removed |
+| bans | kept: they name the random id, and what you wrote as the reason |
+| audit log | kept, and gets an `account_delete` line with the id |
+| a record that the id is deleted, with the time | added, so that nothing brings the data back |
+
+- **What was running.** The player leaves matchmaking queues and lobbies and is kicked from
+  their rooms (`Disconnect(Kicked)`). A save, a score or a match result of theirs that a game
+  server sends later is refused or left out, also one that waited in its outbox. A join ticket
+  issued less than a minute before can still enter a room, and a game server that is not
+  connected at that moment keeps the seat until the player leaves: nothing of theirs is stored
+  from either.
+- **Deleted by you.** A game whose account you delete on request keeps its secret. Until the
+  account's access tokens would have run out it is told `account_deleted` ("the account of this
+  device was deleted") and gets no new account, so it makes none by itself; after that its next
+  sign-in makes a new one. `Net.DeleteAccount` on such a device answers that it is done.
+- **Bans.** When a banned account is deleted, the record keeps the hash of its device's secret
+  while the ban lasts, and that device makes no new account in that time. So deleting is no way
+  out of a ban. A ban on a guest account never held more than that: a reinstalled game has a new
+  secret. The hash is removed within seconds of the ban running out or being lifted (never before
+  the account's access tokens would have run out).
+- **What is the game's.** The `data` of a match result, the `stats` of other players in it and
+  the state of a room are written by the game: a game that puts names there keeps them.
+- **The database file.** The player service writes zeros over what it deletes (SQLite
+  `secure_delete`), and then folds the write-ahead log beside the file (`-wal`) into it and empties
+  the log, so that neither holds what was deleted. If something else reads the database at that
+  moment (a backup tool, say), the log keeps earlier copies of changed pages until it is written
+  over or the server stops cleanly.
+- **What is yours.** Logs and backups. A backup made before a deletion still has the account:
+  delete it again after a restore.
+
+**The web page Google Play asks for.** Besides the button in the app, Google Play asks for a
+web page where a player can ask for deletion without the app. The engine serves no such page.
+What it can offer depends on how your players sign in:
+
+- **Guest accounts** (every C# game, and Rust games without password accounts). Only the device
+  that holds the secret can prove that an account is its own, so the self-service way is the
+  button in the game. A player id is no proof: leaderboards show it to everyone. A page that
+  is honest about this says: delete in the game before you uninstall it; if you no longer have
+  the game, write to us with what you know (your name, about when you played, your place on a
+  leaderboard). You decide whether that is enough, and a player of whom you cannot tell which
+  account was theirs has to hear that too.
+- **Password accounts.** A page can do it alone: `POST /v1/auth/login` with username and
+  password, then `DELETE /v1/me` with the access token. Put the page's origin in
+  `player_service.cors_origins`.
+
+To delete an account on request (the admin address is private, see above), find its id and
+delete it:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9090/admin/v1/players?q=Ann"   # name or username starts so
+curl -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9090/admin/v1/players/0123456789abcdef
+```
+
+The search gives at most 100 accounts, the oldest first, each with its `username` (of a password
+account), `created_ms` and `last_login_ms` (Unix milliseconds) to hold against what the player
+says. The image of a C# game's server has no shell and no curl, and keeps the admin address on its
+own `127.0.0.1`: run curl in a container that shares its network, as
+`docker run --rm --network container:NAME curlimages/curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9090/admin/v1/players?q=Ann"`.
+
+The id is 16 hex digits. A player may also give it to you: it is `Net.Me.Id` in a room (a game
+can show it, as `$"{Net.Me?.Id:x16}"`) and the `player_id` of their leaderboard rows.
 
 ---
 

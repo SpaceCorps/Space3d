@@ -232,6 +232,21 @@ impl Lobbies {
         Ok(())
     }
 
+    /// Take `player`, whose account was deleted, out of their lobbies (one that they host closes).
+    pub fn forget(&mut self, player: PlayerId, now_ms: i64) {
+        let theirs: Vec<String> = self
+            .lobbies
+            .iter()
+            .filter(|(_, l)| l.state.phase != LobbyPhase::Closed)
+            .filter(|(_, l)| l.state.members.iter().any(|m| m.player_id == player))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in theirs {
+            // The only errors say that there is nothing to leave.
+            let _ = self.leave(&id, player, now_ms);
+        }
+    }
+
     /// Keep the rating of a member for their ticket: not part of what members see of each other.
     pub fn set_rating(&mut self, lobby_id: &str, player: PlayerId, rating: f64) {
         if let Some(lobby) = self.lobbies.get_mut(lobby_id)

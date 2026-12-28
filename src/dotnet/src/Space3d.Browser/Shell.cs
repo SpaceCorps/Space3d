@@ -80,11 +80,13 @@ public static unsafe partial class Shell
 
     /// <summary>
     /// Of a multiplayer game: the server's address and the player's name, as the page was told them (they win over
-    /// the game's), and the "server" of game.json (which the game's code wins over). Empty when not told.
+    /// the game's), the "server" of game.json or else a game server's own address (the game's code wins over both),
+    /// and the origin of the page (for when nothing else names a server). Empty when not told.
     /// </summary>
     [JSExport]
-    internal static void Network(string server, string name, string gameServer) =>
-        (Engine.Server, Engine.PlayerName, Engine.GameServer) = (Told(server), Told(name), Told(gameServer));
+    internal static void Network(string server, string name, string gameServer, string origin) =>
+        (Engine.Server, Engine.PlayerName, Engine.GameServer, Engine.PageOrigin) =
+            (Told(server), Told(name), Told(gameServer), Told(origin));
 
     static string? Told(string text) => text.Length > 0 ? text : null;
 

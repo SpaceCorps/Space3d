@@ -1,8 +1,8 @@
 //! The guest account at a server: signing in with the device's secret, the name, quick play, the queues of matches,
-//! lobbies, saved data and the leaderboards.
+//! lobbies, saved data, the leaderboards and its deletion.
 
-use crate::saves::MOST_VALUE;
-use crate::{Address, clean_name};
+use crate::saves::{DELETING, MOST_VALUE};
+use crate::{Address, Secret, clean_name};
 use space3d_net::{Http, NetError};
 use space3d_replication::api::{
     Assignment, CreateLobbyRequest, LeaderboardRow, LobbyState, MatchmakeRequest, PutPlayerDataRequest,
@@ -18,6 +18,8 @@ const POLL_SECONDS: u8 = 20;
 /// The same for a lobby: short, since it sees a change between two questions only at the next change, or when that
 /// time is up.
 const LOBBY_SECONDS: u8 = 1;
+/// The service's answer to a sign-in with the secret of an account that was deleted a short while ago.
+const ACCOUNT_DELETED: &str = "account_deleted";
 
 /// Why the way into a room failed, and whether asking again may help.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,17 +68,24 @@ impl Score {
 pub struct Account {
     api: PlayerServiceClient,
     secret: DeviceCredentials,
+    /// Where the device keeps that secret.
+    place: Secret,
+    /// This way to the account is deleting it: it may sign in while the account goes.
+    deletes: bool,
+    /// The last sign-in was answered that the account of the secret is deleted.
+    gone: bool,
     /// The server's address, for what is said when it cannot be reached.
     server: String,
     name: String,
 }
 
-/// Sign the player in at `server` with the device's `secret` ([`crate::Device::secret`]). A `name` that is not empty
-/// becomes the account's. `game` and `schema_hash` say which build plays: quick play finds only rooms of the same.
+/// Sign the player in at `server` with the secret that the device keeps at `place` ([`crate::Device::secret`]). A
+/// `name` that is not empty becomes the account's. `game` and `schema_hash` say which build plays: quick play finds only
+/// rooms of the same.
 pub fn sign_in(
     http: &Http,
     server: &Address,
-    secret: Task<Result<DeviceCredentials, Trouble>>,
+    place: Secret,
     name: &str,
     game: &str,
     schema_hash: u64,
@@ -84,18 +93,30 @@ pub fn sign_in(
     let api = PlayerServiceClient::new(http, server.origin()).with_build(game, schema_hash);
     let (server, name) = (server.origin().to_owned(), clean_name(name));
     spawn(async move {
-        let secret = secret
-            .wait()
-            .await
-            .unwrap_or_else(|| Err(Trouble::Final("the storage stopped".into())))?;
+        let Some(secret) = place.read().await? else {
+            // Only a sign-in to delete the account makes none.
+            return Err(Trouble::Final(format!(
+                "this device has no account at {server}: nothing was deleted"
+            )));
+        };
         let mut account = Account {
             api,
             secret,
+            place,
+            deletes: false,
+            gone: false,
             server,
             name: String::new(),
         };
         let given = (!name.is_empty()).then_some(name.as_str());
-        account.log_in(given).await?;
+        if let Err(trouble) = account.log_in(given).await {
+            // Deleted already: a sign-in to delete it goes on, since the device's secret is left to forget.
+            return if account.gone && !account.place.makes() {
+                Ok(account)
+            } else {
+                Err(trouble)
+            };
+        }
         // A login names only a new account.
         if given.is_some_and(|given| given != account.name) {
             let update = UpdateProfileRequest {
@@ -320,26 +341,62 @@ impl Account {
         }
     }
 
+    /// Delete the account at the server, and forget the secret that the device keeps for it. While it goes, nothing
+    /// else signs in to it.
+    pub(crate) async fn delete(&mut self) -> Result<(), String> {
+        self.place.set_going(true);
+        (self.deletes, self.gone) = (true, false);
+        // The secret is forgotten here and not by the client: also when the service says that the account is gone.
+        let answer = self.ask(|api| api.delete_account(None)).await;
+        let deleted = match answer {
+            // Deleted: the answer of an earlier try was lost, or somebody else deleted it.
+            _ if self.gone => Ok(()),
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(err)) => Err(self.trouble(&err, "").why().to_owned()),
+            Err(trouble) => Err(trouble.why().to_owned()),
+        };
+        if deleted.is_ok() {
+            self.place.forget(&self.secret).await;
+        }
+        self.deletes = false;
+        self.place.set_going(false);
+        deleted
+    }
+
     /// A call of the service as this player. The client renews a session that runs out; one that is gone, or that
-    /// the service no longer takes, is signed in anew with the device's secret.
+    /// the service no longer takes, is signed in anew with the device's secret, while the device still keeps it.
     async fn ask<T>(
         &mut self,
         call: impl Fn(&PlayerServiceClient) -> Task<Result<T, OnlineError>>,
     ) -> Result<Result<T, OnlineError>, Trouble> {
         if !self.api.is_logged_in() {
-            self.log_in(None).await?;
+            self.log_in_again().await?;
         }
         let mut answer = answered(call(&self.api)).await;
         let refused = |err: &OnlineError| matches!(err, OnlineError::NotLoggedIn) || err.status() == Some(401);
         if answer.as_ref().is_err_and(refused) {
-            self.log_in(None).await?;
+            self.log_in_again().await?;
             answer = answered(call(&self.api)).await;
         }
         Ok(answer)
     }
 
+    /// Sign in anew, after a session ended. Never while the account is being deleted, nor with a secret that the device
+    /// keeps no more (another copy of the game deleted the account): either would make the account anew, with a secret
+    /// that no one keeps.
+    async fn log_in_again(&mut self) -> Result<(), Trouble> {
+        if !self.deletes && self.place.is_going() {
+            return Err(Trouble::Final(DELETING.into()));
+        }
+        if self.place.kept().await?.as_ref() != Some(&self.secret) {
+            return Err(Trouble::Final("the account was deleted on this device".into()));
+        }
+        self.log_in(None).await
+    }
+
     async fn log_in(&mut self, name: Option<&str>) -> Result<(), Trouble> {
         let tokens = answered(self.api.login_guest(&self.secret, name)).await;
+        self.gone = matches!(&tokens, Err(OnlineError::Api { error, .. }) if error.code == ACCOUNT_DELETED);
         // Whatever a server answers: a name as a server takes it, so it has room where it goes.
         self.name = clean_name(&tokens.map_err(|err| self.trouble(&err, ""))?.profile.display_name);
         Ok(())
@@ -392,7 +449,7 @@ impl Account {
             OnlineError::Net(_) => {
                 let mut why = format!("cannot reach {}", self.server);
                 if cfg!(target_arch = "wasm32") {
-                    why.push_str(" (the server must list this page's address in its CORS origins)");
+                    why.push_str(" (a page that the server does not serve has to be in its CORS origins)");
                 }
                 Trouble::Network(why)
             }

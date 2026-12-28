@@ -1,5 +1,5 @@
 //! What C# asks: sign in, look for a match, make or join a lobby, sign out, where the sign-in stands, the player's
-//! saved data and name, and leaderboards. `Net` of the C# library makes these.
+//! saved data and name, leaderboards, and the deletion of the account. `Net` of the C# library makes these.
 
 use crate::saves::{Answer, Found, Saves, What, Who};
 use crate::way::{Build, Goal, Target, Way};
@@ -78,6 +78,11 @@ impl Extension for Requests {
             wire::NET_NAME => {
                 let who = who(&mut words)?;
                 ctx.resources.get_mut::<Way>()?.rename(who);
+            }
+            wire::NET_DELETE_ACCOUNT => {
+                let who = who(&mut words)?;
+                let id = words.u32()?;
+                ctx.resources.get_mut::<Way>()?.delete(id, who);
             }
             _ => return None,
         }
@@ -267,8 +272,10 @@ pub(crate) fn drive(ctx: &mut SystemCtx) {
         return;
     };
     let assignment = way.advance(&link);
-    way.advance_saves();
-    if let Some(assignment) = assignment {
+    if way.advance_saves() {
+        // The account that was in the room is deleted.
+        space3d_dotnet_client::leave(ctx);
+    } else if let Some(assignment) = assignment {
         space3d_dotnet_client::join(ctx, &assignment.server_url, &assignment.join_ticket);
     }
 }

@@ -9,8 +9,10 @@
 //! GET  /admin/v1/rooms/{id}                 RoomDetail (players, per-client rtt/bandwidth)
 //! POST /admin/v1/rooms/{id}/close           {reason}
 //! POST /admin/v1/rooms/{id}/checkpoint      force a checkpoint
-//! GET  /admin/v1/players[?q=prefix]         connected players (game server) / search (player service)
+//! GET  /admin/v1/players[?q=prefix]         connected players (game server) / accounts (player service; with `q` in
+//!                                           all-in-one too)
 //! POST /admin/v1/players/{id}/kick          {reason}
+//! DELETE /admin/v1/players/{id}             player service: delete the account and what is stored about it
 //! POST /admin/v1/bans                       {player?|cidr?, duration_s?, reason}  (player service: persisted + pushed)
 //! DELETE /admin/v1/bans/{id}
 //! POST /admin/v1/broadcast                  {text, room?, level}
@@ -30,6 +32,7 @@ use crate::lifecycle::LifecycleHandle;
 use crate::logging::AUDIT_TARGET;
 use crate::metrics::Metrics;
 use crate::ps::routes::{ApiErr, api_err, parse_json};
+use crate::ps::store::Erased;
 use crate::security::bans::{Ban, BanList, BanTarget};
 use crate::security::netaddr::Cidr;
 use serde::{Deserialize, Serialize};
@@ -194,6 +197,7 @@ pub fn router(state: AdminState) -> Router {
         .route("/admin/v1/rooms/{id}/{action}", post(room_action))
         .route("/admin/v1/players", get(players))
         .route("/admin/v1/players/{id}/kick", post(kick))
+        .route("/admin/v1/players/{id}", delete(delete_player))
         .route("/admin/v1/bans", post(ban).get(list_bans))
         .route("/admin/v1/bans/{id}", delete(unban))
         .route("/admin/v1/broadcast", post(broadcast))
@@ -336,16 +340,29 @@ struct PlayerRow {
     player_id: PlayerId,
     room: Option<RoomId>,
     display_name: Option<String>,
+    // Of a search only: what an operator can hold against what a player says about their account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_login_ms: Option<i64>,
 }
 
 async fn players(State(state): State<AdminState>, Query(q): Query<PlayersQuery>) -> Res<Vec<PlayerRow>> {
-    if let Some(rooms) = &state.rooms {
+    // A prefix searches the accounts, also where this process hosts rooms too: that is how an operator finds the one
+    // that a player asks them to delete.
+    let search = q.q.is_some() && state.players.is_some();
+    if let Some(rooms) = state.rooms.as_ref().filter(|_| !search) {
         let mut out = Vec::new();
         for s in rooms.list() {
             out.extend(s.player_ids.iter().map(|p| PlayerRow {
                 player_id: *p,
                 room: Some(s.room_id),
                 display_name: None,
+                username: None,
+                created_ms: None,
+                last_login_ms: None,
             }));
         }
         return Ok(Json(out));
@@ -369,6 +386,9 @@ async fn players(State(state): State<AdminState>, Query(q): Query<PlayersQuery>)
                 player_id: a.id,
                 room: fleet.room_of(a.id).map(|(r, _)| r),
                 display_name: Some(a.display_name),
+                username: a.username,
+                created_ms: Some(a.created_ms),
+                last_login_ms: a.last_login_ms,
             })
             .collect(),
     ))
@@ -411,6 +431,26 @@ async fn kick(State(state): State<AdminState>, Path(id): Path<String>, req: Requ
             StatusCode::ACCEPTED.into_response()
         }
         Err(e) => e.into_response(),
+    }
+}
+
+/// `DELETE /admin/v1/players/{id}`: delete an account on request. The store writes the audit row with the deletion.
+async fn delete_player(State(state): State<AdminState>, Path(id): Path<String>, req: Request) -> Response {
+    let Some(ps) = &state.players else {
+        return api_err(404, "not_player_service", "accounts are deleted on the player service").into_response();
+    };
+    let Ok(player) = id.parse::<PlayerId>() else {
+        return api_err(400, "bad_request", "player id").into_response();
+    };
+    let actor = req
+        .extensions()
+        .get::<Actor>()
+        .map_or("admin", |a| a.0.as_str())
+        .to_owned();
+    match ps.delete_account(player, &actor).await {
+        Ok(Erased::Now | Erased::Before) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Erased::NoAccount) => api_err(404, "not_found", "no such account").into_response(),
+        Err(e) => crate::ps::routes::store_err(e).into_response(),
     }
 }
 

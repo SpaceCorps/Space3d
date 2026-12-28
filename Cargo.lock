@@ -5529,6 +5529,7 @@ dependencies = [
 name = "space3d-dotnet-online-tests"
 version = "0.3.0"
 dependencies = [
+ "serde_json",
  "space3d",
  "space3d-core",
  "space3d-db",
@@ -6054,6 +6055,7 @@ dependencies = [
  "hyper-util",
  "js-sys",
  "parking_lot 0.13.0",
+ "percent-encoding",
  "postcard",
  "reqwest",
  "rustls",
@@ -6074,6 +6076,14 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "space3d-net-files-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-net",
+ "tempfile",
 ]
 
 [[package]]
@@ -6656,6 +6666,7 @@ dependencies = [
  "space3d-replication",
  "space3d-scene",
  "space3d-server",
+ "space3d-server-erasure",
  "space3d-server-fleet",
  "space3d-server-load",
  "space3d-server-matchmaking",
@@ -6675,6 +6686,30 @@ dependencies = [
 [[package]]
 name = "space3d-server-admission"
 version = "0.3.0"
+
+[[package]]
+name = "space3d-server-erasure"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d-db",
+ "space3d-replication-protocol",
+]
+
+[[package]]
+name = "space3d-server-erasure-tests"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-db",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-server",
+ "space3d-tasks",
+ "tempfile",
+]
 
 [[package]]
 name = "space3d-server-fleet"
@@ -6730,6 +6765,16 @@ dependencies = [
  "space3d-tasks",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "space3d-server-page-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-db",
+ "space3d-server",
+ "tempfile",
 ]
 
 [[package]]
@@ -6828,6 +6873,13 @@ dependencies = [
  "tokio",
  "tracing",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "space3d-tasks-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-tasks",
 ]
 
 [[package]]

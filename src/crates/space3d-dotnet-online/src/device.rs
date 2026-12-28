@@ -2,10 +2,9 @@
 //! each running copy of a game holds.
 
 use crate::{Address, Trouble, clean_name};
-use space3d_db::Db;
+use space3d_db::{Db, KvStore};
 use space3d_replication::services::DeviceCredentials;
-use space3d_tasks::{Task, spawn};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +18,8 @@ pub struct Device {
     /// The secrets of a browser that keeps nothing, for this run.
     run: Arc<Mutex<HashMap<String, DeviceCredentials>>>,
     held: Vec<Held>,
+    /// The accounts that are being deleted, by the names of their storages.
+    going: Arc<Mutex<HashSet<String>>>,
 }
 
 /// A profile that this program took. Another copy of the program takes the next one.
@@ -48,6 +49,7 @@ impl Device {
             db,
             run: Arc::default(),
             held: Vec::new(),
+            going: Arc::default(),
         }
     }
 
@@ -118,30 +120,123 @@ impl Device {
         }
     }
 
-    /// The secret of a profile's account: the kept one, or a new one that is kept from now on. A secret that cannot
-    /// be read is never replaced: it would lose the account.
-    pub fn secret(&self, game: &str, server: &Address, profile: &str) -> Task<Result<DeviceCredentials, Trouble>> {
-        let namespace = format!("space3d.online/{game}/{}/{profile}", server.origin());
-        let store = self.db.kv(namespace.clone());
-        let run = self.run.clone();
-        spawn(async move {
-            if let Some(secret) = run.lock().expect("no thread panicked").get(&namespace) {
-                return Ok(secret.clone());
-            }
-            let failed = |why: &str| Trouble::Final(format!("cannot keep an account on this device: {why}"));
-            match DeviceCredentials::load_or_create(&store).wait().await {
-                Some(Ok(secret)) => Ok(secret),
-                // A browser that keeps nothing (a private window, a frame without storage).
-                Some(Err(err)) if cfg!(target_arch = "wasm32") => {
-                    tracing::warn!(%err, "the browser keeps nothing: the account lasts this run");
-                    let mut run = run.lock().expect("no thread panicked");
-                    Ok(run.entry(namespace).or_insert_with(DeviceCredentials::generate).clone())
-                }
-                Some(Err(err)) => Err(failed(&err.to_string())),
-                None => Err(failed("the storage stopped")),
-            }
-        })
+    /// Where the secret of a profile's account is kept: [`crate::sign_in`] takes it from there.
+    pub fn secret(&self, game: &str, server: &Address, profile: &str) -> Secret {
+        let namespace = namespace(game, server, profile);
+        Secret {
+            store: self.db.kv(namespace.clone()),
+            run: self.run.clone(),
+            going: self.going.clone(),
+            namespace,
+            make: true,
+        }
     }
+}
+
+/// The name of the storage of one profile's account.
+fn namespace(game: &str, server: &Address, profile: &str) -> String {
+    format!("space3d.online/{game}/{}/{profile}", server.origin())
+}
+
+/// Where a device keeps the secret of one profile's account.
+#[derive(Clone)]
+pub struct Secret {
+    /// Where it stays, between runs.
+    store: KvStore,
+    run: Arc<Mutex<HashMap<String, DeviceCredentials>>>,
+    going: Arc<Mutex<HashSet<String>>>,
+    namespace: String,
+    /// Whether a sign-in makes a secret when there is none.
+    make: bool,
+}
+
+impl Secret {
+    /// The same, for a sign-in that makes none: to delete the account, as none is made to be deleted.
+    pub(crate) fn only_kept(mut self) -> Self {
+        self.make = false;
+        self
+    }
+
+    /// Whether a sign-in makes a secret when there is none.
+    pub(crate) fn makes(&self) -> bool {
+        self.make
+    }
+
+    /// The secret to sign in with: the kept one, or else a new one that is kept from now on. `None` when there is none
+    /// and none is to be made. A secret that cannot be read is never replaced: it would lose the account.
+    pub(crate) async fn read(&self) -> Result<Option<DeviceCredentials>, Trouble> {
+        if !self.make {
+            return self.kept().await;
+        }
+        if let Some(secret) = self.of_run() {
+            return Ok(Some(secret));
+        }
+        match DeviceCredentials::load_or_create(&self.store).wait().await {
+            Some(Ok(secret)) => Ok(Some(secret)),
+            // A browser that keeps nothing (a private window, a frame without storage).
+            Some(Err(err)) if cfg!(target_arch = "wasm32") => {
+                tracing::warn!(%err, "the browser keeps nothing: the account lasts this run");
+                let mut run = self.run.lock().expect("no thread panicked");
+                let secret = run
+                    .entry(self.namespace.clone())
+                    .or_insert_with(DeviceCredentials::generate);
+                Ok(Some(secret.clone()))
+            }
+            Some(Err(err)) => Err(unkept(&err.to_string())),
+            None => Err(unkept("the storage stopped")),
+        }
+    }
+
+    /// The secret that the device keeps now, if any: another running copy of the game may have removed it.
+    pub(crate) async fn kept(&self) -> Result<Option<DeviceCredentials>, Trouble> {
+        if let Some(secret) = self.of_run() {
+            return Ok(Some(secret));
+        }
+        match self.store.get(DeviceCredentials::KEY).wait().await {
+            Some(Ok(secret)) => Ok(secret),
+            // A browser that keeps nothing.
+            Some(Err(_)) if cfg!(target_arch = "wasm32") => Ok(None),
+            Some(Err(err)) => Err(unkept(&err.to_string())),
+            None => Err(unkept("the storage stopped")),
+        }
+    }
+
+    /// The secret of this run, in a browser that keeps nothing.
+    fn of_run(&self) -> Option<DeviceCredentials> {
+        let run = self.run.lock().expect("no thread panicked");
+        run.get(&self.namespace).cloned()
+    }
+
+    /// Forget the secret `was` of a deleted account, while the device still keeps it: another running copy of the
+    /// game may have put a new one there.
+    pub(crate) async fn forget(&self, was: &DeviceCredentials) {
+        self.run.lock().expect("no thread panicked").remove(&self.namespace);
+        if matches!(self.kept().await, Ok(Some(kept)) if kept == *was)
+            // The account is gone either way: a secret that stays opens nothing of it.
+            && let Some(Err(err)) = self.store.delete(DeviceCredentials::KEY).wait().await
+        {
+            tracing::warn!(%err, "the secret of the deleted account is not removed");
+        }
+    }
+
+    /// Whether the account is being deleted.
+    pub(crate) fn is_going(&self) -> bool {
+        self.going.lock().expect("no thread panicked").contains(&self.namespace)
+    }
+
+    /// The deletion of the account starts (`true`) or has ended.
+    pub(crate) fn set_going(&self, going: bool) {
+        let mut all = self.going.lock().expect("no thread panicked");
+        if going {
+            all.insert(self.namespace.clone());
+        } else {
+            all.remove(&self.namespace);
+        }
+    }
+}
+
+fn unkept(why: &str) -> Trouble {
+    Trouble::Final(format!("cannot keep an account on this device: {why}"))
 }
 
 enum Lock {

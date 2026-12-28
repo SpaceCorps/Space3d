@@ -1,11 +1,11 @@
 //! The way into a room: sign in, then quick play, the queue of a match or a lobby, join with the ticket, and quick
 //! play again when that is worth it. A match or a lobby's room that is lost is over. One step a frame, nothing waits:
-//! the calls are tasks, and a wait is a time to look at again. The saved data of the player goes by the same sign-in
-//! ([`crate::saves`]).
+//! the calls are tasks, and a wait is a time to look at again. The saved data of the player and the end of the account
+//! go by the same sign-in ([`crate::saves`]); while an account is being deleted, its way here waits.
 
 use crate::account::TOO_MANY;
 use crate::lobby::{Lobby, Turn};
-use crate::saves::{Key, Saves, What, Who};
+use crate::saves::{Change, Key, Saves, What, Who};
 use crate::signer::Signer;
 use crate::{Account, Address, Trouble};
 use space3d_replication::api::{Assignment, LobbyState, TicketId, TicketStatus};
@@ -129,6 +129,8 @@ pub(crate) struct Way {
     started: Option<Instant>,
     /// When a room was last joined.
     joined: Option<Instant>,
+    /// The account of this sign-in is to be deleted: it ends with it.
+    leaving: bool,
 }
 
 impl Default for Way {
@@ -149,6 +151,7 @@ impl Default for Way {
             told: None,
             started: None,
             joined: None,
+            leaving: false,
         }
     }
 }
@@ -156,7 +159,10 @@ impl Default for Way {
 impl Way {
     /// Whether this is being done already, so that asking again changes nothing.
     pub fn is_going(&self, target: &Target) -> bool {
-        self.target.as_ref().is_some_and(|(going, _)| going == target) && !matches!(self.step, Step::Out | Step::GaveUp)
+        // A way whose account is being deleted goes nowhere: asked again, it starts anew.
+        !self.leaving
+            && self.target.as_ref().is_some_and(|(going, _)| going == target)
+            && !matches!(self.step, Step::Out | Step::GaveUp)
     }
 
     /// Whether a sign-in was asked and not taken back.
@@ -202,6 +208,7 @@ impl Way {
         self.since = None;
         self.why.clear();
         self.told = None;
+        self.leaving = false;
     }
 
     /// Ask for something that cannot be done. Gives whether this is news: a game may ask the same in every tick.
@@ -258,8 +265,10 @@ impl Way {
     pub fn advance(&mut self, link: &ConnectionState) -> Option<Assignment> {
         let now = Instant::now();
         let mut join = None;
+        // Nothing is asked for an account that is being deleted.
+        let deleting = self.deleting();
         // A load or a save signs in to the same account: that goes first, so that one secret is made for this device.
-        let taken = self.key().is_some_and(|key| self.saves.signs_in(&key));
+        let taken = deleting || self.key().is_some_and(|key| self.saves.signs_in(&key));
         self.step = match std::mem::replace(&mut self.step, Step::Out) {
             Step::Start(at) if now >= at && !taken => {
                 self.started = Some(now);
@@ -273,7 +282,7 @@ impl Way {
                         self.saves.remember(key, account.clone());
                     }
                     self.account = Some(account);
-                    self.ask(now)
+                    if deleting { Step::Waiting(now) } else { self.ask(now) }
                 }
                 Some(Err(trouble)) => self.after(trouble, now),
             },
@@ -303,7 +312,7 @@ impl Way {
                 }
                 Some(Err(trouble)) => self.unanswered(ticket, trouble, now),
             },
-            Step::NextPoll(ticket, at) if now >= at => self.poll(ticket),
+            Step::NextPoll(ticket, at) if now >= at && !deleting => self.poll(ticket),
             Step::Gathering(mut task) => match answer(&mut task) {
                 None => Step::Gathering(task),
                 Some(Ok(state)) => {
@@ -315,7 +324,8 @@ impl Way {
                 }
                 Some(Err(trouble)) => self.after(trouble, now),
             },
-            Step::InLobby(mut lobby) => {
+            // A lobby of an account that is being deleted is not asked about.
+            Step::InLobby(mut lobby) if !deleting => {
                 let turn = match &self.account {
                     Some(account) => lobby.advance(account, now),
                     None => Turn::Over("there is no account".into()),
@@ -332,7 +342,7 @@ impl Way {
                     Turn::Over(why) => self.give_up(why),
                 }
             }
-            Step::Waiting(at) if now >= at && (self.account.is_some() || !taken) => match self.account {
+            Step::Waiting(at) if now >= at && !deleting && (self.account.is_some() || !taken) => match self.account {
                 Some(_) => self.ask(now),
                 None => self.sign_in(now),
             },
@@ -456,6 +466,20 @@ impl Way {
         Some(Key::new(server, &target.profile, &target.folder))
     }
 
+    /// Whether the account of this way is being deleted.
+    fn deleting(&self) -> bool {
+        self.key().is_some_and(|key| self.saves.deletes(&key))
+    }
+
+    /// Delete the account of `who`, after the calls asked before. The sign-in into a room of that account ends once it
+    /// is deleted, unless another one is asked for meanwhile.
+    pub fn delete(&mut self, id: u32, who: Who) {
+        if Key::of(&who).is_some_and(|theirs| self.key() == Some(theirs)) {
+            self.leaving = true;
+        }
+        self.saves.ask(id, who, What::Delete);
+    }
+
     /// The account of `who` is to take the name of `who`.
     pub fn rename(&mut self, who: Who) {
         // The sign-in into a room takes it too, when it signs in again or has yet to.
@@ -468,24 +492,37 @@ impl Way {
         self.saves.ask(0, who, What::Rename);
     }
 
-    /// One step of what is asked of the saved data.
-    pub fn advance_saves(&mut self) {
-        let key = self.key();
-        // Whether the way into a room signs in now, or as soon as it can.
+    /// One step of what is asked of the saved data. Gives true once the account of the sign-in into a room is deleted:
+    /// the sign-in is over, and the room is to be left.
+    pub fn advance_saves(&mut self) -> bool {
+        let (key, deleting) = (self.key(), self.deleting());
+        // Whether the way into a room signs in now, or as soon as it can. A deletion goes before a sign-in that has
+        // not started, and after a room, a place in a queue or a lobby that is being asked for.
         let due = match self.step {
-            Step::Start(_) | Step::SigningIn(_) => true,
-            Step::Waiting(at) => self.account.is_none() && Instant::now() >= at,
+            Step::SigningIn(_) => true,
+            Step::Asking(_) | Step::Queueing(_) | Step::Gathering(_) => deleting,
+            Step::Start(_) => !deleting,
+            Step::Waiting(at) => !deleting && self.account.is_none() && Instant::now() >= at,
             _ => false,
         };
         let signing_in = key.as_ref().filter(|_| due);
-        let renamed = self.saves.advance(&mut self.signer, self.build.as_ref(), signing_in);
-        // A room asked for from now on knows the player by the new name.
-        if let Some((of, account)) = renamed
-            && key == Some(of)
-            && self.account.is_some()
-        {
-            self.account = Some(account);
+        let change = self.saves.advance(&mut self.signer, self.build.as_ref(), signing_in);
+        match change {
+            // A room asked for from now on knows the player by the new name.
+            Some(Change::Renamed(of, account)) if key.as_ref() == Some(&of) && self.account.is_some() => {
+                self.account = Some(*account);
+            }
+            Some(Change::Deleted(of)) if self.leaving && key.as_ref() == Some(&of) => {
+                self.stop();
+                return true;
+            }
+            _ => {}
         }
+        // A deletion that did not work leaves the way as it was.
+        if self.leaving && !self.deleting() {
+            self.leaving = false;
+        }
+        false
     }
 
     fn ask(&mut self, now: Instant) -> Step {

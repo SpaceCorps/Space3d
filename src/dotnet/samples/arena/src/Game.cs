@@ -4,7 +4,9 @@
 /// letter, left and right the place) and Enter goes into it. In a lobby Enter says ready, and once two or more are in it
 /// and all of them are, its host's program starts it; L leaves. It needs the game's server (`Space3d.Server` with this
 /// game); see src/dotnet/README.md. With an account it counts the visits, shows how it stands on the leaderboard of
-/// greetings, finds duels and gathers in lobbies.
+/// greetings, finds duels and gathers in lobbies. On a phone a finger drags to walk and taps Hi to greet, and a button
+/// deletes the player's account after asking: both app stores require that of a game with accounts. Duels and lobbies
+/// have keys only.
 /// </summary>
 public sealed class Arena : Game
 {
@@ -29,13 +31,20 @@ public sealed class Arena : Game
     /// <summary>The lobby as it was said last, and whether everybody was ready in it.</summary>
     NetLobby? lobby;
     bool allReady;
+    /// <summary>Whether the player is asked if their account should be deleted.</summary>
+    bool asking;
+    /// <summary>What became of the account, once the player had it deleted: said at the top left instead.</summary>
+    string? deleted;
 
     int Greetings(Entity thing) => greetings.TryGetValue(thing, out var count) ? count : 0;
 
     public override void Setup()
     {
         Input.Stick("walk", Keys.Wasd, Keys.Arrows);
+        Input.Drag("walk"); // a finger on a touch screen
         Input.Button("greet", Key.Space);
+        Input.ScreenButton("greet", "Hi"); // for a finger or the mouse
+        Input.ScreenButton("account", "Delete account", Corner.TopRight);
         Input.Button("duel", Key.KeyM);
         Input.Button("host", Key.KeyH);
         Input.Button("join", Key.KeyJ);
@@ -85,7 +94,8 @@ public sealed class Arena : Game
             if (lines.Count > 4) lines.RemoveAt(0);
             Ui.Text("greetings", string.Join('\n', lines), Corner.BottomLeft, 20);
         });
-        // The address is --server, or the "server" of game.json, or else the one of a server on this computer.
+        // The address is --server, or the "server" of game.json, or else on the web that of the page, or else the one
+        // of a server on this computer.
         Net.Connect();
         // Kept in the player's account: a player may write "settings". The developer's ws:// way keeps nothing.
         Net.Load("settings", saved =>
@@ -106,8 +116,13 @@ public sealed class Arena : Game
 
     public override void Tick()
     {
-        if (code != null) Type(code);
-        else Press();
+        Account();
+        // Once the account is deleted, the next connect would make a new one: nothing does.
+        if (deleted == null)
+        {
+            if (code != null) Type(code);
+            else Press();
+        }
         if (Net.Lobby != lobby) Gathered(Net.Lobby);
         foreach (var thing in Net.Things)
         {
@@ -159,6 +174,50 @@ public sealed class Arena : Game
 
     void Away() => (away, ready, until) = (true, false, 0);
 
+    /// <summary>Delete the account, after the player said yes.</summary>
+    void Account()
+    {
+        if (Input.Pressed("account") && !asking)
+        {
+            asking = true;
+            Ui.Text("account", "Delete your account and everything saved with it?\nThis cannot be undone.", Corner.Centre, 24);
+            Input.RemoveScreenButton("account");
+            Input.ScreenButton("delete", "Delete", Corner.Centre);
+            Input.ScreenButton("keep", "Keep", Corner.Centre);
+        }
+        else if (asking && (Input.Pressed("delete") || Input.Pressed("keep")))
+        {
+            var yes = Input.Pressed("delete");
+            asking = false;
+            Ui.Remove("account");
+            Input.RemoveScreenButton("delete");
+            Input.RemoveScreenButton("keep");
+            if (yes) Delete();
+            else Input.ScreenButton("account", "Delete account", Corner.TopRight);
+        }
+    }
+
+    void Delete()
+    {
+        // Nothing may connect by itself from now on, or there is a new account at once.
+        (away, code, ready) = (false, null, false);
+        deleted = "deleting your account...";
+        Net.DeleteAccount(
+            deleted: () =>
+            {
+                deleted = "your account is deleted\nStart the game again to play as a new one.";
+                Input.RemoveScreenButton("greet");
+                Log.Info("arena: your account is deleted");
+            },
+            failed: why =>
+            {
+                deleted = null;
+                Log.Warn($"arena: your account may not be deleted: {why}");
+                (back, until) = ($"your account may not be deleted: {why}", Time.Now + 10);
+                Input.ScreenButton("account", "Delete account", Corner.TopRight);
+            });
+    }
+
     /// <summary>A code, typed without letter keys: up and down choose the letter, left and right the place.</summary>
     void Type(int[] typed)
     {
@@ -196,6 +255,7 @@ public sealed class Arena : Game
     /// <summary>What the top left says.</summary>
     string Top()
     {
+        if (deleted != null) return deleted;
         if (code != null)
         {
             var typed = code.Select((letter, at) => at == place ? $"[{Letters[letter]}]" : $" {Letters[letter]} ");

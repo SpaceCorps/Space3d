@@ -346,12 +346,17 @@ fn load_test_smoke_over_real_sockets() {
     let protocol: fn(&mut App) = |app| {
         app.add_plugin(DuelProtocol);
     };
+    // A bot counts only once it has been connected for a full second, and connecting (through the
+    // player service: logging in and matchmaking first) can take a good part of one on a busy
+    // machine, more still on slow shared runners. A run a little over a second long then counted
+    // no bot, and reported a snapshot rate of 0.
+    let duration = Duration::from_secs_f64(scale.max(3.0));
     let direct = loadtest::run(
         LoadTestConfig {
             target: LoadTarget::DirectDev { url: play },
             clients: 6,
             ramp_per_sec: 30.0,
-            duration: Duration::from_secs(2),
+            duration,
             bots_per_thread: 3,
             tick_hz: 60.0,
             metrics_url: Some(metrics.clone()),
@@ -384,8 +389,7 @@ fn load_test_smoke_over_real_sockets() {
             },
             clients: 4,
             ramp_per_sec: 20.0,
-            // Slow shared runners need longer to connect and receive the first snapshots.
-            duration: Duration::from_secs(1).mul_f64(scale.max(1.0)),
+            duration,
             bots_per_thread: 2,
             tick_hz: 60.0,
             metrics_url: None,

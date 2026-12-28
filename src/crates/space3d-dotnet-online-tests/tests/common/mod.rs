@@ -9,6 +9,7 @@ use space3d_server::security::Secrets;
 use space3d_server::{BuildOptions, ServerMain};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -109,6 +110,72 @@ fn config(port: u16, dir: &std::path::Path) -> ServerConfig {
     config
 }
 
+/// A proxy in front of a server on this machine. While `hold` is set, the answer to a `DELETE` waits: the server has
+/// done what was asked, and the client does not know it yet.
+#[allow(dead_code, reason = "not every test program of this crate delays an answer")]
+pub struct Proxy {
+    /// `http://127.0.0.1:port`.
+    pub url: String,
+    pub hold: Arc<AtomicBool>,
+}
+
+#[allow(dead_code, reason = "not every test program of this crate delays an answer")]
+impl Proxy {
+    /// In front of the server at `upstream`, `http://127.0.0.1:port`.
+    pub fn start(upstream: &str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let upstream = upstream.trim_start_matches("http://").to_owned();
+        let hold = Arc::new(AtomicBool::new(false));
+        let held = hold.clone();
+        // It listens until the tests end.
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (upstream, held) = (upstream.clone(), held.clone());
+                std::thread::spawn(move || drop(pass(stream, &upstream, &held)));
+            }
+        });
+        Self { url, hold }
+    }
+}
+
+/// One request to the server and its answer back; the connections close after.
+fn pass(client: TcpStream, upstream: &str, hold: &AtomicBool) -> std::io::Result<()> {
+    let mut reader = BufReader::new(client.try_clone()?);
+    let mut head = String::new();
+    reader.read_line(&mut head)?;
+    let delete = head.starts_with("DELETE ");
+    // So that the server closes after its answer, which is where the answer ends.
+    head.push_str("connection: close\r\n");
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? == 0 {
+            return Ok(());
+        }
+        if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
+        head.push_str(&header);
+        if header.trim().is_empty() {
+            break;
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    let mut server = TcpStream::connect(upstream)?;
+    server.write_all(head.as_bytes())?;
+    server.write_all(&body)?;
+    let mut answer = Vec::new();
+    server.read_to_end(&mut answer)?;
+    while delete && hold.load(SeqCst) {
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    (&client).write_all(&answer)
+}
+
 /// What a [`Fake`] server answers.
 pub struct Answer {
     pub status: u16,
@@ -123,6 +190,12 @@ impl Answer {
             location: None,
             body: body.into(),
         }
+    }
+
+    /// The request arrives, and the connection closes without an answer.
+    #[allow(dead_code, reason = "not every test program of this crate loses an answer")]
+    pub fn lost() -> Self {
+        Self::json(0, "")
     }
 }
 
@@ -177,6 +250,9 @@ fn serve(stream: TcpStream, answer: &impl Fn(&str) -> Answer, asked: &Mutex<Vec<
     reader.read_exact(&mut vec![0; length])?;
     asked.lock().unwrap().push(path.clone());
     let answer = answer(&path);
+    if answer.status == 0 {
+        return Ok(());
+    }
     let location = answer
         .location
         .map_or(String::new(), |to| format!("location: {to}\r\n"));

@@ -27,8 +27,13 @@ internal sealed unsafe class Engine
     public bool Networked;
     /// <summary>The server's address and the player's name, as the shell was told: they win over the game's.</summary>
     public string? Server, PlayerName;
-    /// <summary>The "server" of game.json, which the game's code wins over.</summary>
+    /// <summary>
+    /// The "server" of game.json, or else, on a page that says its server is where it is, that address. The game's code
+    /// wins over it.
+    /// </summary>
     public string? GameServer;
+    /// <summary>On the web, where the page is: its server, when nothing names one (see NetPlay.PageServer).</summary>
+    public string? PageOrigin;
     /// <summary>Where the desktop keeps the accounts of multiplayer games; empty on the web, whose page keeps them.</summary>
     public string DataFolder = "";
 
@@ -254,6 +259,14 @@ internal sealed unsafe class Engine
         var words = For(Op.NetMyScore, who, 4 + Room(board));
         words.UInt(request);
         words.Text(board);
+        End(words);
+    }
+
+    /// <summary>The account of <paramref name="who"/> is deleted.</summary>
+    public void NetDeleteAccount(in NetWho who, uint request)
+    {
+        var words = For(Op.NetDeleteAccount, who, 4);
+        words.UInt(request);
         End(words);
     }
 

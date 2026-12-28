@@ -40,7 +40,8 @@ public static class Net
 
     /// <summary>
     /// Join a room of the game's server. The address is the player program's <c>--server</c> (on the page
-    /// <c>?server=</c>), or else <paramref name="url"/>, or else the "server" of game.json, or else
+    /// <c>?server=</c>), or else <paramref name="url"/>, or else the "server" of game.json, or else, on a web page,
+    /// where the page is, if the game server serves it or it is of another computer, or else
     /// <c>http://127.0.0.1:7777</c>. <c>https://host[:port]</c> is a server with accounts (<c>http://</c> only for this
     /// computer): the player is a guest account, kept on this device, and the server gives it a room. <c>ws://</c> or
     /// <c>wss://</c> with <c>/play</c> is the developer's way, with just a name, which a server allows only on this
@@ -171,6 +172,25 @@ public static class Net
     public static void MyScore(string board, System.Action<NetScore?> got, System.Action<string>? failed = null) =>
         Play.MyScore(board, got, failed);
 
+    /// <summary>
+    /// Delete this player's account, for good: the server removes their name, saved data, leaderboard rows and match
+    /// history, and the device forgets the secret of the account. There is no undo and nothing asks here: have the
+    /// player confirm first. The server is <c>--server</c>, or else <paramref name="url"/>, or else that of the last
+    /// <see cref="Connect"/>, <see cref="Match"/>, <see cref="Host"/> or <see cref="Join"/>, or else the one that
+    /// <see cref="Connect"/> would take: a game whose players pick a server names it here, or connects first.
+    /// <paramref name="deleted"/> is called in a later tick once it is done, <paramref name="failed"/> with why when it
+    /// is not: the device has no account at that server (none is made to be deleted), or the server cannot be reached.
+    /// Then the account may be deleted all the same, as the answer can be lost on the way, and asking again is safe. It
+    /// signs in by itself, as <see cref="Load"/> does, and once it is done the room or lobby that the player joined is
+    /// left. Loads, saves and leaderboards asked for before the answer fail. The next <see cref="Connect"/>,
+    /// <see cref="Match"/>, <see cref="Host"/>, <see cref="Join"/>, <see cref="Load"/>, <see cref="Save"/>,
+    /// <see cref="Leaderboard"/> or <see cref="MyScore"/> makes a new, empty account, so a game that does one of these
+    /// in every tick stops doing that first. Another running copy of the game that was signed in to the account (another
+    /// browser tab) does not sign in again: its calls fail until it connects anew or starts again.
+    /// </summary>
+    public static void DeleteAccount(System.Action? deleted = null, System.Action<string>? failed = null,
+        string? url = null) => Play.DeleteAccount(deleted, failed, url);
+
     /// <summary>Call this each time <see cref="Status"/> changes.</summary>
     public static void OnStatus(System.Action<NetStatus> handle) => Play.StatusChanged += handle;
 
@@ -223,7 +243,9 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     const int MostName = 32;
     /// <summary>The longest code that is sent: the server's codes have six characters.</summary>
     const int MostCode = 32;
-    const string Local = "http://127.0.0.1:7777";
+    const string LocalPort = "7777", Local = $"http://127.0.0.1:{LocalPort}";
+    /// <summary>The server when nothing names one: where the page is, or else <see cref="Local"/>.</summary>
+    string Otherwise => PageServer(engine.PageOrigin) ?? Local;
 
     /// <summary>What a game asked for.</summary>
     enum Goal
@@ -269,7 +291,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     string? refused;
     /// <summary>
     /// The calls of the player service that wait for their answer, by their number: what takes the value of a load (null
-    /// after a save) or the rows of a leaderboard.
+    /// after a save or a deletion) or the rows of a leaderboard.
     /// </summary>
     readonly Dictionary<uint, (System.Action<string?>? Value, System.Action<NetScore[]>? Rows, System.Action<string>? Failed,
         string What)> calls = [];
@@ -304,7 +326,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
 
     /// <summary>The account that saved data and a new name are for.</summary>
     NetWho Who => new(
-        server ?? (engine.Server ?? engine.GameServer ?? Local).Trim(),
+        server ?? (engine.Server ?? engine.GameServer ?? Otherwise).Trim(),
         Short(renamed ?? given ?? engine.PlayerName), Short(engine.PlayerName), engine.DataFolder);
 
     public void Load(string key, System.Action<string?> loaded, System.Action<string>? failed)
@@ -339,6 +361,17 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         engine.NetMyScore(Who, ++requests, board);
         calls[requests] = (null, rows => got(rows.Length > 0 ? rows[0] : null), failed, "Net.MyScore");
     }
+
+    public void DeleteAccount(System.Action? deleted, System.Action<string>? failed, string? url)
+    {
+        // Another server than that of the last Connect, when the game names one (and --server over both, as for Connect).
+        var who = url == null ? Who : Who with { Url = (engine.Server ?? url).Trim() };
+        engine.NetDeleteAccount(who, ++requests);
+        calls[requests] = (_ => { Forget(); deleted?.Invoke(); }, null, failed, "Net.DeleteAccount");
+    }
+
+    /// <summary>What was kept of an account that is gone: the next one starts without its names.</summary>
+    void Forget() => (asked, renamed, given, name) = (null, null, null, "");
 
     public void Connect(string? url, string? called, string mode = "play") => Go(url, called, Goal.Play, mode);
 
@@ -394,7 +427,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     void Go(string? url, string? called, Goal goal, string mode, string code = "", int most = 0)
     {
         if (goal != Goal.Join) CheckMode(mode);
-        var address = (engine.Server ?? url ?? engine.GameServer ?? Local).Trim();
+        var address = (engine.Server ?? url ?? engine.GameServer ?? Otherwise).Trim();
         var developer = address.StartsWith("ws://", StringComparison.Ordinal) || address.StartsWith("wss://", StringComparison.Ordinal);
         if (developer && goal != Goal.Play)
         {
@@ -448,6 +481,27 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     /// than a command has room for.
     /// </summary>
     static string Short(string? name) => name is null ? "" : name.Length <= 256 ? name : name[..256];
+
+    /// <summary>
+    /// The server that a web page at <paramref name="origin"/> takes when nothing names one: the page's own, as a
+    /// game's server serves its page. Not for a page of this computer, which a tool such as <c>tools/serve.mjs</c>
+    /// serves while the server is at <see cref="Local"/>; but on that port it is the server itself, at whatever name.
+    /// Null for none. (A game server says of its own page that it is one, at any port: web/main.js.)
+    /// </summary>
+    internal static string? PageServer(string? origin)
+    {
+        // Such as https://host:8443; a page of no origin (a file, a sandboxed frame) says "null".
+        var start = origin?.StartsWith("https://", StringComparison.Ordinal) == true ? 8
+            : origin?.StartsWith("http://", StringComparison.Ordinal) == true ? 7 : 0;
+        if (start == 0) return null;
+        var authority = origin![start..];
+        var colon = authority.LastIndexOf(':');
+        // The colons of an address such as [::1] are not the port's.
+        var (host, port) = colon > authority.LastIndexOf(']') ? (authority[..colon], authority[(colon + 1)..]) : (authority, "");
+        var here = host is "localhost" or "[::1]" || host.EndsWith(".localhost", StringComparison.Ordinal)
+            || (host.StartsWith("127.", StringComparison.Ordinal) && host.All(c => char.IsAsciiDigit(c) || c == '.'));
+        return !here || port == LocalPort ? origin : null;
+    }
 
     /// <summary>
     /// A server with accounts is <c>https://host[:port]</c>, or <c>http://</c> for this computer: what goes to another
@@ -627,7 +681,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         return new NetLobby(code, hosting, most, players);
     }
 
-    /// <summary>The loads, saves and leaderboards that were answered since the last tick.</summary>
+    /// <summary>The loads, saves, leaderboards and deletions that were answered since the last tick.</summary>
     void Answers()
     {
         while (calls.Count > 0)

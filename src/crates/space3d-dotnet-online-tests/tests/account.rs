@@ -15,6 +15,7 @@ use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServic
 use space3d_server::game::{GameDefinition, RoomSpec};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A game without anything to play: only accounts are asked for.
@@ -373,6 +374,59 @@ fn a_refresh_ahead_that_does_not_come_through_costs_nothing() {
     api.me().block().unwrap().unwrap();
     assert!(api.is_logged_in());
     assert_eq!(server.asked(), ["/v1/auth/guest", "/v1/auth/refresh", "/v1/me"]);
+}
+
+#[test]
+fn a_deletion_whose_answer_is_lost_is_asked_again() {
+    let deletions = AtomicUsize::new(0);
+    let server = Fake::start(move |path| match path {
+        // The first one reaches the server, and its answer does not come back.
+        "/v1/me" if deletions.fetch_add(1, Ordering::SeqCst) == 0 => Answer::lost(),
+        "/v1/me" => Answer::json(204, ""),
+        _ => Answer::json(200, tokens("kim", i64::MAX)),
+    });
+    let api = guest(&server.url);
+    api.delete_account(None).block().unwrap().unwrap();
+    assert!(!api.is_logged_in());
+    assert_eq!(server.asked(), ["/v1/auth/guest", "/v1/me", "/v1/me"]);
+}
+
+/// While the first answer is on its way, another call of the player finds its token refused and ends the session. The
+/// deletion is asked again all the same, with the token that it went with.
+#[test]
+fn a_deletion_is_asked_again_although_the_session_is_gone_meanwhile() {
+    let shared: Arc<Mutex<Option<PlayerServiceClient>>> = Arc::default();
+    let (client, deletions) = (shared.clone(), AtomicUsize::new(0));
+    let server = Fake::start(move |path| match path {
+        "/v1/me" if deletions.fetch_add(1, Ordering::SeqCst) == 0 => {
+            // As a refresh that the service refuses does.
+            client.lock().unwrap().as_ref().unwrap().set_session(None);
+            Answer::lost()
+        }
+        "/v1/me" => Answer::json(204, ""),
+        _ => Answer::json(200, tokens("kim", i64::MAX)),
+    });
+    let api = guest(&server.url);
+    *shared.lock().unwrap() = Some(api.clone());
+    api.delete_account(None).block().unwrap().unwrap();
+    assert_eq!(server.asked(), ["/v1/auth/guest", "/v1/me", "/v1/me"]);
+}
+
+/// A token that has run out by the second try tells nothing about the account: the answer is that of the first try, and
+/// the session stays for the next one.
+#[test]
+fn a_deletion_that_is_refused_when_asked_again_keeps_the_first_answer() {
+    let deletions = AtomicUsize::new(0);
+    let server = Fake::start(move |path| match path {
+        "/v1/me" if deletions.fetch_add(1, Ordering::SeqCst) == 0 => Answer::lost(),
+        "/v1/me" => Answer::json(401, REFUSED),
+        _ => Answer::json(200, tokens("kim", i64::MAX)),
+    });
+    let api = guest(&server.url);
+    let error = api.delete_account(None).block().unwrap().unwrap_err();
+    assert!(matches!(error, OnlineError::Net(_)), "{error:?}");
+    assert!(api.is_logged_in());
+    assert_eq!(server.asked(), ["/v1/auth/guest", "/v1/me", "/v1/me"]);
 }
 
 #[test]
