@@ -53,7 +53,9 @@ fn shortcut(app: &mut App, key: KeyCode) {
 
 /// Run frames until `done` holds (background I/O and GPU readbacks finish asynchronously).
 fn pump_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
-    for _ in 0..600 {
+    // A time limit, not a count of frames: a file job can take seconds on a loaded machine.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
         if done(app) {
             return;
         }

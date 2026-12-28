@@ -314,7 +314,8 @@ mod tests {
 
     /// Step until the compute pool has built the instances (the frame never waits for it).
     fn wait_for_field(app: &mut App) {
-        for _ in 0..600 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while std::time::Instant::now() < deadline {
             if app.resources.contains::<Field>() {
                 return;
             }

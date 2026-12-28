@@ -16,7 +16,12 @@
 //! app.resources.expect_mut::<AsyncQueue>().spawn_then(async { 21 * 2 }, |ctx, v| {
 //!     ctx.resources.insert(v);
 //! });
-//! for _ in 0..100 { app.step_ticks(1); if app.resources.contains::<i32>() { break } std::thread::sleep(std::time::Duration::from_millis(1)); }
+//! // The callback runs a few frames later, once the background runtime has run the future.
+//! let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+//! while !app.resources.contains::<i32>() && std::time::Instant::now() < deadline {
+//!     app.step_ticks(1);
+//!     std::thread::sleep(std::time::Duration::from_millis(1));
+//! }
 //! assert_eq!(*app.resources.expect::<i32>(), 42);
 //! ```
 

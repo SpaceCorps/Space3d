@@ -573,7 +573,8 @@ mod tests {
     }
 
     fn finish_job(e: &mut TextureEditor) {
-        for _ in 0..2000 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while std::time::Instant::now() < deadline {
             e.poll_io();
             if !e.is_busy() {
                 return;

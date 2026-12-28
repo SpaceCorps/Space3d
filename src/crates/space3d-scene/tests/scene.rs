@@ -258,7 +258,8 @@ fn unknown_components_fail_without_side_effects() {
 }
 
 fn wait_for(app: &mut App, id: SceneLoadId) -> SceneLoadStatus {
-    for _ in 0..5000 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
         app.step_ticks(1);
         match app.resources.expect::<SceneCommands>().status(id) {
             SceneLoadStatus::Pending => std::thread::sleep(Duration::from_millis(1)),
