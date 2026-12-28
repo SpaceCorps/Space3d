@@ -176,8 +176,8 @@ jobs:
           retention-days: 7
 
   # Two players in one game, one of them on the phone: the arena sample as an app on the emulator, and a desktop player,
-  # on a server that this runner runs. The phone walks under a finger, greets, comes back after half a minute away and
-  # deletes its account (src/dotnet/tools/try-android-multiplayer.mjs).
+  # on a server that this runner runs. The phone walks under a finger, greets, comes back after being left long enough
+  # for the server to remove it, and deletes its account (src/dotnet/tools/try-android-multiplayer.mjs).
   multiplayer:
     needs: bundle
     runs-on: ubuntu-latest

@@ -3,8 +3,8 @@
 // on the emulator that adb sees (ANDROID_SERIAL picks one). The app reaches the server through `adb reverse`, as a
 // developer's phone does, and makes a guest account there. Each has to see the other come and walk (the phone under a
 // finger that drags), the desktop player has to get the greeting of a tap on Hi, and the server has to hear from an
-// Android. Home keeps the app away longer than the server keeps a player who is gone: it has to come back into the
-// game. Then taps on "Delete account" and "Delete" have to delete the account: the desktop player sees the player
+// Android. Then the app is left with Home and frozen, as Android does to apps that stay in the background, until the
+// server has removed its player; brought back, it has to be in the game again. Then taps on "Delete account" and "Delete" have to delete the account: the desktop player sees the player
 // leave, and the next start of the app makes a new account. It needs what try-multiplayer.mjs needs (the server
 // library, or SPACE3D_SERVER_NATIVE; the engine library; tools/build-dotnet.sh; a release build of Space3d.Server),
 // and the APK of the arena, made with the template's android folder (dotnet-android.yml). Logs go to
@@ -67,6 +67,7 @@ function fail(why) {
   console.error(`${why}\n--- the phone ---\n${phone().slice(-6000)}`);
   for (const one of programs) console.error(`--- ${one.name} ---\n${one.said().slice(-3000)}`);
   writeFileSync(path.join(pictures, "multiplayer-android.log"), run("logcat", "-d"));
+  for (const one of programs) writeFileSync(path.join(out, `${one.name}.log`), one.said());
   stop();
   process.exit(1);
 }
@@ -168,6 +169,8 @@ for (const [from, to] of [[7777, port], [port, port]]) {
 
 run("install", "-r", apk);
 shell("pm", "clear", app); // no account of an earlier run
+// Large enough that the game's lines are still there at the end.
+run("logcat", "-G", "16M");
 run("logcat", "-c");
 shell("am", "start", "-W", "-n", activity);
 let me = "";
@@ -206,23 +209,29 @@ await until(`walk of ${me} as bob sees it`, 90, () => bob.said().includes(`arena
 finger("UP", x + Math.round(screen.height * 0.12));
 console.log("a finger walks the phone's player, and bob sees it");
 
-const hi = () => label("multiplayer-android-hi", "Hi button at the bottom right", 0.7, 0.65, 1, 1);
+const hi = () => label("multiplayer-android-hi", "Hi button at the bottom right", 0.86, 0.75, 1, 1);
 await press("greeting of the phone at bob", hi, () => bob.said().includes(`arena: ${me} says "hello from ${me}"`));
 console.log("a tap on Hi greets, and bob gets it");
 
-// Away for longer than the server keeps a player who is gone (20 s), then back.
+// Left, and frozen as Android freezes apps that stay in the background: the server stops hearing from the player,
+// and removes it (after 10 s without a word and 20 s more for it to come back).
 const gone = count(bob.said(), `arena: ${me} left`), came = count(bob.said(), `arena: ${me} is here`);
 shell("input", "keyevent", "KEYCODE_HOME");
+await sleep(2000);
+shell("am", "freeze", "--sticky", app);
 await until(`word to bob that ${me} left`, 90, () => count(bob.said(), `arena: ${me} left`) > gone);
+shell("am", "unfreeze", "--sticky", app);
 const mark = phone().length;
 shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", activity);
 await until(`${me} back in the game`, 120, () => {
   if (!pid()) fail("the app ended");
-  return count(bob.said(), `arena: ${me} is here`) > came && phone().slice(mark).includes("arena: bob is here");
+  const since = phone().slice(mark);
+  return count(bob.said(), `arena: ${me} is here`) > came && since.includes("arena: bob says");
 });
-console.log("after half a minute away, the phone is back in the game");
+console.log("left, frozen and removed by the server, the phone is back in the game once it is brought back");
 
 const account = () => label("multiplayer-android-account", "Delete account button at the top right", 0.6, 0, 1, 0.2);
+// (The parts looked in leave out the arena, whose light posts are as white as a label.)
 // The question and its two buttons stand in the middle.
 let question;
 await press("question whether to delete", account, () => white((question = picture("multiplayer-android-question")), 0.25, 0.35, 0.75, 0.75).count > 300);

@@ -205,6 +205,7 @@ public sealed class Arena : Game
             deleted: () =>
             {
                 deleted = "your account is deleted\nStart the game again to play as a new one.";
+                Input.RemoveScreenButton("greet");
                 Log.Info("arena: your account is deleted");
             },
             failed: why =>

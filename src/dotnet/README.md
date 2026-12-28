@@ -183,8 +183,9 @@ dotnet publish android -c Release -p:AndroidPackageFormats=aab -p:AndroidKeyStor
 [Multiplayer](#multiplayer) works in the app as on a desktop, and a released game reaches its server over `https://`.
 While you develop, `adb reverse tcp:7777 tcp:7777` lets a phone on a cable, or an emulator, reach a server on your
 computer at the default address. CI plays [the arena](samples/arena) as an app against a desktop player: a finger walks
-it, a button on the screen greets, it comes back after half a minute in the background and it deletes its account, which
-both app stores want a game with accounts to offer ([deleting the account](#deleting-the-account)). A server on the
+it, a button on the screen greets, it comes back after Android froze it in the background and the server removed it, and
+it deletes its account, which both app stores want a game with accounts to offer
+([deleting the account](#deleting-the-account)). A server on the
 player's own network behind `https` (at a 192.168.x.x or 10.x address) would also need `ACCESS_LOCAL_NETWORK` of
 Android 17, asked for while the app runs, which the app does not do.
 
