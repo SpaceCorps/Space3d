@@ -6,6 +6,11 @@
 
 use space3d_tasks::Task;
 
+/// A path as stored in components (forward slashes, so scene files are portable).
+pub fn path_string(path: &std::path::Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 /// Read a file in the background.
 pub fn read_file(path: String) -> Task<Result<Vec<u8>, String>> {
     read_file_with(path, |_, bytes| Ok(bytes))

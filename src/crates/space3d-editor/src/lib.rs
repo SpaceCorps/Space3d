@@ -46,7 +46,6 @@
 //! ```
 
 mod asset_browser;
-pub mod camera;
 mod editor;
 pub mod graph_editor;
 mod graph_stories;
@@ -54,14 +53,12 @@ mod hierarchy;
 mod host;
 mod inspector;
 pub mod panels;
-mod picking;
 mod prefab;
 mod scene_file;
 pub mod sim;
-mod storybook;
-mod sub_app;
 mod view_tools;
-pub mod viewport;
+use space3d_editor_viewport::picking;
+pub use space3d_editor_viewport::{EditorViewportPlugin, camera, viewport};
 
 use space3d_editor_tools::{files, project, texture_editor, widgets};
 
@@ -117,50 +114,20 @@ pub use sim::{SimControl, SimControlPlugin};
 pub use space3d_editor_model::{
     Axis, MeshOpParams, ModelEditor, PREVIEW_ORIGIN, faces_facing, raycast_mesh, raycast_mesh_face,
 };
-pub use storybook::{StorybookConfig, StorybookPlugin, StorybookViewer, build_story_app};
-pub use sub_app::{LiveView, SubApp, panics_are_isolated};
+use space3d_editor_viewer::env_overrides;
+pub use space3d_editor_viewer::{
+    ENV_EXIT_AFTER_FRAMES, ENV_HEADLESS, LiveView, StorybookConfig, StorybookPlugin, StorybookViewer, SubApp,
+    build_story_app, panics_are_isolated,
+};
 pub use texture_editor::{Adjustments, TextureEditor, TextureTool, display_image, erase_dab};
 pub use viewport::{Gizmo, GizmoMode, GizmoSettings, GizmoSpace, gizmo_toolbar};
 
 use space3d_core::{App, AppExit, Stage};
 use space3d_platform::{InputPlugin, PlatformPlugin, WindowPlugin};
 use space3d_render::RenderPlugin;
-use space3d_stories::Storybook;
+use space3d_story_data::Storybook;
 use space3d_ui::{UiPlugin, UiTheme};
 use std::sync::Arc;
-
-/// Environment variable: run without a window (`1`/`true`, or `WIDTHxHEIGHT`).
-pub const ENV_HEADLESS: &str = "SPACE3D_HEADLESS";
-/// Environment variable: quit after this many frames.
-pub const ENV_EXIT_AFTER_FRAMES: &str = "SPACE3D_EXIT_AFTER_FRAMES";
-
-/// Read [`ENV_HEADLESS`] / [`ENV_EXIT_AFTER_FRAMES`] (never set on the web).
-pub(crate) fn env_overrides(default_size: (u32, u32)) -> (Option<(u32, u32)>, Option<u64>) {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = default_size;
-        (None, None)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let var = |n: &str| {
-            std::env::var(n)
-                .ok()
-                .map(|v| v.trim().to_owned())
-                .filter(|v| !v.is_empty())
-        };
-        let headless = var(ENV_HEADLESS).and_then(|v| match v.to_ascii_lowercase().as_str() {
-            "0" | "false" | "no" => None,
-            "1" | "true" | "yes" => Some(default_size),
-            other => other
-                .split_once('x')
-                .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
-                .or(Some(default_size)),
-        });
-        let frames = var(ENV_EXIT_AFTER_FRAMES).and_then(|v| v.parse().ok());
-        (headless, frames)
-    }
-}
 
 type Setup = Arc<dyn Fn(&mut App) + Send + Sync>;
 

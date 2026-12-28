@@ -60,6 +60,16 @@ public abstract class NetRoom
     /// <summary>The number of this room.</summary>
     public ulong Id { get; private set; }
 
+    /// <summary>The mode of this room: one of the game's <see cref="NetModeAttribute"/>s, or "play".</summary>
+    public string Mode { get; private set; } = "play";
+
+    /// <summary>
+    /// Whether this is the room of a lobby (<see cref="Net.Host"/> and <see cref="Net.Join"/>), where players who have its
+    /// code gathered. Its players are on no team, and <see cref="EndMatch"/> changes no rating there, since anyone can
+    /// fill a lobby with accounts of their own.
+    /// </summary>
+    public bool FromLobby { get; private set; }
+
     /// <summary>The server's tick.</summary>
     public uint Ticks { get; private set; }
 
@@ -225,15 +235,15 @@ public abstract class NetRoom
 
     /// <summary>
     /// The match of this room is over. The server's player service records <paramref name="results"/> after this tick and
-    /// rates the players with accounts by them (Elo). Name everyone who played, also those who have left: one whom the
-    /// results do not name keeps their rating, so leaving would save them from a loss. The players of
-    /// <paramref name="winningTeam"/> win. Without a winning team (-1, or one that no player of the results is on), the
-    /// players with <see cref="NetResult.Place"/> 1 who are on no team win, and several of them draw with each other; if
-    /// there is none, it is a draw. The room takes no new players from then on, and those in it stay until
-    /// <see cref="Close"/> or until they leave. A room ends one match: a second call does nothing, and is logged. For
-    /// rounds in one room use <see cref="SubmitScore"/>. A room that closes, by <see cref="Close"/> or because the
-    /// server stops, takes no result once it has sent its players away, so none from the <see cref="Left"/> calls that
-    /// follow: end the match before, or in the same tick.
+    /// rates the players with accounts by them (Elo), but not in a lobby's room (<see cref="FromLobby"/>). Name everyone
+    /// who played, also those who have left: one whom the results do not name keeps their rating, so leaving would save
+    /// them from a loss. The players of <paramref name="winningTeam"/> win. Without a winning team (-1, or one that no
+    /// player of the results is on), the players with <see cref="NetResult.Place"/> 1 who are on no team win, and several
+    /// of them draw with each other; if there is none, it is a draw. The room takes no new players from then on, and
+    /// those in it stay until <see cref="Close"/> or until they leave. A room ends one match: a second call does nothing,
+    /// and is logged. For rounds in one room use <see cref="SubmitScore"/>. A room that closes, by <see cref="Close"/> or
+    /// because the server stops, takes no result once it has sent its players away, so none from the <see cref="Left"/>
+    /// calls that follow: end the match before, or in the same tick.
     /// </summary>
     public void EndMatch(NetResult[] results, int winningTeam = -1)
     {
@@ -299,24 +309,28 @@ public abstract class NetRoom
     }
 
     /// <summary>
-    /// The team that matchmaking put a player on, or -1 for none. Quick play, which <see cref="Net.Connect"/> uses, makes
-    /// no teams, so without matchmaking it is -1 for everyone.
+    /// The team that a match of <see cref="Net.Match"/> put a player on, from 0, in a mode with
+    /// <see cref="NetModeAttribute.Teams"/>. Otherwise -1: after <see cref="Net.Connect"/> (quick play makes no teams), in a
+    /// mode with <see cref="NetModeAttribute.Players"/>, and on the developer's <c>ws://</c> way.
     /// </summary>
     public int TeamOf(NetPlayer player) => standings.TryGetValue(player.Id, out var found) ? found.Team : -1;
 
     /// <summary>
     /// A player's rating (Elo) when they came: 1500 for a new account, and for a player whom the player service does not
-    /// know (the developer's <c>ws://</c> way). <see cref="EndMatch"/> changes it; nothing matches players by it yet.
+    /// know (the developer's <c>ws://</c> way). <see cref="EndMatch"/> changes it (not in a lobby's room), and
+    /// <see cref="Net.Match"/> puts players of similar rating together.
     /// </summary>
     public double RatingOf(NetPlayer player) => standings.TryGetValue(player.Id, out var found) ? found.Rating : Unrated;
 
     // ---- what the server calls -------------------------------------------------------------
 
-    internal void Attach(RoomHost by, NetProtocol of, ulong id, ulong seed, double tickHz)
+    internal void Attach(RoomHost by, NetProtocol of, ulong id, ulong seed, double tickHz, string mode = "play", bool fromLobby = false)
     {
         host = by;
         protocol = of;
         Id = id;
+        Mode = mode;
+        FromLobby = fromLobby;
         random = new Random32((uint)(seed ^ (seed >> 32) ^ id));
         Step = (float)(1.0 / tickHz);
     }

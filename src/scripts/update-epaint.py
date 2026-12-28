@@ -47,7 +47,8 @@ IGNORED = {"target", ".cargo-ok"}
 PATCH_HEADER = """\
 Space3d patch to epaint {version}: kinsoku (禁則処理) line breaking for Chinese and Japanese,
 and three rules of Unicode line breaking (UAX #14) for every script: no break before a no-break
-space, none after an ASCII opening bracket, none next to a word joiner. See src/third_party/README.md. Applied to the published
+space, none after an ASCII opening bracket, none next to a word joiner. Also reserves label mesh storage
+and accelerates plain text color overrides. See src/third_party/README.md. Applied to the published
 crate with `git apply -p1` from its root (src/scripts/update-epaint.py does it); regenerate with
 `src/scripts/update-epaint.py --refresh`.
 

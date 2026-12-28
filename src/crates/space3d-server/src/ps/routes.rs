@@ -6,11 +6,16 @@
 //! the per-IP rate and the fleet token in a middleware before any body is read, and bound
 //! the upload time of a checkpoint body.
 
+mod checkpoints;
+mod leaderboards;
+mod lobby;
+
 use super::PlayerService;
 use super::auth::{profile, require, sanitize_name};
 use super::fleet::Build;
 use super::matchmaker::{MatchmakingError, QueueEntry, TicketState};
 use super::store::StoreError;
+use crate::config::QueueConfig;
 use crate::gs::fleet::DataWrite;
 use crate::security::netaddr::rate_key;
 use space3d_net::server::axum::body::Bytes;
@@ -179,12 +184,12 @@ pub fn public_router(svc: Arc<PlayerService>) -> Router {
         .route("/v1/matchmaking/tickets/{id}", get(mm_poll).delete(mm_cancel))
         .route("/v1/play/quick", post(quick_play))
         .route("/v1/sessions/rejoin", post(rejoin))
-        .route("/v1/lobbies", post(lobby_create))
-        .route("/v1/lobbies/join", post(lobby_join))
-        .route("/v1/lobbies/{id}", get(lobby_get))
-        .route("/v1/lobbies/{id}/{action}", post(lobby_action))
-        .route("/v1/leaderboards/{board}", get(lb_top))
-        .route("/v1/leaderboards/{board}/me", get(lb_me))
+        .route("/v1/lobbies", post(lobby::lobby_create))
+        .route("/v1/lobbies/join", post(lobby::lobby_join))
+        .route("/v1/lobbies/{id}", get(lobby::lobby_get))
+        .route("/v1/lobbies/{id}/{action}", post(lobby::lobby_action))
+        .route("/v1/leaderboards/{board}", get(leaderboards::lb_top))
+        .route("/v1/leaderboards/{board}/me", get(leaderboards::lb_me))
         .route("/v1/status", get(status))
         .with_state(svc.clone())
         .merge(super::auth::routes(svc.clone()));
@@ -230,9 +235,11 @@ pub fn internal_router(svc: Arc<PlayerService>) -> Router {
     Router::new()
         .route(
             "/internal/v1/rooms/{id}/checkpoint",
-            put(cp_put).get(cp_get).delete(cp_delete),
+            put(checkpoints::cp_put)
+                .get(checkpoints::cp_get)
+                .delete(checkpoints::cp_delete),
         )
-        .route("/internal/v1/checkpoints", get(cp_recent))
+        .route("/internal/v1/checkpoints", get(checkpoints::cp_recent))
         .with_state(svc.clone())
         .layer(DefaultBodyLimit::max(crate::gs::checkpoint::MAX_CHECKPOINT_BYTES))
         .layer(middleware::from_fn_with_state(svc, internal_guard))
@@ -373,22 +380,60 @@ async fn data_put(
 
 // ---- matchmaking ---------------------------------------------------------------------------
 
+/// Retry hint of a search for a match beyond the account's budget (`429 rate_limited`).
+const SEARCH_RETRY_AFTER_MS: u32 = 10_000;
+
+/// Refuse a search that no server could end in a room: its match would be formed and not placed, again and again.
+/// With no server at all the search waits, for one may come.
+fn placeable(svc: &PlayerService, queue: &QueueConfig, build: &Build) -> Result<(), ApiErr> {
+    let mut build = build.clone();
+    // As the allocation does: a queue may name the game.
+    if build.game_id.is_empty() {
+        build.game_id = queue.params.get("game_id").cloned().unwrap_or_default();
+    }
+    let fleet = svc.fleet.lock();
+    if fleet.mode_unknown(&build, &queue.mode) {
+        return Err(api_err(404, "unknown_mode", "no server hosts this mode"));
+    }
+    if fleet.build_unknown(&build) {
+        return Err(no_capacity());
+    }
+    Ok(())
+}
+
 async fn mm_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<MatchmakeResponse> {
     let who = require(&svc, &meta)?;
     let req: MatchmakeRequest = parse_json(&body)?;
     let account = account_of(&svc, who.player()).await?;
+    let build = Build::new(&req.game_id, req.schema_hash);
+    let queue = svc.matchmaker.lock().queue_config(&req.queue).cloned();
+    if let Some(queue) = &queue {
+        placeable(&svc, queue, &build)?;
+    }
     let ticket = super::new_ticket_id();
+    let now = svc.now_ms();
     let entry = QueueEntry {
         ticket: ticket.clone(),
         player: account.id,
         display_name: account.display_name,
         rating: account.rating,
         region_pings: clean_pings(req.region_pings),
-        enqueued_ms: svc.now_ms(),
-        build: Build::new(&req.game_id, req.schema_hash),
+        enqueued_ms: now,
+        build,
     };
-    match svc.matchmaker.lock().enqueue(&req.queue, entry) {
-        Ok(()) => Ok(Json(MatchmakeResponse { ticket_id: ticket })),
+    let mut matchmaker = svc.matchmaker.lock();
+    // A match is a room of its own, so an account has a budget of searches, as of the rooms that quick play opens.
+    if queue.is_some()
+        && !matchmaker.is_waiting(account.id, now)
+        && !svc.limits.lock().matchmaking.check(&account.id, svc.limiter_now())
+    {
+        return Err(limited(SEARCH_RETRY_AFTER_MS, "too many searches for a match"));
+    }
+    match matchmaker.enqueue(&req.queue, entry) {
+        Ok(()) => {
+            matchmaker.watch(&ticket, now);
+            Ok(Json(MatchmakeResponse { ticket_id: ticket }))
+        }
         Err(MatchmakingError::UnknownQueue(q)) => Err(api_err(404, "unknown_queue", &format!("no queue {q}"))),
         Err(MatchmakingError::AlreadyQueued) => Err(api_err(409, "already_queued", "already in a queue")),
     }
@@ -416,6 +461,23 @@ fn ticket_status(state: TicketState) -> TicketStatus {
     }
 }
 
+/// A poll of a ticket that is under way, until it is dropped: with its answer, or with a client that left.
+struct Asking(Arc<PlayerService>, TicketId);
+
+impl Asking {
+    fn new(svc: Arc<PlayerService>, ticket: TicketId) -> Self {
+        svc.matchmaker.lock().poll_started(&ticket);
+        Self(svc, ticket)
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let now = self.0.now_ms();
+        self.0.matchmaker.lock().poll_ended(&self.1, now);
+    }
+}
+
 async fn mm_poll(
     State(svc): State<Arc<PlayerService>>,
     meta: RequestMeta,
@@ -425,6 +487,9 @@ async fn mm_poll(
     let who = require(&svc, &meta)?;
     let ticket = TicketId(id);
     let deadline = std::time::Instant::now() + Duration::from_secs(q.wait.unwrap_or(0).min(20));
+    // While this waits, and a moment after, the player counts as waiting for the match.
+    let mine = svc.matchmaker.lock().owner(&ticket) == Some(who.player());
+    let _asking = mine.then(|| Asking::new(svc.clone(), ticket.clone()));
     loop {
         let (owner, state) = {
             let mm = svc.matchmaker.lock();
@@ -498,11 +563,7 @@ async fn quick_play(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bo
         }
     };
     let (server, spec) = placed.map_err(|why| match why {
-        super::QuickPlayRefusal::NoCapacity => {
-            let mut e = api_err(503, "no_capacity", "no game server available");
-            e.1.retry_after_ms = Some(NO_CAPACITY_RETRY_AFTER_MS);
-            e
-        }
+        super::QuickPlayRefusal::NoCapacity => no_capacity(),
         super::QuickPlayRefusal::RoomMoving => room_moving(),
         super::QuickPlayRefusal::UnknownMode => api_err(404, "unknown_mode", "no server hosts this mode"),
         super::QuickPlayRefusal::RoomRate => limited(10_000, "too many new rooms"),
@@ -526,9 +587,15 @@ const HANDOFF_REJOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(
 /// (`503 room_moving`).
 const HANDOFF_RETRY_AFTER_MS: u32 = 1_000;
 
-/// Retry hint of a quick play or rejoin that found no game server with room (`503 no_capacity`):
+/// Retry hint of a quick play, search or rejoin that found no game server with room (`503 no_capacity`):
 /// servers come back (a rolling restart) or are added (autoscaling).
 const NO_CAPACITY_RETRY_AFTER_MS: u32 = 5_000;
+
+fn no_capacity() -> ApiErr {
+    let mut e = api_err(503, "no_capacity", "no game server available");
+    e.1.retry_after_ms = Some(NO_CAPACITY_RETRY_AFTER_MS);
+    e
+}
 
 fn room_moving() -> ApiErr {
     let mut e = api_err(503, "room_moving", "the room is moving to another server; retry");
@@ -577,10 +644,12 @@ async fn rejoin(State(svc): State<Arc<PlayerService>>, meta: RequestMeta) -> Res
             .spec
             .clone()
             .ok_or_else(|| api_err(404, "not_found", "room cannot be restored"))?;
+        // The team of a lobby's room lists its members, who are on no team, as their first tickets say.
         let team = spec
             .teams
             .iter()
             .position(|t| t.contains(&account.id))
+            .filter(|_| !spec.is_lobby())
             .map(|t| t as u16);
         // The hosting server still runs the room (it is in its heartbeat, even while it
         // drains): the rejoin goes back to that same room — a match finishes where it runs.
@@ -642,161 +711,6 @@ async fn rejoin(State(svc): State<Arc<PlayerService>>, meta: RequestMeta) -> Res
     )))
 }
 
-// ---- lobbies ---------------------------------------------------------------------------------
-
-fn lobby_err(e: String) -> ApiErr {
-    let status = if e.contains("not found") || e.contains("not a member") {
-        404
-    } else {
-        409
-    };
-    api_err(status, "lobby", &e)
-}
-
-async fn lobby_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
-    let req: CreateLobbyRequest = parse_json(&body)?;
-    if !valid_mode(&req.mode) {
-        return Err(api_err(400, "bad_request", "mode: 1-32 of [A-Za-z0-9_.-]"));
-    }
-    if req.game_id.len() > 64 {
-        return Err(api_err(400, "bad_request", "game_id too long"));
-    }
-    let account = account_of(&svc, who.player()).await?;
-    let code = super::lobbies::random_code();
-    let mut lobbies = svc.lobbies.lock();
-    // A host has one open lobby: this closes their previous one.
-    let state = lobbies.create(
-        account.id,
-        &account.display_name,
-        &req.mode,
-        req.max_players,
-        code,
-        svc.now_ms(),
-    );
-    lobbies.set_build(&state.lobby_id, Build::new(&req.game_id, req.schema_hash));
-    drop(lobbies);
-    Ok(Json(state))
-}
-
-async fn lobby_join(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
-    let req: JoinLobbyRequest = parse_json(&body)?;
-    let account = account_of(&svc, who.player()).await?;
-    svc.lobbies
-        .lock()
-        .join(&req.code, account.id, &account.display_name, svc.now_ms())
-        .map(Json)
-        .map_err(lobby_err)
-}
-
-async fn lobby_get(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path(id): Path<String>,
-    Query(q): Query<WaitQuery>,
-) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(q.wait.unwrap_or(0).min(20));
-    let (start_version, _) = svc
-        .lobbies
-        .lock()
-        .view(&id, who.player())
-        .ok_or_else(|| api_err(404, "not_found", "no such lobby"))?;
-    loop {
-        let (version, state) = svc
-            .lobbies
-            .lock()
-            .view(&id, who.player())
-            .ok_or_else(|| api_err(404, "not_found", "no such lobby"))?;
-        if version != start_version || std::time::Instant::now() >= deadline {
-            return Ok(Json(state));
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-#[derive(serde::Deserialize, Default)]
-struct ReadyBody {
-    #[serde(default = "yes")]
-    ready: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
-async fn lobby_action(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path((id, action)): Path<(String, String)>,
-    body: Bytes,
-) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
-    let now = svc.now_ms();
-    let mut lobbies = svc.lobbies.lock();
-    let result = match action.as_str() {
-        "ready" => {
-            let ready = if body.is_empty() {
-                true
-            } else {
-                parse_json::<ReadyBody>(&body)?.ready
-            };
-            lobbies.ready(&id, who.player(), ready, now)
-        }
-        "start" => lobbies.start(&id, who.player(), now),
-        "leave" => lobbies.leave(&id, who.player(), now).and_then(|()| {
-            lobbies
-                .view(&id, who.player())
-                .map(|(_, s)| s)
-                // Left: the caller is no longer a member (answered as 404 below).
-                .ok_or_else(|| "left".to_owned())
-        }),
-        _ => return Err(api_err(404, "not_found", "unknown lobby action")),
-    };
-    match result {
-        Ok(state) => Ok(Json(state)),
-        Err(e) if e == "left" => Err(api_err(404, "not_found", "left the lobby")),
-        Err(e) => Err(lobby_err(e)),
-    }
-}
-
-// ---- leaderboards / status -----------------------------------------------------------------
-
-#[derive(serde::Deserialize)]
-struct TopQuery {
-    #[serde(default)]
-    top: Option<u32>,
-}
-
-fn valid_board(b: &str) -> bool {
-    valid_key(b)
-}
-
-async fn lb_top(
-    State(svc): State<Arc<PlayerService>>,
-    Path(board): Path<String>,
-    Query(q): Query<TopQuery>,
-) -> Res<Vec<LeaderboardRow>> {
-    if !valid_board(&board) {
-        return Err(api_err(400, "invalid_board", "bad board name"));
-    }
-    let n = q.top.unwrap_or(50).clamp(1, 100);
-    Ok(Json(wait(svc.store.leaderboard_top(board, n)).await?))
-}
-
-async fn lb_me(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path(board): Path<String>,
-) -> Res<Option<LeaderboardRow>> {
-    let who = require(&svc, &meta)?;
-    if !valid_board(&board) {
-        return Err(api_err(400, "invalid_board", "bad board name"));
-    }
-    Ok(Json(wait(svc.store.leaderboard_rank(board, who.player())).await?))
-}
-
 /// `ws://host/play` → `http://host/ping`.
 pub fn ping_url(public_url: &str) -> String {
     let http = public_url
@@ -829,86 +743,6 @@ async fn status(State(svc): State<Arc<PlayerService>>) -> Json<ServiceStatus> {
             .map(|(region, ping_url)| RegionInfo { region, ping_url })
             .collect(),
     })
-}
-
-// ---- internal: checkpoints -------------------------------------------------------------------
-
-async fn cp_put(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path(id): Path<String>,
-    body: space3d_net::server::axum::body::Body,
-) -> Result<StatusCode, ApiErr> {
-    fleet_auth(&svc, &meta)?;
-    let room: RoomId = id.parse().map_err(|_| api_err(400, "bad_request", "room id"))?;
-    let limit = crate::gs::checkpoint::MAX_CHECKPOINT_BYTES;
-    let body = tokio::time::timeout(
-        INTERNAL_BODY_TIMEOUT,
-        space3d_net::server::axum::body::to_bytes(body, limit),
-    )
-    .await
-    .map_err(|_| api_err(408, "timeout", "request body too slow"))?
-    .map_err(|_| api_err(413, "too_large", "checkpoint too large"))?;
-    // Ordered by the blob's own (epoch, capture time), never by arrival: a slow upload of an
-    // older capture, or one from a room's previous incarnation, never replaces newer state.
-    let (id, key) = crate::gs::checkpoint::Checkpoint::peek(&body)
-        .map_err(|e| api_err(400, "bad_checkpoint", &format!("invalid checkpoint: {e}")))?;
-    if id != room {
-        return Err(api_err(400, "bad_checkpoint", "checkpoint is for another room"));
-    }
-    if !wait(svc.store.put_checkpoint(room, body.to_vec(), key)).await? {
-        tracing::debug!(%room, epoch = key.epoch, saved_ms = key.saved_ms, "stale checkpoint upload ignored");
-    }
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn cp_get(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, Path(id): Path<String>) -> Response {
-    if let Err(e) = fleet_auth(&svc, &meta) {
-        return e.into_response();
-    }
-    let Ok(room) = id.parse::<RoomId>() else {
-        return api_err(400, "bad_request", "room id").into_response();
-    };
-    match wait(svc.store.get_checkpoint(room)).await {
-        Ok(Some((_, bytes))) => ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
-        Ok(None) => api_err(404, "not_found", "no checkpoint").into_response(),
-        Err(e) => e.into_response(),
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct DeleteQuery {
-    /// Delete only a checkpoint of this epoch or older (the deleting copy's); absent = any.
-    #[serde(default)]
-    through_epoch: Option<u32>,
-}
-
-async fn cp_delete(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path(id): Path<String>,
-    Query(q): Query<DeleteQuery>,
-) -> Result<StatusCode, ApiErr> {
-    fleet_auth(&svc, &meta)?;
-    let room: RoomId = id.parse().map_err(|_| api_err(400, "bad_request", "room id"))?;
-    let through = q.through_epoch.unwrap_or(u32::MAX);
-    wait(svc.store.delete_checkpoint(room, through)).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(serde::Deserialize)]
-struct SinceQuery {
-    #[serde(default)]
-    since: i64,
-}
-
-async fn cp_recent(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Query(q): Query<SinceQuery>,
-) -> Res<Vec<RoomId>> {
-    fleet_auth(&svc, &meta)?;
-    Ok(Json(wait(svc.store.recent_checkpoints(q.since)).await?))
 }
 
 #[cfg(test)]

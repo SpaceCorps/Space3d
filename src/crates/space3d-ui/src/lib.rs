@@ -78,7 +78,7 @@ pub mod console;
 mod context;
 pub mod debug;
 mod dock;
-mod input;
+use space3d_ui_input as input;
 mod overlay;
 pub mod profiler;
 mod textures;
@@ -133,6 +133,10 @@ pub struct UiPlugin {
     /// the screen's short side is this many points (never below 1.0). A UI made for a laptop's
     /// window then fits a phone, with small text. `None`: the window's own scale.
     pub short_side_points: Option<f32>,
+    /// Never let `short_side_points` go above the window's own scale: the rule then only makes a
+    /// UI smaller, and a tablet, which has the room, keeps the size that its system asks for.
+    /// Off by default.
+    pub short_side_only_shrinks: bool,
     /// Lay the UI out inside `space3d_platform::SafeArea` (a phone's notch and home bar) and
     /// not over the whole screen. Off by default. The insets are filled on Android and iOS (in
     /// landscape UIKit's values were the portrait ones in the Simulator, and the runner turns
@@ -166,6 +170,7 @@ impl Default for UiPlugin {
         Self {
             pixels_per_point: None,
             short_side_points: None,
+            short_side_only_shrinks: false,
             inside_safe_area: false,
             fallback_size: (1280, 720),
             dithering: true,

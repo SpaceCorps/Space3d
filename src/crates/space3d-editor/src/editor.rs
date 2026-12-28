@@ -5,7 +5,7 @@ use crate::ModelEditor;
 use crate::asset_browser::{
     AssetAction, AssetBrowser, AssetDrag, AssetJobs, AssetKind, EditorAssetsPlugin, spawn_asset,
 };
-use crate::camera::{EditorCamera, add_editor_camera, editor_camera_input, screen_aspect, shown_camera};
+use crate::camera::{EditorCamera, editor_camera_input, screen_aspect, shown_camera};
 use crate::components::{MeshSource, ensure_stable_id, register_editor_components};
 use crate::files::{IoJobs, read_file_with, write_file, write_file_with};
 use crate::hierarchy::{HierarchyAction, RenameState, hierarchy_ui};
@@ -324,7 +324,7 @@ impl Plugin for EditorPlugin {
         );
         app.insert_resource(state);
         app.init_resource::<EditorHistory>();
-        add_editor_camera(app);
+        app.add_plugin(crate::EditorViewportPlugin);
         add_outlines(app);
         app.add_plugin(EditorAssetsPlugin);
         let mut tex = TextureEditor::default();

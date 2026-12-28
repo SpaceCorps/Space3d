@@ -7,9 +7,8 @@
 //! 10 Hz) against [`PlayerService`] state, so they are deterministic under a manual clock.
 
 pub mod auth;
-pub mod fleet;
-pub mod lobbies;
-pub mod matchmaker;
+pub use space3d_server_fleet::registry as fleet;
+pub use space3d_server_matchmaking::{lobbies, matchmaker};
 pub mod results;
 pub mod routes;
 pub mod schema;
@@ -30,7 +29,8 @@ use crate::security::token::{JoinClaims, KeyRing, sign};
 use parking_lot::Mutex;
 use space3d_core::{App, Stage};
 use space3d_net::{ClientId, Message, ServerEvent, WsServer};
-use space3d_replication::api::{Assignment, TicketId};
+use space3d_replication::api::{Assignment, LobbyMember, TicketId};
+use space3d_replication::protocol::handshake::MAX_TICKET;
 use space3d_replication::{MatchId, PlayerId, RoomId};
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
@@ -54,19 +54,44 @@ pub struct Limiters {
     pub guest_ip: KeyedLimiter<IpAddr>,
     /// Quick-play requests per account.
     pub quick_play: KeyedLimiter<PlayerId>,
-    /// Rooms quick play may open per account (joining an open room is not limited by it).
+    /// Rooms an account may have made, by quick play and by starting a lobby (joining an open room is not limited by
+    /// it).
     pub room_create: KeyedLimiter<PlayerId>,
+    /// Searches for a match per account: each can end in a room of its own.
+    pub matchmaking: KeyedLimiter<PlayerId>,
+    /// Rooms made by starting a lobby, per client address: accounts cost nothing to make, and a lobby of one makes a
+    /// room.
+    pub lobby_rooms_ip: KeyedLimiter<IpAddr>,
+    /// Joins of a lobby that failed, per account: codes are not to be guessed.
+    pub join_miss: KeyedLimiter<PlayerId>,
+    /// Joins of a lobby that failed, per client address.
+    pub join_miss_ip: KeyedLimiter<IpAddr>,
 }
 
 /// Quick-play requests per account per second (burst [`QUICK_PLAY_BURST`]).
 pub const QUICK_PLAY_PER_SEC: f64 = 1.0;
 /// See [`QUICK_PLAY_PER_SEC`].
 pub const QUICK_PLAY_BURST: f64 = 10.0;
-/// New rooms one account may open through quick play per minute (burst
-/// [`QUICK_PLAY_ROOMS_BURST`]): drop-in rooms outlive their creator by `empty_room_ttl`.
+/// New rooms one account may open per minute, through quick play and by starting lobbies (burst
+/// [`QUICK_PLAY_ROOMS_BURST`]): such rooms outlive their creator by `empty_room_ttl`.
 pub const QUICK_PLAY_ROOMS_PER_MIN: f64 = 6.0;
 /// See [`QUICK_PLAY_ROOMS_PER_MIN`].
 pub const QUICK_PLAY_ROOMS_BURST: f64 = 3.0;
+/// Searches for a match one account may start per minute (burst [`MATCH_SEARCHES_BURST`]): a match is a room of its
+/// own, which outlives its players by `empty_room_ttl`.
+pub const MATCH_SEARCHES_PER_MIN: f64 = 6.0;
+/// See [`MATCH_SEARCHES_PER_MIN`].
+pub const MATCH_SEARCHES_BURST: f64 = 5.0;
+/// Rooms that the lobby starts of one client address may make per minute (burst [`LOBBY_ROOMS_PER_ADDRESS_BURST`]),
+/// whatever their accounts.
+pub const LOBBY_ROOMS_PER_ADDRESS_PER_MIN: f64 = 24.0;
+/// See [`LOBBY_ROOMS_PER_ADDRESS_PER_MIN`].
+pub const LOBBY_ROOMS_PER_ADDRESS_BURST: f64 = 12.0;
+/// Joins of a lobby by one account that may fail per minute, which is also the burst: a wrong code, or a lobby that
+/// takes nobody. One client address may fail [`LOBBY_MISSES_PER_ADDRESS`] times as often.
+pub const LOBBY_MISSES_PER_MIN: f64 = 10.0;
+/// See [`LOBBY_MISSES_PER_MIN`].
+pub const LOBBY_MISSES_PER_ADDRESS: f64 = 3.0;
 
 impl Limiters {
     fn new(config: &ServerConfig) -> Self {
@@ -84,6 +109,18 @@ impl Limiters {
             guest_ip: KeyedLimiter::new(per_min * 4.0 / 60.0, per_min * 4.0, 100_000),
             quick_play: KeyedLimiter::new(QUICK_PLAY_PER_SEC, QUICK_PLAY_BURST, 100_000),
             room_create: KeyedLimiter::new(QUICK_PLAY_ROOMS_PER_MIN / 60.0, QUICK_PLAY_ROOMS_BURST, 100_000),
+            matchmaking: KeyedLimiter::new(MATCH_SEARCHES_PER_MIN / 60.0, MATCH_SEARCHES_BURST, 100_000),
+            lobby_rooms_ip: KeyedLimiter::new(
+                LOBBY_ROOMS_PER_ADDRESS_PER_MIN / 60.0,
+                LOBBY_ROOMS_PER_ADDRESS_BURST,
+                100_000,
+            ),
+            join_miss: KeyedLimiter::new(LOBBY_MISSES_PER_MIN / 60.0, LOBBY_MISSES_PER_MIN, 100_000),
+            join_miss_ip: KeyedLimiter::new(
+                LOBBY_MISSES_PER_MIN * LOBBY_MISSES_PER_ADDRESS / 60.0,
+                LOBBY_MISSES_PER_MIN * LOBBY_MISSES_PER_ADDRESS,
+                100_000,
+            ),
         }
     }
 }
@@ -234,7 +271,7 @@ impl PlayerService {
     ) -> Assignment {
         let now = self.now_ms();
         let exp = now + self.config.player_service.join_ticket_ttl.as_millis() as i64;
-        let claims = JoinClaims {
+        let mut claims = JoinClaims {
             player,
             display_name: display_name.to_owned(),
             team,
@@ -246,13 +283,38 @@ impl PlayerService {
             exp_ms: exp,
             extra,
         };
+        let mut join_ticket = sign(&self.keys, &claims);
+        // A `Hello` takes no longer ticket, and it is the rosters that grow with a match (about 70 players fill one).
+        // Then the ticket has the teams without their players: the game server has those from `PrepareRoom`, and the
+        // player's own team is in the ticket all the same.
+        if join_ticket.len() > MAX_TICKET {
+            claims.spec.teams.iter_mut().for_each(Vec::clear);
+            join_ticket = sign(&self.keys, &claims);
+        }
         Assignment {
             server_url: server.registration.public_url.clone(),
             server_id: server.registration.server_id.clone(),
             room_id: spec.room_id,
-            join_ticket: sign(&self.keys, &claims),
+            join_ticket,
             expires_ms: exp,
         }
+    }
+
+    /// A ticket for a member of a lobby into its room: on no team, though the spec lists the members (a lobby is friends,
+    /// not a side), and with their rating, as quick play's and a match's have it.
+    fn lobby_ticket(
+        &self,
+        lobby_id: &str,
+        member: &LobbyMember,
+        server: &fleet::ServerRecord,
+        spec: &RoomSpec,
+    ) -> Assignment {
+        let rating = self.lobbies.lock().rating(lobby_id, member.player_id);
+        let extra = rating.map_or(
+            serde_json::Value::Null,
+            |rating| serde_json::json!({ "rating": rating }),
+        );
+        self.issue_ticket(member.player_id, &member.display_name, server, spec, None, extra)
     }
 
     fn ticket_reserve_ms(&self) -> i64 {
@@ -359,14 +421,14 @@ impl PlayerService {
         Some(target)
     }
 
-    /// Quick play for `player`: the fullest open room of `mode` with a free seat, else a fresh
+    /// Quick play for `player`: the fullest open room of `mode` without teams with a free seat, else a fresh
     /// one (capacity and params from the queue with that mode) on a server that hosts the mode.
     /// Finding and allocating happen under one fleet lock, so concurrent quick plays fill one
     /// new room instead of each opening their own. The seat is reserved for `player`, and a
     /// player holds at most one such reservation (a new quick play releases the previous one);
     /// opening a fresh room also takes a token of the per-account room budget.
     ///
-    /// A persistent room of the mode with a free seat that is on the move comes before a fresh
+    /// A persistent room of the mode, without teams, with a free seat that is on the move comes before a fresh
     /// room (see [`fleet::FleetRegistry::displaced_room_for`]): while it is handed off the
     /// answer is [`QuickPlayRefusal::RoomMoving`] (ask again shortly), and once it was handed
     /// off or lost with its server it is restored elsewhere ([`Self::restore_room`]) and the
@@ -382,7 +444,7 @@ impl PlayerService {
         let reserve = self.ticket_reserve_ms();
         let (found, fresh) = {
             let mut fleet = self.fleet.lock();
-            let open = fleet.open_room_for(mode, build, 1, now, reserve);
+            let open = fleet.open_drop_in_room(mode, build, 1, now, reserve);
             let displaced = match open {
                 Some(_) => None,
                 None => fleet.displaced_room_for(mode, build, 1, now),
@@ -394,7 +456,7 @@ impl PlayerService {
                     self.restore_room(&mut fleet, room, "quick play")
                         .ok_or(QuickPlayRefusal::NoCapacity)?;
                     let open = fleet
-                        .open_room_for(mode, build, 1, now, reserve)
+                        .open_drop_in_room(mode, build, 1, now, reserve)
                         .ok_or(QuickPlayRefusal::NoCapacity)?;
                     (open, false)
                 }

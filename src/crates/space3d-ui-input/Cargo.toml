@@ -1,0 +1,16 @@
+[package]
+name = "space3d-ui-input"
+description = "Space3d keyboard, IME, pointer and touch translation for egui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-input.workspace = true
+egui.workspace = true
+
+[dev-dependencies]
+winit.workspace = true

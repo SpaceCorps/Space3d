@@ -1,9 +1,9 @@
-//! What C# asks: sign in, sign out, where the sign-in stands, the player's saved data and name, and leaderboards. `Net`
-//! of the C# library makes these.
+//! What C# asks: sign in, look for a match, make or join a lobby, sign out, where the sign-in stands, the player's
+//! saved data and name, and leaderboards. `Net` of the C# library makes these.
 
-use crate::Address;
 use crate::saves::{Answer, Found, Saves, What, Who};
-use crate::way::{Build, Target, Way};
+use crate::way::{Build, Goal, Target, Way};
+use crate::{Address, clean_name};
 use space3d_core::SystemCtx;
 use space3d_dotnet_host::{Bridge, Extension, Reader, Writer};
 use space3d_dotnet_wire as wire;
@@ -12,6 +12,9 @@ use space3d_replication::client::NetClient;
 
 /// The longest reason that C# is told. A server's text can be in it, and an answer has room for 64 KiB.
 pub(crate) const MOST_WHY: usize = 1024;
+/// The most players of a lobby, as the service has it, and the longest code of one that C# is told.
+const MOST_MEMBERS: usize = 256;
+const MOST_CODE: usize = 64;
 
 pub(crate) struct Requests;
 
@@ -23,17 +26,31 @@ impl Extension for Requests {
 
     fn command(&mut self, ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
         match op {
-            wire::NET_SIGN_IN => {
+            wire::NET_SIGN_IN | wire::NET_MATCH | wire::NET_HOST | wire::NET_JOIN => {
                 let mut text = || Some(words.text()?.to_owned());
+                // The last text is the mode, or for a join the code.
+                let (url, name, profile, folder, last) = (text()?, text()?, text()?, text()?, text()?);
+                let (mode, goal) = match op {
+                    wire::NET_MATCH => (last, Goal::Match),
+                    wire::NET_HOST => (last, Goal::Host(u16::try_from(words.u32()?).unwrap_or(u16::MAX))),
+                    wire::NET_JOIN => (String::new(), Goal::Join(last)),
+                    _ => (last, Goal::Play),
+                };
                 let target = Target {
-                    url: text()?,
-                    name: text()?,
-                    profile: text()?,
-                    folder: text()?,
-                    mode: text()?,
+                    url,
+                    name,
+                    profile,
+                    folder,
+                    mode,
+                    goal,
                 };
                 start(ctx, target);
             }
+            wire::NET_READY => {
+                let ready = words.u32()? != 0;
+                ctx.resources.get_mut::<Way>()?.ready(ready);
+            }
+            wire::NET_START_LOBBY => ctx.resources.get_mut::<Way>()?.start_lobby(),
             wire::NET_SIGN_OUT => sign_out(ctx),
             wire::NET_LOAD | wire::NET_SAVE => {
                 let who = who(&mut words)?;
@@ -76,6 +93,7 @@ impl Extension for Requests {
     ) -> Option<Result<(), String>> {
         let done = match op {
             wire::NET_ACCOUNT => account(ctx, reply),
+            wire::NET_LOBBY_STATE => lobby(ctx, reply),
             wire::NET_DATA => data(ctx, reply),
             _ => return None,
         };
@@ -125,6 +143,30 @@ fn data(ctx: &mut SystemCtx, reply: &mut Writer) -> Option<()> {
             reply.u32(wire::DATA_FAILED);
             reply.text(&why);
         }
+    }
+    Some(())
+}
+
+/// Who is in the lobby that the player is in.
+fn lobby(ctx: &mut SystemCtx, reply: &mut Writer) -> Option<()> {
+    let way = ctx.resources.get::<Way>()?;
+    let Some(lobby) = way.lobby() else {
+        reply.u32(0);
+        return Some(());
+    };
+    let (state, me) = (lobby.state(), lobby.me());
+    reply.u32(1);
+    reply.text(&state.code[..state.code.floor_char_boundary(MOST_CODE)]);
+    reply.u32((state.host == me).into());
+    reply.u32(state.max_players.into());
+    long(reply, me.0);
+    let members = &state.members[..state.members.len().min(MOST_MEMBERS)];
+    reply.u32(members.len() as u32);
+    for member in members {
+        long(reply, member.player_id.0);
+        reply.u32(member.ready.into());
+        reply.u32((member.player_id == state.host).into());
+        reply.text(&clean_name(&member.display_name));
     }
     Some(())
 }
@@ -183,12 +225,16 @@ fn account(ctx: &mut SystemCtx, reply: &mut Writer) -> Option<()> {
     let status = match (view.owns && !view.gave_up, view.returning) {
         (false, _) => wire::NET_OFFLINE,
         (true, true) => wire::NET_RECONNECTING,
+        (true, false) if view.lobby.is_some() => wire::NET_LOBBY,
+        (true, false) if view.searching => wire::NET_SEARCHING,
         (true, false) => wire::NET_CONNECTING,
     };
     reply.u32(view.owns.into());
     reply.u32(status);
     reply.text(&view.why[..view.why.floor_char_boundary(MOST_WHY)]);
     reply.text(view.name);
+    reply.floats(&[view.waited]);
+    reply.u32(view.lobby.unwrap_or(0));
     Some(())
 }
 

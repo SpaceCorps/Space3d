@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The version of this interface. C# refuses another one.
-pub const ABI: u32 = 3;
+pub const ABI: u32 = 5;
 
 /// What [`LoadedFn`] is told: the value is there, nothing is saved, or it could not be read.
 pub const LOADED_VALUE: u32 = 0;
@@ -26,6 +26,24 @@ pub struct RoomInfo {
     pub seed: u64,
     pub tick_hz: f64,
     pub max_players: u32,
+    /// The room's mode, `mode_len` bytes of UTF-8.
+    pub mode: *const u8,
+    pub mode_len: u32,
+    /// 1 for the room of a lobby: its players gathered by a code.
+    pub lobby: u32,
+}
+
+/// A mode of the game, as a `[NetMode]` of it says.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct ModeEntry {
+    /// The name, `name_len` bytes of UTF-8: 1 to 32 of `A-Z a-z 0-9 _ . -`.
+    pub name: *const u8,
+    pub name_len: u32,
+    /// The teams of a room; 0: none, and its players are each on their own.
+    pub teams: u32,
+    /// The players of a team, or of a room without teams.
+    pub team_size: u32,
 }
 
 /// One line of the results of a match ([`s3ds_end_match`]).
@@ -91,8 +109,9 @@ pub type LoadedFn = unsafe extern "C" fn(
     error_room: u32,
 ) -> u32;
 
-/// What the C# program gives: the protocol of its game and functions into it. The protocol is only read by
-/// [`crate::CsGame::new`]; the functions and `context` have to be valid for as long as the server runs.
+/// What the C# program gives: the protocol and the modes of its game, and functions into it. The protocol and the
+/// modes are only read by [`crate::CsGame::new`]; the functions and `context` have to be valid for as long as the
+/// server runs.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct Callbacks {
@@ -111,6 +130,9 @@ pub struct Callbacks {
     pub loaded: LoadedFn,
     /// Its context is [`Self::context`]: the movement is the same in every room.
     pub movement: MoveFn,
+    /// The modes of the game, `mode_count` of them; with none it has the one mode "play", of 16 players.
+    pub modes: *const ModeEntry,
+    pub mode_count: u32,
 }
 
 /// The version of the interface ([`ABI`]).

@@ -5,6 +5,12 @@ using System.Runtime.CompilerServices;
 namespace Space3d;
 
 /// <summary>
+/// A mode of a game. <paramref name="Teams"/> 0: its players are on no team, and <paramref name="TeamSize"/> is how
+/// many a room takes.
+/// </summary>
+internal readonly record struct NetModeSpec(string Name, int Teams, int TeamSize);
+
+/// <summary>
 /// The protocol of a game, read from its dll: the input, the replicated structs, the messages and the movement
 /// functions, in one order on every runtime. Server and client build it from the same dll, and the engine registers
 /// each thing under a hash of its layout (src/crates/space3d-dotnet-schema), so two different builds of a game do not
@@ -27,6 +33,8 @@ internal sealed class NetProtocol
     public required NetMovement[] Movements { get; init; }
     /// <summary>What the engine reads.</summary>
     public byte[] Description { get; private set; } = [];
+    /// <summary>The <see cref="NetModeAttribute"/>s of the room; the server library gets them beside the description.</summary>
+    public NetModeSpec[] Modes { get; private set; } = [];
 
     static readonly ConditionalWeakTable<Assembly, NetProtocol> read = new();
 
@@ -131,7 +139,39 @@ internal sealed class NetProtocol
 
         var protocol = new NetProtocol { Room = room, Input = input, States = state, Messages = message, Movements = movements };
         protocol.Description = protocol.Describe();
+        protocol.Modes = ModesOf(room);
         return protocol;
+    }
+
+    /// <summary>The most players of a room.</summary>
+    public const int MostPlayers = 1024;
+
+    /// <summary>Whether a mode may be named so, as the player service takes it.</summary>
+    public static bool IsModeName(string? mode) =>
+        mode is { Length: >= 1 and <= 32 } && mode.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
+
+    static NetModeSpec[] ModesOf(Type room)
+    {
+        var modes = room.GetCustomAttributes<NetModeAttribute>().Select(about =>
+        {
+            var name = $"[NetMode(\"{about.Mode}\")] of {room.Name}";
+            if (!IsModeName(about.Mode))
+                throw new InvalidOperationException($"{name}: a mode is named with 1 to 32 of A-Z a-z 0-9 _ . -");
+            var (players, teams, size) = (about.Players, about.Teams, about.TeamSize);
+            if (players < 0 || teams < 0 || size < 0)
+                throw new InvalidOperationException($"{name}: Players, Teams and TeamSize are not negative.");
+            if (players > 0 && (teams > 0 || size > 0))
+                throw new InvalidOperationException($"{name} has both Players and teams: give Players, or Teams and TeamSize.");
+            if ((teams > 0) != (size > 0))
+                throw new InvalidOperationException($"{name}: Teams and TeamSize go together.");
+            if (teams == 0) size = players > 0 ? players : 16;
+            if ((long)Math.Max(teams, 1) * size > MostPlayers)
+                throw new InvalidOperationException($"{name}: a room takes at most {MostPlayers} players.");
+            return new NetModeSpec(about.Mode, teams, size);
+        }).ToArray();
+        if (modes.GroupBy(mode => mode.Name).FirstOrDefault(group => group.Count() > 1) is { } twice)
+            throw new InvalidOperationException($"{room.Name} has two [NetMode(\"{twice.Key}\")].");
+        return modes;
     }
 
     static Type[] Marked<T>(Type[] types) where T : Attribute

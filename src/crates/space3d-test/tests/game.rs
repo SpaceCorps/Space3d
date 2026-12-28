@@ -6,7 +6,7 @@
 //! screenshot (`tests/__screenshots__/mini_game/*.png`), on determinism and on budgets.
 
 use space3d_core::prelude::*;
-use space3d_platform::{ActionMap, ActionState, Binding, GamepadAxis, InputPlugin, KeyCode, TouchPhase};
+use space3d_input::{ActionMap, ActionState, Binding, GamepadAxis, InputPlugin, KeyCode, TouchPhase};
 use space3d_render::{Camera3d, DirectionalLight, Material, Mesh3d, RenderAssets, RenderPlugin};
 use space3d_test::prelude::*;
 use space3d_test::{InputEvent, world_hash};

@@ -1,14 +1,34 @@
 /// <summary>
-/// The arena as a player sees it: walk with the arrow keys or WASD, greet the others with Space. It needs the
-/// game's server (`Space3d.Server` with this game); see src/dotnet/README.md. With an account it counts the visits and
-/// shows how it stands on the leaderboard of greetings.
+/// The arena as a player sees it: walk with the arrow keys or WASD, greet the others with Space, look for a duel with
+/// one other player with M. Friends gather by a code: H makes a lobby, J types the code of one (up and down choose the
+/// letter, left and right the place) and Enter goes into it. In a lobby Enter says ready, and once two or more are in it
+/// and all of them are, its host's program starts it; L leaves. It needs the game's server (`Space3d.Server` with this
+/// game); see src/dotnet/README.md. With an account it counts the visits, shows how it stands on the leaderboard of
+/// greetings, finds duels and gathers in lobbies.
 /// </summary>
 public sealed class Arena : Game
 {
+    /// <summary>The letters of a lobby's code: no I, O, 0 or 1, which are read as one another.</summary>
+    const string Letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
     /// <summary>Where each thing was first seen, until it walked away from there.</summary>
     readonly Dictionary<Entity, Vector3> still = [];
     readonly Dictionary<Entity, int> greetings = [];
     readonly List<string> lines = [];
+    /// <summary>Whether the player asked for a duel or a lobby, and is not back in the arena since it ended.</summary>
+    bool away;
+    /// <summary>Why the player is back in the arena, shown until <see cref="until"/>.</summary>
+    string back = "";
+    float until;
+    /// <summary>The code that is being typed, each letter as its place in <see cref="Letters"/>, or null.</summary>
+    int[]? code;
+    /// <summary>The letter of it that up and down change.</summary>
+    int place;
+    /// <summary>Whether the player said that they are ready.</summary>
+    bool ready;
+    /// <summary>The lobby as it was said last, and whether everybody was ready in it.</summary>
+    NetLobby? lobby;
+    bool allReady;
 
     int Greetings(Entity thing) => greetings.TryGetValue(thing, out var count) ? count : 0;
 
@@ -16,13 +36,35 @@ public sealed class Arena : Game
     {
         Input.Stick("walk", Keys.Wasd, Keys.Arrows);
         Input.Button("greet", Key.Space);
+        Input.Button("duel", Key.KeyM);
+        Input.Button("host", Key.KeyH);
+        Input.Button("join", Key.KeyJ);
+        Input.Button("enter", Key.Enter);
+        Input.Button("leave", Key.KeyL);
+        Input.Button("up", Key.ArrowUp, Key.KeyW);
+        Input.Button("down", Key.ArrowDown, Key.KeyS);
+        Input.Button("left", Key.ArrowLeft, Key.KeyA);
+        Input.Button("right", Key.ArrowRight, Key.KeyD);
     }
 
     public override void Start()
     {
         Light.Ambient(new Colour(0.65f, 0.75f, 1f), 0.35f);
-        Net.Input(() => new Walk { Stick = Input.Stick("walk") });
-        Net.OnStatus(status => Log.Info($"arena: {status} {Net.Why}".TrimEnd()));
+        // Nobody walks while a code is typed with the same keys.
+        Net.Input(() => new Walk { Stick = code == null ? Input.Stick("walk") : default });
+        Net.OnStatus(status =>
+        {
+            Log.Info($"arena: {status} {Net.Why}".TrimEnd());
+            // A search that found nobody, a duel that is over and a lobby that closed leave the player nowhere: back to
+            // the arena.
+            if (status == NetStatus.Offline && away)
+            {
+                away = false;
+                // Kept to be shown: Connect goes on at once, and Net.Why is of the way back then.
+                (back, until) = (Net.Why, Time.Now + 5);
+                Net.Connect();
+            }
+        });
         Net.OnCame(thing =>
         {
             var mine = Net.IsMine(thing);
@@ -64,7 +106,9 @@ public sealed class Arena : Game
 
     public override void Tick()
     {
-        if (Input.Pressed("greet") && Net.Me is { } me) Net.Send(new Greet { Words = $"hello from {me.Name}" });
+        if (code != null) Type(code);
+        else Press();
+        if (Net.Lobby != lobby) Gathered(Net.Lobby);
         foreach (var thing in Net.Things)
         {
             if (still.TryGetValue(thing, out var from) && Vector3.Distance(from, thing.Position) > 1)
@@ -79,7 +123,88 @@ public sealed class Arena : Game
                 Log.Info($"arena: {thing.Name} greeted {count} times");
             }
         }
-        var score = string.Join("    ", Net.Things.Select(thing => $"{thing.Name} {Greetings(thing)}"));
-        Ui.Text("score", Net.Online ? score : $"{Net.Status}  {Net.Why}", Corner.TopLeft, 24);
+        Ui.Text("score", Time.Now < until ? $"{back}\n{Top()}" : Top(), Corner.TopLeft, 24);
+    }
+
+    /// <summary>What the keys do, while no code is typed.</summary>
+    void Press()
+    {
+        if (Input.Pressed("greet") && Net.Online && Net.Me is { } me)
+            Net.Send(new Greet { Words = $"hello from {me.Name}" });
+        if (lobby == null)
+        {
+            // A duel and the room of a lobby are rooms of their own: this one is left for them.
+            if (Input.Pressed("duel"))
+            {
+                Away();
+                Net.Match("duel");
+            }
+            if (Input.Pressed("host"))
+            {
+                Away();
+                // In the room of an earlier lobby, the same again would change nothing.
+                Net.Leave();
+                Net.Host();
+            }
+            if (Input.Pressed("join")) (code, place) = (new int[6], 0);
+        }
+        // Said before the lobby is there, it counts too.
+        if (Input.Pressed("enter") && away && !Net.Online) Net.Ready(ready = !ready);
+        if (Input.Pressed("leave") && away)
+        {
+            away = false;
+            Net.Connect();
+        }
+    }
+
+    void Away() => (away, ready, until) = (true, false, 0);
+
+    /// <summary>A code, typed without letter keys: up and down choose the letter, left and right the place.</summary>
+    void Type(int[] typed)
+    {
+        if (Input.Pressed("up")) typed[place] = (typed[place] + 1) % Letters.Length;
+        if (Input.Pressed("down")) typed[place] = (typed[place] + Letters.Length - 1) % Letters.Length;
+        if (Input.Pressed("right")) place = (place + 1) % typed.Length;
+        if (Input.Pressed("left")) place = (place + typed.Length - 1) % typed.Length;
+        if (Input.Pressed("join")) code = null;
+        else if (Input.Pressed("enter"))
+        {
+            code = null;
+            Away();
+            Net.Join(string.Concat(typed.Select(letter => Letters[letter])));
+        }
+    }
+
+    /// <summary>The lobby changed, or is no more.</summary>
+    void Gathered(NetLobby? now)
+    {
+        lobby = now;
+        var all = now != null && now.Players.Count > 1 && now.Players.All(one => one.Ready);
+        if (now != null)
+        {
+            Log.Info($"arena: lobby {now.Code}: {string.Join(", ", now.Players.Select(Said))}");
+            if (ready) Net.Ready(true);
+            // Once, when the last of them says so: a start that fails is tried again when somebody says ready anew.
+            if (all && !allReady && now.Hosting) Net.StartLobby();
+        }
+        allReady = all;
+    }
+
+    static string Said(NetLobbyPlayer one) =>
+        $"{one.Player.Name}{(one.Host ? " (host)" : "")}{(one.Ready ? " is ready" : "")}";
+
+    /// <summary>What the top left says.</summary>
+    string Top()
+    {
+        if (code != null)
+        {
+            var typed = code.Select((letter, at) => at == place ? $"[{Letters[letter]}]" : $" {Letters[letter]} ");
+            return $"code {string.Concat(typed)}\nup and down, left and right, Enter goes in, J does not";
+        }
+        if (lobby != null)
+            return $"lobby {lobby.Code}\n{string.Join('\n', lobby.Players.Select(Said))}\nEnter: ready   L: leave\n{Net.Why}";
+        if (Net.Status == NetStatus.Searching) return $"looking for a duel, {Net.Waited:0} s";
+        if (!Net.Online) return $"{Net.Status}  {Net.Why}";
+        return string.Join("    ", Net.Things.Select(thing => $"{thing.Name} {Greetings(thing)}"));
     }
 }

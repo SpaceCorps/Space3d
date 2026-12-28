@@ -1,0 +1,12 @@
+[package]
+name = "space3d-story-data"
+description = "Space3d story definitions, grouping and parameter values for headless and interactive hosts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+serde.workspace = true

@@ -29,68 +29,7 @@ use crate::{LinkId, NetClientId};
 use space3d_core::{Resources, SystemCtx, TickRate};
 use std::time::Duration;
 
-/// Deterministic token bucket (time injected by the caller).
-#[derive(Clone, Debug)]
-pub struct TokenBucket {
-    rate: f64,
-    burst: f64,
-    tokens: f64,
-    last: Duration,
-}
-
-impl TokenBucket {
-    /// `rate` per second with `burst` capacity (starts full).
-    pub fn new(rate: f64, burst: f64) -> Self {
-        Self {
-            rate,
-            burst,
-            tokens: burst,
-            last: Duration::ZERO,
-        }
-    }
-
-    /// Start counting at `now` (avoids a refill burst from time zero).
-    pub fn starting_at(mut self, now: Duration) -> Self {
-        self.last = now;
-        self
-    }
-
-    /// Take `n` tokens at `now`; `false` if not enough.
-    pub fn take(&mut self, now: Duration, n: f64) -> bool {
-        let dt = now.saturating_sub(self.last).as_secs_f64();
-        self.last = now.max(self.last);
-        // Only time that passed caps at the burst: see `refill_waited`.
-        if dt > 0.0 {
-            self.tokens = (self.tokens + dt * self.rate).min(self.burst);
-        }
-        if self.tokens >= n {
-            self.tokens -= n;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Refill at `now` when what is taken next may have waited `waited` for a late tick: the
-    /// refill of that time goes on top of the burst, until time passes again.
-    fn refill_waited(&mut self, now: Duration, waited: Duration) {
-        let dt = now.saturating_sub(self.last).as_secs_f64();
-        self.last = now.max(self.last);
-        let cap = self.burst + waited.as_secs_f64() * self.rate;
-        self.tokens = (self.tokens + dt * self.rate).min(cap);
-    }
-
-    /// Tokens currently available (without refilling).
-    pub fn tokens(&self) -> f64 {
-        self.tokens
-    }
-
-    /// Give back `n` tokens taken for an attempt that turned out not to count (capped at the
-    /// burst).
-    pub fn refund(&mut self, n: f64) {
-        self.tokens = (self.tokens + n).min(self.burst);
-    }
-}
+pub use space3d_server_admission::TokenBucket;
 
 /// Per-link inbound limits (internal to the replication builder).
 #[derive(Clone, Debug)]
@@ -916,19 +855,6 @@ mod tests {
             .filter(|i| l.packets.take(MS(*i * 1000 / 128), 1.0))
             .count();
         assert_eq!(passed, 1000, "one packet per 128 Hz tick always passes");
-    }
-
-    #[test]
-    fn token_bucket_refills() {
-        let mut b = TokenBucket::new(10.0, 2.0);
-        assert!(b.take(Duration::ZERO, 1.0));
-        assert!(b.take(Duration::ZERO, 1.0));
-        assert!(!b.take(Duration::ZERO, 1.0));
-        assert!(b.take(Duration::from_millis(100), 1.0));
-        assert!(!b.take(Duration::from_millis(100), 1.0));
-        // Never exceeds the burst.
-        assert!(b.take(Duration::from_secs(100), 2.0));
-        assert!(!b.take(Duration::from_secs(100), 1.0));
     }
 
     /// A sub-second resume window is advertised as one second, not zero (a client reads zero as

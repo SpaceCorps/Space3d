@@ -22,7 +22,7 @@
 //! # A game testing itself
 //! ```no_run
 //! use space3d_core::prelude::*;
-//! use space3d_platform::{ActionMap, ActionState, Binding, KeyCode};
+//! use space3d_input::{ActionMap, ActionState, Binding, KeyCode};
 //! use space3d_test::prelude::*;
 //!
 //! struct Player;
@@ -52,8 +52,7 @@ pub mod determinism;
 pub mod env;
 pub mod gpu;
 pub use space3d_test_image::image_io;
-pub mod input;
-mod keys;
+pub use space3d_test_input as input;
 pub mod perf;
 pub mod report;
 pub mod screenshot;

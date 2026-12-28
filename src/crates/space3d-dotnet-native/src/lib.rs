@@ -15,6 +15,7 @@ mod window;
 pub use net::NetSetup;
 
 use space3d::platform::TouchPhase;
+use space3d::platform::touch_pointer::TouchMouse;
 use space3d::prelude::*;
 use space3d_dotnet_host::{Bridge, BridgePlugin, Counts, Rules, press};
 use space3d_dotnet_rows::Slot;
@@ -140,17 +141,55 @@ pub unsafe extern "C" fn s3d_mouse(app: *mut App, x: f32, y: f32) {
     input.inject_mouse_move(Vec2::new(x, y));
 }
 
-/// A finger comes down (0), moves (1) or goes up (2) before the next step.
+/// The finger of this number comes down (0), moves (1) or goes up (2) before the next step. It goes the way of a
+/// finger on a window, so it is the mouse too after `s3d_touch_mouse`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn s3d_finger(app: *mut App, what: u32, x: f32, y: f32) {
+pub unsafe extern "C" fn s3d_finger(app: *mut App, finger: u32, what: u32, x: f32, y: f32) {
     let phase = match what {
         0 => TouchPhase::Started,
         1 => TouchPhase::Moved,
         _ => TouchPhase::Ended,
     };
     // SAFETY: see the top.
-    let input = unsafe { &mut *app }.resources.expect_mut::<Input>();
-    input.inject_touch(1, phase, Vec2::new(x, y));
+    let app = unsafe { &mut *app };
+    app.resources.scope::<TouchMouse, _>(|resources, touch| {
+        touch.touch(resources.expect_mut::<Input>(), finger.into(), phase, Vec2::new(x, y));
+    });
+}
+
+/// Whether fingers are the mouse too (1), as in a phone's app, or not (0), as on a desktop.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3d_touch_mouse(app: *mut App, on: u32) {
+    // SAFETY: see the top.
+    let app = unsafe { &mut *app };
+    app.resources.expect_mut::<TouchMouse>().enabled = on != 0;
+}
+
+/// Pretend that the app left the screen (1) or came back (0), as on a phone, for the C# tests.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3d_background(app: *mut App, away: u32) {
+    // SAFETY: see the top.
+    let app = unsafe { &mut *app };
+    space3d::core::BackgroundHooks::run_all(&mut app.world, &mut app.resources, away != 0);
+}
+
+/// Where the button on the screen of `action` is: its middle, x then y in pixels, to `to`. 0 when it has none that
+/// a frame has placed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn s3d_button(app: *mut App, action: u32, to: *mut f32) -> u32 {
+    // SAFETY: see the top.
+    let buttons = &bridge(unsafe { &mut *app }).buttons;
+    let Some([min, max]) = buttons
+        .of(action)
+        .map(|button| button.rect())
+        .filter(|[min, max]| min != max)
+    else {
+        return 0;
+    };
+    let middle = (min + max) / 2.0;
+    // SAFETY: C# has room for two numbers.
+    unsafe { to.cast::<[f32; 2]>().write_unaligned(middle.to_array()) };
+    1
 }
 
 /// A direct call from C#, see `space3d_dotnet_host::call`.
