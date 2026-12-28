@@ -6614,6 +6614,7 @@ dependencies = [
  "space3d-scene",
  "space3d-server",
  "space3d-server-load",
+ "space3d-server-matchmaking",
  "space3d-server-ops",
  "space3d-server-security",
  "space3d-tasks",
@@ -6640,6 +6641,16 @@ dependencies = [
  "space3d-net",
  "space3d-replication",
  "space3d-tasks",
+]
+
+[[package]]
+name = "space3d-server-matchmaking"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "space3d-replication",
+ "space3d-server-security",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

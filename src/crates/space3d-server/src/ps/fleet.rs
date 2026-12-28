@@ -77,41 +77,7 @@ impl ServerRecord {
 /// `(region, state) → servers` and `region → free seats` (see [`FleetRegistry::census`]).
 pub type Census = (BTreeMap<(String, &'static str), usize>, BTreeMap<String, u64>);
 
-/// A game build: which game servers can host a room (or a client). Empty `game_id` / zero
-/// `schema_hash` match any server.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Build {
-    /// `GameDefinition::game_id`.
-    pub game_id: String,
-    /// Replication schema hash.
-    pub schema_hash: u64,
-}
-
-impl Build {
-    /// A specific build.
-    pub fn new(game_id: &str, schema_hash: u64) -> Self {
-        Self {
-            game_id: game_id.to_owned(),
-            schema_hash,
-        }
-    }
-
-    /// The build a server registered with.
-    pub fn of(registration: &ServerRegistration) -> Self {
-        Self::new(&registration.game_id, registration.schema_hash)
-    }
-
-    /// Whether a server registered with `registration` can host this build.
-    pub fn accepts(&self, registration: &ServerRegistration) -> bool {
-        self.accepts_build(&Self::of(registration))
-    }
-
-    /// Whether a server (or a room) of build `other` can host this build.
-    pub fn accepts_build(&self, other: &Build) -> bool {
-        (self.game_id.is_empty() || other.game_id == self.game_id)
-            && (self.schema_hash == 0 || other.schema_hash == self.schema_hash)
-    }
-}
+pub use space3d_server_matchmaking::Build;
 
 /// A room known to the player service.
 #[derive(Clone, Debug, PartialEq)]

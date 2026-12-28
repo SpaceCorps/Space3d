@@ -149,6 +149,74 @@ impl Room {
     }
 }
 
+fn disconnect_packet() -> Vec<u8> {
+    use space3d_replication::protocol::{PacketKind, encode_handshake, handshake::Disconnect};
+    encode_handshake(
+        PacketKind::Disconnect,
+        &Disconnect::new(DisconnectCode::Leave, "leaving", false),
+    )
+}
+
+#[test]
+fn orderly_leave_can_follow_the_socket_liveness_poll() {
+    use space3d_replication::protocol::control::ControlMsg;
+    let mut leave = DataWriter::new(None, None, Tick::ZERO);
+    leave.block_bytes(ChannelId::Control, &postcard::to_stdvec(&ControlMsg::Leave).unwrap());
+    for packet in [leave.finish(), disconnect_packet()] {
+        let mut r = Room::new();
+        let tx = r.join(1, "alice");
+        tx.close(CloseCode::NORMAL, "socket closed");
+        r.tick();
+        assert_eq!(r.net().connected_count(), 0);
+        assert_eq!(r.net().clients().len(), 1);
+        r.send(1, packet);
+        r.tick();
+        assert!(r.net().clients().is_empty());
+        assert_eq!(r.net().room_stats().disconnects_with(DisconnectCode::Leave), 1);
+        {
+            let mut reader = EventReader::default();
+            let mut departures = reader.read(r.app.resources.expect::<Events<PlayerLeft>>());
+            assert_eq!(departures.next().unwrap().reason, LeaveReason::Left);
+            assert!(departures.next().is_none());
+        }
+
+        // Reusing the freed slot must not route a duplicate leave to the new player.
+        r.join(2, "bob");
+        r.send(1, disconnect_packet());
+        r.tick();
+        assert_eq!(r.net().connected_count(), 1);
+    }
+}
+
+#[test]
+fn late_packets_cannot_release_a_replacement_or_pass_the_close_event() {
+    let mut r = Room::new();
+    let tx = r.join(1, "alice");
+    tx.close(CloseCode::NORMAL, "lost");
+    r.tick();
+    r.send(1, empty_data());
+    r.send(1, vec![0xff]);
+    r.tick();
+    assert!(matches!(r.net().clients()[0].state, SlotState::Disconnected { .. }));
+    let replacement = r.join(2, "alice");
+    r.send(1, disconnect_packet());
+    r.tick();
+    assert_eq!(r.net().connected_count(), 1);
+    replacement.close(CloseCode::NORMAL, "lost");
+    r.tick();
+    assert!(
+        r.tx.try_send(RoomInbound::Closed {
+            link: LinkId(2),
+            reason: "lost".into()
+        })
+        .is_ok()
+    );
+    r.send(2, disconnect_packet());
+    r.tick();
+    assert_eq!(r.net().room_stats().links_lost, 2);
+    assert!(matches!(r.net().clients()[0].state, SlotState::Disconnected { .. }));
+}
+
 /// An empty (valid) Data packet.
 fn empty_data() -> Vec<u8> {
     DataWriter::new(None, None, Tick(0)).finish()

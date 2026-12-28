@@ -8,8 +8,7 @@
 
 pub mod auth;
 pub mod fleet;
-pub mod lobbies;
-pub mod matchmaker;
+pub use space3d_server_matchmaking::{lobbies, matchmaker};
 pub mod results;
 pub mod routes;
 pub mod schema;

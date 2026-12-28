@@ -104,6 +104,7 @@ space3d-replication-transport = { path = "src/crates/space3d-replication-transpo
 space3d-replication = { path = "src/crates/space3d-replication" }
 space3d-server = { path = "src/crates/space3d-server" }
 space3d-server-load = { path = "src/crates/space3d-server-load" }
+space3d-server-matchmaking = { path = "src/crates/space3d-server-matchmaking" }
 space3d-server-ops = { path = "src/crates/space3d-server-ops" }
 space3d-server-admission = { path = "src/crates/space3d-server-admission" }
 space3d-server-security = { path = "src/crates/space3d-server-security", default-features = false }

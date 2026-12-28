@@ -21,41 +21,7 @@ use space3d_replication::api::PlayerDataEntry;
 use space3d_replication::{PlayerId, RoomId};
 use std::sync::Arc;
 
-/// Capacity advertised by a game server.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Capacity {
-    /// Room cap.
-    pub max_rooms: u32,
-    /// Player cap.
-    pub max_players: u32,
-}
-
-/// `FleetUp::Register` payload.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ServerRegistration {
-    /// Fleet bearer token (checked in constant time).
-    pub token: String,
-    /// Server id (tickets are bound to it).
-    pub server_id: String,
-    /// Region.
-    pub region: String,
-    /// Client-facing `/play` URL.
-    pub public_url: String,
-    /// Game id.
-    pub game_id: String,
-    /// Build string.
-    pub build: String,
-    /// Wire protocol version.
-    pub protocol: u16,
-    /// Schema hash of the game protocol (allocation only matches compatible servers).
-    pub schema_hash: u64,
-    /// Capacity.
-    pub capacity: Capacity,
-    /// Modes this server hosts (`GameDefinition::modes`); empty = any mode. Quick play and
-    /// lobbies only create rooms of a mode on servers that list it.
-    #[serde(default)]
-    pub modes: Vec<String>,
-}
+pub use space3d_server_matchmaking::{Capacity, ServerRegistration};
 
 /// Load report.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

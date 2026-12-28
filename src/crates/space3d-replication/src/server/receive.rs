@@ -333,6 +333,7 @@ fn bind_link(server: &mut NetServer, client: NetClientId, req: &JoinRequest, sec
     let default_rate = server.config.client_bandwidth;
     let limits = server.config.limits;
     let tick_hz = server.tick_hz();
+    server.slots.finish_draining(client);
     let Some(slot) = server.slots.get_mut(client) else {
         return;
     };
@@ -403,8 +404,10 @@ fn handle_closed(server: &mut NetServer, link: LinkId, reason: &str) {
         return;
     };
     tracing::debug!(room = %server.config.room, ?client, reason, "link closed");
-    server.stats.links_lost += 1;
-    link_lost(server, client);
+    if !server.slots.finish_draining(client) {
+        server.stats.links_lost += 1;
+        link_lost(server, client);
+    }
 }
 
 /// The link of `client` is gone (closed, timed out): keep the slot for the resume window.
@@ -432,9 +435,9 @@ fn check_links(server: &mut NetServer, now: Duration) {
     let mut lost = Vec::new();
     let mut idle_kick = Vec::new();
     for slot in server.slots.iter() {
-        if let Some((_, tx)) = &slot.link {
+        if let Some((link, tx)) = &slot.link {
             if !tx.is_open() {
-                lost.push(slot.client);
+                lost.push((slot.client, Some(*link)));
             } else if now.saturating_sub(slot.last_rx) > idle {
                 idle_kick.push(slot.client);
             }
@@ -443,10 +446,18 @@ fn check_links(server: &mut NetServer, now: Duration) {
     server.stats.links_lost += lost.len() as u64;
     for c in idle_kick {
         server.drop_link(c, Some((DisconnectCode::Timeout, "idle timeout")), true);
-        lost.push(c);
+        lost.push((c, None));
     }
-    for c in lost {
-        link_lost(server, c);
+    for (client, draining) in lost {
+        link_lost(server, client);
+        // is_open() can observe the socket closing before the gateway forwards the final
+        // Leave and Closed. Preserve only this link's route, never an idle timeout's.
+        if let Some(link) = draining
+            && let Some(slot) = server.slots.get_mut(client)
+        {
+            slot.draining_link = Some(link);
+            server.slots.by_link.insert(link, client);
+        }
     }
 }
 
@@ -481,6 +492,22 @@ pub(crate) fn strike(server: &mut NetServer, client: NetClientId, now: Duration,
     false
 }
 
+/// Only an orderly departure may finish a disconnected slot. Do not apply late inputs,
+/// acknowledgements or other commands to a session that might resume.
+fn orderly_leave(bytes: &[u8], limits: &WireLimits) -> bool {
+    match decode_packet(bytes, limits) {
+        Ok(Packet::Disconnect(d)) => d.code == DisconnectCode::Leave,
+        Ok(Packet::Data(data)) => data.blocks.iter().any(|block| {
+            block.channel == ChannelId::Control
+                && matches!(
+                    crate::wire::postcard_exact::<ControlMsg>(block.payload),
+                    Ok(ControlMsg::Leave)
+                )
+        }),
+        _ => false,
+    }
+}
+
 fn handle_packet(
     server: &mut NetServer,
     registry: &ReplicationRegistry,
@@ -499,6 +526,16 @@ fn handle_packet(
         let Some(slot) = server.slots.get_mut(client) else {
             return;
         };
+        if slot.draining_link == Some(link) {
+            if slot.limits.packets.take(now, 1.0)
+                && slot.limits.bytes.take(now, bytes.len() as f64)
+                && orderly_leave(bytes, &server.config.limits)
+            {
+                server.stats.count_disconnect(DisconnectCode::Leave);
+                server.free_slot(client, LeaveReason::Left);
+            }
+            return;
+        }
         slot.last_rx = now;
         slot.last_packet_tick = tick;
         slot.stats.bytes_in += bytes.len() as u64;
