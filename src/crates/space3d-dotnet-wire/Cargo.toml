@@ -1,0 +1,10 @@
+[package]
+name = "space3d-dotnet-wire"
+description = "The memory layout and operation numbers that Rust, C# and JavaScript share"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+

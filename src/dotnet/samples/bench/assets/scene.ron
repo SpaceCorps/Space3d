@@ -1,0 +1,25 @@
+(entities: [
+  (id: "00000000-0000-0000-0000-000000000001", components: {
+    "Name": "floor",
+    "Body": {"kind": "fixed"},
+    "MeshSource": {"Cube": {"size": 1.0}},
+    "Material": {"base_color": [0.07, 0.09, 0.13, 1.0], "metallic": 0.0, "roughness": 0.85, "emissive": [0.0, 0.0, 0.0]},
+    "Transform": {"translation": [0.0, -0.5, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [130.0, 1.0, 130.0]},
+  }),
+  (id: "00000000-0000-0000-0000-000000000002", components: {
+    "Name": "swarm", "Swarm": {"Count": 100, "Way": "behaviours"},
+    "Transform": {"translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+  }),
+  (id: "00000000-0000-0000-0000-000000000003", components: {
+    "Name": "sun",
+    "DirectionalLight": {"color": [1.0, 0.96, 0.9], "intensity": 2.6},
+    "DirectionalShadow": {},
+    "Transform": {"translation": [0.0, 10.0, 0.0], "rotation": [-0.46831396, 0.4094242, 0.25956193, 0.73870265], "scale": [1.0, 1.0, 1.0]},
+  }),
+  (id: "00000000-0000-0000-0000-000000000004", components: {
+    "Name": "camera",
+    "Camera3d": {"active": true, "clear_color": [0.05, 0.06, 0.1, 1.0], "order": 0, "viewport": (),
+      "projection": {"Perspective": {"fov_y_degrees": 60.0, "near": 0.1, "far": 1000.0}}},
+    "Transform": {"translation": [0.0, 36.0, 48.0], "rotation": [-0.3162, 0.0, 0.0, 0.9487], "scale": [1.0, 1.0, 1.0]},
+  }),
+])

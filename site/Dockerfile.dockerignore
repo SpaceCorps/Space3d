@@ -1,8 +1,0 @@
-**/node_modules
-**/dist
-target
-.git
-.claude
-site/public/play
-site/dist
-site/docs

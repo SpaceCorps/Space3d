@@ -40,6 +40,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -142,7 +143,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -233,7 +234,7 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
 name = "arena-client"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arena-shared",
  "space3d-core",
@@ -247,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "arena-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arena-shared",
  "serde_json",
@@ -258,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "arena-shared"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "space3d-core",
@@ -344,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "async_loading"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "space3d",
@@ -398,7 +399,7 @@ dependencies = [
  "num-traits",
  "pastey 0.1.1",
  "rayon",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "v_frame",
  "y4m",
 ]
@@ -543,7 +544,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.5",
  "shlex",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -840,7 +841,7 @@ dependencies = [
 
 [[package]]
 name = "city_demo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
@@ -917,7 +918,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1312,7 +1313,7 @@ dependencies = [
  "bindgen",
  "bitflags 2.13.2",
  "cc",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "uuid",
  "wgpu",
 ]
@@ -1345,6 +1346,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "dubai_demo"
+version = "0.3.0"
+dependencies = [
+ "space3d",
 ]
 
 [[package]]
@@ -1393,7 +1401,7 @@ dependencies = [
  "epaint",
  "log",
  "profiling",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "type-map",
  "web-time",
  "wgpu",
@@ -1513,7 +1521,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1923,9 +1931,9 @@ dependencies = [
 
 [[package]]
 name = "glam"
-version = "0.34.3"
+version = "0.34.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
 dependencies = [
  "bytemuck",
  "mint",
@@ -2034,13 +2042,13 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "windows",
 ]
 
 [[package]]
 name = "graph_demo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d-assets",
  "space3d-core",
@@ -2054,9 +2062,10 @@ dependencies = [
 
 [[package]]
 name = "graphics_showcase"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
+ "space3d-showcase",
 ]
 
 [[package]]
@@ -2160,14 +2169,14 @@ dependencies = [
 
 [[package]]
 name = "hello_cube"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
 
 [[package]]
 name = "hello_cube_mobile"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hello_cube",
  "space3d",
@@ -2509,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "instancing_million"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
@@ -2582,7 +2591,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "windows-link 0.100.0",
 ]
 
@@ -2649,10 +2658,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "jungle-world"
+version = "0.3.0"
+dependencies = [
+ "glam 0.34.4",
+]
+
+[[package]]
 name = "jungle_shooter"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
+ "jungle-world",
  "space3d",
  "web-sys",
  "wgpu",
@@ -2683,7 +2700,7 @@ checksum = "92df3bfdb0c2f061c5899695d1c1c8616b427005970f4b7fb129f587435b4644"
 dependencies = [
  "atomic-arena",
  "cpal",
- "glam 0.34.3",
+ "glam 0.34.4",
  "mint",
  "pastey 0.2.3",
  "rtrb",
@@ -3043,7 +3060,7 @@ dependencies = [
 
 [[package]]
 name = "multiplayer_arena"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3062,7 +3079,7 @@ dependencies = [
 
 [[package]]
 name = "multiplayer_chat"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
@@ -3117,7 +3134,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-ident",
 ]
 
@@ -3287,7 +3304,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3898,19 +3915,19 @@ dependencies = [
  "smallvec",
  "spade",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
 name = "particles"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
 
 [[package]]
 name = "particles_stress"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
@@ -3945,7 +3962,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pbr_showcase"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
@@ -3982,7 +3999,7 @@ dependencies = [
 
 [[package]]
 name = "physics_playground"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
@@ -4112,7 +4129,7 @@ dependencies = [
 
 [[package]]
 name = "post_processing"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
@@ -4270,7 +4287,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "rustls",
  "socket2",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tracing",
  "web-time",
@@ -4293,7 +4310,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tinyvec",
  "tracing",
  "web-time",
@@ -4310,7 +4327,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4422,7 +4439,7 @@ dependencies = [
  "serde",
  "simba",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wide",
 ]
 
@@ -4456,7 +4473,7 @@ dependencies = [
  "rand 0.9.5",
  "rand_chacha",
  "simd_helpers",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "v_frame",
  "wasm-bindgen",
 ]
@@ -4685,7 +4702,7 @@ version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -4763,7 +4780,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4820,7 +4837,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4876,7 +4893,7 @@ dependencies = [
 
 [[package]]
 name = "save_game"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5079,7 +5096,7 @@ dependencies = [
 
 [[package]]
 name = "shield_demo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "js-sys",
  "space3d",
@@ -5221,7 +5238,7 @@ dependencies = [
 
 [[package]]
 name = "space3d"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "console_error_panic_hook",
  "space3d-assets",
@@ -5230,6 +5247,8 @@ dependencies = [
  "space3d-db",
  "space3d-editor",
  "space3d-github",
+ "space3d-level",
+ "space3d-level-assets",
  "space3d-net",
  "space3d-particles",
  "space3d-physics",
@@ -5249,13 +5268,12 @@ dependencies = [
 
 [[package]]
 name = "space3d-assets"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
- "bevy_mikktspace",
  "criterion",
  "futures",
- "glam 0.34.3",
+ "glam 0.34.4",
  "gltf",
  "image",
  "js-sys",
@@ -5266,10 +5284,12 @@ dependencies = [
  "serde",
  "serde_json",
  "space3d-core",
+ "space3d-mesh-edit",
  "space3d-render",
  "space3d-tasks",
+ "space3d-texture-edit",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tobj",
  "tokio",
  "tracing",
@@ -5280,22 +5300,37 @@ dependencies = [
 
 [[package]]
 name = "space3d-audio"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cpal",
- "glam 0.34.3",
+ "glam 0.34.4",
  "kira",
  "send_wrapper",
  "space3d-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
  "wasm-bindgen",
  "web-sys",
 ]
 
 [[package]]
+name = "space3d-axis-widget"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+]
+
+[[package]]
+name = "space3d-box-select"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+]
+
+[[package]]
 name = "space3d-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "brotli",
@@ -5313,12 +5348,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-component-values"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-component-values-tests"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-component-values",
+ "space3d-level",
+ "space3d-scene",
+]
+
+[[package]]
 name = "space3d-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ahash",
  "criterion",
- "glam 0.34.3",
+ "glam 0.34.4",
  "hecs",
  "proptest",
  "serde",
@@ -5328,7 +5384,7 @@ dependencies = [
 
 [[package]]
 name = "space3d-db"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "criterion",
@@ -5339,32 +5395,423 @@ dependencies = [
  "space3d-core",
  "space3d-tasks",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
  "web-sys",
  "web-time",
 ]
 
 [[package]]
-name = "space3d-editor"
-version = "0.2.0"
+name = "space3d-dotnet-bounds"
+version = "0.3.0"
 dependencies = [
+ "serde_json",
+ "space3d",
+]
+
+[[package]]
+name = "space3d-dotnet-bridge-tests"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d",
+ "space3d-dotnet-bounds",
+ "space3d-dotnet-buttons",
+ "space3d-dotnet-files",
+ "space3d-dotnet-gen",
+ "space3d-dotnet-host",
+ "space3d-dotnet-rows",
+ "space3d-dotnet-scenes",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-buttons"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-client"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-host",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-wire",
+ "space3d-replication",
+]
+
+[[package]]
+name = "space3d-dotnet-client-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-client",
+ "space3d-dotnet-host",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-wire",
+ "space3d-replication",
+]
+
+[[package]]
+name = "space3d-dotnet-files"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+]
+
+[[package]]
+name = "space3d-dotnet-gen"
+version = "0.3.0"
+dependencies = [
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-growth-tests"
+version = "0.3.0"
+dependencies = [
+ "rapier3d",
+ "space3d",
+ "space3d-dotnet-host",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-host"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d",
+ "space3d-dotnet-buttons",
+ "space3d-dotnet-files",
+ "space3d-dotnet-rows",
+ "space3d-dotnet-scenes",
+ "space3d-dotnet-wire",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-dotnet-native"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-client",
+ "space3d-dotnet-host",
+ "space3d-dotnet-online",
+ "space3d-dotnet-rows",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-window",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-online"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-db",
+ "space3d-dotnet-client",
+ "space3d-dotnet-host",
+ "space3d-dotnet-wire",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-tasks",
+ "tracing",
+ "url",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-dotnet-online-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+ "space3d-core",
+ "space3d-db",
+ "space3d-dotnet-client",
+ "space3d-dotnet-host",
+ "space3d-dotnet-online",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-wire",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-server",
+ "tempfile",
+]
+
+[[package]]
+name = "space3d-dotnet-rows"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-scene-bench"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-files",
+ "space3d-dotnet-scenes",
+ "space3d-dotnet-steer-bench",
+]
+
+[[package]]
+name = "space3d-dotnet-scenes"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d",
+ "space3d-dotnet-bounds",
+ "space3d-dotnet-files",
+]
+
+[[package]]
+name = "space3d-dotnet-schema"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "space3d-core",
+ "space3d-replication",
+]
+
+[[package]]
+name = "space3d-dotnet-server"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d-core",
+ "space3d-dotnet-schema",
+ "space3d-replication",
+ "space3d-server",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "space3d-dotnet-server-tests"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d-core",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-server",
+ "space3d-replication",
+ "space3d-server",
+]
+
+[[package]]
+name = "space3d-dotnet-steer-bench"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+]
+
+[[package]]
+name = "space3d-dotnet-web"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-client",
+ "space3d-dotnet-host",
+ "space3d-dotnet-online",
+ "space3d-dotnet-schema",
+ "space3d-dotnet-wire",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "space3d-dotnet-window"
+version = "0.3.0"
+dependencies = [
+ "space3d",
+ "space3d-dotnet-host",
+]
+
+[[package]]
+name = "space3d-dotnet-wire"
+version = "0.3.0"
+
+[[package]]
+name = "space3d-editor"
+version = "0.3.0"
+dependencies = [
+ "console_error_panic_hook",
  "egui",
- "js-sys",
- "pollster",
- "ron",
  "serde",
  "serde_json",
  "space3d-assets",
+ "space3d-axis-widget",
+ "space3d-box-select",
+ "space3d-component-values",
  "space3d-core",
+ "space3d-editor-browser",
+ "space3d-editor-model",
+ "space3d-editor-protocol",
+ "space3d-editor-reports",
+ "space3d-editor-scene",
+ "space3d-editor-tools",
+ "space3d-editor-viewer",
+ "space3d-editor-viewport",
  "space3d-graph",
+ "space3d-graph-editor",
+ "space3d-ground-grid",
+ "space3d-host-bridge",
+ "space3d-level",
+ "space3d-level-assets",
+ "space3d-placement",
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
+ "space3d-scene-ids",
+ "space3d-scene-loss",
+ "space3d-scene-outline",
+ "space3d-selection-outline",
  "space3d-stories",
+ "space3d-story-data",
+ "space3d-tasks",
+ "space3d-ui",
+ "space3d-view-fit",
+ "space3d-view-guides",
+ "space3d-view-icons",
+ "tempfile",
+ "tracing",
+ "web-sys",
+]
+
+[[package]]
+name = "space3d-editor-browser"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-tools",
+ "space3d-tasks",
+ "tempfile",
+ "tracing",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-editor-host-tests"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "serde_json",
+ "space3d-assets",
+ "space3d-axis-widget",
+ "space3d-core",
+ "space3d-editor",
+ "space3d-level",
+ "space3d-level-assets",
+ "space3d-placement",
+ "space3d-platform",
+ "space3d-render",
+ "space3d-scene",
+ "space3d-ui",
+ "tempfile",
+]
+
+[[package]]
+name = "space3d-editor-model"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-scene",
+ "space3d-editor-tools",
+ "space3d-render",
  "space3d-tasks",
  "space3d-ui",
  "tempfile",
+]
+
+[[package]]
+name = "space3d-editor-protocol"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "space3d-editor-protocol-tests"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d-editor-protocol",
+]
+
+[[package]]
+name = "space3d-editor-reports"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d-editor-protocol",
+]
+
+[[package]]
+name = "space3d-editor-reports-tests"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d-editor-protocol",
+ "space3d-editor-reports",
+]
+
+[[package]]
+name = "space3d-editor-scene"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d-core",
+ "space3d-level",
+ "space3d-level-assets",
+ "space3d-render",
+ "space3d-scene",
+ "space3d-scene-ids",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-editor-tools"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "js-sys",
+ "ron",
+ "serde",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-tasks",
+ "space3d-ui-theme",
+ "tempfile",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "space3d-editor-viewer"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "pollster",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-tools",
+ "space3d-platform",
+ "space3d-render",
+ "space3d-story-data",
+ "space3d-tasks",
+ "space3d-ui",
  "tracing",
  "wasm-bindgen",
  "web-sys",
@@ -5372,8 +5819,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-editor-viewport"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+ "space3d-editor-scene",
+ "space3d-level-assets",
+ "space3d-placement",
+ "space3d-render",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-gamepad"
+version = "0.3.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-input",
+]
+
+[[package]]
 name = "space3d-github"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "reqwest",
@@ -5383,18 +5851,18 @@ dependencies = [
  "space3d-core",
  "space3d-net",
  "space3d-tasks",
+ "space3d-workflow-templates",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tracing",
  "web-sys",
  "web-time",
- "yaml-rust2",
 ]
 
 [[package]]
 name = "space3d-gpu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "pollster",
@@ -5406,50 +5874,177 @@ dependencies = [
 
 [[package]]
 name = "space3d-graph"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ron",
  "serde",
  "space3d-audio",
  "space3d-core",
+ "space3d-input",
  "space3d-physics",
- "space3d-platform",
  "space3d-scene",
  "tracing",
 ]
 
 [[package]]
+name = "space3d-graph-editor"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+ "space3d-graph",
+]
+
+[[package]]
+name = "space3d-ground-grid"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-ground-grid-tests"
+version = "0.3.0"
+dependencies = [
+ "pollster",
+ "space3d-core",
+ "space3d-ground-grid",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-host-bridge"
+version = "0.3.0"
+dependencies = [
+ "js-sys",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "space3d-ibl"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-instance-layout",
  "space3d-render-data",
  "wgpu",
 ]
 
 [[package]]
+name = "space3d-input"
+version = "0.3.0"
+dependencies = [
+ "glam 0.34.4",
+ "js-sys",
+ "space3d-core",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "windows-sys 0.101.0",
+ "winit",
+]
+
+[[package]]
 name = "space3d-instance-layout"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-render-math",
  "wgpu-types",
 ]
 
 [[package]]
-name = "space3d-mesh-lod"
-version = "0.2.0"
+name = "space3d-level"
+version = "0.3.0"
 dependencies = [
- "glam 0.34.3",
+ "serde",
+ "space3d-core",
+ "space3d-render",
+ "space3d-scene",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-level-assets"
+version = "0.3.0"
+dependencies = [
+ "gltf",
+ "parking_lot 0.13.0",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-level-assets-tests"
+version = "0.3.0"
+dependencies = [
+ "image",
+ "serde_json",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-level",
+ "space3d-level-assets",
+ "space3d-render",
+ "space3d-scene",
+ "space3d-test",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "space3d-level-tests"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-mesh-edit"
+version = "0.3.0"
+dependencies = [
+ "base64 0.23.1",
+ "bevy_mikktspace",
+ "glam 0.34.4",
+ "serde",
+ "serde_json",
  "space3d-core",
 ]
 
 [[package]]
+name = "space3d-mesh-lod"
+version = "0.3.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-core",
+]
+
+[[package]]
+name = "space3d-metal-sim"
+version = "0.3.0"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-metal 0.3.2",
+]
+
+[[package]]
 name = "space3d-net"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-channel",
  "axum",
@@ -5467,7 +6062,7 @@ dependencies = [
  "space3d-core",
  "space3d-tasks",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
@@ -5483,18 +6078,42 @@ dependencies = [
 
 [[package]]
 name = "space3d-particle-data"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ron",
  "serde",
  "space3d-core",
  "space3d-render-data",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "space3d-particle-material"
+version = "0.3.0"
+dependencies = [
+ "bytemuck",
+ "naga",
+ "space3d-particle-data",
+ "space3d-particle-sim",
+ "space3d-render-pipeline",
+ "space3d-render-post",
+ "space3d-render-resources",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-particle-sim"
+version = "0.3.0"
+dependencies = [
+ "bytemuck",
+ "space3d-core",
+ "space3d-particle-data",
+ "tracing",
 ]
 
 [[package]]
 name = "space3d-particles"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -5505,6 +6124,8 @@ dependencies = [
  "space3d-assets",
  "space3d-core",
  "space3d-particle-data",
+ "space3d-particle-material",
+ "space3d-particle-sim",
  "space3d-render",
  "space3d-test",
  "tracing",
@@ -5512,22 +6133,38 @@ dependencies = [
 
 [[package]]
 name = "space3d-physics"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
- "glam 0.34.3",
+ "glam 0.34.4",
  "rapier3d",
  "space3d-core",
  "tracing",
 ]
 
 [[package]]
+name = "space3d-placement"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-placement-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-placement",
+]
+
+[[package]]
 name = "space3d-platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "console_error_panic_hook",
  "gilrs",
- "glam 0.34.3",
+ "glam 0.34.4",
  "image",
  "jni",
  "js-sys",
@@ -5537,6 +6174,8 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "pollster",
  "space3d-core",
+ "space3d-gamepad",
+ "space3d-input",
  "space3d-render",
  "space3d-tasks",
  "tracing",
@@ -5552,12 +6191,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-platform-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-platform",
+]
+
+[[package]]
+name = "space3d-player-services"
+version = "0.3.0"
+dependencies = [
+ "async-channel",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "space3d-db",
+ "space3d-net",
+ "space3d-replication-protocol",
+ "space3d-tasks",
+ "thiserror 2.0.27",
+ "tracing",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
 name = "space3d-render"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "criterion",
- "glam 0.34.3",
+ "glam 0.34.4",
  "image",
  "pollster",
  "space3d-core",
@@ -5569,29 +6234,34 @@ dependencies = [
 
 [[package]]
 name = "space3d-render-backend"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "dlss_wgpu",
  "futures",
- "glam 0.34.3",
+ "glam 0.34.4",
  "image",
  "pollster",
  "rayon",
  "space3d-core",
  "space3d-gpu",
  "space3d-ibl",
+ "space3d-metal-sim",
  "space3d-render-data",
  "space3d-render-extract",
  "space3d-render-geometry",
  "space3d-render-lighting",
+ "space3d-render-lod",
  "space3d-render-math",
  "space3d-render-pipeline",
  "space3d-render-post",
+ "space3d-render-presentation",
+ "space3d-render-readback",
  "space3d-render-resources",
  "space3d-render-settings",
+ "space3d-render-targets",
  "space3d-tasks",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tracing",
  "uuid",
@@ -5601,11 +6271,11 @@ dependencies = [
 
 [[package]]
 name = "space3d-render-data"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ahash",
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-core",
  "space3d-instance-layout",
  "space3d-render-math",
@@ -5614,10 +6284,10 @@ dependencies = [
 
 [[package]]
 name = "space3d-render-extract"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "rayon",
  "space3d-core",
  "space3d-gpu",
@@ -5633,10 +6303,10 @@ dependencies = [
 
 [[package]]
 name = "space3d-render-geometry"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "rayon",
  "space3d-core",
  "space3d-gpu",
@@ -5648,10 +6318,10 @@ dependencies = [
 
 [[package]]
 name = "space3d-render-lighting"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-core",
  "space3d-gpu",
  "space3d-ibl",
@@ -5665,15 +6335,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "space3d-render-math"
-version = "0.2.0"
+name = "space3d-render-lod"
+version = "0.3.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
+ "space3d-core",
+ "space3d-render-data",
+ "space3d-render-math",
+ "space3d-render-resources",
+]
+
+[[package]]
+name = "space3d-render-math"
+version = "0.3.0"
+dependencies = [
+ "glam 0.34.4",
 ]
 
 [[package]]
 name = "space3d-render-pipeline"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "futures",
@@ -5687,11 +6368,11 @@ dependencies = [
 
 [[package]]
 name = "space3d-render-post"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "futures",
- "glam 0.34.3",
+ "glam 0.34.4",
  "naga",
  "pollster",
  "space3d-core",
@@ -5704,17 +6385,41 @@ dependencies = [
  "space3d-render-settings",
  "space3d-rt",
  "space3d-tasks",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-render-presentation"
+version = "0.3.0"
+dependencies = [
+ "bytemuck",
+ "space3d-render-pipeline",
+ "space3d-render-resources",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
+name = "space3d-render-readback"
+version = "0.3.0"
+dependencies = [
+ "futures",
+ "space3d-core",
+ "space3d-gpu",
+ "space3d-instance-layout",
+ "space3d-render-data",
  "tracing",
  "wgpu",
 ]
 
 [[package]]
 name = "space3d-render-resources"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
- "glam 0.34.3",
+ "glam 0.34.4",
  "space3d-core",
  "space3d-gpu",
  "space3d-ibl",
@@ -5730,16 +6435,30 @@ dependencies = [
 
 [[package]]
 name = "space3d-render-settings"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
+]
+
+[[package]]
+name = "space3d-render-targets"
+version = "0.3.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-core",
+ "space3d-render-data",
+ "space3d-render-pipeline",
+ "space3d-render-post",
+ "space3d-render-resources",
+ "space3d-render-settings",
+ "tracing",
+ "wgpu",
 ]
 
 [[package]]
 name = "space3d-replication"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
- "ahash",
  "async-channel",
  "parking_lot 0.13.0",
  "postcard",
@@ -5748,50 +6467,183 @@ dependencies = [
  "serde_json",
  "smallvec",
  "space3d-core",
- "space3d-db",
  "space3d-net",
+ "space3d-player-services",
  "space3d-replication",
- "space3d-tasks",
- "thiserror 2.0.21",
+ "space3d-replication-protocol",
+ "space3d-replication-schema",
+ "space3d-replication-transport",
+ "space3d-server-admission",
+ "thiserror 2.0.27",
  "tracing",
- "uuid",
+ "web-time",
+]
+
+[[package]]
+name = "space3d-replication-protocol"
+version = "0.3.0"
+dependencies = [
+ "postcard",
+ "proptest",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "space3d-replication-schema"
+version = "0.3.0"
+dependencies = [
+ "ahash",
+ "parking_lot 0.13.0",
+ "postcard",
+ "proptest",
+ "serde",
+ "smallvec",
+ "space3d-core",
+ "space3d-replication-protocol",
+ "space3d-replication-transport",
+ "thiserror 2.0.27",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-replication-stall-tests"
+version = "0.3.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "space3d-core",
+ "space3d-replication",
+]
+
+[[package]]
+name = "space3d-replication-transport"
+version = "0.3.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "space3d-replication-protocol",
+ "thiserror 2.0.27",
  "web-time",
 ]
 
 [[package]]
 name = "space3d-rt"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "space3d-scene"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.34.4",
  "ron",
  "serde",
  "serde_json",
  "space3d-core",
  "space3d-tasks",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
  "uuid",
 ]
 
 [[package]]
-name = "space3d-server"
-version = "0.2.0"
+name = "space3d-scene-ids"
+version = "0.3.0"
 dependencies = [
- "argon2",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-scene-ids-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-scene",
+ "space3d-scene-ids",
+]
+
+[[package]]
+name = "space3d-scene-loss"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "space3d-core",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-scene-loss-tests"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-level",
+ "space3d-scene",
+ "space3d-scene-loss",
+]
+
+[[package]]
+name = "space3d-scene-outline"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-scene-outline-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-level",
+ "space3d-render",
+ "space3d-scene",
+ "space3d-scene-outline",
+]
+
+[[package]]
+name = "space3d-scene-tests"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "space3d-core",
+ "space3d-scene",
+]
+
+[[package]]
+name = "space3d-selection-outline"
+version = "0.3.0"
+dependencies = [
+ "bytemuck",
+ "space3d-core",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-selection-outline-tests"
+version = "0.3.0"
+dependencies = [
+ "pollster",
+ "space3d-core",
+ "space3d-render",
+ "space3d-selection-outline",
+]
+
+[[package]]
+name = "space3d-server"
+version = "0.3.0"
+dependencies = [
  "async-channel",
  "base64 0.23.1",
  "clap",
  "crossbeam-channel",
  "futures",
- "getrandom 0.4.4",
- "hmac",
  "parking_lot 0.13.0",
  "postcard",
  "proptest",
@@ -5804,9 +6656,15 @@ dependencies = [
  "space3d-replication",
  "space3d-scene",
  "space3d-server",
+ "space3d-server-fleet",
+ "space3d-server-load",
+ "space3d-server-matchmaking",
+ "space3d-server-ops",
+ "space3d-server-security",
+ "space3d-server-transport",
  "space3d-tasks",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "toml",
  "tracing",
@@ -5815,8 +6673,123 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-server-admission"
+version = "0.3.0"
+
+[[package]]
+name = "space3d-server-fleet"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-player-services",
+ "space3d-replication",
+ "space3d-server-matchmaking",
+ "space3d-server-security",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-server-load"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "serde",
+ "space3d-core",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-tasks",
+]
+
+[[package]]
+name = "space3d-server-matchmaking"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "space3d-replication",
+ "space3d-server-security",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "space3d-server-matchmaking-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-replication",
+ "space3d-server",
+]
+
+[[package]]
+name = "space3d-server-ops"
+version = "0.3.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "space3d-core",
+ "space3d-net",
+ "space3d-tasks",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-server-secrets-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-server-security",
+]
+
+[[package]]
+name = "space3d-server-security"
+version = "0.3.0"
+dependencies = [
+ "argon2",
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "hmac",
+ "parking_lot 0.13.0",
+ "postcard",
+ "serde",
+ "serde_json",
+ "sha2",
+ "space3d-replication-protocol",
+ "space3d-server-admission",
+ "space3d-tasks",
+ "tempfile",
+ "thiserror 2.0.27",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-server-transport"
+version = "0.3.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-scene",
+ "space3d-server-ops",
+ "space3d-server-security",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-showcase"
+version = "0.3.0"
+dependencies = [
+ "space3d-assets",
+ "space3d-core",
+ "space3d-particles",
+ "space3d-render",
+]
+
+[[package]]
 name = "space3d-stories"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "serde",
@@ -5826,17 +6799,27 @@ dependencies = [
  "space3d-particles",
  "space3d-physics",
  "space3d-render",
+ "space3d-showcase",
+ "space3d-story-data",
  "space3d-test",
  "space3d-ui",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
  "web-time",
 ]
 
 [[package]]
+name = "space3d-story-data"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "space3d-core",
+]
+
+[[package]]
 name = "space3d-tasks"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures",
  "parking_lot 0.13.0",
@@ -5849,36 +6832,58 @@ dependencies = [
 
 [[package]]
 name = "space3d-test"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
- "ron",
  "serde",
  "serde_json",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test-image",
+ "space3d-test-input",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
  "web-time",
- "winit",
 ]
 
 [[package]]
 name = "space3d-test-image"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "image",
  "serde",
  "space3d-core",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "space3d-test-input"
+version = "0.3.0"
+dependencies = [
+ "ron",
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-input",
+ "tempfile",
+ "thiserror 2.0.27",
+ "winit",
+]
+
+[[package]]
+name = "space3d-texture-edit"
+version = "0.3.0"
+dependencies = [
+ "glam 0.34.4",
+ "rayon",
+ "space3d-core",
 ]
 
 [[package]]
 name = "space3d-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -5889,6 +6894,8 @@ dependencies = [
  "space3d-platform",
  "space3d-render",
  "space3d-stories",
+ "space3d-ui-input",
+ "space3d-ui-theme",
  "toml",
  "tracing",
  "tracing-subscriber",
@@ -5897,20 +6904,108 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-ui-input"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+ "space3d-input",
+ "winit",
+]
+
+[[package]]
+name = "space3d-ui-tests"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-platform",
+ "space3d-ui",
+]
+
+[[package]]
+name = "space3d-ui-theme"
+version = "0.3.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
+name = "space3d-view-fit"
+version = "0.3.0"
+dependencies = [
+ "glam 0.34.4",
+]
+
+[[package]]
+name = "space3d-view-fit-tests"
+version = "0.3.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-view-fit",
+]
+
+[[package]]
+name = "space3d-view-guides"
+version = "0.3.0"
+dependencies = [
+ "space3d-core",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-view-icons"
+version = "0.3.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
+name = "space3d-view-tools-tests"
+version = "0.3.0"
+dependencies = [
+ "egui",
+ "space3d-axis-widget",
+ "space3d-box-select",
+ "space3d-core",
+ "space3d-render",
+ "space3d-view-guides",
+ "space3d-view-icons",
+]
+
+[[package]]
+name = "space3d-warp-tests"
+version = "0.3.0"
+dependencies = [
+ "pollster",
+ "space3d-core",
+ "space3d-particles",
+ "space3d-render",
+]
+
+[[package]]
+name = "space3d-workflow-templates"
+version = "0.3.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.27",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "space3d-xr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ash",
  "futures",
- "glam 0.34.3",
+ "glam 0.34.4",
  "image",
  "js-sys",
  "openxr",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -6163,10 +7258,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6189,11 +7284,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.27",
 ]
 
 [[package]]
@@ -6209,13 +7304,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -6300,9 +7396,9 @@ checksum = "6eb8e04167c1c0c76b5de63226fd733485ad63ef71e40de31e16272f47b099e2"
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
@@ -6311,7 +7407,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -6617,7 +7713,7 @@ dependencies = [
  "log",
  "rand 0.9.5",
  "sha1 0.10.7",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -6635,7 +7731,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "sha1 0.11.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -6742,14 +7838,24 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
-version = "1.29.3"
+version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "serde_core",
+ "uuid-rng-internal",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "uuid-rng-internal"
+version = "1.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d90d96a7f8195eef73b28dbfe2934da0b4c8b605407bf8c6abd58d7e00ed68cb"
+dependencies = [
+ "getrandom 0.4.4",
 ]
 
 [[package]]
@@ -6794,7 +7900,7 @@ dependencies = [
  "log",
  "peniko",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7055,14 +8161,14 @@ dependencies = [
 
 [[package]]
 name = "web_demo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
 
 [[package]]
 name = "web_editor"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]
@@ -7154,7 +8260,7 @@ dependencies = [
  "rustc-hash 1.1.0",
  "scopeguard",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
  "wgpu-core-deps-linux-android-bsd",
@@ -7253,7 +8359,7 @@ dependencies = [
  "scopeguard",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -7337,7 +8443,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7707,7 +8813,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xr_hello"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "image",
  "space3d-core",
@@ -7720,7 +8826,7 @@ dependencies = [
 
 [[package]]
 name = "xr_web"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "space3d",
 ]

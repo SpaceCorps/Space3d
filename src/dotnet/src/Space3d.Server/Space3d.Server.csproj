@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The server of a multiplayer game: the engine's game server (crates/space3d-dotnet-server, built into the
+    native library space3d_dotnet_server) with the C# rooms of the game's dll, from a folder that `dotnet build`
+    makes, as Space3d.Player plays one.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+    <!-- Rooms on several threads: each collects its own garbage. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Space3d/Space3d.csproj" />
+    <Compile Include="../Space3d.Player/GameFolder.cs" Link="GameFolder.cs" />
+    <InternalsVisibleTo Include="Space3d.Tests" />
+  </ItemGroup>
+</Project>

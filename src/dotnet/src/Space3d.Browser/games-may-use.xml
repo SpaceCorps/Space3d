@@ -1,0 +1,104 @@
+<!--
+  What a game may use of .NET. The bundle is trimmed before any game exists, and games are compiled
+  against the trimmed files, so whatever is not here is an error with a line number and not a crash.
+  This list decides the size of the download.
+-->
+<linker>
+  <assembly fullname="System.Private.CoreLib">
+    <type fullname="System.Object" />
+    <type fullname="System.ValueType" />
+    <type fullname="System.Enum" />
+    <type fullname="System.Array" />
+    <type fullname="System.String" />
+    <type fullname="System.Boolean" />
+    <type fullname="System.Byte" />
+    <type fullname="System.SByte" />
+    <type fullname="System.Char" />
+    <type fullname="System.Int16" />
+    <type fullname="System.UInt16" />
+    <type fullname="System.Int32" />
+    <type fullname="System.UInt32" />
+    <type fullname="System.Int64" />
+    <type fullname="System.UInt64" />
+    <type fullname="System.Single" />
+    <type fullname="System.Double" />
+    <type fullname="System.Math" />
+    <type fullname="System.MathF" />
+    <type fullname="System.BitConverter" />
+    <type fullname="System.Convert" />
+    <type fullname="System.HashCode" />
+    <type fullname="System.Index" />
+    <type fullname="System.Range" />
+    <type fullname="System.Nullable" />
+    <type fullname="System.Nullable`1" />
+    <type fullname="System.Tuple*" />
+    <type fullname="System.ValueTuple*" />
+    <type fullname="System.Action*" />
+    <type fullname="System.Func*" />
+    <type fullname="System.Predicate`1" />
+    <type fullname="System.Comparison`1" />
+    <type fullname="System.Span`1" />
+    <type fullname="System.ReadOnlySpan`1" />
+    <type fullname="System.MemoryExtensions" />
+    <type fullname="System.TimeSpan" />
+    <type fullname="System.Exception" />
+    <type fullname="System.ArgumentException" />
+    <type fullname="System.ArgumentOutOfRangeException" />
+    <type fullname="System.InvalidOperationException" />
+    <type fullname="System.NotImplementedException" />
+    <type fullname="System.NotSupportedException" />
+    <type fullname="System.IDisposable" />
+    <type fullname="System.IComparable*" />
+    <type fullname="System.IEquatable`1" />
+    <type fullname="System.IFormattable" />
+    <type fullname="System.Attribute" />
+    <type fullname="System.AttributeUsageAttribute" />
+    <type fullname="System.FlagsAttribute" />
+    <type fullname="System.ObsoleteAttribute" />
+    <type fullname="System.ParamArrayAttribute" />
+    <type fullname="System.StringComparison" />
+    <type fullname="System.StringComparer" />
+    <type fullname="System.StringSplitOptions" />
+    <type fullname="System.Numerics.Vector2" />
+    <type fullname="System.Numerics.Vector3" />
+    <type fullname="System.Numerics.Vector4" />
+    <type fullname="System.Numerics.Quaternion" />
+    <type fullname="System.Numerics.Matrix4x4" />
+    <type fullname="System.Numerics.Plane" />
+    <type fullname="System.Text.StringBuilder" />
+    <type fullname="System.Collections.IEnumerable" />
+    <type fullname="System.Collections.IEnumerator" />
+    <type fullname="System.Collections.Generic.I*" />
+    <type fullname="System.Collections.Generic.List`1" />
+    <type fullname="System.Collections.Generic.Dictionary`2" />
+    <type fullname="System.Collections.Generic.HashSet`1" />
+    <type fullname="System.Collections.Generic.Queue`1" />
+    <type fullname="System.Collections.Generic.KeyValuePair*" />
+    <type fullname="System.Collections.Generic.Comparer`1" />
+    <type fullname="System.Collections.Generic.EqualityComparer`1" />
+    <type fullname="System.Runtime.InteropServices.CollectionsMarshal" />
+    <type fullname="System.Runtime.CompilerServices.*Attribute" />
+    <type fullname="System.Runtime.CompilerServices.RuntimeHelpers" />
+    <type fullname="System.Runtime.CompilerServices.RuntimeFeature" />
+    <type fullname="System.Runtime.CompilerServices.IsExternalInit" />
+    <type fullname="System.Runtime.CompilerServices.DefaultInterpolatedStringHandler" />
+    <type fullname="System.Runtime.CompilerServices.ITuple" />
+    <type fullname="System.Runtime.CompilerServices.SwitchExpressionException" />
+    <type fullname="System.Runtime.CompilerServices.InlineArray*" />
+    <type fullname="System.Diagnostics.CodeAnalysis.*Attribute" />
+    <type fullname="System.Diagnostics.DebuggableAttribute*" />
+    <type fullname="System.Reflection.DefaultMemberAttribute" />
+    <!-- The compiler writes these into every `event` and `+=` of a delegate. -->
+    <type fullname="System.Threading.Interlocked" />
+    <type fullname="System.Delegate"><method name="Combine" /><method name="Remove" /></type>
+  </assembly>
+  <assembly fullname="System.Collections">
+    <type fullname="System.Collections.Generic.Stack`1" />
+    <type fullname="System.Collections.Generic.LinkedList*" />
+    <type fullname="System.Collections.Generic.PriorityQueue`2" />
+    <type fullname="System.Collections.Generic.SortedDictionary`2" />
+  </assembly>
+  <assembly fullname="System.Linq">
+    <type fullname="System.Linq.Enumerable" />
+  </assembly>
+</linker>

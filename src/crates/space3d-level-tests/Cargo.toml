@@ -1,0 +1,16 @@
+[package]
+name = "space3d-level-tests"
+description = "Tests of space3d-level"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+space3d-level.workspace = true
+space3d-core.workspace = true
+space3d-scene.workspace = true
+space3d-render.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "space3d-dotnet-window"
+description = "A window around the bridge: the engine's loop for the player of C# games"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# `test`: with SPACE3D_SCREENSHOT the player writes pictures, so a run without a window can be checked.
+space3d = { path = "../space3d", default-features = false, features = ["render", "platform", "assets", "audio", "physics", "scene", "level", "level-assets", "ui", "test"] }
+space3d-dotnet-host.workspace = true

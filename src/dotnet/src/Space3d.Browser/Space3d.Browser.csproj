@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!-- .NET for the browser with Space3d.dll in it, trimmed once and used by every game. -->
+  <PropertyGroup>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <OutputType>Exe</OutputType>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <!-- With debugging on, the interpreter does not optimise. -->
+    <WasmDebugLevel>0</WasmDebugLevel>
+    <DebugType>none</DebugType>
+    <WasmFingerprintAssets>false</WasmFingerprintAssets>
+    <OverrideHtmlAssetPlaceholders>false</OverrideHtmlAssetPlaceholders>
+    <CompressionEnabled>false</CompressionEnabled>
+    <!-- Without it the trimmed library names the folder it was built in. -->
+    <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
+    <!-- InvariantTimezone would need the 133 MB native toolchain (wasm-tools). -->
+    <EventSourceSupport>false</EventSourceSupport>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <NoWarn>$(NoWarn);IL2026;IL2067;IL2070;IL2072;IL2075;IL2077;IL2104;CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Space3d/Space3d.csproj" />
+    <TrimmerRootAssembly Include="Space3d" RootMode="All" />
+    <TrimmerRootDescriptor Include="games-may-use.xml" />
+  </ItemGroup>
+</Project>

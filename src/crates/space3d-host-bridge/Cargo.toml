@@ -1,0 +1,14 @@
+[package]
+name = "space3d-host-bridge"
+description = "Space3d web: messages between a framed game or editor and the page around it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tracing.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+web-sys = { workspace = true, features = ["Window", "EventTarget", "MessageEvent"] }

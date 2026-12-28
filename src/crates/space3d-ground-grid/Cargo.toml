@@ -1,0 +1,12 @@
+[package]
+name = "space3d-ground-grid"
+description = "Space3d editors: a grid on the ground, with its axes in red and blue"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-render.workspace = true

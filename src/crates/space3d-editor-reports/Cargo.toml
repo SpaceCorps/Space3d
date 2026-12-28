@@ -1,0 +1,12 @@
+[package]
+name = "space3d-editor-reports"
+description = "What a framed Space3d editor tells the page around it, and when"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-editor-protocol.workspace = true
+serde_json.workspace = true

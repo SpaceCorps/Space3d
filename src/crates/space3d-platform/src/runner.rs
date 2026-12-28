@@ -1,0 +1,978 @@
+//! The winit 0.30 `ApplicationHandler` runner shared by desktop, web, Android and iOS.
+//!
+//! Lifecycle:
+//! * `resumed` — create the window once; create the [`Renderer`] (blocking on native,
+//!   asynchronously on the web) or, on mobile resume, recreate its surface.
+//! * `suspended` — drop the surface (Android destroys the native window in background).
+//! * `window_event` — feed [`Input`] (keyboard events with their logical keys; physical keys
+//!   winit 0.30 misses or conflates are corrected: macOS ISO `IntlBackslash`, JIS `IntlRo`),
+//!   track size/DPI/focus, render on `RedrawRequested`.
+//!   Before rendering, a surface the renderer dropped as lost (Vulkan `SURFACE_LOST`, DX12)
+//!   is recreated, at most once per `SurfaceRetry::INTERVAL`.
+//! * `about_to_wait` — request the next redraw (continuous rendering).
+//!
+//! The keyboard layout's OS table ([`crate::layout`]) is read on the event-loop thread at the
+//! first resume and on focus gain, and its id is re-checked at most once per second (cheap:
+//! no per-frame OS calls).
+//!
+//! Held mouse buttons are checked against the OS before each frame (macOS, Windows; one OS
+//! call per frame, none while no button is held): a button whose release event never arrived is
+//! released as a cancel once the OS has shown it up for a moment (`crate::os_buttons`; only presses
+//! the window itself received, and only while it has the focus outside background mode). A focus
+//! loss or suspension releases every held key and button ([`Input::release_all`]; mouse buttons
+//! as cancels).
+
+mod events;
+
+use crate::ime::ImeState;
+use crate::input::{Input, KeyEvent, MouseButton, TouchPhase};
+use crate::layout::LayoutWatch;
+use crate::os_buttons::ButtonReconciler;
+use crate::title_bar::TitleBar;
+use crate::window::{PlatformEvent, WindowPlugin, WindowState};
+use glam::{UVec2, Vec2};
+use space3d_core::{App, Events};
+use space3d_render::{RenderError, Renderer, RendererConfig};
+use std::sync::Arc;
+use std::time::Duration;
+use web_time::Instant;
+use winit::application::ApplicationHandler;
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::PhysicalKey;
+use winit::window::{CursorGrabMode, Window, WindowId};
+
+/// Pixels per "line" when converting pixel-precise scrolling (trackpads) to lines.
+const PIXELS_PER_LINE: f32 = 40.0;
+
+/// A window of a desktop (Windows, macOS, Linux, the BSDs): not a phone, not the web. The input
+/// method support (`crate::ime`) is for these; the phones' keyboard path below is the old one.
+const DESKTOP: bool = cfg!(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_arch = "wasm32"
+)));
+
+pub(crate) struct WinitRunner {
+    app: App,
+    settings: WindowPlugin,
+    window: Option<Arc<Window>>,
+    last_frame: Option<Instant>,
+    renderer_requested: bool,
+    raw_mouse_motion: bool,
+    /// Keeps a browser's false jumps of a locked pointer from the game.
+    #[cfg(target_arch = "wasm32")]
+    spikes: crate::spikes::SpikeGuard,
+    exiting: bool,
+    applied_title: String,
+    applied_cursor: (bool, bool),
+    /// Shape last passed to `Window::set_cursor` (`None`: not set yet).
+    applied_icon: Option<crate::window::CursorIcon>,
+    surface_retry: SurfaceRetry,
+    layout_watch: LayoutWatch,
+    buttons: ButtonReconciler,
+    /// The OS input method (IME) of a desktop window (`crate::ime`).
+    ime: ImeState,
+    /// Windows: the window has its content under the title bar (`crate::title_bar`).
+    #[cfg(target_os = "windows")]
+    chrome: Option<crate::title_bar::windows::Chrome>,
+    /// macOS: whether the last left press was taken to drag the window (its release is not the
+    /// app's), and when and where the last one that dragged was (a second one soon after
+    /// maximises).
+    #[cfg(target_os = "macos")]
+    title_drag: (bool, Option<(Instant, Vec2)>),
+    /// The pads of the OS (`crate::gamepad`), polled before every frame.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pads: crate::gamepad::Backend,
+    /// Android: pads by the input device their key and motion events name.
+    #[cfg(target_os = "android")]
+    pads: crate::gamepad::AndroidPads<DeviceId>,
+    /// Android: when the OS was last asked for its gamepads.
+    #[cfg(target_os = "android")]
+    pads_asked: Option<Instant>,
+    /// Whether the on-screen keyboard was last asked for (`TextInput`, phones).
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    keyboard_shown: bool,
+    /// Frames until the on-screen keyboard is asked for again (a finger lifted; see `Touch`).
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    keyboard_again: u8,
+    /// Where each finger on the screen went down, any of which may bring the keyboard back
+    /// (`Touch`): one slot per finger, so a second finger does not lose the first one's tap.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    touch_down: Vec<(u64, Vec2)>,
+    /// Android: frames since the keyboard's height was asked (`KeyboardInset`).
+    #[cfg(target_os = "android")]
+    keyboard_asked: u32,
+    /// Android: the window's insets as Java gave them last, the window size they were asked
+    /// for and the frames since.
+    #[cfg(target_os = "android")]
+    insets: (Option<crate::window::SafeArea>, (u32, u32), u32),
+    #[cfg(target_arch = "wasm32")]
+    pending: std::rc::Rc<std::cell::RefCell<Option<Result<Renderer, space3d_render::RenderError>>>>,
+}
+
+fn build_event_loop() -> Result<EventLoop<()>, winit::error::EventLoopError> {
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        let Some(android_app) = crate::mobile::android_app() else {
+            tracing::error!("Android: start the app through space3d_platform::android_main_entry");
+            // `NotSupportedError::new` is private in winit 0.30; `ExitFailure` is the public error
+            // for "the loop cannot run".
+            return Err(winit::error::EventLoopError::ExitFailure(1));
+        };
+        EventLoop::builder().with_android_app(android_app).build()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        let mut builder = EventLoop::builder();
+        if crate::background::background_mode() {
+            // Never come to front / take focus: no Dock icon, no activation on launch.
+            builder
+                .with_activation_policy(ActivationPolicy::Accessory)
+                .with_activate_ignoring_other_apps(false);
+        }
+        builder.build()
+    }
+    #[cfg(not(any(target_os = "android", target_os = "macos")))]
+    {
+        EventLoop::new()
+    }
+}
+
+/// Throttles re-attaching a presentation surface after the renderer dropped it (a lost
+/// surface can only be replaced, and on a window that really cannot present every attempt
+/// fails). Also rate-limits a lose/recreate cycle, since a successful attempt counts too.
+#[derive(Debug, Default)]
+struct SurfaceRetry {
+    last_attempt: Option<Instant>,
+    failing: bool,
+}
+
+impl SurfaceRetry {
+    /// Minimum time between two recreation attempts.
+    const INTERVAL: Duration = Duration::from_secs(1);
+
+    /// Whether to try attaching a new surface now. `renderer_has_surface` is `None` while no
+    /// renderer exists. Never while suspended: Android drops the surface on purpose then.
+    fn due(&self, now: Instant, suspended: bool, has_window: bool, renderer_has_surface: Option<bool>) -> bool {
+        !suspended
+            && has_window
+            && renderer_has_surface == Some(false)
+            && self
+                .last_attempt
+                .is_none_or(|last| now.duration_since(last) >= Self::INTERVAL)
+    }
+
+    /// Record a failed attempt. Returns `true` for the first failure of a streak (log it).
+    fn failed(&mut self, now: Instant) -> bool {
+        self.last_attempt = Some(now);
+        !std::mem::replace(&mut self.failing, true)
+    }
+
+    /// Record a successful attempt. Returns `true` if it ends a failure streak (log it).
+    fn succeeded(&mut self, now: Instant) -> bool {
+        self.last_attempt = Some(now);
+        std::mem::replace(&mut self.failing, false)
+    }
+}
+
+/// Attach a new presentation surface for `window` to `r` and size it to the window.
+fn attach_surface(r: &mut Renderer, window: &Arc<Window>) -> Result<(), RenderError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    r.set_surface(window.clone())?;
+    #[cfg(target_arch = "wasm32")]
+    match crate::web::canvas_of(window) {
+        Some(c) => r.set_surface(space3d_render::wgpu::SurfaceTarget::Canvas(c))?,
+        None => return Err(RenderError::Surface("window has no canvas".into())),
+    }
+    let size = drawable_size(window);
+    r.resize(size.width.max(1), size.height.max(1));
+    Ok(())
+}
+
+/// The size of what the window draws to, in physical pixels. winit's `inner_size` everywhere
+/// but iOS: there it is the safe area only (the screen without the notch and the home bar),
+/// while the Metal layer and the touches cover the whole screen, which `outer_size` is.
+fn drawable_size(window: &Window) -> winit::dpi::PhysicalSize<u32> {
+    #[cfg(target_os = "ios")]
+    {
+        window.outer_size()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        window.inner_size()
+    }
+}
+
+/// How the loop runs while frames are drawn. `Poll` (a frame as soon as the last is done; the
+/// surface's vsync paces it) everywhere but iOS: there a redraw request becomes the view's
+/// `drawRect` at the display's pace, and `Poll` only spins the main run loop between two of
+/// them (seen in the Simulator: hundreds of thousands of empty turns a second).
+const FRAME_FLOW: ControlFlow = if cfg!(target_os = "ios") {
+    ControlFlow::Wait
+} else {
+    ControlFlow::Poll
+};
+
+/// Runner installed by [`WindowPlugin`]. Falls back to the headless runner when no event loop
+/// can be created (e.g. CI without a display server).
+pub(crate) fn run(app: App, settings: WindowPlugin) {
+    let event_loop = match build_event_loop() {
+        Ok(el) => el,
+        Err(e) => {
+            tracing::error!("cannot create event loop ({e}); running headless");
+            space3d_core::app::headless_runner(app);
+            return;
+        }
+    };
+    event_loop.set_control_flow(FRAME_FLOW);
+    // Desktops: `WindowPlugin::ime`, and the environment's `SPACE3D_NO_IME` over it.
+    let ime = DESKTOP && crate::ime::resolve_enabled(settings.ime, |k| std::env::var(k).ok());
+    if DESKTOP && !ime {
+        tracing::info!(target: "ime", "input methods (IME) are off ({} or WindowPlugin::ime)", crate::ime::ENV_NO_IME);
+    }
+    // iOS: the scene delegate's class must exist before UIKit starts (`crate::ios`).
+    #[cfg(target_os = "ios")]
+    crate::ios::register();
+    let runner = WinitRunner {
+        applied_title: settings.title.clone(),
+        app,
+        settings,
+        window: None,
+        last_frame: None,
+        renderer_requested: false,
+        raw_mouse_motion: false,
+        #[cfg(target_arch = "wasm32")]
+        spikes: Default::default(),
+        exiting: false,
+        applied_cursor: (true, false),
+        applied_icon: None,
+        surface_retry: SurfaceRetry::default(),
+        layout_watch: LayoutWatch::default(),
+        buttons: ButtonReconciler::default(),
+        ime: ImeState::new(ime),
+        #[cfg(target_os = "windows")]
+        chrome: None,
+        #[cfg(target_os = "macos")]
+        title_drag: (false, None),
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        pads: Default::default(),
+        #[cfg(target_os = "android")]
+        pads_asked: None,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        keyboard_shown: false,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        keyboard_again: 0,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        touch_down: Vec::new(),
+        #[cfg(target_os = "android")]
+        keyboard_asked: 0,
+        #[cfg(target_os = "android")]
+        insets: (None, (0, 0), 0),
+        #[cfg(target_arch = "wasm32")]
+        pending: Default::default(),
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut runner = runner;
+        if let Err(e) = event_loop.run_app(&mut runner) {
+            tracing::error!("event loop error: {e}");
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        use winit::platform::web::EventLoopExtWebSys;
+        // Returns immediately; the browser drives the loop.
+        event_loop.spawn_app(runner);
+    }
+}
+
+impl WinitRunner {
+    fn send(&mut self, event: PlatformEvent) {
+        self.app.resources.init::<Events<PlatformEvent>>().send(event);
+    }
+
+    fn input(&mut self) -> &mut Input {
+        self.app.resources.init::<Input>()
+    }
+
+    fn state(&mut self) -> &mut WindowState {
+        self.app.resources.expect_mut::<WindowState>()
+    }
+
+    /// Keep the keyboard layout's OS table current (`force`: start-up, focus gain).
+    fn poll_layout(&mut self, now: Instant, force: bool) {
+        let layout = self.app.resources.init::<Input>().keyboard_layout_mut();
+        self.layout_watch.poll(now, force, layout);
+    }
+
+    fn renderer_config(&self, size: UVec2) -> RendererConfig {
+        RendererConfig {
+            width: size.x.max(1),
+            height: size.y.max(1),
+            msaa_samples: self.settings.msaa_samples,
+            vsync: self.settings.vsync,
+            ..Default::default()
+        }
+    }
+
+    fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Option<Arc<Window>> {
+        let s = &self.settings;
+        #[allow(unused_mut)]
+        let mut attrs = Window::default_attributes()
+            .with_title(s.title.clone())
+            .with_resizable(s.resizable);
+        // iOS: the window is the screen. A size asked for makes a `UIWindow` of that size in
+        // points, which is not the screen's (seen: a 1280 x 720 window, a third of it off screen).
+        if !cfg!(target_os = "ios") {
+            attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(s.width as f64, s.height as f64));
+        }
+        if crate::background::background_mode() {
+            attrs = attrs.with_active(false);
+        }
+        // iOS: the status bar hidden and the home indicator faded until touched
+        // ([`crate::set_immersive`]).
+        #[cfg(target_os = "ios")]
+        if crate::mobile::immersive() {
+            use winit::platform::ios::{ScreenEdge, WindowAttributesExtIOS};
+            // (and the bottom edge's swipe home asks twice: the stick and the fire button sit on it)
+            attrs = attrs
+                .with_prefers_status_bar_hidden(true)
+                .with_prefers_home_indicator_hidden(true)
+                .with_preferred_screen_edges_deferring_system_gestures(ScreenEdge::BOTTOM);
+        }
+        if let Some(icon) = &s.icon {
+            match winit::window::Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height) {
+                Ok(icon) => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        use winit::platform::windows::WindowAttributesExtWindows;
+                        attrs = attrs.with_taskbar_icon(Some(icon.clone()));
+                    }
+                    attrs = attrs.with_window_icon(Some(icon));
+                }
+                Err(e) => tracing::warn!("window icon ignored: {e}"),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            attrs = crate::web::window_attributes(attrs, s.canvas_id.as_deref());
+        }
+        #[cfg(target_os = "macos")]
+        if s.content_under_title_bar {
+            attrs = crate::title_bar::macos::window_attributes(attrs);
+        }
+        // Windows: made hidden, so that no frame with a system title bar is ever on screen.
+        #[cfg(target_os = "windows")]
+        let under_title_bar = s.content_under_title_bar;
+        #[cfg(target_os = "windows")]
+        if under_title_bar {
+            attrs = attrs.with_visible(false);
+        }
+        match event_loop.create_window(attrs) {
+            Ok(w) => {
+                #[cfg(target_os = "windows")]
+                if under_title_bar {
+                    self.put_content_under_title_bar(&w);
+                    // (winit shows it as it shows any window: activated, unless it was asked
+                    // for inactive)
+                    w.set_visible(true);
+                }
+                Some(Arc::new(w))
+            }
+            Err(e) => {
+                tracing::error!("failed to create window: {e}");
+                None
+            }
+        }
+    }
+
+    /// Windows: the title bar's area becomes part of the window's picture, which gets the size
+    /// the settings ask for (winit made room for a title bar on top of it).
+    #[cfg(target_os = "windows")]
+    fn put_content_under_title_bar(&mut self, window: &Window) {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = window.window_handle() else {
+            tracing::warn!("title bar: the window has no handle; the system keeps the title bar");
+            return;
+        };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return;
+        };
+        let scale = window.scale_factor();
+        // SAFETY: the window just made, on the event loop's thread, which owns it.
+        self.chrome = unsafe { crate::title_bar::windows::Chrome::install(handle.hwnd.get(), scale as f32) };
+        if let Some(chrome) = &self.chrome {
+            let size: winit::dpi::PhysicalSize<i32> =
+                winit::dpi::LogicalSize::new(f64::from(self.settings.width), f64::from(self.settings.height))
+                    .to_physical(scale);
+            chrome.fit_client(size.width, size.height);
+        }
+    }
+
+    /// Writes what the title bar is for the frame about to run ([`TitleBar`]) and drops the
+    /// app's claims of the last one.
+    fn sync_title_bar(&mut self) {
+        let Some(bar) = self.app.resources.get_mut::<TitleBar>() else {
+            return;
+        };
+        bar.clear_app_claims();
+        #[cfg(target_os = "windows")]
+        if let Some(chrome) = &self.chrome {
+            chrome.sync(bar);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.settings.content_under_title_bar
+            && let Some(window) = &self.window
+            && let Some((height, lights)) = crate::title_bar::macos::measure(window)
+        {
+            let scale = window.scale_factor();
+            bar.set_traffic_lights(
+                (height * scale).round() as u32,
+                (lights * scale).round() as i32,
+                scale as f32,
+            );
+            return;
+        }
+        bar.set_inactive();
+    }
+
+    /// Hands what the frame that just ran claimed of the strip to the system's questions to
+    /// come.
+    fn publish_title_bar(&mut self) {
+        #[cfg(target_os = "windows")]
+        if let Some(chrome) = &self.chrome
+            && let Some(bar) = self.app.resources.get::<TitleBar>()
+        {
+            chrome.publish(bar);
+        }
+    }
+
+    /// macOS: a left press in the strip, outside the app's rectangles, drags the window (twice
+    /// in a row: maximises it, as the system's title bar does). `true`: the press is taken.
+    #[cfg(target_os = "macos")]
+    fn title_bar_press(&mut self) -> bool {
+        /// How soon, and how near (points), a second press must be to count as a double click.
+        const TWICE: Duration = Duration::from_millis(500);
+        const NEAR: f32 = 4.0;
+        let Some(window) = self.window.clone() else {
+            return false;
+        };
+        let Some(at) = self.input().mouse_position() else {
+            return false;
+        };
+        let width = drawable_size(&window).width;
+        let dragging = self
+            .app
+            .resources
+            .get::<TitleBar>()
+            .is_some_and(|bar| bar.drags_at(at.x as i32, at.y as i32, width));
+        if !dragging {
+            self.title_drag.1 = None;
+            return false;
+        }
+        let now = Instant::now();
+        let near = NEAR * window.scale_factor() as f32;
+        let twice = self
+            .title_drag
+            .1
+            .is_some_and(|(then, was)| now.duration_since(then) <= TWICE && was.distance(at) <= near);
+        if twice {
+            window.set_maximized(!window.is_maximized());
+            self.title_drag.1 = None;
+        } else {
+            if let Err(e) = window.drag_window() {
+                tracing::debug!("title bar: the window cannot be dragged: {e}");
+            }
+            self.title_drag.1 = Some((now, at));
+        }
+        true
+    }
+
+    fn on_resize(&mut self, size: UVec2) {
+        let size = size.max(UVec2::ONE);
+        self.state().physical_size = size;
+        self.input().set_window_size(size.as_vec2());
+        if let Some(r) = self.app.resources.get_mut::<Renderer>() {
+            r.resize(size.x, size.y);
+        }
+        self.send(PlatformEvent::Resized(size));
+    }
+
+    /// Create the renderer on first resume, or reattach the surface on later resumes.
+    fn ensure_renderer(&mut self, event_loop: &ActiveEventLoop, window: &Arc<Window>) {
+        if let Some(r) = self.app.resources.get::<Renderer>() {
+            if !r.has_surface() {
+                // Resume attaches immediately, regardless of the retry interval.
+                self.reattach_surface(window, Instant::now());
+            }
+            return;
+        }
+        if self.renderer_requested {
+            return;
+        }
+        let size = drawable_size(window);
+        let size = UVec2::new(size.width, size.height).max(UVec2::ONE);
+        self.renderer_requested = true;
+        let config = self.renderer_config(size);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(request) = self.app.resources.get::<space3d_render::DlssRequest>().copied()
+                && let Some(renderer) =
+                    pollster::block_on(Renderer::try_dlss(request, config.clone(), Some(window.clone().into())))
+            {
+                self.app.insert_resource(renderer);
+                return;
+            }
+            let display: space3d_render::DisplayHandle = Box::new(event_loop.owned_display_handle());
+            match pollster::block_on(Renderer::new_with_surface_and_display(
+                window.clone(),
+                Some(display),
+                config,
+            )) {
+                Ok(r) => {
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    let mut r = r;
+                    #[cfg(target_os = "android")]
+                    r.set_hdr_display_query(crate::android::hdr_display);
+                    #[cfg(target_os = "ios")]
+                    r.set_hdr_display_query(crate::ios::hdr_display);
+                    self.app.insert_resource(r);
+                }
+                Err(e) => {
+                    tracing::error!("failed to create renderer: {e}");
+                    event_loop.exit();
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = event_loop;
+            let Some(canvas) = crate::web::canvas_of(window) else {
+                tracing::error!("window has no canvas");
+                return;
+            };
+            let pending = self.pending.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let target = space3d_render::wgpu::SurfaceTarget::Canvas(canvas);
+                let result = Renderer::new_with_surface(target, config).await;
+                *pending.borrow_mut() = Some(result);
+            });
+        }
+    }
+
+    /// Attach a new surface to the existing renderer. Only the first failure of a streak is
+    /// logged as an error, so a window that cannot present does not spam every retry.
+    fn reattach_surface(&mut self, window: &Arc<Window>, now: Instant) {
+        let Some(r) = self.app.resources.get_mut::<Renderer>() else {
+            return;
+        };
+        match attach_surface(r, window) {
+            Ok(()) => {
+                if self.surface_retry.succeeded(now) {
+                    tracing::info!("presentation surface recreated");
+                }
+            }
+            Err(e) => {
+                if self.surface_retry.failed(now) {
+                    tracing::error!(
+                        "failed to recreate surface: {e}; retrying every {:?} (further failures logged at debug)",
+                        SurfaceRetry::INTERVAL
+                    );
+                } else {
+                    tracing::debug!("failed to recreate surface: {e}");
+                }
+            }
+        }
+    }
+
+    /// Recreate a surface the renderer dropped as lost (desktop never resumes, so
+    /// `ensure_renderer` would not). Throttled by [`SurfaceRetry`].
+    fn recover_surface(&mut self, now: Instant) {
+        let suspended = self.state().suspended;
+        let has_surface = self.app.resources.get::<Renderer>().map(Renderer::has_surface);
+        if !self
+            .surface_retry
+            .due(now, suspended, self.window.is_some(), has_surface)
+        {
+            return;
+        }
+        if let Some(window) = self.window.clone() {
+            self.reattach_surface(&window, now);
+        }
+    }
+
+    /// Web: install the renderer once its async creation finished.
+    #[cfg(target_arch = "wasm32")]
+    fn poll_pending_renderer(&mut self) {
+        let Some(result) = self.pending.borrow_mut().take() else {
+            return;
+        };
+        match result {
+            Ok(mut r) => {
+                if let Some(w) = &self.window {
+                    let s = w.inner_size();
+                    r.resize(s.width.max(1), s.height.max(1));
+                }
+                self.app.insert_resource(r);
+            }
+            Err(e) => tracing::error!("failed to create renderer: {e}"),
+        }
+    }
+
+    fn frame(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_arch = "wasm32")]
+        self.poll_pending_renderer();
+        if self.exiting || self.state().suspended {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if crate::web::is_web_paused() {
+                return;
+            }
+            if crate::web::take_resumed() {
+                self.last_frame = None;
+            }
+        }
+        let now = Instant::now();
+        let dt = self.last_frame.map_or(Duration::ZERO, |last| now - last);
+        self.last_frame = Some(now);
+        self.recover_surface(now);
+        self.poll_layout(now, false);
+        // Held buttons the OS has let go of without a release event (see `os_buttons`); only
+        // while this window has the focus and the run is not a background (unattended) one.
+        let active = ButtonReconciler::active(self.state().focused, crate::background::background_mode());
+        let input = self.app.resources.init::<Input>();
+        self.buttons.frame(active, input, now, crate::os_buttons::query);
+        // What the pads did since the last frame (desktop; Android's come as window events).
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        self.pads.poll(input, active);
+        // Android: winit says nothing of a pad that went away; Android is asked once a second.
+        #[cfg(target_os = "android")]
+        if self
+            .pads_asked
+            .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1))
+        {
+            self.pads_asked = Some(now);
+            if let Some(listed) = crate::mobile::android_app().and_then(|a| crate::android::gamepads(&a))
+                && self.pads.os_pads(listed, input)
+            {
+                tracing::info!(target: "gamepad", "a gamepad went away: every pad is disconnected");
+            }
+        }
+        if let Some(w) = &self.window {
+            w.pre_present_notify();
+        }
+        self.sync_title_bar();
+        self.app.update(dt);
+        self.publish_title_bar();
+        self.apply_window_state();
+        if self.app.should_exit() {
+            self.exiting = true;
+            // Android: the activity is finished first, and the loop ends when it is destroyed
+            // (`about_to_wait`); a process that ended under a live activity would be started again.
+            #[cfg(target_os = "android")]
+            if crate::mobile::android_app().is_some_and(|a| crate::android::finish_activity(&a)) {
+                return;
+            }
+            event_loop.exit();
+        }
+    }
+
+    /// A key event of a gamepad (Android): `true` when it went to the pad and is no key.
+    #[cfg(target_os = "android")]
+    fn android_pad_key(&mut self, device: DeviceId, key: &PhysicalKey, pressed: bool) -> bool {
+        use winit::keyboard::{KeyCode, NativeKeyCode};
+        let input = self.app.resources.init::<Input>();
+        match *key {
+            PhysicalKey::Unidentified(NativeKeyCode::Android(code)) => self.pads.key(device, code, pressed, input),
+            PhysicalKey::Code(code) => {
+                let button = match code {
+                    KeyCode::ArrowUp => crate::input::GamepadButton::DPadUp,
+                    KeyCode::ArrowDown => crate::input::GamepadButton::DPadDown,
+                    KeyCode::ArrowLeft => crate::input::GamepadButton::DPadLeft,
+                    KeyCode::ArrowRight => crate::input::GamepadButton::DPadRight,
+                    _ => return false,
+                };
+                self.pads.dpad_key(device, button, pressed, input)
+            }
+            _ => false,
+        }
+    }
+
+    /// The app goes to the background or loses the focus: no key, button or finger stays held.
+    fn release_input(&mut self) {
+        self.input().release_all();
+        self.app
+            .resources
+            .scope::<crate::touch_pointer::TouchMouse, _>(|res, mouse| mouse.reset(res.init::<Input>()));
+    }
+
+    /// A finger: through [`crate::touch_pointer::TouchMouse`] to the mouse, the gesture and
+    /// the touches of [`Input`] (the path a scripted touch takes too).
+    fn touch(&mut self, id: u64, phase: TouchPhase, p: Vec2) {
+        let scale = self.state().scale_factor.max(1.0) as f32;
+        self.app
+            .resources
+            .scope::<crate::touch_pointer::TouchMouse, _>(|res, mouse| {
+                mouse.scale = scale;
+                mouse.touch(res.init::<Input>(), id, phase, p);
+            });
+    }
+
+    /// Push game-side changes of [`WindowState`] to the OS window.
+    fn apply_window_state(&mut self) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        // Phones: the on-screen keyboard is up while a text field wants text (`TextInput`).
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let wanted = self
+                .app
+                .resources
+                .get::<crate::window::TextInput>()
+                .is_some_and(|t| t.wanted);
+            if wanted != self.keyboard_shown {
+                self.keyboard_shown = wanted;
+                window.set_ime_allowed(wanted);
+            }
+            // A finger lifted a few frames ago and a text field (still) has the focus: the
+            // player may have put the keyboard away himself, which nothing tells the app.
+            // Asking for a keyboard that is up changes nothing.
+            if self.keyboard_again > 0 {
+                self.keyboard_again -= 1;
+                if self.keyboard_again == 0 && wanted {
+                    window.set_ime_allowed(true);
+                }
+            }
+        }
+        // Desktops: the OS input method (IME) is on while a text field has the focus, and not for
+        // a password field (`crate::ime`).
+        if DESKTOP {
+            let text = self
+                .app
+                .resources
+                .get::<crate::window::TextInput>()
+                .copied()
+                .unwrap_or_default();
+            let step = self.ime.step(&text);
+            if let Some(on) = step.allow {
+                tracing::debug!(target: "ime", on, "set_ime_allowed");
+                window.set_ime_allowed(on);
+            }
+            if step.restart {
+                // egui interrupted the composition (a click into the field): ending it at the OS
+                // is turning the input method off and on again.
+                tracing::debug!(target: "ime", "set_ime_allowed off and on: the composition was interrupted");
+                window.set_ime_allowed(false);
+                window.set_ime_allowed(true);
+            }
+            if step.cancel {
+                // Turned off, or restarted, in the middle of a composition: it is no more.
+                self.app
+                    .resources
+                    .init::<Input>()
+                    .inject_ime(crate::ime::ImeEvent::Disabled);
+            }
+            // The candidate list opens next to the caret (not at the window's corner).
+            if let Some(a) = step.area {
+                window.set_ime_cursor_area(
+                    winit::dpi::PhysicalPosition::new(a.x, a.y),
+                    winit::dpi::PhysicalSize::new(a.width, a.height),
+                );
+            }
+        }
+        // Android: how much of the window the keyboard covers, asked every few frames while a
+        // text field wants text (the keyboard slides in over some), and 0 otherwise.
+        #[cfg(target_os = "android")]
+        {
+            let wanted = self.keyboard_shown;
+            self.keyboard_asked += 1;
+            let known = self.app.resources.get::<crate::window::KeyboardInset>().copied();
+            let now = if !wanted {
+                Some(crate::window::KeyboardInset::default())
+            } else if self.keyboard_asked >= 6 {
+                self.keyboard_asked = 0;
+                crate::mobile::android_app()
+                    .and_then(|android| crate::android::keyboard_inset(&android))
+                    .map(|bottom| crate::window::KeyboardInset { bottom })
+            } else {
+                None
+            };
+            if let Some(now) = now
+                && known != Some(now)
+            {
+                tracing::info!("Android: the on-screen keyboard covers {} px", now.bottom);
+                // The keyboard gone: it may have brought the navigation bar back, and nothing
+                // else (no focus change, no resume) hides it again.
+                if now.bottom == 0
+                    && known.is_some_and(|k| k.bottom > 0)
+                    && crate::mobile::immersive()
+                    && let Some(android) = crate::mobile::android_app()
+                {
+                    crate::android::hide_system_bars(&android);
+                }
+                self.app.insert_resource(now);
+            }
+        }
+        // iOS: the safe area, asked every frame (it changes with the rotation, after the resize).
+        #[cfg(target_os = "ios")]
+        {
+            let size = window.outer_size();
+            let area = crate::ios::safe_area(&window).turned_for_landscape((size.width, size.height));
+            if self.app.resources.get::<crate::window::SafeArea>() != Some(&area) {
+                tracing::info!("iOS: the safe area is {area:?} of {size:?}");
+                self.app.insert_resource(area);
+            }
+        }
+        // Android: what the system bars and a cutout cover of the window. Java's insets
+        // (`crate::android`), asked again when the window's size changes and every 30 frames
+        // (nothing tells a NativeActivity app that they changed).
+        #[cfg(target_os = "android")]
+        if let Some(android) = crate::mobile::android_app() {
+            let size = window.inner_size();
+            let key = (size.width, size.height);
+            self.insets.2 += 1;
+            if self.insets.1 != key || self.insets.2 >= 30 {
+                self.insets = (crate::android::window_insets(&android), key, 0);
+            }
+            let r = android.content_rect();
+            let area = self.insets.0.unwrap_or_else(|| {
+                // No answer from Java: the content rectangle, which for an edge-to-edge window
+                // (every app from Android 15 on) is the whole window; then keep the UI off the
+                // navigation bar's pill at least.
+                let mut area = crate::window::SafeArea::from_content_rect(
+                    (r.left, r.top, r.right, r.bottom),
+                    (size.width, size.height),
+                );
+                if area == crate::window::SafeArea::default() {
+                    area.bottom =
+                        (crate::window::SafeArea::ANDROID_NAVIGATION_POINTS * window.scale_factor()).round() as u32;
+                }
+                area
+            });
+            if self.app.resources.get::<crate::window::SafeArea>() != Some(&area) {
+                let from = if self.insets.0.is_some() {
+                    "the window's insets"
+                } else {
+                    "a guess"
+                };
+                tracing::info!("Android: the safe area is {area:?} of {size:?} ({from}; content {r:?})");
+                self.app.insert_resource(area);
+            }
+        }
+        let requested = self
+            .app
+            .resources
+            .get::<crate::window::WindowCursor>()
+            .map_or(Some(crate::window::CursorIcon::Default), |c| c.icon);
+        let (title, cursor) = {
+            let s = self.state();
+            // The pointer shows only while both the game and the UI want it.
+            (
+                s.title.clone(),
+                (s.cursor_visible && requested.is_some(), s.cursor_grab),
+            )
+        };
+        if title != self.applied_title {
+            window.set_title(&title);
+            self.applied_title = title;
+        }
+        if cursor != self.applied_cursor {
+            window.set_cursor_visible(cursor.0);
+            let mode = if cursor.1 {
+                CursorGrabMode::Locked
+            } else {
+                CursorGrabMode::None
+            };
+            // winit cannot ask a browser for raw mouse movement.
+            #[cfg(target_arch = "wasm32")]
+            let asked = cursor.1 && crate::web::canvas_of(&window).map(crate::web::lock_pointer).is_some();
+            #[cfg(not(target_arch = "wasm32"))]
+            let asked = false;
+            if !asked && window.set_cursor_grab(mode).is_err() && cursor.1 {
+                let _ = window.set_cursor_grab(CursorGrabMode::Confined);
+            }
+            self.applied_cursor = cursor;
+        }
+        // Through winit (not a one-off OS call): Windows re-applies the window's cursor on every
+        // WM_SETCURSOR and macOS resets it from the view's cursor rects.
+        if let Some(icon) = requested
+            && self.applied_icon != Some(icon)
+        {
+            window.set_cursor(icon);
+            self.applied_icon = Some(icon);
+        }
+        if let Some(icon) = self.applied_icon
+            && let Some(c) = self.app.resources.get_mut::<crate::window::WindowCursor>()
+        {
+            let applied = crate::window::AppliedCursor {
+                icon,
+                visible: cursor.0,
+            };
+            if c.applied() != Some(applied) {
+                c.set_applied(applied);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn surface_retry_needs_window_renderer_and_missing_surface() {
+        let r = SurfaceRetry::default();
+        let now = Instant::now();
+        assert!(r.due(now, false, true, Some(false)));
+        assert!(
+            !r.due(now, true, true, Some(false)),
+            "suspended: Android dropped it on purpose"
+        );
+        assert!(!r.due(now, false, false, Some(false)), "no window");
+        assert!(!r.due(now, false, true, None), "no renderer yet");
+        assert!(!r.due(now, false, true, Some(true)), "surface attached");
+    }
+
+    #[test]
+    fn surface_retry_backs_off_after_any_attempt() {
+        let t0 = Instant::now();
+        let almost = t0 + SurfaceRetry::INTERVAL - Duration::from_millis(1);
+        let later = t0 + SurfaceRetry::INTERVAL;
+
+        let mut r = SurfaceRetry::default();
+        r.failed(t0);
+        assert!(!r.due(t0, false, true, Some(false)));
+        assert!(!r.due(almost, false, true, Some(false)));
+        assert!(r.due(later, false, true, Some(false)));
+
+        // A success throttles too: a surface lost again right away waits for the interval.
+        let mut r = SurfaceRetry::default();
+        r.succeeded(t0);
+        assert!(!r.due(almost, false, true, Some(false)));
+        assert!(r.due(later, false, true, Some(false)));
+    }
+
+    #[test]
+    fn surface_retry_logs_once_per_failure_streak() {
+        let mut r = SurfaceRetry::default();
+        let t = Instant::now();
+        assert!(!r.succeeded(t), "success without a prior failure is not a recovery");
+        assert!(r.failed(t), "first failure is logged");
+        assert!(!r.failed(t), "repeated failures are not");
+        assert!(!r.failed(t));
+        assert!(r.succeeded(t), "recovery after a failure is logged");
+        assert!(r.failed(t), "a new streak logs again");
+    }
+}

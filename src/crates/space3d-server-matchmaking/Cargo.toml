@@ -1,0 +1,14 @@
+[package]
+name = "space3d-server-matchmaking"
+description = "Space3d match queues, lobby lifecycle and server build compatibility"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+space3d-replication.workspace = true
+space3d-server-security.workspace = true
+serde.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "space3d-placement"
+description = "Space3d editors: where entities are in the world, keeping that place under another parent, and putting things on a surface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-scene.workspace = true

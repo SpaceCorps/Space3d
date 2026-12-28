@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Times ticks of the bench on desktop .NET, see docs/PROOF.md. tools/measure/native.mjs runs it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Space3d.Testing/Space3d.Testing.csproj" />
+  </ItemGroup>
+</Project>

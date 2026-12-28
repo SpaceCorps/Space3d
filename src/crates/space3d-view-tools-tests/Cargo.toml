@@ -1,0 +1,17 @@
+[package]
+name = "space3d-view-tools-tests"
+description = "Tests of what editors draw over the 3D view: box selection, axes, icons and lines"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+space3d-axis-widget.workspace = true
+space3d-box-select.workspace = true
+space3d-core.workspace = true
+space3d-render.workspace = true
+space3d-view-guides.workspace = true
+space3d-view-icons.workspace = true
+egui.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "space3d-view-fit"
+description = "Where a camera has to stand so that everything is in its view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true

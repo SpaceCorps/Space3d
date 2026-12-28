@@ -1,0 +1,24 @@
+[package]
+name = "space3d-replication-schema"
+description = "Space3d ECS replication contracts, entity mapping and component codecs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-replication-protocol.workspace = true
+serde.workspace = true
+postcard.workspace = true
+ahash.workspace = true
+smallvec.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# The quaternion accuracy test uses the same deterministic generator as the simulated link.
+space3d-replication-transport.workspace = true

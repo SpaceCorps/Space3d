@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Title>Gem Hunt</Title>
+  </PropertyGroup>
+  <Import Project="$(Space3dBundle)/game.props" />
+</Project>

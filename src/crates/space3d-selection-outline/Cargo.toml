@@ -1,0 +1,13 @@
+[package]
+name = "space3d-selection-outline"
+description = "Space3d editors: a line around the meshes that are selected or under the pointer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-core.workspace = true
+space3d-render.workspace = true
+bytemuck.workspace = true

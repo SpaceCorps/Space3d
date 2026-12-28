@@ -1,0 +1,14 @@
+[package]
+name = "space3d-selection-outline-tests"
+description = "Tests of space3d-selection-outline"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+space3d-selection-outline.workspace = true
+space3d-core.workspace = true
+space3d-render.workspace = true
+pollster.workspace = true

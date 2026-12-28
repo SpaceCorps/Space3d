@@ -1,1 +1,5 @@
 *.sh text eol=lf
+# The editor writes scene files with LF: keep the templates as it saves them.
+src/crates/space3d-cli/templates/*/assets/*.ron text eol=lf
+# Unified diffs require LF and a single space on blank context lines.
+src/third_party/epaint.kinsoku.patch text eol=lf whitespace=-blank-at-eol

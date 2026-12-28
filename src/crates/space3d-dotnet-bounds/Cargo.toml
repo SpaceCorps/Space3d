@@ -1,0 +1,12 @@
+[package]
+name = "space3d-dotnet-bounds"
+description = "The box around a model file, read without decoding the model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+space3d = { path = "../space3d", default-features = false }
