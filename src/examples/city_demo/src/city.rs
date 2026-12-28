@@ -187,7 +187,7 @@ impl ChunkBuild {
 
 pub struct CityData {
     pub chunks: Vec<ChunkMeshes>,
-    pub ground: MeshData,
+    pub ground: Vec<GroundPiece>,
     pub far_ground: MeshData,
     /// Dark boxes on rings beyond the city: the distant skyline.
     pub far_city: MeshData,
@@ -262,15 +262,62 @@ pub fn generate() -> CityData {
 // Ground
 // ----------------------------------------------------------------------------------------------
 
-fn ground_mesh() -> (MeshData, MeshData) {
-    use crate::procgen::ASPHALT_TILE_M;
-    let mut b = MeshBuilder::new();
+/// A square of the street surface.
+pub struct GroundPiece {
+    /// With the relief of the central roads, and flat (for when it is far away). Every tile of
+    /// the relief is at grade along its edges, so the two meet without a gap.
+    pub meshes: [MeshData; 2],
+    pub min: Vec2,
+    pub max: Vec2,
+}
+
+fn ground_mesh() -> (Vec<GroundPiece>, MeshData) {
     let half = (street(GRID) + 40.0).max(660.0);
     let step = crate::road::TILE;
     let n = (2.0 * half / step) as i32;
+    let per_piece = (crate::lod::SQUARE / step) as i32;
+    let mut pieces = Vec::new();
+    for j in (0..n).step_by(per_piece as usize) {
+        for i in (0..n).step_by(per_piece as usize) {
+            let (i1, j1) = ((i + per_piece).min(n), (j + per_piece).min(n));
+            pieces.push(GroundPiece {
+                meshes: [true, false].map(|relief| ground_piece(half, i..i1, j..j1, relief)),
+                min: Vec2::new(i as f32, j as f32) * step - half,
+                max: Vec2::new(i1 as f32, j1 as f32) * step - half,
+            });
+        }
+    }
+    // far ground out to the horizon (its own rough mesh: a mirror out there reads as a lake)
+    let mut b = MeshBuilder::new();
+    let far = 6000.0;
+    for (a, bb) in [
+        ((-far, -far), (far, -half)),
+        ((-far, half), (far, far)),
+        ((-far, -half), (-half, half)),
+        ((half, -half), (far, half)),
+    ] {
+        let ((x0, z0), (x1, z1)) = (a, bb);
+        let base = b.m.positions.len() as u32;
+        for (x, z) in [(x0, z1), (x1, z1), (x1, z0), (x0, z0)] {
+            b.m.positions.push([x, -0.02, z]);
+            b.m.normals.push(Vec3::Y.to_array());
+            b.m.uvs.push([x / 6.0, z / 6.0]);
+            b.m.colors.push([0.5, 0.5, 0.5, 1.0]);
+        }
+        b.m.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    (pieces, b.finish())
+}
+
+/// The tiles `columns` × `rows` of the street surface, which starts at `-half`.
+fn ground_piece(half: f32, columns: std::ops::Range<i32>, rows: std::ops::Range<i32>, relief: bool) -> MeshData {
+    use crate::procgen::ASPHALT_TILE_M;
+    let mut b = MeshBuilder::new();
+    let step = crate::road::TILE;
     let up = Vec3::Y;
-    for j in 0..n {
-        for i in 0..n {
+    for j in rows {
+        for i in columns.clone() {
             let (x0, z0) = (-half + i as f32 * step, -half + j as f32 * step);
             let (x1, z1) = (x0 + step, z0 + step);
             // slow tonal variation hides the tile repetition
@@ -291,7 +338,7 @@ fn ground_mesh() -> (MeshData, MeshData) {
                 ]
             };
             let base = b.m.positions.len() as u32;
-            let tile = crate::road::Tile::at((x0 + x1) * 0.5, (z0 + z1) * 0.5);
+            let tile = crate::road::Tile::at((x0 + x1) * 0.5, (z0 + z1) * 0.5).filter(|_| relief);
             let count = if tile.is_some() { crate::road::N } else { 1 };
             let stride = count as u32 + 1;
             // Interpolate the scan warp from the original four corners.
@@ -316,28 +363,7 @@ fn ground_mesh() -> (MeshData, MeshData) {
             }
         }
     }
-    // far ground out to the horizon (its own rough mesh: a mirror out there reads as a lake)
-    let inner = b.finish();
-    let mut b = MeshBuilder::new();
-    let far = 6000.0;
-    for (a, bb) in [
-        ((-far, -far), (far, -half)),
-        ((-far, half), (far, far)),
-        ((-far, -half), (-half, half)),
-        ((half, -half), (far, half)),
-    ] {
-        let ((x0, z0), (x1, z1)) = (a, bb);
-        let base = b.m.positions.len() as u32;
-        for (x, z) in [(x0, z1), (x1, z1), (x1, z0), (x0, z0)] {
-            b.m.positions.push([x, -0.02, z]);
-            b.m.normals.push(up.to_array());
-            b.m.uvs.push([x / 6.0, z / 6.0]);
-            b.m.colors.push([0.5, 0.5, 0.5, 1.0]);
-        }
-        b.m.indices
-            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    (inner, b.finish())
+    b.finish()
 }
 
 /// The distant skyline: dark boxes of every height on rings around the city, out to the haze,

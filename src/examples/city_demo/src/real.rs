@@ -221,20 +221,21 @@ pub fn roof(low: bool) -> Option<TextureSet> {
 // Models (GLB)
 // ----------------------------------------------------------------------------------------------
 
+use crate::lod::Prop;
 use space3d::assets::loaders::load_gltf;
-use space3d::assets::render::{ModelUploadOptions, PreparedModel, prepare_model};
+use space3d::assets::render::{ModelUploadOptions, prepare_model};
 
 pub struct Models {
     pub cars: Vec<crate::vehicles::Model>,
     pub paint: [Option<TextureSet>; 4],
-    pub hydrant: Option<PreparedModel>,
-    pub trash: Option<PreparedModel>,
-    pub bench: Option<PreparedModel>,
+    pub hydrant: Option<Prop>,
+    pub trash: Option<Prop>,
+    pub bench: Option<Prop>,
 }
 
-fn prepared(bytes: &[u8], name: &str) -> Option<PreparedModel> {
+fn prepared(bytes: &[u8], name: &str) -> Option<Prop> {
     match load_gltf(bytes, &LoadContext::new(name), true) {
-        Ok(m) => Some(prepare_model(&m, &ModelUploadOptions::default())),
+        Ok(m) => Some(Prop::new(&m, prepare_model(&m, &ModelUploadOptions::default()))),
         Err(e) => {
             eprintln!("city_demo: {name}: {e}");
             None

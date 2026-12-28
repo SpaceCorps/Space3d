@@ -84,10 +84,15 @@ pub(super) fn traffic(ctx: &mut SystemCtx) {
         // chassis are invariant across distances, including on parked cars.
         let limit = if mesh.0 == model.body { radius + 6. } else { radius };
         let rolling = lod.far == model.body || d2 < limit * limit;
-        let mid_limit = if mesh.0 == lod.far {
+        let mid_limit = if mesh.0 == lod.far || mesh.0 == lod.distant {
             radius * 2.
         } else {
             radius * 2. + 10.
+        };
+        let distant_limit = if mesh.0 == lod.distant {
+            crate::lod::CARS_DISTANT - 10.
+        } else {
+            crate::lod::CARS_DISTANT
         };
         mesh.0 = if rolling {
             model.body
@@ -95,8 +100,10 @@ pub(super) fn traffic(ctx: &mut SystemCtx) {
             && d2 < mid_limit * mid_limit
         {
             mid
-        } else {
+        } else if d2 < distant_limit * distant_limit {
             lod.far
+        } else {
+            lod.distant
         };
         if lod.driver.is_some() {
             shadows.push((lod.shadow, model.footprint(t)));
