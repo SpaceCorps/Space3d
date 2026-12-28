@@ -1,6 +1,8 @@
 //! Which searches for a match are matched, and which end: the matchmaker alone, and the player service over HTTP, in
-//! a cluster in this process.
+//! a cluster in this process. And lobbies, in the same cluster.
 #![cfg(not(target_arch = "wasm32"))]
+
+mod lobbies;
 
 use space3d_core::App;
 use space3d_replication::PlayerId;

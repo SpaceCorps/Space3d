@@ -1,5 +1,5 @@
 // Made by space3d-dotnet-gen from src/crates/space3d-dotnet-wire. Do not edit.
-export const HASH = "d060042924ff66f9";
+export const HASH = "1e9a17cec1a43ddf";
 export const FLUSH = 66;
 export const COMMAND_BYTES = 262144;
 export const CALL_BYTES = 65536;

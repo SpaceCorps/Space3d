@@ -32,6 +32,8 @@ pub(crate) struct Results {
     pub room_id: RoomId,
     pub mode: String,
     pub started_ms: i64,
+    /// The room of a lobby: its match changes no rating.
+    pub lobby: bool,
     /// The match ended: the room takes no new players any more.
     pub ended: bool,
     /// The best score that went out, by player and board.
@@ -195,11 +197,16 @@ impl RoomCtx<'_> {
     /// The match is over: its result goes out after this tick, and no new players come from now on.
     pub(crate) fn end_match(&mut self, players: &[MatchPlayer], winning_team: i32) -> bool {
         let winner_team = u16::try_from(winning_team).ok();
-        let Some(players) = players.iter().map(result_of).collect::<Option<Vec<_>>>() else {
+        let Some(mut players) = players.iter().map(result_of).collect::<Option<Vec<_>>>() else {
             return false;
         };
         if winner_team.is_none() && winning_team != -1 {
             return false;
+        }
+        // Anyone can gather accounts of their own in a lobby, so its match must rate nobody: with all of them on one
+        // team, the player service records it and changes no rating.
+        if self.results.lobby {
+            players.iter_mut().for_each(|line| line.team = Some(0));
         }
         self.control.end_match(MatchResult {
             match_id: self.results.match_id,

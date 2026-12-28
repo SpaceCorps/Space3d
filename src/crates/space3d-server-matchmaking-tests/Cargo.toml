@@ -1,6 +1,6 @@
 [package]
 name = "space3d-server-matchmaking-tests"
-description = "Tests of the player service's matches: which searches are matched, and which end"
+description = "Tests of the player service's matches and lobbies: who plays with whom"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

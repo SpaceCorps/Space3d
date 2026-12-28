@@ -1,15 +1,17 @@
 //! Custom lobbies: joined only by their 6-character code (there is no lobby browser), host
-//! starts, allocated like a fixed-composition match (one team with every member). Long-poll
-//! friendly (`GET /v1/lobbies/{id}?wait=20` via a version counter that changes on every
-//! mutation).
+//! starts, allocated like a fixed-composition match (the room's spec has one team with every
+//! member, so quick play leaves it alone; the tickets name no team and carry each member's
+//! rating). Long-poll friendly (`GET /v1/lobbies/{id}?wait=20` via a version counter that
+//! changes on every mutation).
 //!
-//! Bounded: a host has at most one open lobby (creating another closes the previous one),
-//! lobbies idle for [`IDLE_OPEN_TTL_MS`] are closed, and codes are indexed (create/join are
-//! `O(log n)` under the lobbies lock).
+//! Bounded: a host has at most one open lobby (creating another closes the previous one), a
+//! lobby whose host is not heard from for [`IDLE_OPEN_TTL_MS`] is closed (and a member who is not
+//! leaves it), and codes are indexed (create/join are `O(log n)` under the lobbies lock).
 
 use space3d_replication::PlayerId;
 use space3d_replication::api::{Assignment, LobbyMember, LobbyPhase, LobbyState};
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 /// Code alphabet (no 0/O/1/I).
 pub const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -29,6 +31,12 @@ struct Lobby {
     version: u64,
     state: LobbyState,
     assignments: BTreeMap<PlayerId, Assignment>,
+    /// The rating of each member as they came, for their ticket.
+    ratings: BTreeMap<PlayerId, f64>,
+    /// When each member was last heard from: they joined, acted, or asked about the lobby.
+    heard: BTreeMap<PlayerId, i64>,
+    /// The client address that started it, whose budget of rooms the start drew on.
+    started_from: Option<IpAddr>,
     updated_ms: i64,
 }
 
@@ -50,8 +58,10 @@ pub struct StartingLobby {
 /// In-game lobbies are forgotten after this.
 const IN_GAME_TTL_MS: i64 = 600_000;
 
-/// Open (or starting) lobbies without any change for this long are closed.
-pub const IDLE_OPEN_TTL_MS: i64 = 30 * 60_000;
+/// An open lobby whose host is not heard from for this long is closed, and a member who is not leaves it: a program in a
+/// lobby asks about it again and again, so one that does not is gone (or hidden away, as a browser tab can be). A
+/// starting lobby that nothing happens to for as long is closed too.
+pub const IDLE_OPEN_TTL_MS: i64 = 5 * 60_000;
 
 /// All lobbies.
 #[derive(Debug, Default)]
@@ -125,6 +135,9 @@ impl Lobbies {
                 version: 1,
                 state: state.clone(),
                 assignments: BTreeMap::new(),
+                ratings: BTreeMap::new(),
+                heard: BTreeMap::from([(host, now_ms)]),
+                started_from: None,
                 updated_ms: now_ms,
             },
         );
@@ -147,6 +160,7 @@ impl Lobbies {
             .filter(|l| l.state.phase != LobbyPhase::Closed)
             .ok_or_else(|| "lobby not found".to_owned())?;
         if lobby.state.members.iter().any(|m| m.player_id == player) {
+            lobby.heard.insert(player, now_ms);
             return Ok(lobby.state.clone());
         }
         if lobby.state.phase != LobbyPhase::Open {
@@ -160,11 +174,13 @@ impl Lobbies {
             display_name: name.to_owned(),
             ready: false,
         });
+        lobby.heard.insert(player, now_ms);
         Self::bump(lobby, now_ms);
         Ok(lobby.state.clone())
     }
 
-    /// Toggle ready.
+    /// Say whether a member is ready. It changes nothing once the lobby has started: a member who says so just as the
+    /// host starts it is told where it stands instead.
     pub fn ready(&mut self, lobby_id: &str, player: PlayerId, ready: bool, now_ms: i64) -> Result<LobbyState, String> {
         let lobby = self.by_id(lobby_id)?;
         let member = lobby
@@ -173,8 +189,11 @@ impl Lobbies {
             .iter_mut()
             .find(|m| m.player_id == player)
             .ok_or_else(|| "not a member".to_owned())?;
-        member.ready = ready;
-        Self::bump(lobby, now_ms);
+        lobby.heard.insert(player, now_ms);
+        if lobby.state.phase == LobbyPhase::Open && member.ready != ready {
+            member.ready = ready;
+            Self::bump(lobby, now_ms);
+        }
         Ok(lobby.state.clone())
     }
 
@@ -188,6 +207,7 @@ impl Lobbies {
             return Err("lobby already started".into());
         }
         lobby.state.phase = LobbyPhase::Starting;
+        lobby.heard.insert(player, now_ms);
         Self::bump(lobby, now_ms);
         Ok(lobby.state.clone())
     }
@@ -202,6 +222,8 @@ impl Lobbies {
             self.close(lobby_id, now_ms);
         } else {
             lobby.state.members.retain(|m| m.player_id != player);
+            lobby.ratings.remove(&player);
+            lobby.heard.remove(&player);
             Self::bump(lobby, now_ms);
         }
         Ok(())
@@ -220,6 +242,46 @@ impl Lobbies {
             // The only errors say that there is nothing to leave.
             let _ = self.leave(&id, player, now_ms);
         }
+    }
+
+    /// Keep the rating of a member for their ticket: not part of what members see of each other.
+    pub fn set_rating(&mut self, lobby_id: &str, player: PlayerId, rating: f64) {
+        if let Some(lobby) = self.lobbies.get_mut(lobby_id)
+            && lobby.state.members.iter().any(|m| m.player_id == player)
+        {
+            lobby.ratings.insert(player, rating);
+        }
+    }
+
+    /// The rating that [`Self::set_rating`] kept.
+    pub fn rating(&self, lobby_id: &str, player: PlayerId) -> Option<f64> {
+        self.lobbies.get(lobby_id)?.ratings.get(&player).copied()
+    }
+
+    /// Who made the lobby.
+    pub fn host_of(&self, lobby_id: &str) -> Option<PlayerId> {
+        self.lobbies.get(lobby_id).map(|lobby| lobby.state.host)
+    }
+
+    /// Note that a member asked about the lobby (see [`Self::prune`]).
+    pub fn heard(&mut self, lobby_id: &str, player: PlayerId, now_ms: i64) {
+        if let Some(lobby) = self.lobbies.get_mut(lobby_id)
+            && lobby.state.members.iter().any(|m| m.player_id == player)
+        {
+            lobby.heard.insert(player, now_ms);
+        }
+    }
+
+    /// Keep the client address that starts the lobby, whose budget of rooms the start draws on.
+    pub fn set_started_from(&mut self, lobby_id: &str, address: IpAddr) {
+        if let Some(lobby) = self.lobbies.get_mut(lobby_id) {
+            lobby.started_from = Some(address);
+        }
+    }
+
+    /// The address that [`Self::set_started_from`] kept.
+    pub fn started_from(&self, lobby_id: &str) -> Option<IpAddr> {
+        self.lobbies.get(lobby_id)?.started_from
     }
 
     /// Lobby view for `player` (members only; their own assignment only).
@@ -280,18 +342,32 @@ impl Lobbies {
         }
     }
 
-    /// Close idle open lobbies; forget closed lobbies and old in-game ones.
+    /// Drop the members of open lobbies who are not heard from for [`IDLE_OPEN_TTL_MS`], close the lobbies whose host is
+    /// not, and those that have been starting for as long; forget closed lobbies and old in-game ones.
     pub fn prune(&mut self, now_ms: i64) {
-        let idle: Vec<String> = self
-            .lobbies
-            .iter()
-            .filter(|(_, l)| {
-                matches!(l.state.phase, LobbyPhase::Open | LobbyPhase::Starting)
-                    && now_ms.saturating_sub(l.updated_ms) >= IDLE_OPEN_TTL_MS
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in idle {
+        let silent = |heard: &BTreeMap<PlayerId, i64>, player: PlayerId| {
+            heard
+                .get(&player)
+                .is_none_or(|at| now_ms.saturating_sub(*at) >= IDLE_OPEN_TTL_MS)
+        };
+        let mut over = Vec::new();
+        for (id, lobby) in &mut self.lobbies {
+            match lobby.state.phase {
+                LobbyPhase::Open if silent(&lobby.heard, lobby.state.host) => over.push(id.clone()),
+                LobbyPhase::Open => {
+                    let members = lobby.state.members.len();
+                    lobby.state.members.retain(|m| !silent(&lobby.heard, m.player_id));
+                    if lobby.state.members.len() < members {
+                        Self::bump(lobby, now_ms);
+                    }
+                }
+                LobbyPhase::Starting if now_ms.saturating_sub(lobby.updated_ms) >= IDLE_OPEN_TTL_MS => {
+                    over.push(id.clone());
+                }
+                _ => {}
+            }
+        }
+        for id in over {
             self.close(&id, now_ms);
         }
         self.lobbies.retain(|_, l| match l.state.phase {

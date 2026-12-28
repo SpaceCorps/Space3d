@@ -31,7 +31,7 @@ use crate::security::token::{JoinClaims, KeyRing, sign};
 use parking_lot::Mutex;
 use space3d_core::{App, Stage};
 use space3d_net::{ClientId, Message, ServerEvent, WsServer};
-use space3d_replication::api::{Assignment, TicketId};
+use space3d_replication::api::{Assignment, LobbyMember, TicketId};
 use space3d_replication::protocol::handshake::MAX_TICKET;
 use space3d_replication::{MatchId, PlayerId, RoomId};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -56,18 +56,26 @@ pub struct Limiters {
     pub guest_ip: KeyedLimiter<IpAddr>,
     /// Quick-play requests per account.
     pub quick_play: KeyedLimiter<PlayerId>,
-    /// Rooms quick play may open per account (joining an open room is not limited by it).
+    /// Rooms an account may have made, by quick play and by starting a lobby (joining an open room is not limited by
+    /// it).
     pub room_create: KeyedLimiter<PlayerId>,
     /// Searches for a match per account: each can end in a room of its own.
     pub matchmaking: KeyedLimiter<PlayerId>,
+    /// Rooms made by starting a lobby, per client address: accounts cost nothing to make, and a lobby of one makes a
+    /// room.
+    pub lobby_rooms_ip: KeyedLimiter<IpAddr>,
+    /// Joins of a lobby that failed, per account: codes are not to be guessed.
+    pub join_miss: KeyedLimiter<PlayerId>,
+    /// Joins of a lobby that failed, per client address.
+    pub join_miss_ip: KeyedLimiter<IpAddr>,
 }
 
 /// Quick-play requests per account per second (burst [`QUICK_PLAY_BURST`]).
 pub const QUICK_PLAY_PER_SEC: f64 = 1.0;
 /// See [`QUICK_PLAY_PER_SEC`].
 pub const QUICK_PLAY_BURST: f64 = 10.0;
-/// New rooms one account may open through quick play per minute (burst
-/// [`QUICK_PLAY_ROOMS_BURST`]): drop-in rooms outlive their creator by `empty_room_ttl`.
+/// New rooms one account may open per minute, through quick play and by starting lobbies (burst
+/// [`QUICK_PLAY_ROOMS_BURST`]): such rooms outlive their creator by `empty_room_ttl`.
 pub const QUICK_PLAY_ROOMS_PER_MIN: f64 = 6.0;
 /// See [`QUICK_PLAY_ROOMS_PER_MIN`].
 pub const QUICK_PLAY_ROOMS_BURST: f64 = 3.0;
@@ -76,6 +84,16 @@ pub const QUICK_PLAY_ROOMS_BURST: f64 = 3.0;
 pub const MATCH_SEARCHES_PER_MIN: f64 = 6.0;
 /// See [`MATCH_SEARCHES_PER_MIN`].
 pub const MATCH_SEARCHES_BURST: f64 = 5.0;
+/// Rooms that the lobby starts of one client address may make per minute (burst [`LOBBY_ROOMS_PER_ADDRESS_BURST`]),
+/// whatever their accounts.
+pub const LOBBY_ROOMS_PER_ADDRESS_PER_MIN: f64 = 24.0;
+/// See [`LOBBY_ROOMS_PER_ADDRESS_PER_MIN`].
+pub const LOBBY_ROOMS_PER_ADDRESS_BURST: f64 = 12.0;
+/// Joins of a lobby by one account that may fail per minute, which is also the burst: a wrong code, or a lobby that
+/// takes nobody. One client address may fail [`LOBBY_MISSES_PER_ADDRESS`] times as often.
+pub const LOBBY_MISSES_PER_MIN: f64 = 10.0;
+/// See [`LOBBY_MISSES_PER_MIN`].
+pub const LOBBY_MISSES_PER_ADDRESS: f64 = 3.0;
 
 impl Limiters {
     fn new(config: &ServerConfig) -> Self {
@@ -94,6 +112,17 @@ impl Limiters {
             quick_play: KeyedLimiter::new(QUICK_PLAY_PER_SEC, QUICK_PLAY_BURST, 100_000),
             room_create: KeyedLimiter::new(QUICK_PLAY_ROOMS_PER_MIN / 60.0, QUICK_PLAY_ROOMS_BURST, 100_000),
             matchmaking: KeyedLimiter::new(MATCH_SEARCHES_PER_MIN / 60.0, MATCH_SEARCHES_BURST, 100_000),
+            lobby_rooms_ip: KeyedLimiter::new(
+                LOBBY_ROOMS_PER_ADDRESS_PER_MIN / 60.0,
+                LOBBY_ROOMS_PER_ADDRESS_BURST,
+                100_000,
+            ),
+            join_miss: KeyedLimiter::new(LOBBY_MISSES_PER_MIN / 60.0, LOBBY_MISSES_PER_MIN, 100_000),
+            join_miss_ip: KeyedLimiter::new(
+                LOBBY_MISSES_PER_MIN * LOBBY_MISSES_PER_ADDRESS / 60.0,
+                LOBBY_MISSES_PER_MIN * LOBBY_MISSES_PER_ADDRESS,
+                100_000,
+            ),
         }
     }
 }
@@ -294,6 +323,23 @@ impl PlayerService {
             join_ticket,
             expires_ms: exp,
         }
+    }
+
+    /// A ticket for a member of a lobby into its room: on no team, though the spec lists the members (a lobby is friends,
+    /// not a side), and with their rating, as quick play's and a match's have it.
+    fn lobby_ticket(
+        &self,
+        lobby_id: &str,
+        member: &LobbyMember,
+        server: &fleet::ServerRecord,
+        spec: &RoomSpec,
+    ) -> Assignment {
+        let rating = self.lobbies.lock().rating(lobby_id, member.player_id);
+        let extra = rating.map_or(
+            serde_json::Value::Null,
+            |rating| serde_json::json!({ "rating": rating }),
+        );
+        self.issue_ticket(member.player_id, &member.display_name, server, spec, None, extra)
     }
 
     fn ticket_reserve_ms(&self) -> i64 {
