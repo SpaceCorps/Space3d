@@ -297,6 +297,7 @@ pub struct Pipelines {
     /// Custom-shader pipelines whose error scope has not answered yet (browser WebGPU; native
     /// backends answer immediately). See [`Self::poll_pending`].
     pending: Vec<PendingPipeline>,
+    warming: Vec<forward::Warming>,
     /// Registered instance layouts; index = layout id.
     pub layouts: Vec<&'static InstanceLayout>,
     pub cull: Option<CullPipelines>,
@@ -544,6 +545,7 @@ impl Pipelines {
             custom_warnings: FastMap::default(),
             glsl_es_300,
             pending: Vec::new(),
+            warming: Vec::new(),
             layouts: vec![<crate::instance::InstanceTransform as crate::instance::InstanceData>::LAYOUT],
             cull,
             blits,
@@ -595,6 +597,7 @@ impl Pipelines {
                 self.shaders.retain(|k, _| k.4.is_none_or(|(h, _)| h != handle));
                 self.custom_errors.remove(&handle);
                 self.pending.retain(|p| p.key.shader.is_none_or(|(h, _)| h != handle));
+                self.warming.retain(|p| p.key.shader.is_none_or(|(h, _)| h != handle));
             }
             None => {}
         }
@@ -616,6 +619,7 @@ impl Pipelines {
         self.custom_errors.retain(|&h, _| live(h));
         self.custom_warnings.retain(|&h, _| live(h));
         self.pending.retain(|p| p.key.shader.is_none_or(|(h, _)| live(h)));
+        self.warming.retain(|p| p.key.shader.is_none_or(|(h, _)| live(h)));
         self.forward.retain(|k, _| k.shader.is_none_or(|(h, _)| live(h)));
         self.shaders.retain(|k, _| k.4.is_none_or(|(h, _)| live(h)));
     }
@@ -704,8 +708,9 @@ impl Pipelines {
     /// Resolve custom-shader pipelines whose error scope answered since the last frame (only
     /// browser WebGPU answers asynchronously). An invalid one is reported like a synchronous
     /// failure and replaced by the built-in pipeline, so from then on its draws no longer
-    /// invalidate the frame. Called once per frame; nothing to do on native backends.
+    /// invalidate the frame. Also collect native instance prewarm tasks once per frame.
     pub fn poll_pending(&mut self, device: &wgpu::Device) {
+        self.poll_warming();
         let mut i = 0;
         while i < self.pending.len() {
             let p = &mut self.pending[i];

@@ -130,6 +130,7 @@ impl ParticlesNode {
         }
         // Render-time bridges: world-space emission from each moved emitter's last tick pose
         // to its render pose (both backends; CPU-generated, direct draws).
+        let bridges_span = tracing::trace_span!("system", name = "particles.prepare.bridges").entered();
         let bridged = pack_bridges(
             &BridgeInput {
                 rt: &rt,
@@ -143,6 +144,7 @@ impl ParticlesNode {
             &mut self.instances,
             &mut self.items,
         );
+        drop(bridges_span);
         if bridged > 0 || self.bridged > 0 {
             self.dirty = true;
             self.pack_gen += 1;

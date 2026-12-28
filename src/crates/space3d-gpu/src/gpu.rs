@@ -516,6 +516,18 @@ impl TrackedBuffer {
         at
     }
 
+    /// Append data that is rewritten every frame. Keep the shadow in sync for
+    /// subsequent partial writes and reallocations, without comparing old bytes.
+    pub fn push_stream(&mut self, data: &[u8], cpu_reallocs: &mut u32) -> usize {
+        let start = self.len;
+        let end = start + data.len();
+        self.reserve_to(end, cpu_reallocs);
+        self.shadow[start..end].copy_from_slice(data);
+        self.dirty.mark(start..end);
+        self.len = end;
+        start
+    }
+
     /// Grow the used length to at least `n` bytes (zero-filled), so bindings of one full
     /// element stay valid even when nothing was written this frame.
     pub fn ensure_len(&mut self, n: usize, cpu_reallocs: &mut u32) {

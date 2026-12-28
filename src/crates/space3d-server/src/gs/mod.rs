@@ -15,13 +15,12 @@
 
 pub mod checkpoint;
 pub mod fleet;
-pub mod gatekeeper;
 pub mod ingress;
 pub mod outbox;
 pub mod room;
 pub mod rooms;
 pub mod shard;
-pub mod transport_ws;
+pub use space3d_server_transport::gs::{gatekeeper, transport_ws};
 
 use crate::clock::UnixClock;
 use crate::config::ServerConfig;

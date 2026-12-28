@@ -519,28 +519,122 @@ impl Pipelines {
     pub fn pipeline_counts(&self) -> (usize, usize) {
         (self.forward.len(), self.depth.len())
     }
-    /// Build a forward pipeline. Custom shaders are validated with naga first (including that
-    /// they declare no resources the layout lacks; see [`validate_custom_wgsl`] for what is
-    /// rejected and what only warned about) and built inside validation and internal
-    /// error scopes, so their errors never reach the uncaptured-error handler. Where the
-    /// scopes do not answer immediately (browser WebGPU), the pipeline is returned with its
-    /// pending result (for [`Self::poll_pending`]).
-    #[allow(clippy::type_complexity)]
+    fn forward_build(&self, key: PipelineKey) -> ForwardBuild {
+        let kinds = key.module_key().1;
+        ForwardBuild {
+            layout: self.layouts[key.layout as usize],
+            pipeline_layout: self.layouts_by_texture[(kinds & (KIND_COLOR_LAYERED | KIND_DATA_LAYERED)) as usize]
+                .clone(),
+            glsl_es_300: self.glsl_es_300,
+            module: self.shaders.get(&key.module_key()).cloned(),
+            warning: None,
+        }
+    }
+
+    fn remember_module(&mut self, key: PipelineKey, build: ForwardBuild) {
+        if let Some(warning) = build.warning {
+            self.custom_warned(key, warning);
+        }
+        if let Some(module) = build.module {
+            self.shaders.entry(key.module_key()).or_insert(module);
+        }
+    }
+
     pub(super) fn build_forward(
         &mut self,
         device: &wgpu::Device,
         key: PipelineKey,
         custom: Option<&Arc<CustomShader>>,
-    ) -> Result<
-        (
-            wgpu::RenderPipeline,
-            Option<(ModuleKey, space3d_tasks::Task<Option<String>>)>,
-        ),
-        String,
-    > {
-        let layout = self.layouts[key.layout as usize];
+    ) -> BuildResult {
+        let mut build = self.forward_build(key);
+        let result = build.compile(device, key, custom);
+        if result.is_err() {
+            self.shaders.remove(&key.module_key());
+        }
+        self.remember_module(key, build);
+        result
+    }
+
+    /// Queue a speculative custom pipeline. A draw that wins the race still uses
+    /// the ordinary synchronous path. Never wait for a worker or show a substitute.
+    pub fn warm_forward(&mut self, device: &wgpu::Device, key: PipelineKey) {
+        if self.forward.contains_key(&key) || self.warming.iter().any(|w| w.key == key) {
+            return;
+        }
+        let Some((handle, version)) = key.shader else {
+            self.forward(device, key);
+            return;
+        };
+        let Some((_, source)) = self.custom.get(&handle).filter(|(v, _)| *v == version) else {
+            return;
+        };
+        let source = source.clone();
+        let device = device.clone();
+        let mut build = self.forward_build(key);
+        let task = space3d_tasks::spawn_compute(move || {
+            let result = build.compile(&device, key, Some(&source));
+            (build, result)
+        });
+        self.warming.push(Warming { key, task });
+    }
+
+    pub(super) fn poll_warming(&mut self) {
+        let mut i = 0;
+        while i < self.warming.len() {
+            let task = &mut self.warming[i].task;
+            if task.state() == space3d_tasks::TaskState::Pending {
+                i += 1;
+                continue;
+            }
+            let mut work = self.warming.swap_remove(i);
+            // Only publish fully validated results. An error is handled by the
+            // normal draw path with its diagnostics and fallback on first use.
+            if let Some((build, Ok((pipeline, None)))) = work.task.poll()
+                && !self.forward.contains_key(&work.key)
+                && work.key.shader.is_some_and(|(h, v)| self.custom_version(h) == Some(v))
+            {
+                self.remember_module(work.key, build);
+                self.forward.insert(work.key, pipeline);
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn warming_count(&self) -> usize {
+        self.warming.len()
+    }
+}
+
+type BuildResult = Result<
+    (
+        wgpu::RenderPipeline,
+        Option<(ModuleKey, space3d_tasks::Task<Option<String>>)>,
+    ),
+    String,
+>;
+
+pub(super) struct Warming {
+    pub(super) key: PipelineKey,
+    task: space3d_tasks::Task<(ForwardBuild, BuildResult)>,
+}
+
+// The worker owns just this variant's immutable layout and handles. Only
+// the renderer modifies the live pipeline cache.
+struct ForwardBuild {
+    layout: &'static InstanceLayout,
+    pipeline_layout: wgpu::PipelineLayout,
+    glsl_es_300: bool,
+    module: Option<wgpu::ShaderModule>,
+    warning: Option<String>,
+}
+
+impl ForwardBuild {
+    /// Validate custom WGSL with naga before opening wgpu error scopes.
+    /// Browser WebGPU can return a pending validation result.
+    fn compile(&mut self, device: &wgpu::Device, key: PipelineKey, custom: Option<&Arc<CustomShader>>) -> BuildResult {
+        let layout = self.layout;
         let module_key = key.module_key();
-        let cached = self.shaders.get(&module_key).cloned();
+        let cached = self.module.clone();
         let source = match cached {
             Some(_) => None,
             None => {
@@ -549,7 +643,7 @@ impl Pipelines {
                 if custom.is_some()
                     && let Some(warning) = validate_custom_wgsl(&source, self.glsl_es_300)?
                 {
-                    self.custom_warned(key, warning);
+                    self.warning = Some(warning);
                 }
                 Some(source)
             }
@@ -571,12 +665,12 @@ impl Pipelines {
                     label: Some(label),
                     source: wgpu::ShaderSource::Wgsl(Cow::Owned(source)),
                 });
-                self.shaders.insert(module_key, m.clone());
+                self.module = Some(m.clone());
                 m
             }
         };
         let inst_attrs = instance_attributes(layout);
-        let (_, kinds, ext, _, _) = module_key;
+        let (_, _, ext, _, _) = module_key;
         let ext_attrs = ext_attributes(ext_location(layout));
         let mode = BlendMode::from_class(key.class);
         let sun = key.pass == super::PassKind::GBufferSun;
@@ -607,7 +701,7 @@ impl Pipelines {
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(layout.name),
-            layout: Some(&self.layouts_by_texture[(kinds & (KIND_COLOR_LAYERED | KIND_DATA_LAYERED)) as usize]),
+            layout: Some(&self.pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs_main"),
@@ -682,7 +776,7 @@ impl Pipelines {
         // later: the pipeline is used meanwhile and replaced if it turns out to be invalid.
         match futures::FutureExt::now_or_never(&mut error) {
             Some(Some(e)) => {
-                self.shaders.remove(&module_key);
+                self.module = None;
                 Err(e)
             }
             Some(None) => Ok((pipeline, None)),

@@ -5634,7 +5634,6 @@ version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "egui",
- "pollster",
  "serde",
  "serde_json",
  "space3d-assets",
@@ -5648,6 +5647,7 @@ dependencies = [
  "space3d-editor-reports",
  "space3d-editor-scene",
  "space3d-editor-tools",
+ "space3d-editor-viewer",
  "space3d-editor-viewport",
  "space3d-graph",
  "space3d-graph-editor",
@@ -5664,6 +5664,7 @@ dependencies = [
  "space3d-scene-outline",
  "space3d-selection-outline",
  "space3d-stories",
+ "space3d-story-data",
  "space3d-tasks",
  "space3d-ui",
  "space3d-view-fit",
@@ -5671,9 +5672,7 @@ dependencies = [
  "space3d-view-icons",
  "tempfile",
  "tracing",
- "wasm-bindgen",
  "web-sys",
- "web-time",
 ]
 
 [[package]]
@@ -5788,6 +5787,26 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "space3d-editor-viewer"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "pollster",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-tools",
+ "space3d-platform",
+ "space3d-render",
+ "space3d-story-data",
+ "space3d-tasks",
+ "space3d-ui",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
@@ -6623,8 +6642,10 @@ dependencies = [
  "space3d-scene",
  "space3d-server",
  "space3d-server-load",
+ "space3d-server-matchmaking",
  "space3d-server-ops",
  "space3d-server-security",
+ "space3d-server-transport",
  "space3d-tasks",
  "tempfile",
  "thiserror 2.0.21",
@@ -6649,6 +6670,16 @@ dependencies = [
  "space3d-net",
  "space3d-replication",
  "space3d-tasks",
+]
+
+[[package]]
+name = "space3d-server-matchmaking"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "space3d-replication",
+ "space3d-server-security",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6712,6 +6743,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-server-transport"
+version = "0.2.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-scene",
+ "space3d-server-ops",
+ "space3d-server-security",
+ "tracing",
+]
+
+[[package]]
 name = "space3d-stories"
 version = "0.2.0"
 dependencies = [
@@ -6757,18 +6804,17 @@ dependencies = [
 name = "space3d-test"
 version = "0.2.0"
 dependencies = [
- "ron",
  "serde",
  "serde_json",
  "space3d-core",
  "space3d-input",
  "space3d-render",
  "space3d-test-image",
+ "space3d-test-input",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "web-time",
- "winit",
 ]
 
 [[package]]
@@ -6780,6 +6826,20 @@ dependencies = [
  "space3d-core",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "space3d-test-input"
+version = "0.2.0"
+dependencies = [
+ "ron",
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-input",
+ "tempfile",
+ "thiserror 2.0.21",
+ "winit",
 ]
 
 [[package]]
@@ -6804,12 +6864,23 @@ dependencies = [
  "space3d-platform",
  "space3d-render",
  "space3d-stories",
+ "space3d-ui-input",
  "space3d-ui-theme",
  "toml",
  "tracing",
  "tracing-subscriber",
  "tracing-wasm",
  "web-time",
+]
+
+[[package]]
+name = "space3d-ui-input"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+ "space3d-input",
+ "winit",
 ]
 
 [[package]]

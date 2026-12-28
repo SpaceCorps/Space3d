@@ -28,13 +28,11 @@
 #![warn(missing_docs)]
 
 pub mod admin;
-pub mod game;
+pub use space3d_server_transport::game;
 pub mod gs;
 pub mod loadtest;
 pub mod logging;
 pub mod ps;
-#[cfg(test)]
-mod test_util;
 #[cfg(feature = "testing")]
 pub mod testing;
 

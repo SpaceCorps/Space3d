@@ -12,12 +12,12 @@ use crate::widgets::{fill_drag, fill_slider, panel_frame, panel_title, property,
 use space3d_core::{App, Plugin, Stage, SystemCtx, Time};
 use space3d_platform::InputPlugin;
 use space3d_render::RenderPlugin;
-use space3d_stories::{Knob, KnobKind, KnobValue, KnobValues, Story, Storybook};
+use space3d_story_data::{Knob, KnobKind, KnobValue, KnobValues, Story, Storybook};
 use space3d_ui::{EguiContext, UiPlugin, set_tool_dock_area};
 use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
-/// Viewer settings (see [`crate::run_storybook_with`]).
+/// Viewer settings for [`StorybookPlugin`].
 #[derive(Clone, Debug)]
 pub struct StorybookConfig {
     /// Window title.

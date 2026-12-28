@@ -382,3 +382,77 @@ fn prewarm_builds_what_materials_draw_with() {
     assert!(counts.0 <= 30 && counts.1 <= 6, "{counts:?}");
     assert_eq!(r.gpu_error_count(), 0);
 }
+
+#[test]
+fn prewarm_custom_instances_before_first_visible_batch() {
+    use crate::{Camera3d, CustomShader, InstanceBuffer, InstanceTransformColor, InstancedMesh, PrewarmRequest};
+    use space3d_core::{MeshData, Transform};
+
+    let Some(mut app) = headless_app(32, 32) else { return };
+    app.world
+        .spawn((Transform::from_xyz(0.0, 0.0, 4.0), Camera3d::default()));
+    crate::render_to_image(&mut app).unwrap();
+    let assets = app.resources.expect_mut::<RenderAssets>();
+    let mesh = assets.add_mesh(MeshData::cube(1.0));
+    let shader = assets.add_shader(CustomShader::new(
+        "green",
+        "fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> { return vec4<f32>(0.0, 1.0, 0.0, 1.0); }",
+    ));
+    let material = Material::unlit(Vec4::ONE).with_shader(shader);
+    let request = PrewarmRequest {
+        materials: vec![material.clone()],
+        layouts: vec![InstanceTransformColor::LAYOUT],
+        ..Default::default()
+    };
+    let counts = app.resources.scope::<Renderer, _>(|resources, renderer| {
+        let before = renderer.pipelines.pipeline_counts();
+        renderer.prewarm_instances(&request, resources.expect::<RenderAssets>());
+        renderer.prewarm_instances(&request, resources.expect::<RenderAssets>());
+        if renderer.capabilities().adapter.backend != wgpu::Backend::Gl && cfg!(not(target_arch = "wasm32")) {
+            assert_eq!(renderer.pipelines.pipeline_counts(), before);
+            assert_eq!(renderer.pipelines.warming_count(), 1);
+            while renderer.pipelines.warming_count() > 0 {
+                renderer.pipelines.poll_pending(&renderer.device);
+                std::thread::yield_now();
+            }
+        }
+        let counts = renderer.pipelines.pipeline_counts();
+        assert_eq!(counts.0, before.0 + 1, "only the requested layout");
+        counts
+    });
+    let instances = app
+        .resources
+        .expect_mut::<InstanceBuffers>()
+        .insert(InstanceBuffer::from_vec(
+            vec![InstanceTransformColor::new(Mat4::IDENTITY, Vec4::ONE)],
+            crate::BufferUsage::Static,
+        ));
+    app.world.spawn((InstancedMesh {
+        mesh,
+        material,
+        instances,
+    },));
+    let image = crate::render_to_image(&mut app).unwrap();
+    assert_eq!(image.get(16, 16), [0, 255, 0, 255]);
+    let renderer = app.resources.expect::<Renderer>();
+    assert_eq!(renderer.pipelines.pipeline_counts(), counts, "no compile on approach");
+    assert_eq!(renderer.gpu_error_count(), 0);
+    // Replace a shader twice without polling the first build. Even if the
+    // earlier worker finishes later, it must never overwrite the new source.
+    for color in ["0.0, 0.0, 1.0", "1.0, 0.0, 0.0"] {
+        let source =
+            format!("fn fragment_hook(in: VsOut, c: vec4<f32>) -> vec4<f32> {{ return vec4<f32>({color}, 1.0); }}");
+        assert!(
+            app.resources
+                .expect_mut::<RenderAssets>()
+                .update_shader(shader, CustomShader::new("edited", source))
+        );
+        app.resources.scope::<Renderer, _>(|resources, renderer| {
+            renderer.prewarm_instances(&request, resources.expect::<RenderAssets>());
+            assert!(renderer.pipelines.warming_count() <= 1);
+        });
+    }
+    // A visible batch can arrive immediately. No missing or placeholder frame.
+    assert_eq!(crate::render_to_image(&mut app).unwrap().get(16, 16), [255, 0, 0, 255]);
+    assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
+}

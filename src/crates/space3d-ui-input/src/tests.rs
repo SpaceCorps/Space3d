@@ -4,7 +4,7 @@ mod ime;
 mod pointer;
 
 use super::*;
-use space3d_platform::{LogicalKey, NamedKey, is_writing_system_key};
+use space3d_input::{LogicalKey, NamedKey, is_writing_system_key};
 
 fn repeats(ev: &[egui::Event], key: egui::Key) -> usize {
     ev.iter()
@@ -152,7 +152,7 @@ fn egui_gets_the_logical_key_and_the_physical_key() {
         ),
     ];
     for (code, key, logical, want, want_physical) in cases {
-        let mut press = space3d_platform::KeyEvent::press(code, key.clone());
+        let mut press = space3d_input::KeyEvent::press(code, key.clone());
         if let Some(l) = logical {
             press = press.with_logical_key(l);
         }
@@ -177,7 +177,7 @@ fn release_matches_its_press() {
     let mut input = Input::default();
     // US: Shift, then "/" pressed as "?"; Shift released before the key.
     input.inject_key_down(KeyCode::ShiftLeft);
-    input.inject_key_event(space3d_platform::KeyEvent::press(KeyCode::Slash, ch("/")).with_logical_key(ch("?")));
+    input.inject_key_event(space3d_input::KeyEvent::press(KeyCode::Slash, ch("/")).with_logical_key(ch("?")));
     let ev = translate_frame(&mut t, &mut input, "");
     assert_eq!(
         keys(&ev),

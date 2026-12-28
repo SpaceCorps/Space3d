@@ -5,7 +5,7 @@ use crate::graph_editor::GraphEditor;
 use space3d_core::prelude::*;
 use space3d_graph::{GraphCollision, GraphEvents, GraphPlugin, Script, Value, demo};
 use space3d_render::{Camera3d, Renderer};
-use space3d_stories::{Story, Storybook};
+use space3d_story_data::{Story, Storybook};
 use space3d_ui::{UiAppExt, UiPlugin, egui};
 use std::collections::BTreeSet;
 

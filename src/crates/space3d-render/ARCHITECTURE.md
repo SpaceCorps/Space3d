@@ -44,7 +44,8 @@ they start with a package name.
 | `frame/prepare.rs`, `frame/plan.rs` | Frame facts, ray tracing scene updates and prewarming. The plan groups cameras and targets and assigns viewports, frame modes, post groups and view roles. |
 | `frame/views.rs`, `frame/compute.rs` | Lights, `GpuView` writes, draw commands and CPU culling. Compute prepares and dispatches GPU culling and draw compaction. |
 | `frame/passes.rs`, `frame/passes/view.rs` | Group scheduling, composites, display views and capture replay. The per-view passes encode render nodes, depth resolve, SceneRead, distortion and HDR overlays. |
-| `frame/draws.rs`, `frame/nodes.rs` | Material bind groups, `encode_draws`, node scheduling, `prepare` and `prepare_view`, pass targets, depth-read modes and scene-input bind groups |
+| `frame/draws.rs`, `frame/nodes.rs` | Material bind groups, `encode_draws` and node preparation for the frame and each view |
+| `space3d-render-targets/src/nodes.rs`, `space3d-render-targets/src/scene_inputs.rs` | Node scheduling, pipeline prewarming, pass draws and scene depth bind groups |
 | `frame/depth.rs`, `frame/targets.rs` | Shadow map passes, group-0 bindings, intermediate scene textures, resolved depths and render-target feedback copies |
 | `frame/tests.rs`, `frame/tests/` | Shared fixtures and focused tests of frame behavior |
 | `space3d-instance-layout`, `instance.rs` | `InstanceData` trait, `InstanceLayout`/semantics, built-in formats, `InstanceBuffer<T>`, `InstanceBuffers`, `InstancedMesh` |
@@ -404,7 +405,7 @@ for the window),
 Ldr on ANGLE); `benches/frame.rs` (Direct vs Hdr minimal at 1080p).
 
 ## Render nodes, scene depth and overlay stages
-Render nodes (`node.rs`, `frame/nodes.rs`, graphics spec §1.4–§1.8) draw into frame-owned
+Render nodes (`node.rs`, `frame/nodes.rs`, `space3d-render-targets/src/nodes.rs`, graphics spec §1.4–§1.8) draw into frame-owned
 passes. The renderer keeps a snapshot of the `RenderNodes` resource (re-read only when its
 generation changes, like the overlay snapshot) with one sorted slot list per scheduling list —
 Opaque, Skybox, Transparent, depth-reading Transparent, Distortion — ordered by `(order,
