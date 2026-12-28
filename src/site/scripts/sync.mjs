@@ -28,6 +28,7 @@ for (const e of examples) {
   // For the loading bar: the server compresses on the way, so only the build knows the size.
   const wasm = join(pub, "play", dir, `${e.id}_bg.wasm`);
   const size = existsSync(wasm) ? statSync(wasm).size : 0;
+  const editor = e.chrome === "editor";
   writeFileSync(join(pub, "play", dir, "index.html"), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
@@ -63,7 +64,7 @@ canvas{position:fixed;inset:0;display:block;width:100vw!important;height:100vh!i
 #lost a{color:#00cc92}
 #lost a:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-</style><noscript><style>#load{display:none}</style></noscript></head><body${e.chrome === "editor" ? ' class="editor"' : ""}>
+</style><noscript><style>#load{display:none}</style></noscript></head><body${editor ? ' class="editor"' : ""}>
 <main class="sr"><h1>${esc(e.title)}: a Space3d example</h1>
 <p>${esc(e.blurb)} This page runs the example in your browser with the Space3d engine, compiled from Rust to WebAssembly. It needs a browser with WebGPU or WebGL2 and JavaScript enabled.</p>
 <p>Controls: ${esc(e.controls)}.</p>
@@ -72,30 +73,41 @@ canvas{position:fixed;inset:0;display:block;width:100vw!important;height:100vh!i
 <div id="bar"><a href="/examples.html" aria-label="Back to examples">← Examples</a></div>
 <div id="load" role="status"><p class="name">${esc(e.title)}</p><div class="bar"><i></i></div><p class="step">Loading…</p></div>
 <div id="status" class="gone"></div>
-<div id="lost" role="alert" hidden><p>The graphics card stopped responding, so the example can't go on.</p>
+<div id="lost" role="alert" hidden><p>The graphics card stopped responding, so the example can't go on.</p>${editor ? `
+<p>The links below start the editor again without your scene. To keep it, press Ctrl+S (⌘S on a Mac) first.</p>` : ""}
 <p id="lighter"><a href="?webgl2">Try the lighter version (WebGL2)</a></p><p><a href="">Reload the page</a></p></div>
 <script type="module">
 import init from "./${e.id}.js";
 // ?webgl2 hides WebGPU so wgpu falls back to WebGL2 (to compare the two paths).
-const webgl2 = new URLSearchParams(location.search).has("webgl2");
-if (webgl2) Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
+if (new URLSearchParams(location.search).has("webgl2")) Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
 // A lost GPU device does not come back: say so instead of leaving the page black.
-function showLost() {
-  document.getElementById("lighter").hidden = webgl2 || !navigator.gpu;
-  document.getElementById("lost").hidden = false;
+// lighter: it ran on WebGPU, so there is a lighter version to offer.
+function showLost(lighter) {
+  const lost = document.getElementById("lost");
+  if (!lost.hidden) return;
+  document.getElementById("lighter").hidden = !lighter;
+  lost.hidden = false;
   status.hidden = true;
+  // A game may hold the mouse, and the links need it.
+  document.exitPointerLock?.();
+${editor ? `  // The editor itself goes on, and Ctrl+S saves the scene while the canvas has the focus: keep it
+  // there, also when someone clicks beside the links.
+  lost.addEventListener("mousedown", (event) => event.preventDefault());
+  document.querySelector("canvas")?.focus();` : `  // The canvas keeps Tab to itself: go to the links, and leave it out of the round.
+  for (const canvas of document.querySelectorAll("canvas")) canvas.tabIndex = -1;
+  lost.querySelector("p:not([hidden]) > a").focus();`}
 }
 if (globalThis.GPUAdapter) {
   const requestDevice = GPUAdapter.prototype.requestDevice;
   GPUAdapter.prototype.requestDevice = async function (...args) {
     const device = await requestDevice.apply(this, args);
     // "destroyed": the engine let go of it itself.
-    device.lost.then((info) => { if (info.reason !== "destroyed") showLost(); });
+    device.lost.then((info) => { if (info.reason !== "destroyed") showLost(true); });
     return device;
   };
 }
 // It does not bubble, and the engine may have made the canvas itself: listen on the way down.
-document.addEventListener("webglcontextlost", showLost, true);
+document.addEventListener("webglcontextlost", () => showLost(false), true);
 const status = document.getElementById("status");
 const load = document.getElementById("load");
 const fill = load.querySelector("i");
