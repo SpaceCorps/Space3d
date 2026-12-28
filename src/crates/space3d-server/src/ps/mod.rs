@@ -7,7 +7,7 @@
 //! 10 Hz) against [`PlayerService`] state, so they are deterministic under a manual clock.
 
 pub mod auth;
-pub mod fleet;
+pub use space3d_server_fleet::registry as fleet;
 pub use space3d_server_matchmaking::{lobbies, matchmaker};
 pub mod results;
 pub mod routes;

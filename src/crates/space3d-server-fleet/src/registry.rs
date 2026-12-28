@@ -6,10 +6,10 @@
 //! reserved) → lowest `players/capacity + tick_p99/tick_budget` → reserve seats for the ticket
 //! TTL (released when the players show up in presence or the reservation expires).
 
-use crate::game::RoomSpec;
-use crate::gs::fleet::{FleetDown, FleetUp, Heartbeat, OpOrigin, ServerRegistration};
-use crate::gs::rooms::{RoomOrigin, RoomStatus};
+use crate::messages::{FleetDown, FleetUp, Heartbeat, OpOrigin, ServerRegistration};
+use crate::rooms::{RoomOrigin, RoomStatus};
 use space3d_replication::{PlayerId, RoomId};
+use space3d_server_security::RoomSpec;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Server liveness.
