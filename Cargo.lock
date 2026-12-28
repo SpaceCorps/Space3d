@@ -2649,10 +2649,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "jungle-world"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+]
+
+[[package]]
 name = "jungle_shooter"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
+ "jungle-world",
  "space3d",
  "web-sys",
  "wgpu",
@@ -5399,11 +5407,20 @@ dependencies = [
  "serde_json",
  "space3d",
  "space3d-dotnet-bounds",
+ "space3d-dotnet-buttons",
  "space3d-dotnet-files",
  "space3d-dotnet-gen",
  "space3d-dotnet-host",
  "space3d-dotnet-rows",
  "space3d-dotnet-scenes",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-buttons"
+version = "0.2.0"
+dependencies = [
+ "space3d",
  "space3d-dotnet-wire",
 ]
 
@@ -5460,6 +5477,7 @@ version = "0.2.0"
 dependencies = [
  "serde_json",
  "space3d",
+ "space3d-dotnet-buttons",
  "space3d-dotnet-files",
  "space3d-dotnet-rows",
  "space3d-dotnet-scenes",
@@ -5630,6 +5648,7 @@ dependencies = [
  "space3d-editor-reports",
  "space3d-editor-scene",
  "space3d-editor-tools",
+ "space3d-editor-viewport",
  "space3d-graph",
  "space3d-graph-editor",
  "space3d-ground-grid",
@@ -5769,6 +5788,19 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "space3d-editor-viewport"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+ "space3d-editor-scene",
+ "space3d-level-assets",
+ "space3d-placement",
+ "space3d-render",
+ "space3d-scene",
 ]
 
 [[package]]
@@ -6398,6 +6430,7 @@ dependencies = [
  "space3d-replication-protocol",
  "space3d-replication-schema",
  "space3d-replication-transport",
+ "space3d-server-admission",
  "thiserror 2.0.21",
  "tracing",
  "web-time",
@@ -6429,6 +6462,7 @@ dependencies = [
  "space3d-replication-protocol",
  "space3d-replication-transport",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -6593,6 +6627,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-server-admission"
+version = "0.2.0"
+
+[[package]]
 name = "space3d-server-load"
 version = "0.2.0"
 dependencies = [
@@ -6602,6 +6640,15 @@ dependencies = [
  "space3d-net",
  "space3d-replication",
  "space3d-tasks",
+]
+
+[[package]]
+name = "space3d-server-matchmaking-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-replication",
+ "space3d-server",
 ]
 
 [[package]]
@@ -6636,7 +6683,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "space3d-replication",
+ "space3d-replication-protocol",
+ "space3d-server-admission",
  "space3d-tasks",
  "tempfile",
  "thiserror 2.0.21",
@@ -6656,12 +6704,21 @@ dependencies = [
  "space3d-particles",
  "space3d-physics",
  "space3d-render",
+ "space3d-story-data",
  "space3d-test",
  "space3d-ui",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "web-time",
+]
+
+[[package]]
+name = "space3d-story-data"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "space3d-core",
 ]
 
 [[package]]

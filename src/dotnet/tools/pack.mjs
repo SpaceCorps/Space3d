@@ -45,7 +45,7 @@ function write(name, bytes) {
 function template() {
   const folder = path.join(root, "templates/basic");
   const own = filesIn(folder).filter((name) => !/(^|\/)(bin|obj|space3d)\//.test(name));
-  add("template/", folder, own, (file) => (file.endsWith(".wav") ? readFileSync(file) : text(file)));
+  add("template/", folder, own, (file) => (/\.(wav|png)$/.test(file) ? readFileSync(file) : text(file)));
 }
 
 /** `<kind>/<system>/`: a self-contained .NET program of artifacts/<made>, as tools/player.mjs makes them. */

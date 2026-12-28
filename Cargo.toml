@@ -71,6 +71,7 @@ space3d-editor-protocol = { path = "src/crates/space3d-editor-protocol" }
 space3d-editor-reports = { path = "src/crates/space3d-editor-reports" }
 space3d-dotnet-wire = { path = "src/crates/space3d-dotnet-wire" }
 space3d-dotnet-bounds = { path = "src/crates/space3d-dotnet-bounds" }
+space3d-dotnet-buttons = { path = "src/crates/space3d-dotnet-buttons" }
 space3d-dotnet-files = { path = "src/crates/space3d-dotnet-files" }
 space3d-dotnet-gen = { path = "src/crates/space3d-dotnet-gen" }
 space3d-dotnet-rows = { path = "src/crates/space3d-dotnet-rows" }
@@ -90,6 +91,7 @@ space3d-ui = { path = "src/crates/space3d-ui" }
 space3d-editor-model = { path = "src/crates/space3d-editor-model" }
 space3d-editor-scene = { path = "src/crates/space3d-editor-scene" }
 space3d-editor-tools = { path = "src/crates/space3d-editor-tools" }
+space3d-editor-viewport = { path = "src/crates/space3d-editor-viewport" }
 space3d-editor-browser = { path = "src/crates/space3d-editor-browser" }
 space3d-editor = { path = "src/crates/space3d-editor" }
 space3d-stories = { path = "src/crates/space3d-stories" }
@@ -103,7 +105,9 @@ space3d-replication = { path = "src/crates/space3d-replication" }
 space3d-server = { path = "src/crates/space3d-server" }
 space3d-server-load = { path = "src/crates/space3d-server-load" }
 space3d-server-ops = { path = "src/crates/space3d-server-ops" }
+space3d-server-admission = { path = "src/crates/space3d-server-admission" }
 space3d-server-security = { path = "src/crates/space3d-server-security", default-features = false }
+space3d-story-data = { path = "src/crates/space3d-story-data" }
 space3d-particle-data = { path = "src/crates/space3d-particle-data" }
 space3d-particle-sim = { path = "src/crates/space3d-particle-sim" }
 space3d-particles = { path = "src/crates/space3d-particles" }

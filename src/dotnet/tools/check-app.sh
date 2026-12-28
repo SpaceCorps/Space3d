@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What the iOS app of the template's game has to have, on a Mac with Xcode, for the simulator and for iPhones: its
 # program exports every function that C# calls; the game's files are in it; Info.plist names the engine's scene
-# delegate; the privacy manifest is there. Prints the sizes.
+# delegate; the privacy manifest and the icon are there. Prints the sizes.
 #   bash tools/check-app.sh <app bundle>...
 set -euo pipefail
 [ $# -gt 0 ] || { echo "usage: $0 <app bundle>..." >&2; exit 1; }
@@ -21,6 +21,7 @@ for app in "$@"; do
   [ -f "$app/assets/scene.ron" ] || lacks "does not have the game's files"
   grep -q Space3dSceneDelegate <<< "$(plutil -convert xml1 -o - "$app/Info.plist")" || lacks "does not name the engine's scene delegate"
   [ -f "$app/PrivacyInfo.xcprivacy" ] || lacks "has no privacy manifest"
+  [ -f "$app/Icon60x60@3x.png" ] || lacks "has no icon"
   du -sh "$app"
   ls -l "$program"
 done

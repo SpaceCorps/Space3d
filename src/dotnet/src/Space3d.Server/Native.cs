@@ -5,12 +5,25 @@ namespace Space3d.Server;
 
 /// <summary>What a new room is made from (<c>RoomInfo</c> in src/crates/space3d-dotnet-server).</summary>
 [StructLayout(LayoutKind.Sequential)]
-internal struct RoomInfo
+internal unsafe struct RoomInfo
 {
     public ulong Room;
     public ulong Seed;
     public double TickHz;
     public uint MaxPlayers;
+    public byte* Mode;
+    public uint ModeLength;
+    public uint Lobby;
+}
+
+/// <summary>A mode of the game (<c>ModeEntry</c> in src/crates/space3d-dotnet-server/src/abi.rs).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ModeEntry
+{
+    public byte* Name;
+    public uint NameLength;
+    public uint Teams;
+    public uint TeamSize;
 }
 
 /// <summary>What the program gives the engine (<c>Callbacks</c> in src/crates/space3d-dotnet-server/src/abi.rs).</summary>
@@ -30,6 +43,8 @@ internal unsafe struct Callbacks
     public delegate* unmanaged[Cdecl]<nint, nint, uint, byte*, uint, uint> Tick;
     public delegate* unmanaged[Cdecl]<nint, nint, ulong, uint, uint, byte*, uint, byte*, uint, uint> Loaded;
     public delegate* unmanaged[Cdecl]<nint, uint, byte*, uint, Pose*, byte*, uint, float, byte*, uint, uint> Movement;
+    public ModeEntry* Modes;
+    public uint ModeCount;
 }
 
 /// <summary>The engine's game server (src/crates/space3d-dotnet-server).</summary>
@@ -38,7 +53,7 @@ internal static unsafe partial class Native
     const string Library = "space3d_dotnet_server";
 
     /// <summary>The version of the interface this program was written for.</summary>
-    public const uint Abi = 3;
+    public const uint Abi = 5;
 
     static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Find);
 

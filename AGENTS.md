@@ -54,12 +54,13 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-net` | HTTP client/server, WebSocket client/server, native + web |
 | `space3d-player-services` | Player service REST contracts and optional native and web HTTP client |
 | `space3d-replication-protocol` | Packet formats, IDs and wire codecs without networking or ECS |
-| `space3d-replication-schema` | Replicated ECS components, inputs, messages, entity mapping, interpolation and component codecs |
-| `space3d-replication-transport` | Transport traits, in-memory links, link conditioning and network clocks |
+| `space3d-replication-schema` | Replicated ECS components, inputs, messages, entity mapping, simulation schedule, snapshot buffers and component codecs |
+| `space3d-replication-transport` | Transport traits, in-memory links, link conditioning, network clocks, traffic budgets and statistics |
 | `space3d-replication` | multiplayer netcode shared by client + server (wasm-clean): transports, protocol, delta snapshots, interest, prediction/reconciliation, interpolation, test harness |
-| `space3d-replication-stall-tests` | tests of a server that falls behind its clients: nobody punished, everyone back in step |
+| `space3d-replication-stall-tests` | tests of a server that falls behind its clients (nobody punished, everyone back in step), and of one that runs several or no ticks in an update (snapshots keep coming, predictions hold) |
 | `space3d-server-load` | Native headless client load tests, metrics sampling and service-level objectives |
 | `space3d-server-ops` | Native process lifecycle, clocks, health probes and metrics |
+| `space3d-server-admission` | Token buckets and secret comparison shared by the gateway and replication server |
 | `space3d-server-security` | Native server configuration, secrets, room tickets, passwords, rate limits and bans |
 | `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see src/docs/server.md |
 | `space3d-db` | SQLite (rusqlite, native), KV + save slots + migrations, web fallback |
@@ -80,6 +81,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-editor-model` | Model editing, mesh operations, face picking and offscreen preview without the editor host |
 | `space3d-editor-scene` | Editor scene operations, component access and undo history without the editor host |
 | `space3d-editor-tools` | Texture and project panels, egui widgets and file jobs without the editor host |
+| `space3d-editor-viewport` | editor cameras, surface picking and transform gizmos |
 | `space3d-editor-browser` | Asset folder scans, the thumbnail cache, tile selection and drag payloads |
 | `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see src/docs/editor.md |
 | `space3d-editor-protocol` | the JSON messages between a framed editor and its page (Studio) |
@@ -97,6 +99,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-axis-widget` | for editors: the small axes in a corner of the view |
 | `space3d-view-icons` | for editors: icons of lights, cameras and empty things |
 | `space3d-view-guides` | for editors: lines of a light's direction or range and a camera's view |
+| `space3d-story-data` | story definitions, knob values, filtering and setup without the gallery or renderer |
 | `space3d-stories` | storybook: registry + viewer + batch screenshotting |
 | `space3d-render-lod` | Camera-driven mesh level selection and fallback while meshes upload |
 | `space3d-render-resources` | GPU assets, node contracts, device capabilities and ray tracing |
@@ -110,6 +113,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-dotnet-rows` | games in C#: slots, and entities copied to rows and back |
 | `space3d-dotnet-scenes` | games in C#: scene files with C# components, bodies and meshes that go with their entity |
 | `space3d-dotnet-host` | games in C#: the plugin that runs the rules in the fixed tick and does their commands |
+| `space3d-dotnet-buttons` | games in C#: buttons on the screen, for a finger or the mouse |
 | `space3d-dotnet-bounds` | games in C#: the box around a model file, read without decoding the model |
 | `space3d-dotnet-files` | games in C#: the files of a game, for the bridge and the engine's loaders |
 | `space3d-dotnet-web`, `space3d-dotnet-native` | games in C#: the engine as a browser module and as a native library |

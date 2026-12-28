@@ -104,6 +104,26 @@ From the repository, with Rust: `bash tools/build-engine.sh native && bash tools
 `node tools/player.mjs win-x64 samples/roll-and-collect` (or `linux-x64`, `osx-arm64`, on that system) makes
 `artifacts/desktop/roll-and-collect-win-x64/`.
 
+## On a phone
+
+The Android and iOS apps of a game add this. A desktop or web game that calls none of it is as before.
+
+- **Touch.** A finger is the mouse too (`Input.Mouse`, `Key.MouseLeft`), and it drags the stick of `Input.Drag`.
+- **Buttons on the screen** work on every platform, for a finger or the mouse. `Input.ScreenButton("jump", "Jump")` puts
+  one in the bottom right corner (`corner:` names another, and `Corner.Centre` is a row just below the middle), and
+  `Input.Pressed`, `Held` and `Released` of `"jump"` read it, together with the keys that `Input.Button` gave it. A finger
+  that comes down on a button is no mouse and no stick until it goes up. `Input.RemoveScreenButton("jump")` takes it away.
+- **Cutout and size.** Texts and buttons stay clear of the camera's cutout and the home bar. On a phone, text is about as
+  large as the phone's own, or a little smaller on a narrow one, so that the short side of the screen is never less than
+  420 points. A tablet keeps the size that its system asks for.
+- **Leaving the app.** `Game.Paused()` runs when the app leaves the screen and `Game.Resumed()` when it is back; no tick
+  runs in between. Gem Hunt pauses there and waits for its player. A message sent in `Paused`, or an `App.Quit()` there,
+  waits until the app is back.
+- **Closing.** `App.Quit()` closes a desktop game's window or an Android app. An iPhone app and a web page stay.
+
+A test calls `Pause()` and `Resume()` of its `TestGame`, puts fingers on `ButtonCentre("jump")` or elsewhere, sets
+`TouchAsMouse` to have them be the mouse too, as on a phone, and reads `QuitAsked`.
+
 ## On Android
 
 A game made from the template also becomes an app for Android 9 and newer, on phones and tablets (arm64) and on the
@@ -158,12 +178,12 @@ dotnet publish android -c Release -p:AndroidPackageFormats=aab -p:AndroidKeyStor
 ```
 
 `android/Game.Android.csproj` has the app's ID (change `com.example.gemhunt` before you hand it out), title and version,
-and `android/AndroidManifest.xml` its permissions; it plays in landscape, either way round. A finger drags the stick
-that the game gives it with `Input.Drag` (the template does), and does nothing else yet: there are no buttons on the
-screen, no room is kept free for a camera cutout, and multiplayer is untried on phones.
+`android/AndroidManifest.xml` its permissions and `android/Resources` its icon; it plays in landscape, either way round.
+Multiplayer is untried on phones.
 
-Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it
-does nothing yet (C# sees `Escape`). What the game throws is shown over the picture, and
+Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it is
+`Escape` to the game, which may close with `App.Quit()` (the template pauses). What the game throws is shown over the
+picture, and
 `adb logcat -s space3d RustStdoutStderr` shows it, with the game's `Log.Info` and `Log.Warn` lines and the engine's
 warnings. A Release build can leave the game's own file and line out of that trace, for the JIT inlines code that runs
 often into the engine; a Debug build (`-c Debug`, its APK under `bin/Debug`) names them, and so does
@@ -171,10 +191,10 @@ often into the engine; a Debug build (`-c Debug`, its APK under `bin/Debug`) nam
 
 From the repository, with Rust: `ANDROID_NDK_HOME=<an NDK r28 or newer> bash tools/bundle.sh android` makes the zip in
 `artifacts/bundle`. `bash tools/check-apk.sh <apk>` checks an APK's signature, the processors of its libraries and its
-alignment for 16 KB pages, and prints its sizes. `ANDROID_HOME=<the SDK> node tools/try-android.mjs <apk>` plays the
-template's app on a running x86_64 emulator and checks the pictures; start that one with `-gpu lavapipe`, for with
-SwiftShader (emulator 37.2) only one of the first frames reaches the screen. CI does all of this from the zip alone
-(`dotnet-android.yml`).
+alignment for 16 KB pages and its icon, and prints its sizes. `ANDROID_HOME=<the SDK> node tools/try-android.mjs <apk>`
+plays the template's app on a running x86_64 emulator: a finger drags, taps the pause button and leaves the app, and the
+text must stay clear of an emulated camera cutout. Start that one with `-gpu lavapipe`, for with SwiftShader (emulator
+37.2) only one of the first frames reaches the screen. CI does all of this from the zip alone (`dotnet-android.yml`).
 
 ## On iOS
 
@@ -230,8 +250,10 @@ to do this, none of which has been tried here:
    xcrun devicectl device install app --device <identifier> ios/bin/Release/net11.0-ios27.3/ios-arm64/Game.iOS.app
    ```
 
-5. Give the app an icon, which the template has none of and the App Store wants: an asset catalog,
-   `ios/Assets.xcassets/AppIcon.appiconset`, and `<AppIcon>AppIcon</AppIcon>` in `ios/Game.iOS.csproj`.
+5. Give the app your icon: the template's is a placeholder, the three PNGs of `ios/Icons`. The App Store also wants one
+   of 1024×1024, which takes an asset catalog: put `ios/Assets.xcassets/AppIcon.appiconset` there and
+   `<AppIcon>AppIcon</AppIcon>` in `ios/Game.iOS.csproj`, and take the two `CFBundleIcons` entries out of
+   `ios/Info.plist`.
 6. Make the `.ipa` (it lands in `ios/bin/Release/net11.0-ios27.3/ios-arm64/publish/`), upload it to App Store Connect
    with Apple's Transporter, and hand it out with TestFlight or send it to review:
 
@@ -260,7 +282,8 @@ node tools/try-ios.mjs artifacts/dotnet/bin/Space3d.iOS/release_iossimulator-arm
 
 `try-ios.mjs` runs it on a new simulator, waits for C#'s ticks in the log and checks a picture of the screen. A build
 for iPhones (`-p:RuntimeIdentifier=ios-arm64`) needs a signature to run on one; `-p:EnableCodeSigning=false` builds it
-without. No iPhone has run it, and touch is untested.
+without. No iPhone has run it, and touch is untested there: `simctl` cannot tap a simulator. Its icon (`Icons/`) is
+plain files that `Info.plist` names; the App Store would want an asset catalog.
 
 ## Multiplayer
 
@@ -294,7 +317,7 @@ public static class Rules
 }
 ```
 
-A room has `Joined`, `Left`, `Start` and `Tick`; `Spawn`, `Despawn`, `SetPose`; `Set`, `Get` and `Remove` for
+A room has `Joined`, `Left`, `Start` and `Tick`; `Mode`; `Spawn`, `Despawn`, `SetPose`; `Set`, `Get` and `Remove` for
 `[Replicated]` structs; `TryGetInput`; `Send`, `SendAll`, `On` and `Kick`; `Load` and `Save` for a player's
 [saved data](#what-is-saved); `SubmitScore`, `EndMatch`, `Open` and `Close` for
 [results and leaderboards](#results-and-leaderboards); `Players`, `Range` and `Below` (random).
@@ -325,14 +348,17 @@ public override void Tick()
   struct. A dynamic body of a scene file becomes kinematic: the server decides where things are.
 - **Connection.** `Net.Status`, `Net.OnStatus` and `Net.Why` say how it is. After a short drop the player joins again
   by itself and keeps its things (the server waits 20 seconds). With an account, a player who is gone longer, or whose
-  server started again, asks for a room again for a minute (rooms are not saved, so it may be a new one). A game may
-  also write `if (!Net.Online) Net.Connect();` in `Tick`: tries start at least two seconds apart, and `Net.Why` says
-  meanwhile why the last one failed. Written so, it comes back after a kick as well.
+  server started again, asks for a room again for a minute (rooms are not saved, so it may be a new one); a
+  [match](#modes-and-matches) or the room of a [lobby](#lobbies) that is lost is over instead. A game may
+  also write `if (Net.Status == NetStatus.Offline) Net.Connect();` in `Tick`: tries start at least two seconds apart,
+  and `Net.Why` says meanwhile why the last one failed. Written so, it comes back after a kick as well, and after a
+  match that is over or found nobody, or a lobby that closed. (Not `!Net.Online`: that is true while a match is
+  searched for and in a lobby, too, and `Net.Connect` stops the search or leaves the lobby.)
 - **Address.** `--server` (on the page: `?server=` in its address), else the one given to `Net.Connect`, else
   `"server"` in `game.json`, else `http://127.0.0.1:7777`. With `https://host` (or `https://host:port`) the player gets
-  a guest account and joins a room by quick play; `http://` is only for this computer (`localhost`, `127.0.0.1`,
-  `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which the server
-  allows only when it listens on this computer alone.
+  a guest account and joins a room by quick play, a match or a lobby; `http://` is only for this computer (`localhost`,
+  `127.0.0.1`, `[::1]`). `ws://host:port/play` and `wss://` are the developer's way: only a name and no account, which
+  the server allows only when it listens on this computer alone.
 - **Accounts.** One guest account for each device and server, made at the first join. All that is kept on the device is
   a random secret: on the desktop in `online.db` in the folder `Space3d` of the local application data
   (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
@@ -349,7 +375,108 @@ public override void Tick()
   list the page's in its CORS origins (the server as shipped lists those of `tools/serve.mjs`). A browser stops a page
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
   server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
-  (20 seconds), else anew.
+  (20 seconds), else anew, or not at all when it was a match or a lobby's room. A search for a match on such a page stops
+  matching within half a minute, until the page is seen again. A player in a lobby leaves it after 5 minutes unseen; one
+  whose lobby starts meanwhile goes into its room when the page is seen again, if the room is still there.
+
+### Modes and matches
+
+The room class says what a game can be played as:
+
+```csharp
+[NetMode("play", Players = 8)]                 // rooms of up to 8 players, each on their own
+[NetMode("duel", Teams = 2, TeamSize = 1)]     // matches of one against one
+public sealed class Arena : NetRoom
+{
+    public override void Joined(NetPlayer player) => Log.Info($"{player.Name}: team {TeamOf(player)} of a {Mode}");
+}
+```
+
+```csharp
+// The player's program. With an account only: a ws:// address has one room, and no matches.
+Net.Connect(mode: "play");     // into a room of the mode with a free seat, or a new one
+Net.Match("duel");             // or: look for one other player, then into a room of the two
+```
+
+- **Modes.** A `[NetMode]` names a mode (1 to 32 of `A-Z a-z 0-9 _ . -`), and `room.Mode` is the one of a room.
+  `Players = n` rooms take up to n players on no team; `Teams = t, TeamSize = s` are t teams of s. A game without any
+  has the one mode "play" with 16 players. The developer's `ws://` room is one of "play", or else of the first mode,
+  and takes as many players as that mode's rooms.
+- **Quick play** (`Net.Connect`) puts a player into a room of the mode that has a free seat, else a new one. It never
+  puts anyone into a room that a match was made for, and makes no teams. A changed program can ask it for a mode with
+  `Teams` too, so look at `TeamOf(player) >= 0` before you count on a team.
+- **Matches** (`Net.Match`) wait until enough players look for the same mode, of ratings near each other (the longer
+  they wait, the further apart they may be). With `Teams` a match starts when every team is full; with `Players = n`
+  when the room is full, or after a minute with two or more. Meanwhile `Net.Status` is `Searching` and `Net.Waited`
+  says how many seconds it has been; `Net.Leave()` stops. A search that finds nobody within a minute ends as `Offline`
+  with `Net.Why` "no match found". The match's room is its own: a player who loses it for good is not put into another
+  one, and calls `Net.Match` again if the game wants that. A drop of up to 20 seconds is still bridged. A match can
+  start a player short, as one may leave the search just as it is found: a room that needs all of them waits a while
+  and then closes (`Close`), as the arena's does. An account may start 5 searches at once and 6 a minute; more wait.
+- **On the server** each mode is a queue of the player service with the mode's name. To make them wait longer, or to
+  start a `Players` mode only with more, give the queues in a config file (`--config`, `SPACE3D_CONFIG`;
+  [../docs/server.md](../docs/server.md)). Yours replace all of those of the modes, so write one for every mode, with
+  these keys; a `Players = n` mode is one team of n. A `Teams` mode needs `min_players = teams * team_size`: with less
+  (2 when left out) a match starts after `max_wait` with teams that are not full.
+
+  ```toml
+  [[matchmaking.queues]]
+  name = "play"          # [NetMode("play", Players = 8)]
+  mode = "play"
+  teams = 1
+  team_size = 8
+  min_players = 4        # a match starts with fewer than 8 once one has waited max_wait; else 2
+  max_wait = "3m"        # how long a search lasts; else a minute
+
+  [[matchmaking.queues]]
+  name = "duel"          # [NetMode("duel", Teams = 2, TeamSize = 1)]
+  mode = "duel"
+  teams = 2
+  team_size = 1
+  min_players = 2        # teams * team_size, so that both teams are full
+  ```
+
+### Lobbies
+
+Friends gather by a code: one makes a lobby, the others type its code, and its host starts it.
+
+```csharp
+// The player's program. With an account only.
+Net.Host("play", 4);             // a lobby of the mode "play" for up to 4, with this player as its host
+Net.Join("K7QXWM");              // or: into the lobby of that code
+
+// In Tick.
+if (Net.Lobby is { } lobby)      // Net.Status is Lobby
+{
+    Ui.Text("lobby", $"code {lobby.Code}: {string.Join(", ", lobby.Players.Select(one => one.Player.Name))}");
+    if (Input.Pressed("ready")) Net.Ready();
+    if (Input.Pressed("start")) Net.StartLobby();     // does nothing for a guest
+}
+```
+
+- **Who can.** A lobby is of a mode without `Teams`, as a match with teams starts with its teams full, which `Net.Match`
+  sees to: asked for another mode, `Net.Host` warns, and says why in `Net.Why` if the game is offline. It takes
+  `maxPlayers` (8 unless said) or the mode's `Players`, whichever is fewer. A `ws://` address has no lobbies. A code is
+  six of `A-Z 2-9` without `I` and `O`, and small letters count too.
+- **Waiting.** `Net.Status` is `Lobby`, and `Net.Lobby` says its `Code`, whether this player is `Hosting`, `MaxPlayers`
+  and the `Players` (`Player`, `Ready`, `Host`), anew whenever someone comes, goes or gets ready; `Net.Me` is set.
+  `Net.Ready()` and `Net.Ready(false)` tell the others. The host is not held back by it and starts whenever they like,
+  so a game that waits for everybody looks at each `Ready` before it calls `Net.StartLobby()`.
+- **Start.** Everybody goes into one room of the mode, which is the lobby's alone: neither quick play nor a match's
+  queue sends anybody else there. Its players are on no team, and `RatingOf` is their account's; the room knows that it
+  is a lobby's (`FromLobby`), and `EndMatch` there records the result but changes no rating, since anyone can fill a
+  lobby with accounts of their own. When no server has room, everybody stays in the lobby, `Net.Why` says so, and the
+  host may start it again. As with a match, a room that is lost for good is not followed by another one.
+- **Leaving.** `Net.Leave()` leaves a lobby, and so do `Net.Connect`, `Net.Match` and another `Net.Host` or `Net.Join`;
+  `Net.Host` and `Net.Join` leave the room that the player is in, too (but in the room of an earlier lobby, the same
+  `Net.Host` again changes nothing: call `Net.Leave()` first). When the host leaves, the lobby closes and the
+  others are `Offline` with `Net.Why` "the lobby was closed". The code of no lobby, or of one that has started, ends as
+  `Offline` with "lobby not found", and that of a full one with "lobby full".
+- **Who is gone.** A program in a lobby asks about it all the time. One that the server has not heard from for 5 minutes
+  (closed, crashed, or a web page unseen that long) is out of the lobby, and a lobby whose host it is closes.
+- **Limits.** Quick play and started lobbies together may make 6 rooms a minute for one account, 3 at once, and started
+  lobbies 24 a minute for one address, 12 at once. Joins that fail (a wrong code, a full lobby) are limited too: 10 a
+  minute for one account and 30 for one address. Beyond a limit, `Net.Why` says "too many tries, wait a moment".
 
 ### What is saved
 
@@ -393,8 +520,9 @@ public override void Left(NetPlayer player) => levels.Remove(player.Id);
   told nothing, but what is saved in `Left` is kept. `Left` runs for everyone when the server stops, too, though not
   when it is killed or crashes, so save what must not get lost as it happens. A save goes out after the tick: a load
   right after it can still give the old value, so keep what matters in a field of the room as well.
-- **The address** of `Net.Load` and `Net.Save` is that of the last `Net.Connect`, else the one that it would take. A
-  `ws://` address has no accounts: there they fail, and what a room saves belongs to whoever takes that name.
+- **The address** of `Net.Load` and `Net.Save` is that of the last `Net.Connect` or `Net.Match`, else the one that
+  `Net.Connect` would take. A `ws://` address has no accounts: there they fail, and what a room saves belongs to whoever
+  takes that name.
 
 ### Results and leaderboards
 
@@ -438,8 +566,8 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
   `Net.MyScore` gives the player's own row, or null. Like `Net.Load` they call `failed` on a `ws://` address, and on a
   server that takes players with only a name, what a room submits for them stands under a number.
 - **The end of a match.** `EndMatch` records the results once for the room (a second call does nothing, and is logged)
-  and rates the players with accounts (Elo). Name everyone who played, also those who left, or leaving saves them from
-  a loss. The players of `winningTeam` win; without one, those of `Place` 1 who are on no team (all, with quick play;
+  and rates the players with accounts (Elo), except in a lobby's room. Name everyone who played, also those who left, or
+  leaving saves them from a loss. The players of `winningTeam` win; without one, those of `Place` 1 who are on no team (all, outside teams;
   several draw with each other), or else it is a draw. `Place` 0 means none. The room takes no new players from then
   on; those in it stay until `Close` or until they leave. For rounds in one room use `SubmitScore` instead. Results and
   scores go to the server's player service after the tick. A closing room takes no result once it has sent its players
@@ -448,9 +576,9 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
   in; those in it stay, and come back after a short drop (within 20 seconds). After `EndMatch`, `Close` or a server
   stop, setting it to true does nothing. `Close(why)` disconnects everyone with that reason, calls `Left` for each and
   removes the room; their games may `Net.Connect()` again, for another one.
-- **Teams and ratings.** `TeamOf` and `RatingOf` give what matchmaking would: quick play makes no teams, so `TeamOf`
-  is -1, and `RatingOf` is the account's rating when the player came (1500 for a new one, and on `ws://`). Nothing
-  matches players by it yet.
+- **Teams and ratings.** `TeamOf` is the team that a [match](#modes-and-matches) with `Teams` put the player on, from
+  0; else -1. `RatingOf` is the account's rating when the player came (1500 for a new one, and on `ws://`), which
+  `EndMatch` changes (not in a lobby's room) and `Net.Match` goes by.
 
 ### The server
 
@@ -485,8 +613,8 @@ docker build -f space3d/server/Dockerfile -t my-game-server .     # in the game'
 It listens on port 7777 (`/healthz`, `/readyz`), has a health check, drains and ends on SIGTERM, and is set for
 production ([put it online](#put-it-online)).
 
-To play the sample, [samples/arena](samples/arena) (walk, greet with Space), after `tools/build-engine.sh native` and
-`server` and `tools/build-dotnet.sh`:
+To play the sample, [samples/arena](samples/arena) (walk, greet with Space, a duel with M, friends by a code with H and
+J), after `tools/build-engine.sh native` and `server` and `tools/build-dotnet.sh`:
 
 ```bash
 node tools/player.mjs win-x64 samples/arena             # or linux-x64, osx-arm64
@@ -498,7 +626,8 @@ On the web page instead (after `tools/build-engine.sh web` and `node tools/build
 `node tools/serve.mjs samples/arena`, then <http://localhost:4780/?name=alice> and `?name=bob` in two windows side by
 side. `node tools/try-multiplayer.mjs` does this without windows, with two players whose keys are scripted: two desktop
 players, or with `--web` the page in headless Chrome and a desktop player; with `--accounts` they join with guest
-accounts, and a second run loads what the first one saved and reads the board that the room wrote.
+accounts, a second run loads what the first one saved and reads the board that the room wrote, and two desktop players
+then look for a duel and gather in a lobby.
 
 ### Put it online
 
@@ -575,8 +704,8 @@ docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_A
   again, empty; its players are disconnected. The third time within five minutes, the room is closed instead. Rooms
   are not saved. A loop or a recursion that never ends is another matter: the first stops the rooms of its thread, the
   second ends the server.
-- **Guest accounts only.** No passwords or recovery, and no matchmaking or lobbies from C# yet, so no teams. Quick
-  play puts a player into any open room with a free seat.
+- **Guest accounts only.** No passwords or recovery, and no lobbies from C# yet: friends cannot choose to be in one
+  room, or on one team.
 - **Not yet:** lag compensation, interest management and phones. With `--watch`, a change of what is shared asks for a
   new start of the player, a page with `?live` loads again, and the server has to be started again with the new dll in
   any case.
@@ -587,7 +716,7 @@ docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_A
 bash tools/build-engine.sh native                                          # the engine as a native library, once
 bash tools/build-engine.sh server                                          # the multiplayer server, once
 "${SPACE3D_DOTNET:-dotnet}" run --project tests/Space3d.Tests -c Release   # C# games on the real engine
-cargo test -p space3d-dotnet-bridge-tests                                  # layout, rows, scene files
+cargo test -p space3d-dotnet-bridge-tests                                  # layout, rows, scene files, phones
 cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
 cargo test -p space3d-dotnet-server-tests                                  # the multiplayer server
 cargo test -p space3d-dotnet-client-tests                                  # the client in the player
@@ -651,12 +780,13 @@ and the page in headless Chrome.
 | `../crates/space3d-dotnet-gen` | Makes `Wire.g.cs`, `wire.g.js` and `docs/wire.md` from it |
 | `../crates/space3d-dotnet-rows`, `-scenes`, `-host` | Slots and rows; scene files; the plugin with loop, commands and calls |
 | `../crates/space3d-dotnet-bounds`, `-files` | The box around a model file; the files of a game |
+| `../crates/space3d-dotnet-buttons` | The buttons on a game's screen: where they stand, what presses them, how they look |
 | `../crates/space3d-dotnet-web`, `-native` | The two shells of the engine: browser module, native library |
 | `../crates/space3d-dotnet-window` | The window around the bridge, for the player |
 | `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |
 | `../crates/space3d-dotnet-schema`, `-server`, `-server-tests` | Multiplayer: the protocol, the server, their tests |
 | `../crates/space3d-dotnet-client`, `-client-tests` | Multiplayer: the client in the desktop player and the page, and its tests |
-| `../crates/space3d-dotnet-online`, `-online-tests` | Multiplayer: guest accounts and joining by quick play, and their tests |
+| `../crates/space3d-dotnet-online`, `-online-tests` | Multiplayer: guest accounts, quick play and matches, and their tests |
 | `../crates/space3d-dotnet-steer-bench` | The bench's steering in Rust, for `tools/measure/steer.mjs` and `native.mjs` |
 | `../crates/space3d-dotnet-scene-bench` | The bench scene as a game in Rust, for `tools/measure/native.mjs` |
 | `src/Space3d` | What games use. Knows no platform |

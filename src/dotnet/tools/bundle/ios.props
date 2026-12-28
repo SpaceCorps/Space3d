@@ -49,6 +49,8 @@
     <Using Include="System;System.Collections.Generic;System.Linq;System.Numerics;Space3d" />
     <Compile Include="../src/**/*.cs" LinkBase="game" />
     <Compile Include="$(MSBuildThisFileDirectory)ios/Program.cs" Link="space3d/Program.cs" />
+    <!-- The app's icon, at the top of the app's folder, where the game's Info.plist looks for it. -->
+    <BundleResource Include="$(MSBuildProjectDirectory)/Icons/*.png" LogicalName="%(Filename)%(Extension)" />
     <!-- The game's files, under assets in the app's folder, where Program.cs reads them. -->
     <BundleResource Include="../assets/**/*" LogicalName="assets/%(RecursiveDir)%(Filename)%(Extension)" />
     <BundleResource Include="$(MSBuildProjectDirectory)/PrivacyInfo.xcprivacy" LogicalName="PrivacyInfo.xcprivacy"

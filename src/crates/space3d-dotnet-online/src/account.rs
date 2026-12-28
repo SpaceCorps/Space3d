@@ -1,17 +1,23 @@
-//! The guest account at a server: signing in with the device's secret, the name, quick play, saved data and the
-//! leaderboards.
+//! The guest account at a server: signing in with the device's secret, the name, quick play, the queues of matches,
+//! lobbies, saved data and the leaderboards.
 
 use crate::saves::MOST_VALUE;
 use crate::{Address, clean_name};
 use space3d_net::{Http, NetError};
 use space3d_replication::api::{
-    Assignment, LeaderboardRow, PutPlayerDataRequest, QuickPlayRequest, UpdateProfileRequest,
+    Assignment, CreateLobbyRequest, LeaderboardRow, LobbyState, MatchmakeRequest, PutPlayerDataRequest,
+    QuickPlayRequest, TicketId, TicketStatus, UpdateProfileRequest,
 };
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_tasks::{Task, spawn};
 use std::time::Duration;
 
 pub(crate) const TOO_MANY: &str = "too many tries, wait a moment";
+/// How long the service holds back its answer while a match is looked for: the most that it does.
+const POLL_SECONDS: u8 = 20;
+/// The same for a lobby: short, since it sees a change between two questions only at the next change, or when that
+/// time is up.
+const LOBBY_SECONDS: u8 = 1;
 
 /// Why the way into a room failed, and whether asking again may help.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +130,117 @@ impl Account {
             let answer = account.ask(|api| api.quick_play(&request)).await?;
             answer.map_err(|err| account.trouble(&err, &mode))
         })
+    }
+
+    /// A ticket in the queue of the matches of `mode`.
+    pub(crate) fn matchmake(&self, mode: &str) -> Task<Result<TicketId, Trouble>> {
+        let (mut account, mode) = (self.clone(), mode.to_owned());
+        spawn(async move {
+            let request = MatchmakeRequest {
+                queue: mode.clone(),
+                ..Default::default()
+            };
+            let answer = account.ask(|api| api.matchmake(&request)).await?;
+            answer
+                .map(|queued| queued.ticket_id)
+                .map_err(|err| account.trouble(&err, &mode))
+        })
+    }
+
+    /// Where the search of `ticket` stands, once it ends or after some seconds; `None` when the service knows the
+    /// ticket no more.
+    pub(crate) fn poll_ticket(&self, ticket: &TicketId) -> Task<Result<Option<TicketStatus>, Trouble>> {
+        let (mut account, ticket) = (self.clone(), ticket.clone());
+        spawn(async move {
+            match account.ask(|api| api.poll_ticket(&ticket, POLL_SECONDS)).await? {
+                Ok(status) => Ok(Some(status)),
+                Err(OnlineError::Api { status: 404, error }) if error.code == "not_found" => Ok(None),
+                Err(err) => Err(account.trouble(&err, "")),
+            }
+        })
+    }
+
+    /// Give a search up. Nobody waits for the answer: a ticket that stays runs out by itself.
+    pub(crate) fn cancel_ticket(&self, ticket: &TicketId) {
+        drop(self.api.cancel_ticket(ticket));
+    }
+
+    /// Give up a search whose ticket is still on the way: cancel it once it is there.
+    pub(crate) fn cancel_queued(&self, queued: Task<Result<TicketId, Trouble>>) {
+        let api = self.api.clone();
+        drop(spawn(async move {
+            if let Some(Ok(ticket)) = queued.wait().await {
+                let _ = answered(api.cancel_ticket(&ticket)).await;
+            }
+        }));
+    }
+
+    /// A lobby of this player's own for `mode`, of at most `most` players, with a code for friends.
+    pub(crate) fn host(&self, mode: &str, most: u16) -> Task<Result<LobbyState, Trouble>> {
+        let (mut account, mode) = (self.clone(), mode.to_owned());
+        spawn(async move {
+            let request = CreateLobbyRequest {
+                mode: mode.clone(),
+                max_players: most,
+                ..Default::default()
+            };
+            let answer = account.ask(|api| api.create_lobby(&request)).await?;
+            answer.map_err(|err| account.trouble(&err, &mode))
+        })
+    }
+
+    /// Join the lobby that has `code`.
+    pub(crate) fn join_lobby(&self, code: &str) -> Task<Result<LobbyState, Trouble>> {
+        let (mut account, code) = (self.clone(), code.to_owned());
+        spawn(async move {
+            let answer = account.ask(|api| api.join_lobby(&code)).await?;
+            answer.map_err(|err| account.trouble(&err, ""))
+        })
+    }
+
+    /// Where the lobby stands, after a change or a second; `None` when the service knows it no more.
+    pub(crate) fn lobby(&self, id: &str) -> Task<Result<Option<LobbyState>, Trouble>> {
+        let (mut account, id) = (self.clone(), id.to_owned());
+        spawn(async move {
+            match account.ask(|api| api.poll_lobby(&id, LOBBY_SECONDS)).await? {
+                Ok(state) => Ok(Some(state)),
+                Err(OnlineError::Api { status: 404, error }) if error.code == "not_found" => Ok(None),
+                Err(err) => Err(account.trouble(&err, "")),
+            }
+        })
+    }
+
+    /// Say whether this player is ready in the lobby.
+    pub(crate) fn ready(&self, id: &str, ready: bool) -> Task<Result<LobbyState, Trouble>> {
+        let (mut account, id) = (self.clone(), id.to_owned());
+        spawn(async move {
+            let answer = account.ask(|api| api.lobby_ready(&id, ready)).await?;
+            answer.map_err(|err| account.trouble(&err, ""))
+        })
+    }
+
+    /// Start the lobby, which its host may.
+    pub(crate) fn start_lobby(&self, id: &str) -> Task<Result<LobbyState, Trouble>> {
+        let (mut account, id) = (self.clone(), id.to_owned());
+        spawn(async move {
+            let answer = account.ask(|api| api.lobby_action(&id, "start")).await?;
+            answer.map_err(|err| account.trouble(&err, ""))
+        })
+    }
+
+    /// Leave a lobby. Nobody waits for the answer: it is 404 once the player is no member, which is what was wanted.
+    pub(crate) fn leave_lobby(&self, id: &str) {
+        drop(self.api.lobby_action(id, "leave"));
+    }
+
+    /// Leave a lobby that is still being made or joined, once it is there.
+    pub(crate) fn leave_once_there(&self, lobby: Task<Result<LobbyState, Trouble>>) {
+        let api = self.api.clone();
+        drop(spawn(async move {
+            if let Some(Ok(state)) = lobby.wait().await {
+                let _ = answered(api.lobby_action(&state.lobby_id, "leave")).await;
+            }
+        }));
     }
 
     /// What is saved under `key`, `None` when nothing is; a value that is no string as its JSON. An error says why
@@ -241,7 +358,12 @@ impl Account {
                     "rate_limited" => later(TOO_MANY),
                     "no_capacity" => later("no room on the server: it may be full, or run another version of the game"),
                     "room_moving" => later(&error.message),
-                    "unknown_mode" => Trouble::Final(format!("the server has no mode '{mode}'")),
+                    "unknown_mode" | "unknown_queue" => Trouble::Final(format!("the server has no mode '{mode}'")),
+                    // The search that was given up may not be gone yet.
+                    "already_queued" => Trouble::Later {
+                        after: Some(Duration::from_secs(2)),
+                        why: "this account is already looking for a match: is the game open twice?".into(),
+                    },
                     _ if *status >= 500 => Trouble::Network(error.message.clone()),
                     _ => Trouble::Final(error.message.clone()),
                 }

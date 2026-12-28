@@ -1,6 +1,7 @@
 # Gem Hunt
 
 A small Space3d game in C# to start from. Roll to every gem, then through the gate: arrow keys, WASD or a finger.
+The button at the top right pauses, as P and Esc do; a phone also pauses the game when its player turns to another app.
 
 You need the .NET SDK 11, and the Space3d bundle of one release unpacked in the folder `space3d` here (or anywhere, with
 its place in `SPACE3D_BUNDLE`).

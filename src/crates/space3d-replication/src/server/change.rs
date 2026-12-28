@@ -101,7 +101,10 @@ pub struct ChangeCache {
     pub(crate) grid: super::interest::SpatialGrid,
     /// Entities whose records the last collect retired (despawned / no longer replicated).
     pub(crate) retired: Vec<Entity>,
+    /// Collects so far.
     generation: u64,
+    /// By kind, for `SendRule::Interval`: the tick of the last collect that looked at it.
+    interval_ticks: Vec<Tick>,
     scratch: Writer,
 }
 
@@ -159,6 +162,7 @@ impl ChangeCache {
             self.records.sort_unstable_by_key(|r| r.net_id);
             self.reindex();
         }
+        let resting = self.resting_kinds(tick, registry);
         let ctx = EncodeCtx::new(ids);
         for &e in &entities {
             let Some(id) = ids.net_id(e) else { continue };
@@ -189,10 +193,7 @@ impl ChangeCache {
                 let kind = entry.kind.expect("frozen").0;
                 let bit = 1u64 << kind;
                 let pos = rec.comps.binary_search_by_key(&kind, |c| c.kind);
-                if let (SendRule::Interval(n), Ok(_)) = (entry.send, pos)
-                    && n > 1
-                    && !tick.0.is_multiple_of(u32::from(n))
-                {
+                if pos.is_ok() && resting & bit != 0 {
                     if entry.ops.contains(world, e) {
                         present |= bit;
                         continue;
@@ -273,6 +274,28 @@ impl ChangeCache {
         }
     }
 
+    /// The `SendRule::Interval(n)` kinds a collect at `tick` leaves as they are: those looked at
+    /// fewer than `n` ticks ago. The others are stamped with `tick`. (Not `tick % n`: collects
+    /// are not on every multiple of `n`, an update may run several ticks.)
+    fn resting_kinds(&mut self, tick: Tick, registry: &ReplicationRegistry) -> u64 {
+        self.interval_ticks.resize(registry.components().len(), Tick::ZERO);
+        let mut resting = 0u64;
+        for entry in registry.components() {
+            let SendRule::Interval(n) = entry.send else {
+                continue;
+            };
+            let kind = entry.kind.expect("frozen").0;
+            let looked = &mut self.interval_ticks[usize::from(kind)];
+            // Wrapping: a tick set back (a restored room) does not leave the kind resting.
+            if tick.0.wrapping_sub(looked.0) < u32::from(n) {
+                resting |= 1u64 << kind;
+            } else {
+                *looked = tick;
+            }
+        }
+        resting
+    }
+
     fn reindex(&mut self) {
         self.index.clear();
         for (i, r) in self.records.iter().enumerate() {
@@ -313,8 +336,9 @@ pub(crate) fn quantize_all(world: &mut World, registry: &ReplicationRegistry, id
     }
 }
 
-/// The `replication::server_collect` system (Render): authoritative quantization every tick,
-/// change collection on send ticks.
+/// The `replication::server_collect` system (Render): authoritative quantization every update
+/// (between the ticks of one, `server_tick` does it), change collection on send ticks (decided
+/// here, for `replication::server_send` too).
 pub(crate) fn server_collect(ctx: &mut SystemCtx) {
     let world = &mut *ctx.world;
     ctx.resources.scope::<NetServer, _>(|res, server| {
@@ -325,15 +349,15 @@ pub(crate) fn server_collect(ctx: &mut SystemCtx) {
             return;
         }
         quantize_all(world, registry, &server.ids);
-        let interval = u32::from(server.config.send_interval.max(1));
-        if server.tick.0.is_multiple_of(interval) {
+        server.unquantized = false;
+        if server.begin_send() {
             let tick = server.tick;
             server.cache.collect(tick, world, registry, &mut server.ids);
             for e in &server.cache.retired {
                 server.visibility.forget_entity(*e);
             }
             // Overrides of entities that were never replicated (despawned before a collect).
-            if server.visibility.len() > 0 && (tick.0 / interval).is_multiple_of(64) {
+            if server.visibility.len() > 0 && server.cache.generation.is_multiple_of(64) {
                 server.visibility.retain_entities(|e| world.contains(e));
             }
             let window = (server.config.resume_window.as_secs_f64() * server.tick_hz().max(1.0)) as u32;

@@ -164,12 +164,28 @@ pub(super) fn run_matchmaking(svc: &Arc<PlayerService>, now: i64) {
         if !cfg.backfill {
             continue;
         }
-        for entry in svc.matchmaker.lock().searching(q) {
+        // Not in the head of the loop: the lock would be held for all of it, and the loop takes it again.
+        let waiting = {
+            let matchmaker = svc.matchmaker.lock();
+            let mut waiting = matchmaker.searching(q);
+            waiting.retain(|e| matchmaker.awaited(&e.ticket, now));
+            waiting
+        };
+        // The builds that no open room takes. Another build, as during a rolling update, may have rooms with a seat for
+        // a search behind theirs.
+        let mut without_room = Vec::new();
+        for entry in waiting {
+            if without_room.contains(&entry.build) {
+                continue;
+            }
             let room = svc
                 .fleet
                 .lock()
                 .open_room_for(&cfg.mode, &entry.build, 1, now, svc.ticket_reserve_ms());
-            let Some((server, spec)) = room else { break };
+            let Some((server, spec)) = room else {
+                without_room.push(entry.build);
+                continue;
+            };
             let a = svc.issue_ticket(
                 entry.player,
                 &entry.display_name,
@@ -208,7 +224,7 @@ pub(super) fn run_matchmaking(svc: &Arc<PlayerService>, now: i64) {
             &build,
         ) else {
             tracing::warn!(queue = %m.queue, "no game server capacity; requeueing");
-            svc.matchmaker.lock().requeue(m);
+            svc.matchmaker.lock().requeue(m, now);
             continue;
         };
         svc.metrics.match_formed(&m.queue);
@@ -247,23 +263,26 @@ pub(super) fn run_lobbies(svc: &Arc<PlayerService>, now: i64) {
                 let assignments = l
                     .members
                     .iter()
-                    .map(|m| {
-                        (
-                            m.player_id,
-                            svc.issue_ticket(
-                                m.player_id,
-                                &m.display_name,
-                                &server,
-                                &spec,
-                                Some(0),
-                                serde_json::Value::Null,
-                            ),
-                        )
-                    })
+                    .map(|m| (m.player_id, svc.lobby_ticket(&l.lobby_id, m, &server, &spec)))
                     .collect();
                 svc.lobbies.lock().set_assignments(&l.lobby_id, assignments, now);
             }
-            None => svc.lobbies.lock().fail_start(&l.lobby_id, now),
+            None => {
+                // No room for it: the start did not count.
+                let (host, address) = {
+                    let lobbies = svc.lobbies.lock();
+                    (lobbies.host_of(&l.lobby_id), lobbies.started_from(&l.lobby_id))
+                };
+                let mut limits = svc.limits.lock();
+                if let Some(host) = host {
+                    limits.room_create.refund(&host);
+                }
+                if let Some(address) = address {
+                    limits.lobby_rooms_ip.refund(&address);
+                }
+                drop(limits);
+                svc.lobbies.lock().fail_start(&l.lobby_id, now);
+            }
         }
     }
     svc.lobbies.lock().prune(now);

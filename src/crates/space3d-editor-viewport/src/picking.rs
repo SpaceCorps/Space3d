@@ -1,22 +1,22 @@
 //! What a ray through the view meets ([`first_surface`]): the shapes themselves, not the boxes around
 //! them.
 
-use crate::components::{EditorInternal, MeshSource};
 use crate::viewport::ray_aabb;
 use space3d_core::glam::{Mat4, Vec3};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{GlobalTransform, MeshData};
+use space3d_editor_scene::components::{EditorInternal, MeshSource};
 use space3d_level_assets::{LevelAssets, ModelPart};
 use space3d_placement::{Place, ray_mesh};
 use space3d_render::{Mesh3d, RenderAssets, Visibility};
 
 /// Where a ray meets something.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Met {
-    pub(crate) entity: Entity,
-    pub(crate) point: Vec3,
+pub struct Met {
+    pub entity: Entity,
+    pub point: Vec3,
     /// Which way the surface points there.
-    pub(crate) normal: Vec3,
+    pub normal: Vec3,
 }
 
 /// Something with a mesh that a ray may meet.
@@ -31,7 +31,7 @@ struct Near<'a> {
 
 /// The first thing that a ray meets. Models that are not loaded, and meshes that code made, count as the
 /// boxes around them.
-pub(crate) fn first_surface(
+pub fn first_surface(
     world: &World,
     assets: Option<&RenderAssets>,
     files: Option<&LevelAssets>,

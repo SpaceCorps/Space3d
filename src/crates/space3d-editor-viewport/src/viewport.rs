@@ -3,11 +3,11 @@
 
 use crate::camera::EditorCamera;
 pub use crate::camera::shown_camera;
-use crate::components::{EditorInternal, ensure_stable_id, names_of};
-use crate::history::{EditCommand, EditorHistory};
 use space3d_core::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{GlobalTransform, Parent, Transform};
+use space3d_editor_scene::components::{EditorInternal, ensure_stable_id, names_of};
+use space3d_editor_scene::history::{EditCommand, EditorHistory};
 use space3d_level_assets::ModelPart;
 use space3d_placement::Place;
 use space3d_render::{Camera3d, DirectionalLight, Mesh3d, PointLight, RenderAssets, RenderTarget, Visibility};
@@ -545,7 +545,8 @@ impl Gizmo {
     }
 
     /// End the drag in progress, if there is one, with everything where it is now: one undo step.
-    pub(crate) fn finish(&mut self, world: &World, history: &mut EditorHistory) {
+    #[doc(hidden)]
+    pub fn finish(&mut self, world: &World, history: &mut EditorHistory) {
         let Some(d) = self.drag.take() else { return };
         let (moved, changes): (Vec<Entity>, Vec<_>) = d
             .targets
@@ -568,7 +569,8 @@ impl Gizmo {
     }
 
     /// Whether the drag in progress has moved something.
-    pub(crate) fn has_moved(&self, world: &World) -> bool {
+    #[doc(hidden)]
+    pub fn has_moved(&self, world: &World) -> bool {
         self.drag.as_ref().is_some_and(|d| {
             let moved = |t: &DragTarget| world.get::<&Transform>(t.entity).is_ok_and(|now| *now != t.start);
             d.targets.iter().any(moved)
@@ -577,14 +579,16 @@ impl Gizmo {
 
     /// Before the keys are read: Escape gives up the drag in progress, with everything back where it
     /// was, and does nothing else.
-    pub(crate) fn give_up(&mut self, ctx: &egui::Context, world: &mut World) {
+    #[doc(hidden)]
+    pub fn give_up(&mut self, ctx: &egui::Context, world: &mut World) {
         if self.drag.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.put_back(world);
         }
     }
 
     /// Give up the drag in progress, with everything back where it was.
-    pub(crate) fn put_back(&mut self, world: &mut World) {
+    #[doc(hidden)]
+    pub fn put_back(&mut self, world: &mut World) {
         for t in self.drag.take().into_iter().flat_map(|d| d.targets) {
             if world.satisfies::<&Transform>(t.entity) {
                 set_transform(world, t.entity, t.start);
@@ -593,16 +597,14 @@ impl Gizmo {
     }
 
     /// Forget the drag in progress: what it moved is gone.
-    pub(crate) fn forget(&mut self) {
+    #[doc(hidden)]
+    pub fn forget(&mut self) {
         self.drag = None;
     }
 
     /// The viewport without a gizmo: what is there can be selected, and that is all.
-    pub(crate) fn click_only(
-        ctx: &egui::Context,
-        viewport: egui::Rect,
-        camera: Option<&EditorCamera>,
-    ) -> ViewportOutcome {
+    #[doc(hidden)]
+    pub fn click_only(ctx: &egui::Context, viewport: egui::Rect, camera: Option<&EditorCamera>) -> ViewportOutcome {
         let (pos, pressed, alt) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_pressed(), i.modifiers.alt));
         let busy = camera.is_some_and(EditorCamera::is_dragging) || alt;
         let in_view = |pos: &egui::Pos2| {

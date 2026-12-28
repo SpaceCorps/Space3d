@@ -35,6 +35,31 @@
       </array>
     </dict>
   </dict>
+  <!--
+    The icon: the files of Icons/, found by name. Replace them with yours. With an asset catalog instead (README.md),
+    take these two entries out.
+  -->
+  <key>CFBundleIcons</key>
+  <dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+      <key>CFBundleIconFiles</key>
+      <array>
+        <string>Icon60x60</string>
+      </array>
+    </dict>
+  </dict>
+  <key>CFBundleIcons~ipad</key>
+  <dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+      <key>CFBundleIconFiles</key>
+      <array>
+        <string>Icon60x60</string>
+        <string>Icon76x76</string>
+      </array>
+    </dict>
+  </dict>
   <key>UIRequiresFullScreen</key>
   <true/>
   <key>UIStatusBarHidden</key>

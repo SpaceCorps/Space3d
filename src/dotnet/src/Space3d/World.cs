@@ -119,6 +119,7 @@ internal sealed unsafe class World
     readonly Dictionary<string, Blueprint[]> scenes = [];
     readonly Dictionary<string, int> actions = [];
     readonly Dictionary<string, (string, Corner, float, Colour)> texts = [];
+    readonly Dictionary<string, (string, Corner)> screenButtons = [];
     readonly List<Behaviour> order = [];
     readonly List<Clock> clocks = [];
     readonly Stack<int> free = [];
@@ -131,6 +132,8 @@ internal sealed unsafe class World
     public readonly Random32 Random;
     public Game Game = null!;
     public int Tick;
+    /// <summary>The game asked to be closed.</summary>
+    public bool QuitAsked { get; private set; }
 
     /// <summary>What ran last, for the message when it throws.</summary>
     public string Doing = "";
@@ -209,6 +212,23 @@ internal sealed unsafe class World
         Sweep();
         Tick++;
         engine.RowsUsed = slots;
+    }
+
+    /// <summary>The app left the screen (true) or is back, as on a phone: no tick passes, the game is only told.</summary>
+    public void Away(bool away)
+    {
+        Doing = away ? "Game.Paused" : "Game.Resumed";
+        if (away) Game.Paused();
+        else Game.Resumed();
+        Sweep();
+        engine.RowsUsed = slots;
+    }
+
+    public void Quit()
+    {
+        if (QuitAsked) return;
+        QuitAsked = true;
+        engine.Quit();
     }
 
     /// <summary>Class and method that ran, and on which thing.</summary>
@@ -507,6 +527,16 @@ internal sealed unsafe class World
         if (actions.Count == Wire.MaxActions) throw new InvalidOperationException($"There can be {Wire.MaxActions} controls, not more.");
         actions.Add(name, actions.Count);
         return actions.Count - 1;
+    }
+
+    /// <summary>A button on the screen; an empty label takes it away.</summary>
+    public void ScreenButton(string name, string label, Corner corner)
+    {
+        var item = (label, corner);
+        // Nothing changes, or there is nothing to take away.
+        if (screenButtons.TryGetValue(name, out var before) ? before == item : label.Length == 0) return;
+        screenButtons[name] = item;
+        engine.ScreenButton(Action(name, true), corner, label);
     }
 
     public void Text(string name, string text, Corner corner, float size, Colour colour)
