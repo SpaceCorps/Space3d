@@ -1,6 +1,7 @@
 //! [`EditorPlugin`], [`EditorState`] and the main editor UI system: the menu bar, the play
 //! toolbar, the dock areas with their tabs ([`crate::panels`]) and the viewport.
 
+use crate::ModelEditor;
 use crate::asset_browser::{
     AssetAction, AssetBrowser, AssetDrag, AssetJobs, AssetKind, EditorAssetsPlugin, spawn_asset,
 };
@@ -11,7 +12,6 @@ use crate::hierarchy::{HierarchyAction, RenameState, hierarchy_ui};
 use crate::history::{EditCommand, EditorHistory, HistoryMark};
 use crate::host::{Pressed, read_keys};
 use crate::inspector::{InspectorState, inspector_ui};
-use crate::model_editor::ModelEditor;
 use crate::panels::{
     DockArea, DockLayout, EditorPanels, PanelCtx, Selection, TabAction, builtin, tab_bar, viewport_drop_zones,
 };
@@ -674,12 +674,7 @@ pub(crate) fn editor_ui_system(sys: &mut SystemCtx) {
         if t.model.add_to_scene {
             t.model_to_scene(sys);
         }
-        if t.model.open {
-            t.model.sync_preview(sys.world, sys.resources, &ctx);
-        } else {
-            // Free the preview target and entities while the window is closed.
-            t.model.destroy_preview(sys.world, sys.resources, &ctx);
-        }
+        t.model.sync_preview(sys.world, sys.resources, &ctx);
 
         // The engine tools (F3 / F4 / console) dock inside the viewport, clear of the menu bar
         // and the side panels (the whole screen while the editor UI is hidden).

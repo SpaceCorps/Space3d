@@ -1,4 +1,4 @@
-//! Scripted input: timed [`InputEvent`]s injected into `space3d_platform::Input`, gesture
+//! Scripted input: timed [`InputEvent`]s injected into `space3d_input::Input`, gesture
 //! builders (taps, holds, clicks, drags, swipes, pinches, gamepad), RON persistence and an
 //! [`InputRecorder`] that turns a live session back into a replayable [`InputScript`].
 //!
@@ -7,7 +7,7 @@
 //! system and `Update` of that frame see it. A script lasts [`InputScript::duration`] ticks.
 //!
 //! ```
-//! use space3d_platform::KeyCode;
+//! use space3d_input::KeyCode;
 //! use space3d_test::{InputEvent, InputScript};
 //! let script = InputScript::new()
 //!     .hold_key(0, KeyCode::ArrowRight, 30)
@@ -22,7 +22,7 @@ use crate::keys::ALL_KEYS;
 use serde::{Deserialize, Serialize};
 use space3d_core::glam::Vec2;
 use space3d_core::{App, Plugin, Stage, Time};
-use space3d_platform::{GamepadAxis, GamepadButton, Input, KeyCode, MouseButton, MouseButtonCause, TouchPhase};
+use space3d_input::{GamepadAxis, GamepadButton, Input, KeyCode, MouseButton, MouseButtonCause, TouchPhase};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 

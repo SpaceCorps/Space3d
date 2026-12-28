@@ -9,7 +9,10 @@
 //! expires. Teams are balanced by a rating snake draft. `backfill` queues first fill open
 //! rooms with free seats (done by the supervisor with [`Matchmaker::searching`] +
 //! [`Matchmaker::assign_direct`]). Allocation failures put the players back at the front of
-//! the queue ([`Matchmaker::requeue`]).
+//! the queue ([`Matchmaker::requeue`]), until [`PLACE_GRACE_MS`] past their `max_wait`.
+//!
+//! The HTTP API watches its tickets ([`Matchmaker::watch`]): one that its owner no longer asks
+//! about is matched with nobody, and a new one of the same player takes its place.
 
 use space3d_replication::PlayerId;
 use space3d_replication::api::{Assignment, TicketId};
@@ -94,8 +97,33 @@ struct TicketInfo {
     enqueued_ms: i64,
     /// When the ticket reached a terminal state (pruned 2 minutes later).
     finished_ms: Option<i64>,
+    /// For a ticket whose owner has to ask about it ([`Matchmaker::watch`]).
+    watch: Option<Watch>,
 }
 
+/// Whether the owner of a ticket still asks about it.
+#[derive(Clone, Copy, Debug)]
+struct Watch {
+    /// The polls that are under way.
+    asking: u32,
+    /// When the last one ended, else when the ticket was made.
+    asked_ms: i64,
+}
+
+impl TicketInfo {
+    /// Whether the owner still waits for a match.
+    fn awaited(&self, now_ms: i64) -> bool {
+        self.watch
+            .is_none_or(|w| w.asking > 0 || now_ms.saturating_sub(w.asked_ms) < AWAITED_MS)
+    }
+}
+
+/// How long after a watched ticket was made, or a poll of it ended, its owner still counts as waiting. A client asks
+/// again at once.
+pub const AWAITED_MS: i64 = 5_000;
+/// How long past `max_wait` a match that no server takes is still tried: a full server may free a seat in a moment,
+/// and a restart may bring one.
+pub const PLACE_GRACE_MS: i64 = 10_000;
 /// How long finished tickets stay pollable.
 const FINISHED_TTL_MS: i64 = 120_000;
 /// Region thresholds widen after this long.
@@ -130,16 +158,35 @@ impl Matchmaker {
         self.queues.keys().cloned().collect()
     }
 
-    /// Enqueue.
+    /// Whether `player` has a search that no other can take the place of: one that they still wait for, or a match
+    /// that is being placed.
+    pub fn is_waiting(&self, player: PlayerId, now_ms: i64) -> bool {
+        self.tickets.values().any(|t| {
+            t.player == player
+                && match t.state {
+                    TicketState::Searching { .. } => t.awaited(now_ms),
+                    TicketState::Matched(None) => true,
+                    _ => false,
+                }
+        })
+    }
+
+    /// Enqueue. A search of the player that nobody asks about any more is cancelled: the program that made it is gone.
     pub fn enqueue(&mut self, queue: &str, entry: QueueEntry) -> Result<(), MatchmakingError> {
         if !self.queues.contains_key(queue) {
             return Err(MatchmakingError::UnknownQueue(queue.to_owned()));
         }
-        let busy = self.tickets.values().any(|t| {
-            t.player == entry.player && matches!(t.state, TicketState::Searching { .. } | TicketState::Matched(None))
-        });
-        if busy || self.tickets.contains_key(&entry.ticket) {
+        if self.is_waiting(entry.player, entry.enqueued_ms) || self.tickets.contains_key(&entry.ticket) {
             return Err(MatchmakingError::AlreadyQueued);
+        }
+        let left: Vec<TicketId> = self
+            .tickets
+            .iter()
+            .filter(|(_, t)| t.player == entry.player && matches!(t.state, TicketState::Searching { .. }))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for ticket in left {
+            self.cancel(&ticket);
         }
         self.tickets.insert(
             entry.ticket.clone(),
@@ -149,10 +196,42 @@ impl Matchmaker {
                 state: TicketState::Searching { waited_ms: 0 },
                 enqueued_ms: entry.enqueued_ms,
                 finished_ms: None,
+                watch: None,
             },
         );
         self.queues.get_mut(queue).expect("checked").1.push(entry);
         Ok(())
+    }
+
+    /// From now on `ticket` is matched only while its owner asks about it: while a poll is under way
+    /// ([`Self::poll_started`]), and for [`AWAITED_MS`] after.
+    pub fn watch(&mut self, ticket: &TicketId, now_ms: i64) {
+        if let Some(t) = self.tickets.get_mut(ticket) {
+            t.watch = Some(Watch {
+                asking: 0,
+                asked_ms: now_ms,
+            });
+        }
+    }
+
+    /// The owner of a watched ticket asks about it.
+    pub fn poll_started(&mut self, ticket: &TicketId) {
+        if let Some(w) = self.tickets.get_mut(ticket).and_then(|t| t.watch.as_mut()) {
+            w.asking += 1;
+        }
+    }
+
+    /// A poll was answered, or its owner stopped waiting for the answer.
+    pub fn poll_ended(&mut self, ticket: &TicketId, now_ms: i64) {
+        if let Some(w) = self.tickets.get_mut(ticket).and_then(|t| t.watch.as_mut()) {
+            w.asking = w.asking.saturating_sub(1);
+            w.asked_ms = now_ms;
+        }
+    }
+
+    /// Whether the owner of `ticket` still waits for a match.
+    pub fn awaited(&self, ticket: &TicketId, now_ms: i64) -> bool {
+        self.tickets.get(ticket).is_none_or(|t| t.awaited(now_ms))
     }
 
     /// Cancel; `false` if unknown or already matched.
@@ -230,6 +309,10 @@ impl Matchmaker {
             .retain(|_, t| t.finished_ms.is_none_or(|f| now_ms.saturating_sub(f) < FINISHED_TTL_MS));
         let mut formed = Vec::new();
         let mut expired = Vec::new();
+        // A ticket that nobody asks about is matched with nobody: its owner would not come, and the others would be
+        // left in the room without them. It waits for them, and runs out like any other.
+        let tickets = &self.tickets;
+        let awaited = |ticket: &TicketId| tickets.get(ticket).is_none_or(|t| t.awaited(now_ms));
         for (name, (cfg, entries)) in &mut self.queues {
             entries.sort_by(|a, b| a.enqueued_ms.cmp(&b.enqueued_ms).then_with(|| a.ticket.cmp(&b.ticket)));
             let need = usize::from(cfg.teams) * usize::from(cfg.team_size);
@@ -239,7 +322,9 @@ impl Matchmaker {
                 let anchor = &entries[i];
                 let waited = now_ms.saturating_sub(anchor.enqueued_ms).max(0);
                 let overdue = waited >= max_wait_ms;
-                let picked = pick(cfg, entries, i, now_ms, overdue, need);
+                let picked = awaited(&anchor.ticket)
+                    .then(|| pick(cfg, entries, i, now_ms, overdue, need, &awaited))
+                    .flatten();
                 let size = picked.as_ref().map_or(0, |(_, idx)| idx.len());
                 if size >= need || (overdue && size >= usize::from(cfg.min_players.max(1))) {
                     let (region, idx) = picked.expect("size > 0");
@@ -290,11 +375,22 @@ impl Matchmaker {
     }
 
     /// Allocation failed: requeue at the front (original enqueue times are kept, so the
-    /// players stay the oldest).
-    pub fn requeue(&mut self, formed: MatchFormed) {
+    /// players stay the oldest). The search of a player who has waited `max_wait` and
+    /// [`PLACE_GRACE_MS`] more ends instead: else a match that no server takes would be
+    /// formed again for ever. (A short match forms only once a player has waited
+    /// `max_wait`: without the grace it would be tried once.)
+    pub fn requeue(&mut self, formed: MatchFormed, now_ms: i64) {
+        let longest = self.queues.get(&formed.queue).map_or(0, |(c, _)| {
+            (c.max_wait.as_millis() as i64).saturating_add(PLACE_GRACE_MS)
+        });
         for (_, e) in formed.players() {
             if let Some(t) = self.tickets.get_mut(&e.ticket) {
                 if !matches!(t.state, TicketState::Matched(None)) {
+                    continue;
+                }
+                if now_ms.saturating_sub(t.enqueued_ms) >= longest {
+                    t.state = TicketState::Expired;
+                    t.finished_ms = Some(now_ms);
                     continue;
                 }
                 t.state = TicketState::Searching { waited_ms: 0 };
@@ -350,6 +446,7 @@ fn pick(
     now_ms: i64,
     overdue: bool,
     need: usize,
+    awaited: &impl Fn(&TicketId) -> bool,
 ) -> Option<(String, Vec<usize>)> {
     let anchor = &entries[i];
     let waited_s = now_ms.saturating_sub(anchor.enqueued_ms).max(0) as f64 / 1000.0;
@@ -365,7 +462,7 @@ fn pick(
             if idx.len() >= need {
                 break;
             }
-            if j == i || e.player == anchor.player || e.build != anchor.build {
+            if j == i || e.player == anchor.player || e.build != anchor.build || !awaited(&e.ticket) {
                 continue;
             }
             let e_window = cfg.rating_window

@@ -5,7 +5,7 @@ use crate::input::{InputEvent, InputRecorder, InputRecorderPlugin, InputScript};
 use space3d_core::glam::{Vec2, Vec3};
 use space3d_core::hecs::Component;
 use space3d_core::{App, Entity, Events, ImageData, Name, TickRate, Time, Transform};
-use space3d_platform::{GamepadAxis, GamepadButton, Input, InputPlugin, KeyCode, MouseButton};
+use space3d_input::{GamepadAxis, GamepadButton, Input, InputPlugin, KeyCode, MouseButton};
 use space3d_render::{RenderPlugin, RenderStats, Renderer};
 use std::ops::{Deref, DerefMut};
 use std::time::Duration;
@@ -195,7 +195,7 @@ pub struct RunUntilTimeout {
 ///
 /// ```
 /// use space3d_core::prelude::*;
-/// use space3d_platform::KeyCode;
+/// use space3d_input::KeyCode;
 /// use space3d_test::TestApp;
 ///
 /// #[derive(Default)]
@@ -204,7 +204,7 @@ pub struct RunUntilTimeout {
 /// let mut app = TestApp::builder().no_render().build();
 /// app.init_resource::<Jumps>();
 /// app.add_system(Stage::FixedUpdate, |ctx| {
-///     if ctx.resources.expect::<space3d_platform::Input>().just_pressed(KeyCode::Space) {
+///     if ctx.resources.expect::<space3d_input::Input>().just_pressed(KeyCode::Space) {
 ///         ctx.resources.expect_mut::<Jumps>().0 += 1;
 ///     }
 /// });
@@ -695,7 +695,7 @@ impl TestApp {
 mod tests {
     use super::*;
     use space3d_core::Stage;
-    use space3d_platform::{ActionMap, ActionState, Binding};
+    use space3d_input::{ActionMap, ActionState, Binding};
 
     #[derive(Default)]
     struct Log(Vec<(u64, &'static str)>);

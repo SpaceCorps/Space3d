@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+jungle-world = { path = "../jungle-world" }
 # `test`: the headless PNG (`save_png`).
 space3d = { workspace = true, features = ["particles", "test"] }
 wgpu.workspace = true

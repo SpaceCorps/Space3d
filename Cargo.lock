@@ -2649,10 +2649,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "jungle-world"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+]
+
+[[package]]
 name = "jungle_shooter"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
+ "jungle-world",
  "space3d",
  "web-sys",
  "wgpu",
@@ -5624,6 +5632,8 @@ dependencies = [
  "space3d-box-select",
  "space3d-component-values",
  "space3d-core",
+ "space3d-editor-browser",
+ "space3d-editor-model",
  "space3d-editor-protocol",
  "space3d-editor-reports",
  "space3d-editor-scene",
@@ -5656,6 +5666,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-editor-browser"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-tools",
+ "space3d-tasks",
+ "tempfile",
+ "tracing",
+ "web-time",
+]
+
+[[package]]
 name = "space3d-editor-host-tests"
 version = "0.2.0"
 dependencies = [
@@ -5671,6 +5695,21 @@ dependencies = [
  "space3d-platform",
  "space3d-render",
  "space3d-scene",
+ "space3d-ui",
+ "tempfile",
+]
+
+[[package]]
+name = "space3d-editor-model"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-scene",
+ "space3d-editor-tools",
+ "space3d-render",
+ "space3d-tasks",
  "space3d-ui",
  "tempfile",
 ]
@@ -5741,6 +5780,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-gamepad"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+ "space3d-input",
+]
+
+[[package]]
 name = "space3d-github"
 version = "0.2.0"
 dependencies = [
@@ -5752,13 +5799,13 @@ dependencies = [
  "space3d-core",
  "space3d-net",
  "space3d-tasks",
+ "space3d-workflow-templates",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "web-sys",
  "web-time",
- "yaml-rust2",
 ]
 
 [[package]]
@@ -5781,8 +5828,8 @@ dependencies = [
  "serde",
  "space3d-audio",
  "space3d-core",
+ "space3d-input",
  "space3d-physics",
- "space3d-platform",
  "space3d-scene",
  "tracing",
 ]
@@ -6060,6 +6107,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "pollster",
  "space3d-core",
+ "space3d-gamepad",
  "space3d-input",
  "space3d-render",
  "space3d-tasks",
@@ -6081,6 +6129,24 @@ version = "0.2.0"
 dependencies = [
  "space3d-core",
  "space3d-platform",
+]
+
+[[package]]
+name = "space3d-player-services"
+version = "0.2.0"
+dependencies = [
+ "async-channel",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "space3d-db",
+ "space3d-net",
+ "space3d-replication-protocol",
+ "space3d-tasks",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+ "web-time",
 ]
 
 [[package]]
@@ -6123,6 +6189,7 @@ dependencies = [
  "space3d-render-pipeline",
  "space3d-render-post",
  "space3d-render-presentation",
+ "space3d-render-readback",
  "space3d-render-resources",
  "space3d-render-settings",
  "space3d-render-targets",
@@ -6268,6 +6335,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-render-readback"
+version = "0.2.0"
+dependencies = [
+ "futures",
+ "space3d-core",
+ "space3d-gpu",
+ "space3d-instance-layout",
+ "space3d-render-data",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
 name = "space3d-render-resources"
 version = "0.2.0"
 dependencies = [
@@ -6312,7 +6392,6 @@ dependencies = [
 name = "space3d-replication"
 version = "0.2.0"
 dependencies = [
- "ahash",
  "async-channel",
  "parking_lot 0.13.0",
  "postcard",
@@ -6321,15 +6400,14 @@ dependencies = [
  "serde_json",
  "smallvec",
  "space3d-core",
- "space3d-db",
  "space3d-net",
+ "space3d-player-services",
  "space3d-replication",
  "space3d-replication-protocol",
+ "space3d-replication-schema",
  "space3d-replication-transport",
- "space3d-tasks",
  "thiserror 2.0.21",
  "tracing",
- "uuid",
  "web-time",
 ]
 
@@ -6342,6 +6420,22 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "space3d-replication-schema"
+version = "0.2.0"
+dependencies = [
+ "ahash",
+ "parking_lot 0.13.0",
+ "postcard",
+ "proptest",
+ "serde",
+ "smallvec",
+ "space3d-core",
+ "space3d-replication-protocol",
+ "space3d-replication-transport",
  "thiserror 2.0.21",
 ]
 
@@ -6530,6 +6624,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-server-matchmaking-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-replication",
+ "space3d-server",
+]
+
+[[package]]
 name = "space3d-server-ops"
 version = "0.2.0"
 dependencies = [
@@ -6610,7 +6713,7 @@ dependencies = [
  "serde",
  "serde_json",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test-image",
  "tempfile",
@@ -6731,6 +6834,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-workflow-templates"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.21",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "space3d-xr"
 version = "0.2.0"
 dependencies = [
@@ -6741,7 +6853,7 @@ dependencies = [
  "js-sys",
  "openxr",
  "space3d-core",
- "space3d-platform",
+ "space3d-input",
  "space3d-render",
  "space3d-test",
  "thiserror 2.0.21",

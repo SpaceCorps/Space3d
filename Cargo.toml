@@ -27,6 +27,7 @@ space3d-instance-layout = { path = "src/crates/space3d-instance-layout" }
 space3d-gpu = { path = "src/crates/space3d-gpu" }
 space3d-metal-sim = { path = "src/crates/space3d-metal-sim" }
 space3d-render-settings = { path = "src/crates/space3d-render-settings" }
+space3d-render-readback = { path = "src/crates/space3d-render-readback" }
 space3d-render-targets = { path = "src/crates/space3d-render-targets" }
 space3d-rt = { path = "src/crates/space3d-rt" }
 space3d-render-data = { path = "src/crates/space3d-render-data" }
@@ -46,6 +47,7 @@ space3d-texture-edit = { path = "src/crates/space3d-texture-edit" }
 space3d-assets = { path = "src/crates/space3d-assets" }
 space3d-net = { path = "src/crates/space3d-net" }
 space3d-db = { path = "src/crates/space3d-db" }
+space3d-workflow-templates = { path = "src/crates/space3d-workflow-templates" }
 space3d-github = { path = "src/crates/space3d-github" }
 space3d-audio = { path = "src/crates/space3d-audio" }
 space3d-physics = { path = "src/crates/space3d-physics" }
@@ -81,16 +83,21 @@ space3d-dotnet-server = { path = "src/crates/space3d-dotnet-server" }
 space3d-dotnet-client = { path = "src/crates/space3d-dotnet-client" }
 space3d-dotnet-online = { path = "src/crates/space3d-dotnet-online" }
 space3d-input = { path = "src/crates/space3d-input" }
+space3d-gamepad = { path = "src/crates/space3d-gamepad" }
 space3d-platform = { path = "src/crates/space3d-platform" }
 space3d-ui-theme = { path = "src/crates/space3d-ui-theme" }
 space3d-ui = { path = "src/crates/space3d-ui" }
+space3d-editor-model = { path = "src/crates/space3d-editor-model" }
 space3d-editor-scene = { path = "src/crates/space3d-editor-scene" }
 space3d-editor-tools = { path = "src/crates/space3d-editor-tools" }
+space3d-editor-browser = { path = "src/crates/space3d-editor-browser" }
 space3d-editor = { path = "src/crates/space3d-editor" }
 space3d-stories = { path = "src/crates/space3d-stories" }
 space3d-test-image = { path = "src/crates/space3d-test-image" }
 space3d-test = { path = "src/crates/space3d-test" }
+space3d-player-services = { path = "src/crates/space3d-player-services", default-features = false }
 space3d-replication-protocol = { path = "src/crates/space3d-replication-protocol" }
+space3d-replication-schema = { path = "src/crates/space3d-replication-schema" }
 space3d-replication-transport = { path = "src/crates/space3d-replication-transport" }
 space3d-replication = { path = "src/crates/space3d-replication" }
 space3d-server = { path = "src/crates/space3d-server" }

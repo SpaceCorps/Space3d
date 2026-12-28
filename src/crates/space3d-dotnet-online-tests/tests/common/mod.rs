@@ -1,7 +1,7 @@
 //! A real all-in-one server on this machine, stepped on a thread of its own.
 
 use space3d_db::Db;
-use space3d_server::config::{Role, ServerConfig};
+use space3d_server::config::{QueueConfig, Role, ServerConfig};
 use space3d_server::game::GameDefinition;
 use space3d_server::health::HealthState;
 use space3d_server::ps::PlayerServiceHandle;
@@ -32,11 +32,18 @@ pub struct Server {
 impl Server {
     /// A server of `game` on `port`, with `db` for the player service: the same one again keeps the accounts.
     pub fn start(game: impl GameDefinition, port: u16, db: Db) -> Self {
+        Self::matching(game, port, db, Vec::new())
+    }
+
+    /// The same, with the queues of matches that it has.
+    pub fn matching(game: impl GameDefinition, port: u16, db: Db, queues: Vec<QueueConfig>) -> Self {
         let (stop, stopped) = channel();
         let (ready, registered) = channel();
         let thread = std::thread::spawn(move || {
             let dir = tempfile::tempdir().unwrap();
-            let mut app = ServerMain::with_config(game, config(port, dir.path()))
+            let mut config = config(port, dir.path());
+            config.matchmaking.queues = queues;
+            let mut app = ServerMain::with_config(game, config)
                 .options(BuildOptions {
                     secrets: Some(Secrets::for_tests("fleet", &["admin"])),
                     db: Some(db),
@@ -97,6 +104,8 @@ fn config(port: u16, dir: &std::path::Path) -> ServerConfig {
     config.limits.handshakes_per_ip_per_min = 10_000;
     config.player_service.http_rps_per_ip = 10_000;
     config.player_service.login_attempts_per_min = 10_000;
+    // Guests may make themselves an account.
+    config.player_service.password_auth = true;
     config
 }
 

@@ -385,3 +385,84 @@ pub(crate) fn gamepads(app: &AndroidApp) -> Option<Vec<(i32, String)>> {
         Ok(pads)
     })
 }
+
+/// The Vulkan swapchain alone cannot tell us whether this display mode supports HDR10.
+pub(crate) fn hdr_display() -> space3d_render::wgpu::DisplayHdrInfo {
+    use space3d_render::wgpu::{DisplayCoarseRange, DisplayHdrInfo, DisplayLuminance};
+    let sdk = AndroidApp::sdk_version();
+    let Some(app) = crate::android_app().filter(|_| sdk >= 24) else {
+        return DisplayHdrInfo::default();
+    };
+    with_activity(&app, |env, activity| {
+        let display = if sdk >= 30 {
+            env.call_method(
+                activity,
+                jni_str!("getDisplay"),
+                jni_sig!("()Landroid/view/Display;"),
+                &[],
+            )?
+            .l()?
+        } else {
+            let wm = env
+                .call_method(
+                    activity,
+                    jni_str!("getWindowManager"),
+                    jni_sig!("()Landroid/view/WindowManager;"),
+                    &[],
+                )?
+                .l()?;
+            env.call_method(
+                &wm,
+                jni_str!("getDefaultDisplay"),
+                jni_sig!("()Landroid/view/Display;"),
+                &[],
+            )?
+            .l()?
+        };
+        if display.is_null() {
+            return Ok(DisplayHdrInfo::default());
+        }
+        let caps = env
+            .call_method(
+                &display,
+                jni_str!("getHdrCapabilities"),
+                jni_sig!("()Landroid/view/Display$HdrCapabilities;"),
+                &[],
+            )?
+            .l()?;
+        let peak = env
+            .call_method(&caps, jni_str!("getDesiredMaxLuminance"), jni_sig!("()F"), &[])?
+            .f()?;
+        // API 34 moved the supported types to the current mode.
+        let source = if sdk >= 34 {
+            env.call_method(
+                &display,
+                jni_str!("getMode"),
+                jni_sig!("()Landroid/view/Display$Mode;"),
+                &[],
+            )?
+            .l()?
+        } else {
+            caps
+        };
+        let types = env
+            .call_method(&source, jni_str!("getSupportedHdrTypes"), jni_sig!("()[I"), &[])?
+            .l()?;
+        let types = JIntArray::cast_local(env, types)?;
+        let mut values = vec![0; types.len(env)?];
+        types.get_region(env, 0, &mut values)?;
+        const HDR_TYPE_HDR10: i32 = 2;
+        Ok(DisplayHdrInfo {
+            coarse: Some(DisplayCoarseRange {
+                high_dynamic_range: Some(values.contains(&HDR_TYPE_HDR10)),
+                gamut: None,
+            }),
+            luminance: Some(DisplayLuminance {
+                max_nits: (peak.is_finite() && peak > 0.0).then_some(peak),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    })
+    .unwrap_or_default()
+}

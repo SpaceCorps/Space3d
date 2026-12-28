@@ -152,7 +152,7 @@ fn teams_are_balanced_and_requeue_goes_first() {
     assert_eq!(sum(&formed[0].teams[0]), 1600.0 + 1450.0);
     assert_eq!(sum(&formed[0].teams[1]), 1550.0 + 1500.0);
     m.enqueue("2v2", e(9, 1500.0, 50, &[])).unwrap();
-    m.requeue(formed[0].clone());
+    m.requeue(formed[0].clone(), 100);
     let order: Vec<u64> = m.searching("2v2").iter().map(|e| e.player.0).collect();
     assert_eq!(order.len(), 5);
     assert_eq!(*order.last().unwrap(), 9, "requeued players go back to the front");

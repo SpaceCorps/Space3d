@@ -176,13 +176,13 @@ internal sealed unsafe class Engine
 
     public void NetLeave() => End(Command(Op.NetLeave, 0));
 
-    public void NetSignIn(string url, string name, string profile, string folder, string mode)
+    public void NetSignIn(in NetWho who, string mode) => Join(Op.NetSignIn, who, mode);
+
+    public void NetMatch(in NetWho who, string mode) => Join(Op.NetMatch, who, mode);
+
+    void Join(uint op, in NetWho who, string mode)
     {
-        var words = Command(Op.NetSignIn, Room(url) + Room(name) + Room(profile) + Room(folder) + Room(mode));
-        words.Text(url);
-        words.Text(name);
-        words.Text(profile);
-        words.Text(folder);
+        var words = For(op, who, Room(mode));
         words.Text(mode);
         End(words);
     }
@@ -203,6 +203,23 @@ internal sealed unsafe class Engine
         words.UInt(request);
         words.Text(key);
         words.Text(value);
+        End(words);
+    }
+
+    public void NetLeaderboard(in NetWho who, uint request, string board, int top)
+    {
+        var words = For(Op.NetLeaderboard, who, 8 + Room(board));
+        words.UInt(request);
+        words.Text(board);
+        words.UInt((uint)top);
+        End(words);
+    }
+
+    public void NetMyScore(in NetWho who, uint request, string board)
+    {
+        var words = For(Op.NetMyScore, who, 4 + Room(board));
+        words.UInt(request);
+        words.Text(board);
         End(words);
     }
 
@@ -273,7 +290,7 @@ internal sealed unsafe class Engine
         return length;
     }
 
-    /// <summary>The next answer of a load or a save, copied to <paramref name="to"/>; its length.</summary>
+    /// <summary>The next answer of a load, a save or a leaderboard, copied to <paramref name="to"/>; its length.</summary>
     public int NetData(byte[] to)
     {
         var length = Ask(Op.NetData, 0);

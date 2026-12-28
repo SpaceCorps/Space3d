@@ -28,30 +28,38 @@ fn auto_follows_the_display_and_off_is_sdr() {
     let hdr = windows(true, 1000.0, 200.0);
     let sdr = windows(false, 270.0, 80.0);
     let auto = output(HdrOutputMode::Auto);
-    let plan = plan_display(&auto, &hdr, true, true);
+    let plan = plan_display(&auto, &hdr, true, OutputUnits::ScRgb);
     assert!(plan.active);
     assert_eq!((plan.headroom, plan.scale), (5.0, 2.5));
     assert_eq!((plan.paper_white_nits, plan.peak_nits), (Some(200.0), Some(1000.0)));
-    assert_eq!(plan_display(&auto, &sdr, true, true), DisplayPlan::SDR);
+    assert_eq!(plan_display(&auto, &sdr, true, OutputUnits::ScRgb), DisplayPlan::SDR);
     assert_eq!(
-        plan_display(&auto, &hdr, false, true),
+        plan_display(&auto, &hdr, false, OutputUnits::ScRgb),
         DisplayPlan::SDR,
         "no color space"
     );
     assert_eq!(
-        plan_display(&output(HdrOutputMode::Off), &hdr, true, true),
+        plan_display(&output(HdrOutputMode::Off), &hdr, true, OutputUnits::ScRgb),
         DisplayPlan::SDR
     );
     // A platform that says nothing about the display: Auto stays SDR, On does not.
     let unknown = DisplayHdrInfo::default();
-    assert_eq!(plan_display(&auto, &unknown, true, false), DisplayPlan::SDR);
-    let on = plan_display(&output(HdrOutputMode::On), &unknown, true, false);
+    assert_eq!(
+        plan_display(&auto, &unknown, true, OutputUnits::Relative),
+        DisplayPlan::SDR
+    );
+    let on = plan_display(&output(HdrOutputMode::On), &unknown, true, OutputUnits::Relative);
     assert_eq!((on.active, on.headroom, on.scale), (true, 4.0, 1.0));
 }
 
 #[test]
 fn forced_on_an_sdr_display_is_the_sdr_picture() {
-    let plan = plan_display(&output(HdrOutputMode::On), &windows(false, 270.0, 80.0), true, true);
+    let plan = plan_display(
+        &output(HdrOutputMode::On),
+        &windows(false, 270.0, 80.0),
+        true,
+        OutputUnits::ScRgb,
+    );
     assert_eq!((plan.active, plan.headroom, plan.scale), (true, 1.0, 1.0));
 }
 
@@ -63,19 +71,22 @@ fn asked_nits_override_the_display_and_are_kept_sane() {
         paper_white_nits: Some(paper),
         peak_nits: Some(peak),
     };
-    let plan = plan_display(&asked(160.0, 800.0), &info, true, true);
+    let plan = plan_display(&asked(160.0, 800.0), &info, true, OutputUnits::ScRgb);
     assert_eq!((plan.headroom, plan.scale), (5.0, 2.0));
     // A peak under SDR white is no headroom, not an inverted range.
-    assert_eq!(plan_display(&asked(300.0, 100.0), &info, true, true).headroom, 1.0);
+    assert_eq!(
+        plan_display(&asked(300.0, 100.0), &info, true, OutputUnits::ScRgb).headroom,
+        1.0
+    );
     // Nonsense is ignored.
-    let plan = plan_display(&asked(f32::NAN, -1.0), &info, true, true);
+    let plan = plan_display(&asked(f32::NAN, -1.0), &info, true, OutputUnits::ScRgb);
     assert_eq!((plan.paper_white_nits, plan.peak_nits), (Some(240.0), Some(600.0)));
     // Nothing reported: BT.2408's white and 1000 nits.
     let bare = DisplayHdrInfo {
         coarse: info.coarse,
         ..Default::default()
     };
-    let plan = plan_display(&output(HdrOutputMode::Auto), &bare, true, true);
+    let plan = plan_display(&output(HdrOutputMode::Auto), &bare, true, OutputUnits::ScRgb);
     assert_eq!((plan.paper_white_nits, plan.peak_nits), (Some(203.0), Some(1000.0)));
 }
 
@@ -92,11 +103,17 @@ fn relative_headroom_platforms() {
         ..Default::default()
     };
     let auto = output(HdrOutputMode::Auto);
-    let plan = plan_display(&auto, &mac(2.5, 16.0), true, false);
+    let plan = plan_display(&auto, &mac(2.5, 16.0), true, OutputUnits::Relative);
     assert_eq!((plan.active, plan.headroom, plan.scale), (true, 2.5, 1.0));
     assert_eq!(display_shows_hdr(&mac(1.0, 16.0)), Some(true));
-    assert_eq!(plan_display(&auto, &mac(1.0, 16.0), true, false).headroom, 1.0);
-    assert_eq!(plan_display(&auto, &mac(1.0, 1.0), true, false), DisplayPlan::SDR);
+    assert_eq!(
+        plan_display(&auto, &mac(1.0, 16.0), true, OutputUnits::Relative).headroom,
+        1.0
+    );
+    assert_eq!(
+        plan_display(&auto, &mac(1.0, 1.0), true, OutputUnits::Relative),
+        DisplayPlan::SDR
+    );
 }
 
 #[test]
@@ -115,7 +132,7 @@ fn the_headless_headroom_comes_from_the_asked_nits() {
 #[test]
 fn a_reported_peak_is_trusted_inside_its_range_and_an_asked_one_is_not() {
     let auto = output(HdrOutputMode::Auto);
-    let peak = |max: f32| plan_display(&auto, &windows(true, max, 200.0), true, true).peak_nits;
+    let peak = |max: f32| plan_display(&auto, &windows(true, max, 200.0), true, OutputUnits::ScRgb).peak_nits;
     assert_eq!(peak(1000.0), Some(1000.0));
     assert_eq!(peak(4000.0), Some(2000.0), "a reference monitor's number");
     assert_eq!(peak(10_000.0), Some(2000.0));
@@ -127,13 +144,13 @@ fn a_reported_peak_is_trusted_inside_its_range_and_an_asked_one_is_not() {
         peak_nits: Some(peak),
     };
     let info = windows(true, 4000.0, 200.0);
-    let plan = plan_display(&asked(203.0, 3000.0), &info, true, true);
+    let plan = plan_display(&asked(203.0, 3000.0), &info, true, OutputUnits::ScRgb);
     assert_eq!(plan.peak_nits, Some(3000.0));
     assert_eq!(
-        plan_display(&asked(203.0, 50_000.0), &info, true, true).peak_nits,
+        plan_display(&asked(203.0, 50_000.0), &info, true, OutputUnits::ScRgb).peak_nits,
         Some(MAX_PEAK_NITS)
     );
-    let paper = |asked_nits| plan_display(&asked(asked_nits, 1000.0), &info, true, true);
+    let paper = |asked_nits| plan_display(&asked(asked_nits, 1000.0), &info, true, OutputUnits::ScRgb);
     assert_eq!(paper(20.0).paper_white_nits, Some(80.0));
     assert_eq!(paper(900.0).paper_white_nits, Some(500.0));
     assert_eq!(paper(203.0).scale, 203.0 / 80.0);
@@ -222,10 +239,14 @@ fn the_surface_color_space_is_scrgb_else_extended_srgb() {
         ..Default::default()
     };
     use wgpu::SurfaceColorSpaces as S;
+    let hdr_surface_format = |caps: &wgpu::SurfaceCapabilities| super::hdr_surface_format(caps, false);
     let both = hdr_surface_format(&caps(S::EXTENDED_SRGB_LINEAR | S::EXTENDED_SRGB));
-    assert_eq!(both.map(|f| f.encoded), Some(false));
     assert_eq!(
-        hdr_surface_format(&caps(S::EXTENDED_SRGB)).map(|f| f.encoded),
+        both.map(|f| f.color_space == wgpu::SurfaceColorSpace::ExtendedSrgb),
+        Some(false)
+    );
+    assert_eq!(
+        hdr_surface_format(&caps(S::EXTENDED_SRGB)).map(|f| f.color_space == wgpu::SurfaceColorSpace::ExtendedSrgb),
         Some(true)
     );
     assert_eq!(hdr_surface_format(&caps(S::SRGB)), None);
@@ -263,4 +284,47 @@ fn headless_frame_updates_consume_calibration_and_clear_hdr_on_disable() {
     assert_eq!(state.patch_list().count, 0);
     assert_eq!(state.plan.headroom, 1.0);
     assert_eq!(state.plan.paper_white_nits, None);
+}
+
+#[test]
+fn mobile_requires_both_pq_surface_and_hdr_display() {
+    use wgpu::{SurfaceColorSpaces as S, TextureFormat as F};
+    let mut caps = wgpu::SurfaceCapabilities::default();
+    let mobile = |caps: &wgpu::SurfaceCapabilities| hdr_surface_format(caps, true);
+    caps.format_capabilities.push(wgpu::SurfaceFormatCapabilities {
+        format: HDR_FORMAT,
+        color_spaces: S::EXTENDED_SRGB_LINEAR | S::DISPLAY_P3,
+    });
+    assert_eq!(mobile(&caps), None);
+    caps.format_capabilities[0].color_spaces |= S::BT2100_PQ;
+    assert_eq!(mobile(&caps).unwrap().format, HDR_FORMAT);
+    caps.format_capabilities.push(wgpu::SurfaceFormatCapabilities {
+        format: F::Rgb10a2Unorm,
+        color_spaces: S::BT2100_PQ,
+    });
+    let selected = mobile(&caps).unwrap();
+    assert_eq!(selected.format, F::Rgb10a2Unorm);
+    assert_eq!(selected.color_space, wgpu::SurfaceColorSpace::Bt2100Pq);
+    let mut request = output(HdrOutputMode::Auto);
+    let plan = |req: &HdrOutput, info: &DisplayHdrInfo| plan_display(req, info, true, OutputUnits::Pq);
+    assert_eq!(plan(&request, &DisplayHdrInfo::default()), DisplayPlan::SDR);
+    assert_eq!(plan(&request, &windows(false, 300.0, 80.0)), DisplayPlan::SDR);
+    let android = windows(true, 1200.0, 0.0);
+    let auto = plan(&request, &android);
+    assert_eq!(auto.peak_nits, Some(1200.0));
+    assert_eq!(auto.scale, 203.0 / 10000.0);
+    let ios = DisplayHdrInfo {
+        headroom: Some(DisplayHeadroom {
+            current: Some(1.0),
+            potential: Some(5.0),
+            reference: None,
+        }),
+        ..Default::default()
+    };
+    request.paper_white_nits = Some(250.0);
+    request.peak_nits = Some(800.0);
+    let manual = plan(&request, &ios);
+    assert_eq!((manual.scale, manual.headroom), (0.025, 3.2));
+    assert_eq!(plan_display(&request, &ios, false, OutputUnits::Pq), DisplayPlan::SDR);
+    assert_eq!(plan(&HdrOutput::default(), &ios), DisplayPlan::SDR);
 }

@@ -11,7 +11,8 @@ publish.workspace = true
 default = []
 # Bridges to engine crates (each adds that crate as a dependency).
 physics = ["dep:space3d-physics"]
-platform = ["dep:space3d-platform"]
+# Keep the public feature name. ActionMap and ActionState also work without a window.
+platform = ["dep:space3d-input"]
 audio = ["dep:space3d-audio"]
 
 [dependencies]
@@ -21,5 +22,5 @@ serde.workspace = true
 ron.workspace = true
 tracing.workspace = true
 space3d-physics = { workspace = true, optional = true }
-space3d-platform = { workspace = true, optional = true }
+space3d-input = { workspace = true, optional = true }
 space3d-audio = { workspace = true, optional = true }

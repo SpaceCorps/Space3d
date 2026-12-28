@@ -11,6 +11,7 @@ use super::auth::{profile, require, sanitize_name};
 use super::fleet::Build;
 use super::matchmaker::{MatchmakingError, QueueEntry, TicketState};
 use super::store::StoreError;
+use crate::config::QueueConfig;
 use crate::gs::fleet::DataWrite;
 use crate::security::netaddr::rate_key;
 use space3d_net::server::axum::body::Bytes;
@@ -373,22 +374,60 @@ async fn data_put(
 
 // ---- matchmaking ---------------------------------------------------------------------------
 
+/// Retry hint of a search for a match beyond the account's budget (`429 rate_limited`).
+const SEARCH_RETRY_AFTER_MS: u32 = 10_000;
+
+/// Refuse a search that no server could end in a room: its match would be formed and not placed, again and again.
+/// With no server at all the search waits, for one may come.
+fn placeable(svc: &PlayerService, queue: &QueueConfig, build: &Build) -> Result<(), ApiErr> {
+    let mut build = build.clone();
+    // As the allocation does: a queue may name the game.
+    if build.game_id.is_empty() {
+        build.game_id = queue.params.get("game_id").cloned().unwrap_or_default();
+    }
+    let fleet = svc.fleet.lock();
+    if fleet.mode_unknown(&build, &queue.mode) {
+        return Err(api_err(404, "unknown_mode", "no server hosts this mode"));
+    }
+    if fleet.build_unknown(&build) {
+        return Err(no_capacity());
+    }
+    Ok(())
+}
+
 async fn mm_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<MatchmakeResponse> {
     let who = require(&svc, &meta)?;
     let req: MatchmakeRequest = parse_json(&body)?;
     let account = account_of(&svc, who.player()).await?;
+    let build = Build::new(&req.game_id, req.schema_hash);
+    let queue = svc.matchmaker.lock().queue_config(&req.queue).cloned();
+    if let Some(queue) = &queue {
+        placeable(&svc, queue, &build)?;
+    }
     let ticket = super::new_ticket_id();
+    let now = svc.now_ms();
     let entry = QueueEntry {
         ticket: ticket.clone(),
         player: account.id,
         display_name: account.display_name,
         rating: account.rating,
         region_pings: clean_pings(req.region_pings),
-        enqueued_ms: svc.now_ms(),
-        build: Build::new(&req.game_id, req.schema_hash),
+        enqueued_ms: now,
+        build,
     };
-    match svc.matchmaker.lock().enqueue(&req.queue, entry) {
-        Ok(()) => Ok(Json(MatchmakeResponse { ticket_id: ticket })),
+    let mut matchmaker = svc.matchmaker.lock();
+    // A match is a room of its own, so an account has a budget of searches, as of the rooms that quick play opens.
+    if queue.is_some()
+        && !matchmaker.is_waiting(account.id, now)
+        && !svc.limits.lock().matchmaking.check(&account.id, svc.limiter_now())
+    {
+        return Err(limited(SEARCH_RETRY_AFTER_MS, "too many searches for a match"));
+    }
+    match matchmaker.enqueue(&req.queue, entry) {
+        Ok(()) => {
+            matchmaker.watch(&ticket, now);
+            Ok(Json(MatchmakeResponse { ticket_id: ticket }))
+        }
         Err(MatchmakingError::UnknownQueue(q)) => Err(api_err(404, "unknown_queue", &format!("no queue {q}"))),
         Err(MatchmakingError::AlreadyQueued) => Err(api_err(409, "already_queued", "already in a queue")),
     }
@@ -416,6 +455,23 @@ fn ticket_status(state: TicketState) -> TicketStatus {
     }
 }
 
+/// A poll of a ticket that is under way, until it is dropped: with its answer, or with a client that left.
+struct Asking(Arc<PlayerService>, TicketId);
+
+impl Asking {
+    fn new(svc: Arc<PlayerService>, ticket: TicketId) -> Self {
+        svc.matchmaker.lock().poll_started(&ticket);
+        Self(svc, ticket)
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let now = self.0.now_ms();
+        self.0.matchmaker.lock().poll_ended(&self.1, now);
+    }
+}
+
 async fn mm_poll(
     State(svc): State<Arc<PlayerService>>,
     meta: RequestMeta,
@@ -425,6 +481,9 @@ async fn mm_poll(
     let who = require(&svc, &meta)?;
     let ticket = TicketId(id);
     let deadline = std::time::Instant::now() + Duration::from_secs(q.wait.unwrap_or(0).min(20));
+    // While this waits, and a moment after, the player counts as waiting for the match.
+    let mine = svc.matchmaker.lock().owner(&ticket) == Some(who.player());
+    let _asking = mine.then(|| Asking::new(svc.clone(), ticket.clone()));
     loop {
         let (owner, state) = {
             let mm = svc.matchmaker.lock();
@@ -498,11 +557,7 @@ async fn quick_play(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bo
         }
     };
     let (server, spec) = placed.map_err(|why| match why {
-        super::QuickPlayRefusal::NoCapacity => {
-            let mut e = api_err(503, "no_capacity", "no game server available");
-            e.1.retry_after_ms = Some(NO_CAPACITY_RETRY_AFTER_MS);
-            e
-        }
+        super::QuickPlayRefusal::NoCapacity => no_capacity(),
         super::QuickPlayRefusal::RoomMoving => room_moving(),
         super::QuickPlayRefusal::UnknownMode => api_err(404, "unknown_mode", "no server hosts this mode"),
         super::QuickPlayRefusal::RoomRate => limited(10_000, "too many new rooms"),
@@ -526,9 +581,15 @@ const HANDOFF_REJOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(
 /// (`503 room_moving`).
 const HANDOFF_RETRY_AFTER_MS: u32 = 1_000;
 
-/// Retry hint of a quick play or rejoin that found no game server with room (`503 no_capacity`):
+/// Retry hint of a quick play, search or rejoin that found no game server with room (`503 no_capacity`):
 /// servers come back (a rolling restart) or are added (autoscaling).
 const NO_CAPACITY_RETRY_AFTER_MS: u32 = 5_000;
+
+fn no_capacity() -> ApiErr {
+    let mut e = api_err(503, "no_capacity", "no game server available");
+    e.1.retry_after_ms = Some(NO_CAPACITY_RETRY_AFTER_MS);
+    e
+}
 
 fn room_moving() -> ApiErr {
     let mut e = api_err(503, "room_moving", "the room is moving to another server; retry");

@@ -13,6 +13,14 @@ alone crouches, and growing the jungle holds the page still for a few seconds.
 Terrain, plants, ruins, sky and sounds are generated at start-up. The materials combine
 [scanned surfaces](ASSETS.md) with procedural leaves, masonry and ripples.
 
+## Testing the world
+
+Run `cargo test -p jungle-world` to iterate on movement, line of sight, ray hits
+and the stream bed. The [world library](../jungle-world/src/lib.rs) uses only
+`glam`. Terrain meshes, plants and player movement all use its height function.
+The game adds obstacles as it builds the level and owns drawing and sound.
+Run `cargo test -p jungle-world -p jungle_shooter` to test both layers together.
+
 ## Playing
 
 Fight the waves. Sentinels hover and shoot; stalkers (from wave 2) walk you down and bite. An

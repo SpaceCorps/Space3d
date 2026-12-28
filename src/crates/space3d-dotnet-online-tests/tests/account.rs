@@ -8,11 +8,14 @@ use common::{Answer, Fake, Server, free_port};
 use space3d_core::App;
 use space3d_db::Db;
 use space3d_dotnet_online::{Account, Address, Device, Trouble, clean_name, sign_in};
-use space3d_replication::api::SessionTokens;
+use space3d_net::{Http, HttpConfig, RetryPolicy};
+use space3d_replication::PlayerId;
+use space3d_replication::api::{AccountKind, RegisterRequest, SessionTokens};
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::game::{GameDefinition, RoomSpec};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
 
 /// A game without anything to play: only accounts are asked for.
 struct NothingToPlay;
@@ -250,7 +253,12 @@ fn a_name_keeps_only_what_a_server_takes() {
 
 /// Logged in as a new guest at `url`.
 fn guest(url: &str) -> PlayerServiceClient {
-    let api = PlayerServiceClient::new(&space3d_net::Http::new(), url);
+    guest_with(&Http::new(), url)
+}
+
+/// The same, over `http`.
+fn guest_with(http: &Http, url: &str) -> PlayerServiceClient {
+    let api = PlayerServiceClient::new(http, url);
     let tokens = api.login_guest(&DeviceCredentials::generate(), None);
     tokens.block().unwrap().unwrap();
     api
@@ -297,6 +305,7 @@ fn a_token_that_is_refused_is_refreshed_and_the_call_sent_again() {
 const PROFILE: &str =
     r#"{"player_id":"0000000000000001","display_name":"x","kind":"guest","rating":1000.0,"created_ms":0}"#;
 const REFUSED: &str = r#"{"code":"unauthorized","message":"no"}"#;
+const LATER: &str = r#"{"code":"internal","message":"later"}"#;
 
 /// How often `server` was asked for new tokens.
 fn refreshes(server: &Fake) -> usize {
@@ -389,6 +398,128 @@ fn a_call_that_is_refused_twice_is_not_sent_a_third_time() {
     assert_eq!(api.me().block().unwrap().unwrap_err().status(), Some(401));
     let asked = ["/v1/auth/guest", "/v1/me", "/v1/auth/refresh", "/v1/me"];
     assert_eq!(server.asked(), asked);
+}
+
+/// All four calls are under way when the one refresh fails.
+#[test]
+fn calls_that_wait_for_a_refresh_that_fails_fail_with_it() {
+    let server = Fake::start(|path| match path {
+        "/v1/me" => Answer::json(401, REFUSED),
+        "/v1/auth/refresh" => {
+            std::thread::sleep(Duration::from_millis(300));
+            Answer::json(503, LATER)
+        }
+        _ => Answer::json(200, tokens("jan", i64::MAX)),
+    });
+    let api = guest(&server.url);
+    let calls: Vec<_> = (0..4).map(|_| api.me()).collect();
+    for call in calls {
+        assert_eq!(call.block().unwrap().unwrap_err().status(), Some(503));
+    }
+    assert_eq!(refreshes(&server), 1, "{:?}", server.asked());
+    // The session is not lost, and a call that is made after asks again.
+    assert!(api.is_logged_in());
+    assert_eq!(api.me().block().unwrap().unwrap_err().status(), Some(503));
+    assert_eq!(refreshes(&server), 2, "{:?}", server.asked());
+}
+
+#[test]
+fn a_refresh_is_not_sent_again_by_the_retries_of_the_http_client() {
+    let server = Fake::start(|path| match path {
+        "/v1/me" => Answer::json(200, PROFILE),
+        "/v1/auth/refresh" => Answer::json(503, LATER),
+        _ => Answer::json(200, tokens("kim", 0)),
+    });
+    let http = Http::with_config(HttpConfig {
+        retry: RetryPolicy::exponential(2),
+        ..Default::default()
+    });
+    let api = guest_with(&http, &server.url);
+    api.me().block().unwrap().unwrap();
+    assert_eq!(refreshes(&server), 1, "{:?}", server.asked());
+}
+
+#[test]
+fn a_guest_whose_token_is_refused_is_refreshed_before_the_upgrade() {
+    let server = server();
+    let api = guest(&server.url);
+    let player = api.session().unwrap().profile.player_id;
+    // As when a guest makes an account after the hour that its token lasts.
+    tamper(&api, |tokens| tokens.access_token = "no token".into());
+    let account = RegisterRequest {
+        username: "lea".into(),
+        password: "correct horse battery".into(),
+        display_name: "Lea".into(),
+    };
+    let profile = api.register(&account).block().unwrap().unwrap().profile;
+    assert_eq!((profile.player_id, profile.kind), (player, AccountKind::Password));
+    // The answer is the session from now on.
+    assert_eq!(api.session().unwrap().profile.kind, AccountKind::Password);
+    api.me().block().unwrap().unwrap();
+}
+
+/// Wait until `server` has been asked for `path`: its answer can then be held back while the client changes.
+fn wait_until_asked(server: &Fake, path: &str) {
+    let since = Instant::now();
+    while !server.asked().iter().any(|asked| asked == path) {
+        assert!(since.elapsed() < Duration::from_secs(10), "{:?}", server.asked());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The session that `api` holds, made into one of another player.
+fn another_player(api: &PlayerServiceClient) -> SessionTokens {
+    let mut tokens = api.session().unwrap();
+    tokens.profile.player_id = PlayerId(2);
+    tokens.access_token = "b".into();
+    tokens
+}
+
+#[test]
+fn a_refused_call_is_not_sent_again_as_another_player() {
+    let (hold, held) = channel::<()>();
+    let server = Fake::start(move |path| match path {
+        "/v1/me" => {
+            // Until `hold` is dropped.
+            let _ = held.recv();
+            Answer::json(401, REFUSED)
+        }
+        _ => Answer::json(200, tokens("mia", i64::MAX)),
+    });
+    let api = guest(&server.url);
+    let call = api.me();
+    wait_until_asked(&server, "/v1/me");
+    api.set_session(Some(another_player(&api)));
+    drop(hold);
+    assert_eq!(call.block(), Some(Err(OnlineError::NotLoggedIn)));
+    assert_eq!(server.asked(), ["/v1/auth/guest", "/v1/me"]);
+}
+
+/// What `logout` leaves behind, and a login of another player, both stay.
+#[test]
+fn a_late_answer_to_an_upgrade_does_not_replace_what_came_meanwhile() {
+    for login in [false, true] {
+        let (hold, held) = channel::<()>();
+        let server = Fake::start(move |path| {
+            if path == "/v1/auth/register" {
+                let _ = held.recv();
+            }
+            Answer::json(200, tokens("ola", i64::MAX))
+        });
+        let api = guest(&server.url);
+        let account = RegisterRequest {
+            username: "ola".into(),
+            password: "correct horse battery".into(),
+            display_name: "Ola".into(),
+        };
+        let upgrade = api.register(&account);
+        wait_until_asked(&server, "/v1/auth/register");
+        let meanwhile = login.then(|| another_player(&api));
+        api.set_session(meanwhile.clone());
+        drop(hold);
+        upgrade.block().unwrap().unwrap();
+        assert_eq!(api.session(), meanwhile);
+    }
 }
 
 #[test]

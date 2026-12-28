@@ -164,12 +164,28 @@ pub(super) fn run_matchmaking(svc: &Arc<PlayerService>, now: i64) {
         if !cfg.backfill {
             continue;
         }
-        for entry in svc.matchmaker.lock().searching(q) {
+        // Not in the head of the loop: the lock would be held for all of it, and the loop takes it again.
+        let waiting = {
+            let matchmaker = svc.matchmaker.lock();
+            let mut waiting = matchmaker.searching(q);
+            waiting.retain(|e| matchmaker.awaited(&e.ticket, now));
+            waiting
+        };
+        // The builds that no open room takes. Another build, as during a rolling update, may have rooms with a seat for
+        // a search behind theirs.
+        let mut without_room = Vec::new();
+        for entry in waiting {
+            if without_room.contains(&entry.build) {
+                continue;
+            }
             let room = svc
                 .fleet
                 .lock()
                 .open_room_for(&cfg.mode, &entry.build, 1, now, svc.ticket_reserve_ms());
-            let Some((server, spec)) = room else { break };
+            let Some((server, spec)) = room else {
+                without_room.push(entry.build);
+                continue;
+            };
             let a = svc.issue_ticket(
                 entry.player,
                 &entry.display_name,
@@ -208,7 +224,7 @@ pub(super) fn run_matchmaking(svc: &Arc<PlayerService>, now: i64) {
             &build,
         ) else {
             tracing::warn!(queue = %m.queue, "no game server capacity; requeueing");
-            svc.matchmaker.lock().requeue(m);
+            svc.matchmaker.lock().requeue(m, now);
             continue;
         };
         svc.metrics.match_formed(&m.queue);
