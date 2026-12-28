@@ -288,7 +288,64 @@ fn ensure_buffer(
 /// tick (its `Transform` chain, read the way the tick reads it, gives another pose: gameplay
 /// moved it after the tick, e.g. in `Stage::Update`), which gives its world-space layers a
 /// render-time bridge ([`crate::runtime::Runtime::bridge`]).
-fn update_poses(poses: &mut Vec<(Vec3, Quat)>, moved: &mut Vec<bool>, rt: &Runtime, world: &space3d_core::World) {
+pub(crate) fn update_poses(
+    poses: &mut Vec<(Vec3, Quat)>,
+    moved: &mut Vec<bool>,
+    rt: &Runtime,
+    world: &space3d_core::World,
+) {
+    // Below this size the cost of borrowing the world's archetypes can dominate.
+    if rt.instances.len() < 64 {
+        direct_poses(poses, moved, rt, world);
+        return;
+    }
+    let mut prepared = POSE_QUERY.take().unwrap_or_default();
+    let mut query = prepared.query(world);
+    let view = query.view();
+    poses.clear();
+    moved.clear();
+    for inst in &rt.instances {
+        let fallback = (inst.pos, inst.rot);
+        if !inst.live || !inst.attached || inst.orphaned || inst.hidden {
+            poses.push(fallback);
+            moved.push(false);
+            continue;
+        }
+        let (global, local, parent) = view.get(inst.entity).unwrap_or_default();
+        poses.push(global.map_or(fallback, |g| {
+            let (_, r, t) = g.0.to_scale_rotation_translation();
+            (t, r)
+        }));
+        moved.push(local.is_some_and(|t| {
+            let (p, r, broken) = crate::runtime::world_pose_with(t, parent, |entity| {
+                let (_, local, parent) = view.get(entity)?;
+                Some((*local?, parent.map(|p| p.0)))
+            });
+            !broken && (p != inst.pos || r != inst.rot)
+        }));
+    }
+    drop(query);
+    POSE_QUERY.set(Some(prepared));
+}
+
+// Cache archetype layout only. A fresh view reads this frame's global pose
+// and the current local hierarchy, which can differ between ticks.
+type PoseQuery = space3d_core::hecs::PreparedQuery<(
+    Option<&'static GlobalTransform>,
+    Option<&'static Transform>,
+    Option<&'static Parent>,
+)>;
+
+thread_local! {
+    static POSE_QUERY: std::cell::Cell<Option<PoseQuery>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn direct_poses(
+    poses: &mut Vec<(Vec3, Quat)>,
+    moved: &mut Vec<bool>,
+    rt: &Runtime,
+    world: &space3d_core::World,
+) {
     poses.clear();
     moved.clear();
     for inst in &rt.instances {
