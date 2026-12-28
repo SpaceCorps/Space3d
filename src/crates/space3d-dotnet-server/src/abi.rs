@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The version of this interface. C# refuses another one.
-pub const ABI: u32 = 4;
+pub const ABI: u32 = 5;
 
 /// What [`LoadedFn`] is told: the value is there, nothing is saved, or it could not be read.
 pub const LOADED_VALUE: u32 = 0;
@@ -29,6 +29,8 @@ pub struct RoomInfo {
     /// The room's mode, `mode_len` bytes of UTF-8.
     pub mode: *const u8,
     pub mode_len: u32,
+    /// 1 for the room of a lobby: its players gathered by a code.
+    pub lobby: u32,
 }
 
 /// A mode of the game, as a `[NetMode]` of it says.

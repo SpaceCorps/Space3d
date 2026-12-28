@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use space3d_replication::{MatchId, PlayerId, RoomId};
+use space3d_replication_protocol::{MatchId, PlayerId, RoomId};
 use std::collections::BTreeMap;
 
 /// What to build for a room. Carried inside join tickets (so a game server can create the room
@@ -26,4 +26,12 @@ pub struct RoomSpec {
     pub persistent: bool,
     /// Free-form game parameters.
     pub params: BTreeMap<String, String>,
+}
+
+impl RoomSpec {
+    /// Whether the room is a lobby's: it has teams, which list the players it is for, and no match. Its players are on
+    /// no team, and nobody else is sent there.
+    pub fn is_lobby(&self) -> bool {
+        self.match_id.is_none() && !self.teams.is_empty()
+    }
 }

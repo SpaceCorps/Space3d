@@ -263,23 +263,26 @@ pub(super) fn run_lobbies(svc: &Arc<PlayerService>, now: i64) {
                 let assignments = l
                     .members
                     .iter()
-                    .map(|m| {
-                        (
-                            m.player_id,
-                            svc.issue_ticket(
-                                m.player_id,
-                                &m.display_name,
-                                &server,
-                                &spec,
-                                Some(0),
-                                serde_json::Value::Null,
-                            ),
-                        )
-                    })
+                    .map(|m| (m.player_id, svc.lobby_ticket(&l.lobby_id, m, &server, &spec)))
                     .collect();
                 svc.lobbies.lock().set_assignments(&l.lobby_id, assignments, now);
             }
-            None => svc.lobbies.lock().fail_start(&l.lobby_id, now),
+            None => {
+                // No room for it: the start did not count.
+                let (host, address) = {
+                    let lobbies = svc.lobbies.lock();
+                    (lobbies.host_of(&l.lobby_id), lobbies.started_from(&l.lobby_id))
+                };
+                let mut limits = svc.limits.lock();
+                if let Some(host) = host {
+                    limits.room_create.refund(&host);
+                }
+                if let Some(address) = address {
+                    limits.lobby_rooms_ip.refund(&address);
+                }
+                drop(limits);
+                svc.lobbies.lock().fail_start(&l.lobby_id, now);
+            }
         }
     }
     svc.lobbies.lock().prune(now);

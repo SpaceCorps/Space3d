@@ -13,6 +13,7 @@ internal unsafe struct RoomInfo
     public uint MaxPlayers;
     public byte* Mode;
     public uint ModeLength;
+    public uint Lobby;
 }
 
 /// <summary>A mode of the game (<c>ModeEntry</c> in src/crates/space3d-dotnet-server/src/abi.rs).</summary>
@@ -52,7 +53,7 @@ internal static unsafe partial class Native
     const string Library = "space3d_dotnet_server";
 
     /// <summary>The version of the interface this program was written for.</summary>
-    public const uint Abi = 4;
+    public const uint Abi = 5;
 
     static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Find);
 

@@ -9,7 +9,9 @@
 // quick play; a ticket sends them through the proxy, so the cut takes both, and both have to come back. Then both
 // play once more, and each, and the room, have to load what was saved the first time, and each has to read from the
 // leaderboard the score that the room submitted then. Desktop players then both press M, and have to be matched into a
-// duel, one on each team. With --web the page is also asked for a game of another origin, which it has to refuse.
+// duel, one on each team. Then alice makes a lobby with H, bob types its code, both say ready, and the two of them have
+// to get a room of their own, which the server knows for a lobby's. With --web the page is also asked for a game of
+// another origin, which it has to refuse.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh; --web also tools/build-site.mjs. With --image the server is the Docker
 // image of tools/try-image.mjs, on the network of this computer (Linux); with --accounts as it is set for production.
@@ -50,6 +52,29 @@ function keys(there, back, offset) {
 }
 const KEYS = { alice: keys("ArrowRight", "ArrowLeft", 0), bob: keys("ArrowUp", "ArrowDown", 30) };
 const names = Object.keys(KEYS);
+
+/** Keys pressed one after another, the first at tick `at`; a number among them waits that many ticks. */
+function presses(at, ...pressed) {
+  let steps = "";
+  for (const key of pressed) {
+    if (typeof key === "number") at += key;
+    else {
+      steps += `${at} ${key} down\n${at + 2} ${key} up\n`;
+      at += 4;
+    }
+  }
+  return steps;
+}
+
+/** What types a lobby's code in the arena: up and down choose each letter, right goes on to the next one. */
+function spell(code) {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return [...code].flatMap((letter, place) => {
+    const at = letters.indexOf(letter);
+    const turns = Array(Math.min(at, letters.length - at)).fill(at <= letters.length / 2 ? "ArrowUp" : "ArrowDown");
+    return place ? ["ArrowRight", ...turns] : turns;
+  });
+}
 
 /** The same for alice on the page, until told to stop. */
 function playOn(chrome) {
@@ -350,6 +375,32 @@ try {
       for (const one of duellists) one.stop();
       await Promise.all(duellists.map((one) => one.ended));
       console.log("both looked for a duel, and were matched into one, on a team each");
+
+      const gathering = (name, keys) => {
+        const file = path.join(out, `${name}-lobby-keys.txt`);
+        writeFileSync(file, keys);
+        const one = start(`${name}-lobby`, program, [...where[name], "--name", name, "--keys", file], {
+          SPACE3D_HEADLESS: "640x360", SPACE3D_AUDIO: "mock", SPACE3D_DATA_DIR: path.join(out, "data"), SPACE3D_EXIT_AFTER_FRAMES: "10800",
+        });
+        started.push(one);
+        return one;
+      };
+      const host = gathering("alice", presses(180, "KeyH", "Enter"));
+      const code = () => host.said().match(/arena: lobby ([A-Z0-9]{6}): /)?.[1];
+      await until("alice had a lobby", () => code() !== undefined, 180, [server, host]);
+      // bob says ready before he is in it, which counts once he is.
+      const guest = gathering("bob", presses(180, "KeyJ", ...spell(code()), "Enter", 30, "Enter"));
+      // Both are online after their lobby, and see each other there: the one room of the two of them.
+      const together = (one, other) => {
+        const lobby = one.said().lastIndexOf(`arena: lobby ${code()}: `);
+        const since = one.said().slice(lobby);
+        return lobby >= 0 && since.includes("arena: Online") && since.includes(`arena: ${other} is here`);
+      };
+      const byLobby = () => ["alice", "bob"].every((name) => server.said().includes(`arena: ${name} came by a lobby`));
+      await until("both gathered, and got one room", () => together(host, "bob") && together(guest, "alice") && byLobby(), 180, [server, host, guest]);
+      for (const one of [host, guest]) one.stop();
+      await Promise.all([host.ended, guest.ended]);
+      console.log("alice made a lobby, bob typed its code, and both got one room");
     }
   }
 

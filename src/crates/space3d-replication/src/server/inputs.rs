@@ -189,6 +189,13 @@ pub(crate) fn server_tick(ctx: &mut SystemCtx) {
     let step = ctx.resources.get::<TickRate>().map(|r| r.step()).unwrap_or_default();
     let world = &mut *ctx.world;
     let tick = ctx.resources.scope::<NetServer, _>(|res, server| {
+        // A room on frame time may run several ticks in an update. Like the client's predicted
+        // ticks, each starts from quantized state; after the last one `server_collect` does it.
+        if std::mem::replace(&mut server.unquantized, true)
+            && let Some(registry) = res.get::<ReplicationRegistry>()
+        {
+            super::change::quantize_all(world, registry, &server.ids);
+        }
         server.tick = server.tick.next();
         server.tick_started_at = now;
         let tick = server.tick;

@@ -180,12 +180,32 @@ internal sealed unsafe class Engine
 
     public void NetMatch(in NetWho who, string mode) => Join(Op.NetMatch, who, mode);
 
-    void Join(uint op, in NetWho who, string mode)
+    public void NetJoin(in NetWho who, string code) => Join(Op.NetJoin, who, code);
+
+    /// <summary>A command whose last text is <paramref name="last"/>: a mode, or the code of a lobby.</summary>
+    void Join(uint op, in NetWho who, string last)
     {
-        var words = For(op, who, Room(mode));
-        words.Text(mode);
+        var words = For(op, who, Room(last));
+        words.Text(last);
         End(words);
     }
+
+    public void NetHost(in NetWho who, string mode, int most)
+    {
+        var words = For(Op.NetHost, who, Room(mode) + 4);
+        words.Text(mode);
+        words.UInt((uint)most);
+        End(words);
+    }
+
+    public void NetReady(bool ready)
+    {
+        var words = Command(Op.NetReady, 4);
+        words.UInt(ready ? 1u : 0u);
+        End(words);
+    }
+
+    public void NetStartLobby() => End(Command(Op.NetStartLobby, 0));
 
     public void NetSignOut() => End(Command(Op.NetSignOut, 0));
 
@@ -286,6 +306,14 @@ internal sealed unsafe class Engine
     public int NetAccount(byte[] to)
     {
         var length = Ask(Op.NetAccount, 0);
+        new ReadOnlySpan<byte>(region + Wire.CallAt, length).CopyTo(to);
+        return length;
+    }
+
+    /// <summary>Who is in the lobby that the player is in, copied to <paramref name="to"/>; its length.</summary>
+    public int NetLobbyState(byte[] to)
+    {
+        var length = Ask(Op.NetLobbyState, 0);
         new ReadOnlySpan<byte>(region + Wire.CallAt, length).CopyTo(to);
         return length;
     }

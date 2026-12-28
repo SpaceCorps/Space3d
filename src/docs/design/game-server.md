@@ -575,16 +575,18 @@ app.add_plugin(ReplicationPlugin::default())        // core.transform (Transform
 
 ### 8.3 Change detection: encode once (`server/change.rs`)
 
-On send ticks (`tick % send_interval == 0`), `server_collect` runs in `Stage::Render`, after all game PostUpdate systems and transform propagation:
+A **send tick** is the tick of an update in which at least `send_interval` ticks have passed since the last one. The dedicated server runs one tick per update, so it sends every `send_interval`-th tick. A room driven by frame time runs none, one or several ticks per update: it sends at most once in each, and never sooner than `send_interval` ticks after the last time.
+
+On send ticks, `server_collect` runs in `Stage::Render`, after all game PostUpdate systems and transform propagation:
 1. Iterate the `Replicated` entities. Assign `NetId`s to new ones. Entities that are gone (or lost `Replicated`) become despawn tombstones.
 2. Encode each present component with its codec, compare with the cached bytes, and update `changed_tick` on a difference.
 3. A presence difference sets `structure_tick` and the `removed` mask.
 
 The result is an `EntityRecord { entity, net_id, present, comps: [CompSlot{kind, changed_tick, bytes}], owner, controller, team, pos, priority }`.
 
-The bytes are copied into every recipient's packet, so there is no per-client re-encoding. Comparing quantized bytes suppresses sub-quantum jitter. `SendRule::Interval(n)` skips encoding between intervals.
+The bytes are copied into every recipient's packet, so there is no per-client re-encoding. Comparing quantized bytes suppresses sub-quantum jitter. A `SendRule::Interval(n)` component is encoded again by the first collect `n` or more ticks after the last one that looked at it.
 
-**`quantize_authoritative`** (on by default for `Predict*` modes) writes the decoded value back into the server component every tick. The client does the same after each predicted tick. Both sides then simulate identical values, and mispredictions are exact byte differences.
+**`quantize_authoritative`** (on by default for `Predict*` modes) writes the decoded value back into the server component every tick. The client does the same after each predicted tick. Both sides then simulate identical values, and mispredictions are exact byte differences. (`server_collect` does it for the last tick of an update, `server_tick` between the ticks of one that runs several.)
 
 ### 8.4 Per-client state, baselines and acks (`server/send.rs`)
 
@@ -714,12 +716,13 @@ PreUpdate
  3 room::commands                  RoomCommand (kick, broadcast, close, drain, checkpoint, joinable, inspect)
 FixedUpdate
  4 replication::server_tick        tick += 1; PlayerInput<I> ← buffer/repeat/neutral; run_sim(Server);
-                                   quantize-authoritative write-back; resume-window expiry → PlayerLeft
+                                   resume-window expiry → PlayerLeft
  5 game FixedUpdate systems        non-predicted rules (AI, spawners, scoring)
 Update                             game logic (reads PlayerJoined / FromClient<M>, NetServer::send)
 PostUpdate                         core::propagate_transforms; (phase 2) lag-comp record
 Render
- 6 replication::server_collect     send ticks: NetIds, tombstones, encode-once, change ticks
+ 6 replication::server_collect     quantize-authoritative write-back; on send ticks: NetIds, tombstones,
+                                   encode-once, change ticks
  7 replication::server_send        send ticks: per client flow control → interest → priority/budget →
                                    Data packet(s) → LinkTx::send (rayon above 32 clients)
 Last
@@ -790,7 +793,7 @@ Game plugins go **after** `ServerReplicationPlugin` and `ClientReplicationPlugin
 - Tickets are matched oldest first, within a rating window that widens over time (`rating_window` + `rating_window_growth`/s) and a region window (`region_ping_ms`, widening to `region_ping_max_ms` after 30 s).
 - After `max_wait` it starts short with at least `min_players`, or the ticket expires.
 - `backfill` fills open rooms first, and failed allocation requeues players at the front.
-- **Lobbies** use 6-character codes, and the host starts the game. **Ratings** use Elo with K = 32 and team averages (Glicko-2 deferred).
+- **Lobbies** use 6-character codes, and the host starts the game. The room's spec lists the members as one team with no match (`RoomSpec::is_lobby`), which keeps quick play and backfill out; their tickets, and a rejoin, name no team and carry their ratings. A start draws on the account's and the address's budgets of new rooms (§13), and gives them back when no server can open one. Ready changes nothing once started, and every action is answered with the member's view, which names the room once there is one. A member who asks after their ticket ran short (a hidden browser tab) gets a new one while the room is there, unless they have been in it, so that a kick holds. A member not heard from for 5 min leaves; so does the lobby when that is its host. **Ratings** use Elo with K = 32 and team averages (Glicko-2 deferred).
 - Parties are deferred.
 
 ### 11.4 Storage (`ps/schema.rs`, `ps/store.rs`)
@@ -848,7 +851,7 @@ Game plugins go **after** `ServerReplicationPlugin` and `ClientReplicationPlugin
   - Every HTTP listener (game port, PS, admin) runs its own accept loop (`space3d_net::ConnectionLimits`): a header-read timeout (`limits.http_header_timeout`, 10 s; also closes idle keep-alive connections), and caps on connections that have not completed a request or a WebSocket upgrade, per client IP (`limits.http_connections_per_ip`, 64; IPv6 per /64; trusted proxies exempt) and in total (`limits.http_max_connections`), refused at accept time. The PS reads request bodies within `limits.http_body_timeout` (10 s → 408).
   - `X-Forwarded-For`: every header line counts, joined in order (RFC 9110), before the right-most-untrusted rule, so a proxy that adds its own line cannot leave the client's line in charge.
 - **Runtime:** per-link token buckets, strikes, the input tick window, `sanitize`/`validate`, and backpressure disconnects. Server authority means clients send intent only. Interest and `Audience::Owner` limit what can leak (a wallhack sees only in-scope entities). Account bans are enforced by every room a player is in (on the ban-list change and on every join, resume or supersede: `Disconnect(Banned)`); an admin kick reaches every room of the server.
-- **Abuse of the PS:** quick play holds at most one unused seat reservation per account (a new quick play releases the previous one), is limited per account (1/s, burst 10), may open at most 3 rooms at once then 6 per minute per account, and only for a mode that a configured queue or a server (`GameDefinition::modes`, sent at registration) hosts; a room a game server refuses to build (`PrepareRoom` fails) releases its reservations at once (`RoomClosed`). Lobbies: one open lobby per host (a new one closes the previous), mode 1–32 of `[A-Za-z0-9_.-]`, closed after 30 min without activity, codes indexed. Password logins charge the per-username budget only on failure, per (username, address prefix) first, with a 4× username-wide backstop, so other addresses' wrong guesses do not lock the owner out. Every attempt reserves a token from both budgets before the (awaited) password check and a success refunds them, so a burst of concurrent guesses cannot all pass the check before the first failure is counted.
+- **Abuse of the PS:** quick play holds at most one unused seat reservation per account (a new quick play releases the previous one), is limited per account (1/s, burst 10), may open at most 3 rooms at once then 6 per minute per account (lobby starts draw on the same budget), and only for a mode that a configured queue or a server (`GameDefinition::modes`, sent at registration) hosts; a room a game server refuses to build (`PrepareRoom` fails) releases its reservations at once (`RoomClosed`). Lobbies: one open lobby per host (a new one closes the previous), mode 1–32 of `[A-Za-z0-9_.-]`, closed when its host is not heard from for 5 min, codes indexed; lobby starts make at most 24 rooms a minute (12 at once) per client address, and joins that fail are limited to 10 a minute per account and 30 per address. Password logins charge the per-username budget only on failure, per (username, address prefix) first, with a 4× username-wide backstop, so other addresses' wrong guesses do not lock the owner out. Every attempt reserves a token from both budgets before the (awaited) password check and a success refunds them, so a burst of concurrent guesses cannot all pass the check before the first failure is counted.
 - **Admin:** a separate listener (loopback or cluster-internal), bearer tokens compared constant-time against SHA-256 hashes (production requires every token to be ≥ 16 characters), and every action audit-logged under the token-derived actor. Without tokens on a loopback bind (dev) the API is open, but only to requests a web page cannot forge: a loopback `Host` (no DNS rebinding) and, if present, a loopback `Origin`.
 - **Fleet:** the fleet token is checked at the WebSocket upgrade (`Authorization: Bearer`, constant time; no socket without it) and again in `Register`; at most 1024 fleet connections, and a connection that does not register within 10 s is closed. `/internal/v1/*` checks the per-IP rate and the fleet token in a middleware before any body is read, and bounds a checkpoint upload to 30 s.
 - **Secrets** come only from env or files, and are redacted in logs and config dumps.

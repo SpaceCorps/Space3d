@@ -1,6 +1,6 @@
 [package]
 name = "space3d-replication-stall-tests"
-description = "Tests of space3d-replication when the server falls behind its clients"
+description = "Tests of space3d-replication when the server falls behind its clients, or ticks in bursts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
