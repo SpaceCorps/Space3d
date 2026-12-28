@@ -2649,10 +2649,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "jungle-world"
+version = "0.2.0"
+dependencies = [
+ "glam 0.34.4",
+]
+
+[[package]]
 name = "jungle_shooter"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
+ "jungle-world",
  "space3d",
  "web-sys",
  "wgpu",
@@ -6602,6 +6610,15 @@ dependencies = [
  "space3d-net",
  "space3d-replication",
  "space3d-tasks",
+]
+
+[[package]]
+name = "space3d-server-matchmaking-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-core",
+ "space3d-replication",
+ "space3d-server",
 ]
 
 [[package]]

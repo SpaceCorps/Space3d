@@ -31,6 +31,7 @@ use parking_lot::Mutex;
 use space3d_core::{App, Stage};
 use space3d_net::{ClientId, Message, ServerEvent, WsServer};
 use space3d_replication::api::{Assignment, TicketId};
+use space3d_replication::protocol::handshake::MAX_TICKET;
 use space3d_replication::{MatchId, PlayerId, RoomId};
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
@@ -56,6 +57,8 @@ pub struct Limiters {
     pub quick_play: KeyedLimiter<PlayerId>,
     /// Rooms quick play may open per account (joining an open room is not limited by it).
     pub room_create: KeyedLimiter<PlayerId>,
+    /// Searches for a match per account: each can end in a room of its own.
+    pub matchmaking: KeyedLimiter<PlayerId>,
 }
 
 /// Quick-play requests per account per second (burst [`QUICK_PLAY_BURST`]).
@@ -67,6 +70,11 @@ pub const QUICK_PLAY_BURST: f64 = 10.0;
 pub const QUICK_PLAY_ROOMS_PER_MIN: f64 = 6.0;
 /// See [`QUICK_PLAY_ROOMS_PER_MIN`].
 pub const QUICK_PLAY_ROOMS_BURST: f64 = 3.0;
+/// Searches for a match one account may start per minute (burst [`MATCH_SEARCHES_BURST`]): a match is a room of its
+/// own, which outlives its players by `empty_room_ttl`.
+pub const MATCH_SEARCHES_PER_MIN: f64 = 6.0;
+/// See [`MATCH_SEARCHES_PER_MIN`].
+pub const MATCH_SEARCHES_BURST: f64 = 5.0;
 
 impl Limiters {
     fn new(config: &ServerConfig) -> Self {
@@ -84,6 +92,7 @@ impl Limiters {
             guest_ip: KeyedLimiter::new(per_min * 4.0 / 60.0, per_min * 4.0, 100_000),
             quick_play: KeyedLimiter::new(QUICK_PLAY_PER_SEC, QUICK_PLAY_BURST, 100_000),
             room_create: KeyedLimiter::new(QUICK_PLAY_ROOMS_PER_MIN / 60.0, QUICK_PLAY_ROOMS_BURST, 100_000),
+            matchmaking: KeyedLimiter::new(MATCH_SEARCHES_PER_MIN / 60.0, MATCH_SEARCHES_BURST, 100_000),
         }
     }
 }
@@ -234,7 +243,7 @@ impl PlayerService {
     ) -> Assignment {
         let now = self.now_ms();
         let exp = now + self.config.player_service.join_ticket_ttl.as_millis() as i64;
-        let claims = JoinClaims {
+        let mut claims = JoinClaims {
             player,
             display_name: display_name.to_owned(),
             team,
@@ -246,11 +255,19 @@ impl PlayerService {
             exp_ms: exp,
             extra,
         };
+        let mut join_ticket = sign(&self.keys, &claims);
+        // A `Hello` takes no longer ticket, and it is the rosters that grow with a match (about 70 players fill one).
+        // Then the ticket has the teams without their players: the game server has those from `PrepareRoom`, and the
+        // player's own team is in the ticket all the same.
+        if join_ticket.len() > MAX_TICKET {
+            claims.spec.teams.iter_mut().for_each(Vec::clear);
+            join_ticket = sign(&self.keys, &claims);
+        }
         Assignment {
             server_url: server.registration.public_url.clone(),
             server_id: server.registration.server_id.clone(),
             room_id: spec.room_id,
-            join_ticket: sign(&self.keys, &claims),
+            join_ticket,
             expires_ms: exp,
         }
     }
@@ -359,14 +376,14 @@ impl PlayerService {
         Some(target)
     }
 
-    /// Quick play for `player`: the fullest open room of `mode` with a free seat, else a fresh
+    /// Quick play for `player`: the fullest open room of `mode` without teams with a free seat, else a fresh
     /// one (capacity and params from the queue with that mode) on a server that hosts the mode.
     /// Finding and allocating happen under one fleet lock, so concurrent quick plays fill one
     /// new room instead of each opening their own. The seat is reserved for `player`, and a
     /// player holds at most one such reservation (a new quick play releases the previous one);
     /// opening a fresh room also takes a token of the per-account room budget.
     ///
-    /// A persistent room of the mode with a free seat that is on the move comes before a fresh
+    /// A persistent room of the mode, without teams, with a free seat that is on the move comes before a fresh
     /// room (see [`fleet::FleetRegistry::displaced_room_for`]): while it is handed off the
     /// answer is [`QuickPlayRefusal::RoomMoving`] (ask again shortly), and once it was handed
     /// off or lost with its server it is restored elsewhere ([`Self::restore_room`]) and the
@@ -382,7 +399,7 @@ impl PlayerService {
         let reserve = self.ticket_reserve_ms();
         let (found, fresh) = {
             let mut fleet = self.fleet.lock();
-            let open = fleet.open_room_for(mode, build, 1, now, reserve);
+            let open = fleet.open_drop_in_room(mode, build, 1, now, reserve);
             let displaced = match open {
                 Some(_) => None,
                 None => fleet.displaced_room_for(mode, build, 1, now),
@@ -394,7 +411,7 @@ impl PlayerService {
                     self.restore_room(&mut fleet, room, "quick play")
                         .ok_or(QuickPlayRefusal::NoCapacity)?;
                     let open = fleet
-                        .open_room_for(mode, build, 1, now, reserve)
+                        .open_drop_in_room(mode, build, 1, now, reserve)
                         .ok_or(QuickPlayRefusal::NoCapacity)?;
                     (open, false)
                 }

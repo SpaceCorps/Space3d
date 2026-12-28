@@ -90,10 +90,11 @@ client                 player service                        game server
 ```
 
 The ticket carries the room spec, so starting a match needs no RPC between the services. A
-dropped link resumes the same slot within 20 s using the resume token (the client stops
-trying when those 20 s are over). After a room crash
-or a server loss, the client calls `POST /v1/sessions/rejoin`. The player service may then
-restore the room on another game server from its last checkpoint.
+ticket has at most 1 KiB: in a match of many players (about 70) it carries the teams without
+their players, whom the game server has from `FleetDown::PrepareRoom`. A dropped link resumes
+the same slot within 20 s using the resume token (the client stops trying when those 20 s are
+over). After a room crash or a server loss, the client calls `POST /v1/sessions/rejoin`. The
+player service may then restore the room on another game server from its last checkpoint.
 
 ---
 
@@ -545,13 +546,21 @@ Tools:
 | `matchmaking.interval` | 250 ms | Matcher period |
 | `[[matchmaking.queues]]` | none | `name`, `mode`, `teams`, `team_size`, `min_players`, `max_wait`, `rating_window` (+`_growth`), `region_ping_ms` (+`_max_ms`), `backfill`, `params`. The queue whose `mode` matches also sets quick-play room capacity to `teams × team_size`. The default is 16. |
 
-**Quick play and lobbies.** Quick play opens rooms only for a mode that a queue configures or
+**Quick play and lobbies.** Quick play joins only rooms without teams: a room made for a match or
+a lobby keeps its players. It opens rooms only for a mode that a queue configures or
 that a game server hosts: list them in `GameDefinition::modes` (sent at registration; a game
 that lists none accepts any mode `validate_spec` allows). An account holds one unused
 quick-play seat at a time (asking again releases the previous one), makes at most 1 quick play
 per second (burst 10) and opens at most 3 rooms at once, then 6 per minute. A host has one open
 lobby at a time; idle lobbies close after 30 minutes. Password logins count failures per
 (username, address) and per username (4× the per-address budget), and only failures.
+
+**Matches.** A search (`POST /v1/matchmaking/tickets`) is matched only while its player asks about
+it: a long poll is under way, or one ended at most 5 s ago. A search that was left is matched with
+nobody, and the player's next one takes its place. Where the registered servers could never host
+it, a search is refused (`404 unknown_mode`; `503 no_capacity` when none runs the player's build),
+and a match that no server takes is tried again only while its players wait (`max_wait`, and 10 s
+more). An account starts at most 5 searches at once, then 6 per minute (`429 rate_limited`).
 
 ---
 

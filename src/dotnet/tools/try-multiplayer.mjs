@@ -8,8 +8,8 @@
 // They give only a name and join at ws://. With --accounts they sign in with guest accounts at http:// and join by
 // quick play; a ticket sends them through the proxy, so the cut takes both, and both have to come back. Then both
 // play once more, and each, and the room, have to load what was saved the first time, and each has to read from the
-// leaderboard the score that the room submitted then. With --web the page is also asked for a game of another origin,
-// which it has to refuse.
+// leaderboard the score that the room submitted then. Desktop players then both press M, and have to be matched into a
+// duel, one on each team. With --web the page is also asked for a game of another origin, which it has to refuse.
 // It needs the server library (`tools/build-engine.sh server`, or SPACE3D_SERVER_NATIVE), the engine library (as
 // try-player.mjs) and tools/build-dotnet.sh; --web also tools/build-site.mjs. With --image the server is the Docker
 // image of tools/try-image.mjs, on the network of this computer (Linux); with --accounts as it is set for production.
@@ -335,6 +335,22 @@ try {
     await Promise.all(again.map((one) => one.ended));
     console.log("each player, and the room for them, loaded in a second run what was saved in the first");
     console.log("each player read from the leaderboard the score that the room submitted");
+    if (!web) {
+      const duellists = names.map((name) => {
+        const file = path.join(out, `${name}-duel-keys.txt`);
+        writeFileSync(file, "180 KeyM down\n182 KeyM up\n");
+        const one = start(`${name}-duel`, program, [...where[name], "--name", name, "--keys", file], {
+          SPACE3D_HEADLESS: "640x360", SPACE3D_AUDIO: "mock", SPACE3D_DATA_DIR: path.join(out, "data"), SPACE3D_EXIT_AFTER_FRAMES: "10800",
+        });
+        started.push(one);
+        return one;
+      });
+      await until("both were matched into a duel, one on each team", () =>
+        [0, 1].every((team) => new RegExp(`arena: \\w+ is on team ${team} of a duel`).test(server.said())), 180, [server, ...duellists]);
+      for (const one of duellists) one.stop();
+      await Promise.all(duellists.map((one) => one.ended));
+      console.log("both looked for a duel, and were matched into one, on a team each");
+    }
   }
 
   // Cutting the connection is no fault of the page; anything else that it logs as an error is, but for one line: on its
@@ -345,9 +361,9 @@ try {
   if (unsaved >= 0) wrong.splice(unsaved, 1);
   if (wrong.length) throw new Error(`the page logged errors:\n${wrong.join("\n")}`);
 
-  // Signed in players are in a room of quick play, with an account kept in their folder.
-  const mode = accounts ? "play" : "dev";
-  if (!new RegExp(`mode(=|":")${mode}\\b`).test(server.said())) throw new Error(`the server opened no room of the mode ${mode}`);
+  // Signed in players are in a room of quick play, with an account kept in their folder; the developer's room is of
+  // the mode "play" too.
+  if (!/mode(=|":")play\b/.test(server.said())) throw new Error("the server opened no room of the mode play");
   if (accounts && !existsSync(path.join(out, "data", "online.db"))) throw new Error("no account was kept in SPACE3D_DATA_DIR");
 
   // The server ends when it is drained, and it saw nothing go wrong.

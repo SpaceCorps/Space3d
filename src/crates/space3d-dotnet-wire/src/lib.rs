@@ -309,6 +309,8 @@ numbers! {
         NET_ONLINE = 2,
         /// The link broke, and the player comes back into the room.
         NET_RECONNECTING = 3,
+        /// Looking for a match (NET_MATCH): not in a room yet.
+        NET_SEARCHING = 4,
 
         /// A record of `NET_POLL`: a thing came (`id, mine, name, look, position, rotation, scale`).
         NET_CAME = 1,
@@ -415,7 +417,7 @@ ops! {
     /// empty name keeps the account's own, an empty profile takes the first that no running copy holds; the folder
     /// keeps the account on a desktop, and is empty on the web.
     NET_SIGN_IN = 13, "url text, name text, profile text, folder text, mode text";
-    /// Stop that, and leave the room that it joined.
+    /// Stop that (or a NET_MATCH): leave the room that it joined, or give up the search.
     NET_SIGN_OUT = 14, "";
     /// Read a key of the player's saved data, signing in as NET_SIGN_IN would when need be; no room is needed. The
     /// answer, with the same id, comes by NET_DATA.
@@ -428,6 +430,9 @@ ops! {
     NET_LEADERBOARD = 18, "url text, name text, profile text, folder text, id u32, board text, top u32";
     /// Read the player's own row of a leaderboard, likewise: one row, or none while they are not on it.
     NET_MY_SCORE = 19, "url text, name text, profile text, folder text, id u32, board text";
+    /// Sign in as NET_SIGN_IN does, look for a match of the mode, and join its room. Its status is NET_SEARCHING until
+    /// there is one; a match that is lost, or not found, ends as NET_OFFLINE.
+    NET_MATCH = 20, "url text, name text, profile text, folder text, mode text";
 
     /// What a scene file holds. It can be longer than one answer: ask again from where the last one ended.
     DESCRIBE = 64, "path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))";
@@ -440,8 +445,9 @@ ops! {
     /// A replicated struct of a networked thing, with entities as the numbers of the network.
     NET_STATE = 68, "id u32, state u32 -> there u32, then the bytes";
     /// The sign-in of a server with accounts. While `owns` is 1, its status (NET_OFFLINE and the others) and reason
-    /// count, not those of NET_POLL. The name is the player's as the server has it, empty until signed in.
-    NET_ACCOUNT = 69, "-> owns u32, status u32, reason text, name text";
+    /// count, not those of NET_POLL. The name is the player's as the server has it, empty until signed in; `waited` is
+    /// how long the search for a match has been, in seconds (0 when there is none).
+    NET_ACCOUNT = 69, "-> owns u32, status u32, reason text, name text, waited f32";
     /// The next answer of a NET_LOAD, a NET_SAVE, a NET_LEADERBOARD or a NET_MY_SCORE, if there is one; the outcome is
     /// DATA_FAILED or another of those. DATA_SCORES gives rows in place of the text, best first.
     NET_DATA = 70, "-> there u32, id u32, outcome u32, then text, or for DATA_SCORES: count u32, count x (rank lo u32, rank hi u32, score lo u32, score hi u32, me u32, name text)";
