@@ -18,7 +18,7 @@ const DATA_SLOTS: std::ops::RangeInclusive<usize> = 1..=3;
 struct MaterialKey {
     /// Base color, metallic, roughness, emissive, normal scale, occlusion strength, alpha cutoff,
     /// UV transform (offset, rotation, scale), as bits.
-    words: [u32; 17],
+    words: [u32; 21],
     /// Unlit, double-sided, legacy alpha blend.
     flags: u8,
     blend: BlendMode,
@@ -42,6 +42,10 @@ impl MaterialKey {
                 b.w,
                 m.metallic,
                 m.roughness,
+                m.lightmap_gain,
+                m.parallax_depth,
+                m.coat_roughness,
+                m.clear_coat,
                 e.x,
                 e.y,
                 e.z,
@@ -285,6 +289,10 @@ fn same_material(a: &Material, b: &Material) -> bool {
         | f(ab.w, bb.w)
         | f(a.metallic, b.metallic)
         | f(a.roughness, b.roughness)
+        | f(a.lightmap_gain, b.lightmap_gain)
+        | f(a.parallax_depth, b.parallax_depth)
+        | f(a.coat_roughness, b.coat_roughness)
+        | f(a.clear_coat, b.clear_coat)
         | f(ae.x, be.x)
         | f(ae.y, be.y)
         | f(ae.z, be.z)
@@ -337,6 +345,7 @@ fn wanted_flags(m: &Material) -> u32 {
 /// The uniform of a material (`flags.x` from `flags`).
 fn gpu_material(m: &Material, flags: u32) -> GpuMaterial {
     let t = m.uv_transform.matrix();
+    let bounded = |v: f32, max| if v.is_finite() { v.clamp(0.0, max) } else { 0.0 };
     GpuMaterial {
         base_color: m.base_color.to_array(),
         emissive: [
@@ -349,12 +358,17 @@ fn gpu_material(m: &Material, flags: u32) -> GpuMaterial {
             m.metallic,
             m.roughness,
             if m.base_color_texture.is_some() { 1.0 } else { 0.0 },
-            0.0,
+            bounded(m.clear_coat, 1.0),
         ],
-        maps: [m.normal_scale, m.occlusion_strength, m.alpha_cutoff, 0.0],
+        maps: [
+            m.normal_scale,
+            m.occlusion_strength,
+            m.alpha_cutoff,
+            bounded(m.coat_roughness, 1.0),
+        ],
         flags: [flags, m.uv1_maps.0 as u32, 0, 0],
-        uv_row0: [t.x_axis.x, t.y_axis.x, t.z_axis.x, 0.0],
-        uv_row1: [t.x_axis.y, t.y_axis.y, t.z_axis.y, 0.0],
+        uv_row0: [t.x_axis.x, t.y_axis.x, t.z_axis.x, bounded(m.parallax_depth, 0.15)],
+        uv_row1: [t.x_axis.y, t.y_axis.y, t.z_axis.y, bounded(m.lightmap_gain, 65504.0)],
     }
 }
 

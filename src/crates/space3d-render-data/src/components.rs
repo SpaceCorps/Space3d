@@ -52,6 +52,14 @@ pub struct Material {
     pub metallic: f32,
     /// 0 = mirror, 1 = fully rough.
     pub roughness: f32,
+    /// Dielectric clear coat weight (0..1). Zero keeps the original shading.
+    pub clear_coat: f32,
+    /// Perceptual roughness of the clear coat, independent of the substrate.
+    pub coat_roughness: f32,
+    /// Height in texture coordinates, from normal-map alpha (white at the top).
+    pub parallax_depth: f32,
+    /// Positive values use the emissive texture as baked diffuse lighting on UV1.
+    pub lightmap_gain: f32,
     /// Linear emitted radiance added after lighting.
     pub emissive: Vec3,
     /// Skip lighting: output `base_color * texture + emissive`.
@@ -99,6 +107,10 @@ impl Default for Material {
             base_color: Vec4::ONE,
             base_color_texture: None,
             metallic: 0.0,
+            clear_coat: 0.0,
+            coat_roughness: 0.0,
+            parallax_depth: 0.0,
+            lightmap_gain: 0.0,
             roughness: 0.5,
             emissive: Vec3::ZERO,
             unlit: false,
@@ -152,6 +164,25 @@ impl Material {
         self.roughness = roughness;
         self
     }
+    /// Add a dielectric finish over the base, e.g. painted bodywork.
+    pub fn with_clear_coat(mut self, weight: f32, roughness: f32) -> Self {
+        self.clear_coat = weight;
+        self.coat_roughness = roughness;
+        self
+    }
+    /// Trace the alpha channel of the normal map. Use e.g. 0.04 for four percent of a tile.
+    pub fn with_parallax(mut self, depth: f32) -> Self {
+        self.parallax_depth = depth;
+        self
+    }
+    /// Replace the emissive map with baked diffuse light (irradiance / pi, sRGB encoded).
+    /// Uses untransformed UV1, or the material UV0 when the mesh has no second set.
+    /// Positive gain replaces ambient and diffuse IBL. Constant emission is independent.
+    pub fn with_lightmap(mut self, map: TextureHandle, gain: f32) -> Self {
+        self.emissive_texture = Some(map);
+        self.lightmap_gain = gain;
+        self
+    }
     /// Set emissive radiance (linear).
     pub fn with_emissive(mut self, emissive: Vec3) -> Self {
         self.emissive = emissive;
@@ -188,6 +219,7 @@ impl Material {
     }
     /// Set the emissive map and the emissive factor it is multiplied by.
     pub fn with_emissive_map(mut self, t: TextureHandle, factor: Vec3) -> Self {
+        self.lightmap_gain = 0.0;
         self.emissive_texture = Some(t);
         self.emissive = factor;
         self

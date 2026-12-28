@@ -51,6 +51,12 @@ pub(in crate::pipeline) fn texture_wgsl(color_layered: bool, data_layered: bool)
     ] {
         s += &sample(f, &format!("{name}_tex"), &format!("{name}_sampler"), layered);
     }
+    // Explicit gradients allow early exit at different intersection depths per pixel.
+    let coords = if data_layered { "uv, layer" } else { "uv" };
+    s += &format!(
+        "fn s3d_height(uv: vec2<f32>, layer: i32, dx: vec2<f32>, dy: vec2<f32>) -> f32 {{\n    \
+         return textureSampleGrad(s3d_normal_tex, s3d_normal_sampler, {coords}, dx, dy).a;\n}}\n"
+    );
     s
 }
 
@@ -90,7 +96,7 @@ fn ext_wgsl(layout: &InstanceLayout, ext: bool) -> (String, &'static str, &'stat
          let len2 = dot(t, t);\n    \
          let world = select(vec3<f32>(0.0), t * inverseSqrt(max(len2, 1e-30)), len2 > 1e-30);\n    \
          o.s3d_tangent = vec4<f32>(world, v.s3d_tangent.w * select(1.0, -1.0, mirrored));\n    \
-         o.s3d_uv1 = s3d_uv_transform(v.s3d_uv1);\n    \
+         o.s3d_uv1 = select(s3d_uv_transform(v.s3d_uv1), v.s3d_uv1, material.uv_row1.w > 0.0);\n    \
          return o;\n}\n\n\
          fn s3d_frag_tangent(in: VsOut) -> vec4<f32> {\n    return in.s3d_tangent;\n}\n\n\
          fn s3d_frag_uv1(in: VsOut) -> vec2<f32> {\n    return in.s3d_uv1;\n}\n";
