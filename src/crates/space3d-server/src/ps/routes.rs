@@ -11,6 +11,7 @@ use super::auth::{profile, require, sanitize_name};
 use super::fleet::Build;
 use super::matchmaker::{MatchmakingError, QueueEntry, TicketState};
 use super::store::StoreError;
+use crate::config::QueueConfig;
 use crate::gs::fleet::DataWrite;
 use crate::security::netaddr::rate_key;
 use space3d_net::server::axum::body::Bytes;
@@ -373,22 +374,60 @@ async fn data_put(
 
 // ---- matchmaking ---------------------------------------------------------------------------
 
+/// Retry hint of a search for a match beyond the account's budget (`429 rate_limited`).
+const SEARCH_RETRY_AFTER_MS: u32 = 10_000;
+
+/// Refuse a search that no server could end in a room: its match would be formed and not placed, again and again.
+/// With no server at all the search waits, for one may come.
+fn placeable(svc: &PlayerService, queue: &QueueConfig, build: &Build) -> Result<(), ApiErr> {
+    let mut build = build.clone();
+    // As the allocation does: a queue may name the game.
+    if build.game_id.is_empty() {
+        build.game_id = queue.params.get("game_id").cloned().unwrap_or_default();
+    }
+    let fleet = svc.fleet.lock();
+    if fleet.mode_unknown(&build, &queue.mode) {
+        return Err(api_err(404, "unknown_mode", "no server hosts this mode"));
+    }
+    if fleet.build_unknown(&build) {
+        return Err(no_capacity());
+    }
+    Ok(())
+}
+
 async fn mm_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<MatchmakeResponse> {
     let who = require(&svc, &meta)?;
     let req: MatchmakeRequest = parse_json(&body)?;
     let account = account_of(&svc, who.player()).await?;
+    let build = Build::new(&req.game_id, req.schema_hash);
+    let queue = svc.matchmaker.lock().queue_config(&req.queue).cloned();
+    if let Some(queue) = &queue {
+        placeable(&svc, queue, &build)?;
+    }
     let ticket = super::new_ticket_id();
+    let now = svc.now_ms();
     let entry = QueueEntry {
         ticket: ticket.clone(),
         player: account.id,
         display_name: account.display_name,
         rating: account.rating,
         region_pings: clean_pings(req.region_pings),
-        enqueued_ms: svc.now_ms(),
-        build: Build::new(&req.game_id, req.schema_hash),
+        enqueued_ms: now,
+        build,
     };
-    match svc.matchmaker.lock().enqueue(&req.queue, entry) {
-        Ok(()) => Ok(Json(MatchmakeResponse { ticket_id: ticket })),
+    let mut matchmaker = svc.matchmaker.lock();
+    // A match is a room of its own, so an account has a budget of searches, as of the rooms that quick play opens.
+    if queue.is_some()
+        && !matchmaker.is_waiting(account.id, now)
+        && !svc.limits.lock().matchmaking.check(&account.id, svc.limiter_now())
+    {
+        return Err(limited(SEARCH_RETRY_AFTER_MS, "too many searches for a match"));
+    }
+    match matchmaker.enqueue(&req.queue, entry) {
+        Ok(()) => {
+            matchmaker.watch(&ticket, now);
+            Ok(Json(MatchmakeResponse { ticket_id: ticket }))
+        }
         Err(MatchmakingError::UnknownQueue(q)) => Err(api_err(404, "unknown_queue", &format!("no queue {q}"))),
         Err(MatchmakingError::AlreadyQueued) => Err(api_err(409, "already_queued", "already in a queue")),
     }
@@ -416,6 +455,23 @@ fn ticket_status(state: TicketState) -> TicketStatus {
     }
 }
 
+/// A poll of a ticket that is under way, until it is dropped: with its answer, or with a client that left.
+struct Asking(Arc<PlayerService>, TicketId);
+
+impl Asking {
+    fn new(svc: Arc<PlayerService>, ticket: TicketId) -> Self {
+        svc.matchmaker.lock().poll_started(&ticket);
+        Self(svc, ticket)
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let now = self.0.now_ms();
+        self.0.matchmaker.lock().poll_ended(&self.1, now);
+    }
+}
+
 async fn mm_poll(
     State(svc): State<Arc<PlayerService>>,
     meta: RequestMeta,
@@ -425,6 +481,9 @@ async fn mm_poll(
     let who = require(&svc, &meta)?;
     let ticket = TicketId(id);
     let deadline = std::time::Instant::now() + Duration::from_secs(q.wait.unwrap_or(0).min(20));
+    // While this waits, and a moment after, the player counts as waiting for the match.
+    let mine = svc.matchmaker.lock().owner(&ticket) == Some(who.player());
+    let _asking = mine.then(|| Asking::new(svc.clone(), ticket.clone()));
     loop {
         let (owner, state) = {
             let mm = svc.matchmaker.lock();
@@ -498,11 +557,7 @@ async fn quick_play(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bo
         }
     };
     let (server, spec) = placed.map_err(|why| match why {
-        super::QuickPlayRefusal::NoCapacity => {
-            let mut e = api_err(503, "no_capacity", "no game server available");
-            e.1.retry_after_ms = Some(NO_CAPACITY_RETRY_AFTER_MS);
-            e
-        }
+        super::QuickPlayRefusal::NoCapacity => no_capacity(),
         super::QuickPlayRefusal::RoomMoving => room_moving(),
         super::QuickPlayRefusal::UnknownMode => api_err(404, "unknown_mode", "no server hosts this mode"),
         super::QuickPlayRefusal::RoomRate => limited(10_000, "too many new rooms"),
@@ -526,9 +581,15 @@ const HANDOFF_REJOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(
 /// (`503 room_moving`).
 const HANDOFF_RETRY_AFTER_MS: u32 = 1_000;
 
-/// Retry hint of a quick play or rejoin that found no game server with room (`503 no_capacity`):
+/// Retry hint of a quick play, search or rejoin that found no game server with room (`503 no_capacity`):
 /// servers come back (a rolling restart) or are added (autoscaling).
 const NO_CAPACITY_RETRY_AFTER_MS: u32 = 5_000;
+
+fn no_capacity() -> ApiErr {
+    let mut e = api_err(503, "no_capacity", "no game server available");
+    e.1.retry_after_ms = Some(NO_CAPACITY_RETRY_AFTER_MS);
+    e
+}
 
 fn room_moving() -> ApiErr {
     let mut e = api_err(503, "room_moving", "the room is moving to another server; retry");
@@ -577,10 +638,12 @@ async fn rejoin(State(svc): State<Arc<PlayerService>>, meta: RequestMeta) -> Res
             .spec
             .clone()
             .ok_or_else(|| api_err(404, "not_found", "room cannot be restored"))?;
+        // The team of a lobby's room lists its members, who are on no team, as their first tickets say.
         let team = spec
             .teams
             .iter()
             .position(|t| t.contains(&account.id))
+            .filter(|_| !spec.is_lobby())
             .map(|t| t as u16);
         // The hosting server still runs the room (it is in its heartbeat, even while it
         // drains): the rejoin goes back to that same room — a match finishes where it runs.
@@ -675,6 +738,7 @@ async fn lobby_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, 
         svc.now_ms(),
     );
     lobbies.set_build(&state.lobby_id, Build::new(&req.game_id, req.schema_hash));
+    lobbies.set_rating(&state.lobby_id, account.id, account.rating);
     drop(lobbies);
     Ok(Json(state))
 }
@@ -683,11 +747,33 @@ async fn lobby_join(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bo
     let who = require(&svc, &meta)?;
     let req: JoinLobbyRequest = parse_json(&body)?;
     let account = account_of(&svc, who.player()).await?;
-    svc.lobbies
-        .lock()
-        .join(&req.code, account.id, &account.display_name, svc.now_ms())
-        .map(Json)
-        .map_err(lobby_err)
+    // Codes are not to be guessed: a join that fails costs a token of the account and of its address. Both are drawn
+    // before the code is looked at, so that guesses sent at once cannot all be looked at, and given back to one that
+    // gets in.
+    let address = rate_key(meta.ip);
+    let too_many = || limited(6_000, "too many joins that failed");
+    {
+        let (mut limits, now) = (svc.limits.lock(), svc.limiter_now());
+        if !limits.join_miss.check(&account.id, now) {
+            return Err(too_many());
+        }
+        if !limits.join_miss_ip.check(&address, now) {
+            limits.join_miss.refund(&account.id);
+            return Err(too_many());
+        }
+    }
+    let state = {
+        let mut lobbies = svc.lobbies.lock();
+        let state = lobbies
+            .join(&req.code, account.id, &account.display_name, svc.now_ms())
+            .map_err(lobby_err)?;
+        lobbies.set_rating(&state.lobby_id, account.id, account.rating);
+        state
+    };
+    let mut limits = svc.limits.lock();
+    limits.join_miss.refund(&account.id);
+    limits.join_miss_ip.refund(&address);
+    Ok(Json(state))
 }
 
 async fn lobby_get(
@@ -698,11 +784,13 @@ async fn lobby_get(
 ) -> Res<LobbyState> {
     let who = require(&svc, &meta)?;
     let deadline = std::time::Instant::now() + Duration::from_secs(q.wait.unwrap_or(0).min(20));
-    let (start_version, _) = svc
-        .lobbies
-        .lock()
-        .view(&id, who.player())
-        .ok_or_else(|| api_err(404, "not_found", "no such lobby"))?;
+    let start_version = {
+        let mut lobbies = svc.lobbies.lock();
+        // Asking says that the member's program is still there: a lobby drops a member whom it does not hear.
+        lobbies.heard(&id, who.player(), svc.now_ms());
+        lobbies.view(&id, who.player()).map(|(version, _)| version)
+    };
+    let start_version = start_version.ok_or_else(|| api_err(404, "not_found", "no such lobby"))?;
     loop {
         let (version, state) = svc
             .lobbies
@@ -710,10 +798,37 @@ async fn lobby_get(
             .view(&id, who.player())
             .ok_or_else(|| api_err(404, "not_found", "no such lobby"))?;
         if version != start_version || std::time::Instant::now() >= deadline {
-            return Ok(Json(state));
+            return Ok(Json(with_live_ticket(&svc, who.player(), state)));
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// A member whose program was away when the lobby started (a hidden browser tab asks nothing) gets a new ticket for the
+/// same room while that room is there: the one made at the start is good for a short time only. One with half of its
+/// time or less to go is made anew. One who has been in the room gets no new one: somebody who was kicked out of it
+/// stays out.
+fn with_live_ticket(svc: &PlayerService, player: PlayerId, mut state: LobbyState) -> LobbyState {
+    let now = svc.now_ms();
+    let half = svc.config.player_service.join_ticket_ttl.as_millis() as i64 / 2;
+    let Some(old) = state.assignment.as_ref().filter(|old| old.expires_ms - now <= half) else {
+        return state;
+    };
+    let room = old.room_id;
+    let hosted = {
+        let fleet = svc.fleet.lock();
+        let here = fleet.room(room).filter(|entry| {
+            !entry.orphaned
+                && fleet.moving(room, now) == super::fleet::Moving::No
+                && !fleet.has_been_in_lobby_room(room, player)
+        });
+        here.and_then(|entry| Some((fleet.server(&entry.server)?.clone(), entry.spec.clone()?)))
+    };
+    let member = state.members.iter().find(|member| member.player_id == player);
+    if let (Some((server, spec)), Some(member)) = (hosted, member) {
+        state.assignment = Some(svc.lobby_ticket(&state.lobby_id, member, &server, &spec));
+    }
+    state
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -734,6 +849,21 @@ async fn lobby_action(
 ) -> Res<LobbyState> {
     let who = require(&svc, &meta)?;
     let now = svc.now_ms();
+    let player = who.player();
+    // A start makes a room: it is of the account's budget of new rooms, which quick play draws on too, and of the
+    // address's, since accounts cost nothing to make. One that is refused costs nothing.
+    let start = action == "start";
+    let address = rate_key(meta.ip);
+    if start {
+        let (mut limits, at) = (svc.limits.lock(), svc.limiter_now());
+        if !limits.room_create.check(&player, at) {
+            return Err(limited(10_000, "too many new rooms"));
+        }
+        if !limits.lobby_rooms_ip.check(&address, at) {
+            limits.room_create.refund(&player);
+            return Err(limited(10_000, "too many new rooms from this address"));
+        }
+    }
     let mut lobbies = svc.lobbies.lock();
     let result = match action.as_str() {
         "ready" => {
@@ -742,22 +872,34 @@ async fn lobby_action(
             } else {
                 parse_json::<ReadyBody>(&body)?.ready
             };
-            lobbies.ready(&id, who.player(), ready, now)
+            lobbies.ready(&id, player, ready, now)
         }
-        "start" => lobbies.start(&id, who.player(), now),
-        "leave" => lobbies.leave(&id, who.player(), now).and_then(|()| {
+        "start" => lobbies
+            .start(&id, player, now)
+            .inspect(|_| lobbies.set_started_from(&id, address)),
+        "leave" => lobbies.leave(&id, player, now).and_then(|()| {
             lobbies
-                .view(&id, who.player())
+                .view(&id, player)
                 .map(|(_, s)| s)
                 // Left: the caller is no longer a member (answered as 404 below).
                 .ok_or_else(|| "left".to_owned())
         }),
         _ => return Err(api_err(404, "not_found", "unknown lobby action")),
     };
+    // The answer is how the member sees the lobby now: one that has started says which room is theirs.
+    let result = result.map(|state| lobbies.view(&id, player).map_or(state, |(_, seen)| seen));
+    drop(lobbies);
     match result {
-        Ok(state) => Ok(Json(state)),
+        Ok(state) => Ok(Json(with_live_ticket(&svc, player, state))),
         Err(e) if e == "left" => Err(api_err(404, "not_found", "left the lobby")),
-        Err(e) => Err(lobby_err(e)),
+        Err(e) => {
+            if start {
+                let mut limits = svc.limits.lock();
+                limits.room_create.refund(&player);
+                limits.lobby_rooms_ip.refund(&address);
+            }
+            Err(lobby_err(e))
+        }
     }
 }
 

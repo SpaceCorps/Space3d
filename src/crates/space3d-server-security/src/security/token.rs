@@ -16,7 +16,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use space3d_replication::{PlayerId, RoomId};
+use space3d_replication_protocol::{PlayerId, RoomId};
 use std::collections::BTreeMap;
 
 /// Token kinds (each has its own derived key).

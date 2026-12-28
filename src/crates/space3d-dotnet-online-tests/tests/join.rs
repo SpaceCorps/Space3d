@@ -1,5 +1,5 @@
-//! The way into a room, the player's saved data and the leaderboards: a real server on this machine, and players whose
-//! C# is played by Rust.
+//! The way into a room, matches, lobbies, the player's saved data and the leaderboards: a real server on this
+//! machine, and players whose C# is played by Rust.
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
@@ -15,13 +15,14 @@ use space3d_dotnet_wire as wire;
 use space3d_replication::PlayerId;
 use space3d_replication::client::{ConnectionState, NetClient};
 use space3d_replication::server::PlayerJoined;
+use space3d_server::config::QueueConfig;
 use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
 use space3d_server::gs::room::{PlayerDataLoaded, RoomControl};
 use std::ffi::c_void;
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -78,9 +79,12 @@ fn host() -> MovementHost {
 /// What a room was told of saved data: the keys asked for, how many of them are saved, and whether reading failed.
 type Told = Arc<Mutex<Vec<(Vec<String>, usize, bool)>>>;
 
-/// The game of the server: rooms in the mode "play", with nothing in them. With a [`Told`], a room asks for the
-/// "progress" of each player who joins.
-struct Arena(Arc<Protocol>, Option<Told>);
+/// Who joined a room of the server, and on which team.
+type Seats = Arc<Mutex<Vec<(PlayerId, Option<u16>)>>>;
+
+/// The game of the server: rooms in the modes "play" and "versus", with nothing in them. With a [`Told`], a room asks
+/// for the "progress" of each player who joins.
+struct Arena(Arc<Protocol>, Option<Told>, Seats);
 
 impl GameDefinition for Arena {
     fn game_id(&self) -> &str {
@@ -88,7 +92,7 @@ impl GameDefinition for Arena {
     }
 
     fn modes(&self) -> Vec<String> {
-        vec!["play".into()]
+        vec!["play".into(), "versus".into()]
     }
 
     fn protocol(&self, app: &mut App) {
@@ -97,6 +101,12 @@ impl GameDefinition for Arena {
     }
 
     fn build_room(&self, app: &mut App, _spec: &RoomSpec) {
+        let (seats, mut seated) = (self.2.clone(), EventReader::default());
+        app.add_system_named(Stage::Update, "seats", move |ctx| {
+            let joined = seated.read(ctx.resources.expect::<Events<PlayerJoined>>());
+            let joined = joined.map(|joined: &PlayerJoined| (joined.identity.player, joined.identity.team));
+            seats.lock().unwrap().extend(joined);
+        });
         let Some(told) = self.1.clone() else {
             return;
         };
@@ -123,7 +133,21 @@ impl GameDefinition for Arena {
 }
 
 fn server(port: u16, db: Db) -> Server {
-    Server::start(Arena(protocol(false), None), port, db)
+    Server::start(Arena(protocol(false), None, Seats::default()), port, db)
+}
+
+/// A server with one queue of matches in the mode "versus": `teams` of `size`, which start after `wait` with two.
+fn matching(port: u16, db: Db, teams: u16, size: u16, wait: Duration, seats: Seats) -> Server {
+    let queue = QueueConfig {
+        name: "versus".into(),
+        mode: "versus".into(),
+        teams,
+        team_size: size,
+        min_players: 2,
+        max_wait: wait,
+        ..Default::default()
+    };
+    Server::matching(Arena(protocol(false), None, seats), port, db, vec![queue])
 }
 
 /// What the C# side of one player knows, as `Net` puts it together.
@@ -137,9 +161,48 @@ struct Game {
     statuses: Vec<u32>,
     why: String,
     name: String,
+    /// How long the search for a match has been, as `Net.Waited` has it.
+    waited: f32,
+    /// The number that the lobby had when it was last asked about, and what it said, as `Net.Lobby` has it.
+    lobby_number: u32,
+    lobby: Option<Roster>,
     player: u64,
     /// The answers of loads, saves and leaderboards, by their numbers: the outcome, and its text or rows.
     answers: Vec<(u32, u32, String)>,
+}
+
+/// A lobby: its code, whether the player hosts it, and who is in it: the account, whether ready, and whether host.
+#[derive(Debug)]
+struct Roster {
+    code: String,
+    hosting: bool,
+    me: u64,
+    members: Vec<(u64, bool, bool)>,
+}
+
+/// What `NET_LOBBY_STATE` answered.
+fn roster(answer: &[u8]) -> Option<Roster> {
+    let mut reply = Reader(answer);
+    if reply.u32().unwrap() == 0 {
+        return None;
+    }
+    let code = reply.text().unwrap().to_owned();
+    let hosting = reply.u32().unwrap() != 0;
+    let _most = reply.u32().unwrap();
+    let long = |reply: &mut Reader| u64::from(reply.u32().unwrap()) | u64::from(reply.u32().unwrap()) << 32;
+    let me = long(&mut reply);
+    let members = (0..reply.u32().unwrap()).map(|_| {
+        let account = long(&mut reply);
+        let (ready, host) = (reply.u32().unwrap() != 0, reply.u32().unwrap() != 0);
+        assert!(!reply.text().unwrap().is_empty(), "a member has a name");
+        (account, ready, host)
+    });
+    Some(Roster {
+        code,
+        hosting,
+        me,
+        members: members.collect(),
+    })
 }
 
 struct Csharp {
@@ -178,8 +241,16 @@ impl Csharp {
         game.owns = reply.u32().unwrap() != 0;
         let (own_status, own_why) = (reply.u32().unwrap(), reply.text().unwrap());
         game.name = reply.text().unwrap().to_owned();
+        game.waited = reply.f32().unwrap();
+        let lobby = reply.u32().unwrap();
         if game.owns {
             (status, why) = (own_status, own_why.to_owned());
+        }
+        if lobby != game.lobby_number {
+            game.lobby_number = lobby;
+            game.lobby = (lobby != 0)
+                .then(|| roster(&ask(region, wire::NET_LOBBY_STATE)))
+                .flatten();
         }
         loop {
             let reply = ask(region, wire::NET_DATA);
@@ -288,6 +359,43 @@ impl Player {
     fn sign_in(&self, url: &str, profile: &str, folder: &Path, mode: &str) {
         let folder = folder.to_str().unwrap();
         self.command(wire::NET_SIGN_IN, &[url, "", profile, folder, mode]);
+    }
+
+    /// Look for a match, as `Net.Match` does.
+    fn look_for(&self, url: &str, profile: &str, folder: &Path, mode: &str) {
+        let folder = folder.to_str().unwrap();
+        self.command(wire::NET_MATCH, &[url, "", profile, folder, mode]);
+    }
+
+    /// Make a lobby of at most `most` players, as `Net.Host` does.
+    fn host(&self, url: &str, folder: &Path, mode: &str, most: u32) {
+        let mut words = Writer::default();
+        for text in [url, "", "", folder.to_str().unwrap(), mode] {
+            words.text(text);
+        }
+        words.u32(most);
+        self.game().commands.push((wire::NET_HOST, words.0));
+    }
+
+    /// Go into a lobby, as `Net.Join` does.
+    fn join(&self, url: &str, folder: &Path, code: &str) {
+        let folder = folder.to_str().unwrap();
+        self.command(wire::NET_JOIN, &[url, "", "", folder, code]);
+    }
+
+    fn ready(&self, ready: bool) {
+        let mut words = Writer::default();
+        words.u32(ready.into());
+        self.game().commands.push((wire::NET_READY, words.0));
+    }
+
+    fn start_lobby(&self) {
+        self.command(wire::NET_START_LOBBY, &[]);
+    }
+
+    /// The code of the lobby that the player is in.
+    fn code(&self) -> String {
+        self.game().lobby.as_ref().expect("in a lobby").code.clone()
     }
 
     /// A load, a save (`id`, then `texts`) or a new name (`id` 0): who it is for, as `Net` writes it.
@@ -430,6 +538,404 @@ fn two_copies_share_a_room_and_are_back_after_the_server_restarts() {
     assert_eq!(one.game().why, "");
 }
 
+/// The player looks for a match, and has for a while.
+fn searching(game: &Game) -> bool {
+    game.owns && game.status == wire::NET_SEARCHING && game.waited > 1.0
+}
+
+#[test]
+fn two_who_look_for_a_match_get_a_room_of_teams_that_quick_play_keeps_out_of() {
+    // Two teams of two that start with two players after some seconds: a matched room with seats to spare.
+    let seats = Seats::default();
+    let server = matching(
+        free_port(),
+        Db::open_in_memory(),
+        2,
+        2,
+        Duration::from_secs(4),
+        seats.clone(),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.look_for(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut one], "searching", SOON, |g| searching(g[0]));
+    two.look_for(&server.url, "", folder.path(), "versus");
+    let online = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_ONLINE);
+    run_until(&mut [&mut one, &mut two], "matched", SOON, online);
+    assert_eq!(one.client().room_id(), two.client().room_id());
+    for player in [&one, &two] {
+        let game = player.game();
+        assert!(!game.owns && game.waited == 0.0, "{}", game.waited);
+        let way = [wire::NET_SEARCHING, wire::NET_CONNECTING, wire::NET_ONLINE];
+        assert!(game.statuses.ends_with(&way), "{:?}", game.statuses);
+    }
+    run_until(&mut [&mut one, &mut two], "seated", SOON, |_| {
+        seats.lock().unwrap().len() == 2
+    });
+    let mut teams: Vec<_> = seats.lock().unwrap().iter().map(|(_, team)| *team).collect();
+    teams.sort();
+    assert_eq!(teams, [Some(0), Some(1)]);
+
+    let mut three = Player::new(protocol(false));
+    three.sign_in(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut one, &mut two, &mut three], "in a room", SOON, |g| {
+        g[2].status == wire::NET_ONLINE
+    });
+    assert_ne!(three.client().room_id(), one.client().room_id());
+}
+
+#[test]
+fn a_search_that_is_given_up_matches_nobody() {
+    let server = matching(
+        free_port(),
+        Db::open_in_memory(),
+        2,
+        1,
+        Duration::from_secs(60),
+        Seats::default(),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let mut one = Player::new(protocol(false));
+    one.look_for(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut one], "searching", SOON, |g| searching(g[0]));
+    one.command(wire::NET_SIGN_OUT, &[]);
+    run_until(&mut [&mut one], "out", SOON, |g| !g[0].owns);
+    // The one who has looked longest is matched first: the first ticket would get one of these two, were it still there.
+    let (mut two, mut three) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    two.look_for(&server.url, "", folder.path(), "versus");
+    three.look_for(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut one, &mut two, &mut three], "matched", SOON, |g| {
+        g[1].status == wire::NET_ONLINE && g[2].status == wire::NET_ONLINE
+    });
+    assert_eq!(two.client().room_id(), three.client().room_id());
+    let game = one.game();
+    assert_eq!(
+        (game.owns, game.status, game.why.as_str()),
+        (false, wire::NET_OFFLINE, "")
+    );
+}
+
+#[test]
+fn a_search_that_finds_nobody_ends_offline() {
+    let server = matching(
+        free_port(),
+        Db::open_in_memory(),
+        2,
+        1,
+        Duration::from_secs(2),
+        Seats::default(),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.look_for(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut player], "given up", SOON, |g| gave_up(g[0]));
+    let game = player.game();
+    assert_eq!((game.why.as_str(), game.waited), ("no match found", 0.0));
+    assert!(
+        game.statuses.ends_with(&[wire::NET_SEARCHING, wire::NET_OFFLINE]),
+        "{:?}",
+        game.statuses
+    );
+}
+
+#[test]
+fn a_match_that_is_lost_is_over() {
+    let (port, db) = (free_port(), Db::open_in_memory());
+    let first = matching(port, db.clone(), 2, 1, Duration::from_secs(60), Seats::default());
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.look_for(&first.url, "", folder.path(), "versus");
+    two.look_for(&first.url, "", folder.path(), "versus");
+    let online = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_ONLINE);
+    run_until(&mut [&mut one, &mut two], "matched", SOON, online);
+    drop(first);
+    let _second = matching(port, db, 2, 1, Duration::from_secs(60), Seats::default());
+    let over = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_OFFLINE && !g.why.is_empty());
+    run_until(&mut [&mut one, &mut two], "over", Duration::from_secs(60), over);
+    // Quick play would ask for another room after two seconds.
+    run_for(&mut [&mut one, &mut two], Duration::from_secs(5));
+    for player in [&one, &two] {
+        let game = player.game();
+        assert_eq!(
+            (game.owns, game.status),
+            (false, wire::NET_OFFLINE),
+            "{:?} {}",
+            game.statuses,
+            game.why
+        );
+        drop(game);
+        assert!(matches!(player.client().state(), ConnectionState::Failed(_)));
+    }
+}
+
+/// The player is in a lobby with so many in it.
+fn gathered(game: &Game, count: usize) -> bool {
+    game.status == wire::NET_LOBBY && game.lobby.as_ref().is_some_and(|lobby| lobby.members.len() == count)
+}
+
+fn all_online(games: &[&Game]) -> bool {
+    games.iter().all(|g| g.status == wire::NET_ONLINE)
+}
+
+#[test]
+fn two_gather_in_a_lobby_by_its_code_and_get_a_room_that_is_theirs_alone() {
+    let (port, db, seats) = (free_port(), Db::open_in_memory(), Seats::default());
+    let first = Server::start(Arena(protocol(false), None, seats.clone()), port, db.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.host(&first.url, folder.path(), "play", 4);
+    run_until(&mut [&mut one], "hosting", SOON, |g| gathered(g[0], 1));
+    // A code counts in small letters too.
+    two.join(&first.url, folder.path(), &one.code().to_lowercase());
+    run_until(&mut [&mut one, &mut two], "gathered", SOON, |g| {
+        gathered(g[0], 2) && gathered(g[1], 2)
+    });
+    {
+        let (host, guest) = (one.game(), two.game());
+        let (host, guest) = (host.lobby.as_ref().unwrap(), guest.lobby.as_ref().unwrap());
+        assert!(host.hosting && !guest.hosting);
+        assert_eq!(host.members, guest.members);
+        assert_eq!(host.members, [(host.me, false, true), (guest.me, false, false)]);
+    }
+    let ready = |games: &[&Game], ready: bool| {
+        let lobbies = games.iter().map(|g| g.lobby.as_ref().unwrap());
+        lobbies.into_iter().all(|lobby| lobby.members[1].1 == ready)
+    };
+    two.ready(true);
+    run_until(&mut [&mut one, &mut two], "ready", SOON, |g| ready(g, true));
+    two.ready(false);
+    run_until(&mut [&mut one, &mut two], "not ready", SOON, |g| ready(g, false));
+    // Only the host starts it.
+    two.start_lobby();
+    run_for(&mut [&mut one, &mut two], Duration::from_secs(2));
+    assert!(gathered(&one.game(), 2) && gathered(&two.game(), 2));
+
+    one.start_lobby();
+    run_until(&mut [&mut one, &mut two], "in the room", SOON, all_online);
+    assert_eq!(one.client().room_id(), two.client().room_id());
+    for player in [&one, &two] {
+        let game = player.game();
+        assert!(!game.owns && game.lobby.is_none(), "{:?}", game.lobby);
+        // Connecting may take less than a tick, and then C# does not see it.
+        let way = [wire::NET_LOBBY, wire::NET_CONNECTING, wire::NET_ONLINE];
+        let seen = &game.statuses;
+        assert!(
+            seen.ends_with(&way) || seen.ends_with(&[wire::NET_LOBBY, wire::NET_ONLINE]),
+            "{seen:?}"
+        );
+    }
+    run_until(&mut [&mut one, &mut two], "seated", SOON, |_| {
+        seats.lock().unwrap().len() == 2
+    });
+    assert!(seats.lock().unwrap().iter().all(|(_, team)| team.is_none()));
+
+    // The room is the lobby's: once it is lost, there is no other one like it.
+    drop(first);
+    let _second = server(port, db);
+    let over = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_OFFLINE && !g.why.is_empty());
+    run_until(&mut [&mut one, &mut two], "over", Duration::from_secs(60), over);
+    run_for(&mut [&mut one, &mut two], Duration::from_secs(5));
+    for player in [&one, &two] {
+        assert_eq!(player.game().status, wire::NET_OFFLINE);
+        assert!(matches!(player.client().state(), ConnectionState::Failed(_)));
+    }
+}
+
+#[test]
+fn a_lobby_is_left_and_closed_and_says_why_one_cannot_get_in() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let [mut one, mut two, mut three] = [(); 3].map(|()| Player::new(protocol(false)));
+    one.host(&server.url, folder.path(), "play", 2);
+    run_until(&mut [&mut one], "hosting", SOON, |g| gathered(g[0], 1));
+    let code = one.code();
+    two.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut one, &mut two], "gathered", SOON, |g| gathered(g[0], 2));
+    three.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut one, &mut two, &mut three], "full", SOON, |g| gave_up(g[2]));
+    assert_eq!(three.game().why, "lobby full");
+
+    // A guest leaves, and the host has the lobby to themselves again.
+    two.command(wire::NET_SIGN_OUT, &[]);
+    run_until(&mut [&mut one, &mut two], "left", SOON, |g| {
+        gathered(g[0], 1) && !g[1].owns
+    });
+    assert!(two.game().lobby.is_none() && two.game().why.is_empty());
+
+    // The host leaves, and it closes.
+    two.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut one, &mut two], "back", SOON, |g| {
+        gathered(g[0], 2) && gathered(g[1], 2)
+    });
+    one.command(wire::NET_SIGN_OUT, &[]);
+    run_until(&mut [&mut one, &mut two], "closed", SOON, |g| gave_up(g[1]));
+    assert_eq!(two.game().why, "the lobby was closed");
+    assert!(two.game().lobby.is_none());
+    three.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut three], "refused", SOON, |g| {
+        gave_up(g[0]) && g[0].why == "lobby not found"
+    });
+}
+
+#[test]
+fn a_guest_who_gets_ready_as_the_host_starts_gets_into_the_room() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.host(&server.url, folder.path(), "play", 4);
+    run_until(&mut [&mut one], "hosting", SOON, |g| gathered(g[0], 1));
+    two.join(&server.url, folder.path(), &one.code());
+    run_until(&mut [&mut one, &mut two], "gathered", SOON, |g| {
+        gathered(g[0], 2) && gathered(g[1], 2)
+    });
+    // The guest presses Ready, and before their program says so to the server, the host has started.
+    two.ready(true);
+    run_until(&mut [&mut two], "pressed", SOON, |g| g[0].commands.is_empty());
+    one.start_lobby();
+    run_until(&mut [&mut one], "the host in the room", SOON, all_online);
+    run_until(&mut [&mut one, &mut two], "both in the room", SOON, all_online);
+    assert_eq!(one.client().room_id(), two.client().room_id());
+}
+
+#[test]
+fn a_start_that_no_server_takes_says_why_and_the_lobby_goes_on() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    // Another build of the game, of which the server has no room.
+    let (mut one, mut two) = (Player::new(protocol(true)), Player::new(protocol(true)));
+    one.host(&server.url, folder.path(), "play", 4);
+    run_until(&mut [&mut one], "hosting", SOON, |g| gathered(g[0], 1));
+    one.start_lobby();
+    let why = "no room on the server for the lobby: it may be full, or run another version of the game";
+    run_until(&mut [&mut one], "told", SOON, |g| g[0].why == why);
+    assert!(gathered(&one.game(), 1));
+    // The lobby goes on: another comes into it.
+    two.join(&server.url, folder.path(), &one.code());
+    run_until(&mut [&mut one, &mut two], "gathered", SOON, |g| {
+        gathered(g[0], 2) && gathered(g[1], 2)
+    });
+}
+
+/// What a player service that has one lobby answers: the session of its host, and the lobby.
+const SESSION: &str = r#"{"access_token":"a","access_expires_ms":9999999999999,"refresh_token":"r",
+    "refresh_expires_ms":9999999999999,"profile":{"player_id":"0000000000000007","display_name":"ann","kind":"guest",
+    "rating":1500,"created_ms":0}}"#;
+const LOBBY: &str = r#"{"lobby_id":"L1","code":"ABCDEF","host":"0000000000000007","mode":"play","max_players":4,
+    "members":[{"player_id":"0000000000000007","display_name":"ann","ready":false}],"phase":"open"}"#;
+
+#[test]
+fn a_refused_start_is_not_sent_again_in_every_frame() {
+    let server = Fake::start(|path| match path {
+        "/v1/auth/guest" => Answer::json(200, SESSION),
+        "/v1/lobbies/L1/start" => Answer::json(429, r#"{"code":"rate_limited","message":"slow down"}"#),
+        _ => Answer::json(200, LOBBY),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.host(&server.url, folder.path(), "play", 4);
+    run_until(&mut [&mut player], "hosting", SOON, |g| gathered(g[0], 1));
+    // A game that asks for the start in every tick.
+    let from = Instant::now();
+    while from.elapsed() < Duration::from_secs(5) {
+        player.start_lobby();
+        run_for(&mut [&mut player], Duration::from_millis(16));
+    }
+    assert_eq!(player.game().why, "too many tries, wait a moment");
+    let asked = server.asked();
+    let starts = asked.iter().filter(|path| path.ends_with("/start")).count();
+    let questions = asked.iter().filter(|path| path.contains("?wait=")).count();
+    assert!((2..=4).contains(&starts), "{starts} starts in 5 seconds");
+    assert!(questions >= 6, "{questions} questions about the lobby in 5 seconds");
+}
+
+#[test]
+fn a_lobby_is_kept_while_the_server_does_not_answer() {
+    let down = Arc::new(AtomicBool::new(false));
+    let seen = down.clone();
+    let server = Fake::start(move |path| match path {
+        "/v1/auth/guest" => Answer::json(200, SESSION),
+        _ if seen.load(Relaxed) => Answer::json(503, r#"{"code":"unavailable","message":"not now"}"#),
+        _ => Answer::json(200, LOBBY),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.host(&server.url, folder.path(), "play", 4);
+    run_until(&mut [&mut player], "hosting", SOON, |g| gathered(g[0], 1));
+    down.store(true, Relaxed);
+    run_until(&mut [&mut player], "told", SOON, |g| g[0].why == "not now");
+    assert!(gathered(&player.game(), 1));
+    down.store(false, Relaxed);
+    run_until(&mut [&mut player], "heard again", SOON, |g| {
+        g[0].why.is_empty() && gathered(g[0], 1)
+    });
+}
+
+#[test]
+fn a_lobby_is_gone_with_the_server_that_had_it() {
+    let (port, db) = (free_port(), Db::open_in_memory());
+    let first = server(port, db.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.host(&first.url, folder.path(), "play", 4);
+    run_until(&mut [&mut player], "hosting", SOON, |g| gathered(g[0], 1));
+    drop(first);
+    let _second = server(port, db);
+    run_until(&mut [&mut player], "over", Duration::from_secs(60), |g| gave_up(g[0]));
+    assert_eq!(
+        player.game().why,
+        "the lobby is gone, or this player was away from it too long"
+    );
+    assert!(player.game().lobby.is_none());
+}
+
+#[test]
+fn a_lobby_that_is_still_being_made_is_left_once_it_is_there() {
+    let server = Fake::start(|path| match path {
+        "/v1/auth/guest" => Answer::json(200, SESSION),
+        "/v1/lobbies" => {
+            std::thread::sleep(Duration::from_secs(1));
+            Answer::json(200, LOBBY)
+        }
+        _ => Answer::json(200, LOBBY),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.host(&server.url, folder.path(), "play", 4);
+    run_until(&mut [&mut player], "asked", SOON, |_| {
+        server.asked().iter().any(|path| path == "/v1/lobbies")
+    });
+    player.command(wire::NET_SIGN_OUT, &[]);
+    run_until(&mut [&mut player], "left", SOON, |g| {
+        !g[0].owns && server.asked().iter().any(|path| path == "/v1/lobbies/L1/leave")
+    });
+    assert!(player.game().lobby.is_none());
+}
+
+#[test]
+fn going_elsewhere_or_loading_the_game_again_leaves_the_lobby() {
+    let server = server(free_port(), Db::open_in_memory());
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.host(&server.url, folder.path(), "play", 4);
+    run_until(&mut [&mut one], "hosting", SOON, |g| gathered(g[0], 1));
+    let code = one.code();
+    two.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut one, &mut two], "gathered", SOON, |g| gathered(g[0], 2));
+    // The guest asks for a room of quick play instead.
+    two.sign_in(&server.url, "", folder.path(), "play");
+    run_until(&mut [&mut one, &mut two], "elsewhere", SOON, |g| {
+        gathered(g[0], 1) && g[1].status == wire::NET_ONLINE
+    });
+    two.join(&server.url, folder.path(), &code);
+    run_until(&mut [&mut one, &mut two], "back", SOON, |g| {
+        gathered(g[0], 2) && gathered(g[1], 2)
+    });
+    // The host's program loads its game again, as after a change of its code.
+    one.app.resources.expect_mut::<Bridge>().begin();
+    run_until(&mut [&mut one, &mut two], "closed", SOON, |g| gave_up(g[1]));
+    assert_eq!(two.game().why, "the lobby was closed");
+}
+
 #[test]
 fn another_build_finds_no_room() {
     let server = server(free_port(), Db::open_in_memory());
@@ -463,6 +969,11 @@ fn what_is_wrong_is_said_to_the_game() {
         (why, player)
     };
     assert_eq!(why(&server.url, "duel").0, "the server has no mode 'duel'");
+    // Looking for a match of an unknown mode says the same.
+    let mut player = Player::new(protocol(false));
+    player.look_for(&server.url, "", folder.path(), "duel");
+    run_until(&mut [&mut player], "given up", SOON, |g| gave_up(g[0]));
+    assert_eq!(player.game().why, "the server has no mode 'duel'");
     let nobody = format!("http://127.0.0.1:{}", free_port());
     assert_eq!(why(&nobody, "play").0, format!("cannot reach {nobody}"));
     let (said, player) = why("http://192.168.0.2", "play");
@@ -829,7 +1340,8 @@ fn a_load_and_a_sign_in_into_a_room_sign_in_once_between_them() {
 #[test]
 fn a_room_is_told_when_saved_data_cannot_be_read() {
     let (db, told) = (Db::open_in_memory(), Told::default());
-    let server = Server::start(Arena(protocol(false), Some(told.clone())), free_port(), db.clone());
+    let arena = Arena(protocol(false), Some(told.clone()), Seats::default());
+    let server = Server::start(arena, free_port(), db.clone());
     let folder = tempfile::tempdir().unwrap();
     let join = |name: &str, joins: usize| {
         let mut player = Player::new(protocol(false));

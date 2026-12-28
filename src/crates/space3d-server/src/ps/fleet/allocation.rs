@@ -8,6 +8,11 @@ use crate::game::RoomSpec;
 use crate::gs::rooms::RoomOrigin;
 use space3d_replication::{PlayerId, RoomId};
 
+/// Whether quick play may send a player into this room: one without teams.
+fn drop_in(spec: &RoomSpec) -> bool {
+    spec.teams.is_empty()
+}
+
 impl FleetRegistry {
     /// Pick a server for `seats` new players (any region if none fits in `region`; empty
     /// `game_id` / zero `schema_hash` match any server) and reserve the seats until
@@ -40,6 +45,19 @@ impl FleetRegistry {
             .filter(|s| s.allocatable() && build.accepts(&s.registration))
         {
             if Self::hosts_mode(s, mode) {
+                return false;
+            }
+            any = true;
+        }
+        any
+    }
+
+    /// Whether servers that take new rooms are there and none of them hosts `build`: an older or a changed game.
+    /// (No server at all is a capacity problem: one may come.)
+    pub fn build_unknown(&self, build: &Build) -> bool {
+        let mut any = false;
+        for s in self.servers.values().filter(|s| s.allocatable()) {
+            if build.accepts(&s.registration) {
                 return false;
             }
             any = true;
@@ -122,8 +140,8 @@ impl FleetRegistry {
         );
     }
 
-    /// An open room of `mode` with `seats` free (quick play / backfill): the fullest one that
-    /// still fits, on an allocatable server. Reserves the seats.
+    /// An open room of `mode` with `seats` free (backfill; quick play takes [`Self::open_drop_in_room`]): the fullest
+    /// one that still fits, on an allocatable server. Reserves the seats. A lobby's room is its members' alone.
     pub fn open_room(
         &mut self,
         mode: &str,
@@ -142,6 +160,31 @@ impl FleetRegistry {
         seats: u32,
         now_ms: i64,
         reserve_ms: i64,
+    ) -> Option<(ServerRecord, RoomSpec)> {
+        self.open_room_where(mode, build, seats, now_ms, reserve_ms, |spec| !spec.is_lobby())
+    }
+
+    /// [`Self::open_room_for`] among the rooms without teams, which are the ones quick play may join: a room with
+    /// teams was made for the players of a match or of a lobby.
+    pub fn open_drop_in_room(
+        &mut self,
+        mode: &str,
+        build: &Build,
+        seats: u32,
+        now_ms: i64,
+        reserve_ms: i64,
+    ) -> Option<(ServerRecord, RoomSpec)> {
+        self.open_room_where(mode, build, seats, now_ms, reserve_ms, drop_in)
+    }
+
+    fn open_room_where(
+        &mut self,
+        mode: &str,
+        build: &Build,
+        seats: u32,
+        now_ms: i64,
+        reserve_ms: i64,
+        wanted: fn(&RoomSpec) -> bool,
     ) -> Option<(ServerRecord, RoomSpec)> {
         let reserved_in = |room: RoomId| -> u32 {
             self.reservations
@@ -162,6 +205,7 @@ impl FleetRegistry {
                 if e.orphaned
                     || e.moving
                     || spec.mode != mode
+                    || !wanted(spec)
                     || !server.allocatable()
                     || !build.accepts(&server.registration)
                 {
@@ -190,8 +234,8 @@ impl FleetRegistry {
         Some((self.servers.get(&entry.server)?.clone(), entry.spec?))
     }
 
-    /// The fullest persistent room of `mode` with `seats` free, for a client of `build`, that
-    /// quick play cannot join where it is ([`Self::open_room_for`] skips it): it is moving to
+    /// The fullest persistent room of `mode` without teams with `seats` free, for a client of `build`, that
+    /// quick play cannot join where it is ([`Self::open_drop_in_room`] skips it): it is moving to
     /// another server, or waits to be restored after a handoff or a server loss. A persistent
     /// room is one world: quick play waits for its handoff or restores it (as its players'
     /// rejoin would) instead of opening a second copy next to it — its players come back to
@@ -214,7 +258,7 @@ impl FleetRegistry {
             .iter()
             .filter_map(|(id, e)| {
                 let spec = e.spec.as_ref()?;
-                if !spec.persistent || spec.mode != mode || !build.accepts_build(&e.build) {
+                if !spec.persistent || spec.mode != mode || !drop_in(spec) || !build.accepts_build(&e.build) {
                     return None;
                 }
                 let displaced = if e.orphaned {

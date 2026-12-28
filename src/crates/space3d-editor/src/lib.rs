@@ -46,7 +46,6 @@
 //! ```
 
 mod asset_browser;
-pub mod camera;
 mod editor;
 pub mod graph_editor;
 mod graph_stories;
@@ -54,14 +53,14 @@ mod hierarchy;
 mod host;
 mod inspector;
 pub mod panels;
-mod picking;
 mod prefab;
 mod scene_file;
 pub mod sim;
 mod storybook;
 mod sub_app;
 mod view_tools;
-pub mod viewport;
+use space3d_editor_viewport::picking;
+pub use space3d_editor_viewport::{EditorViewportPlugin, camera, viewport};
 
 use space3d_editor_tools::{files, project, texture_editor, widgets};
 

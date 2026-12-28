@@ -1,0 +1,8 @@
+[package]
+name = "space3d-server-admission"
+description = "Shared server rate limiting and resume secret comparison without a network runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true

@@ -12,6 +12,8 @@ pub mod mapping;
 pub mod messages;
 pub mod quant;
 mod rules;
+pub mod sim;
+pub mod snapshot;
 
 pub use codec::{MappedCodec, NetCodec, PostcardCodec};
 pub use rules::{

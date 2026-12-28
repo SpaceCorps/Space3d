@@ -280,6 +280,65 @@ backend or a GPU. To time an executable rebuild after changing the parallel
 matrix gather threshold (31,744, 33,792 and the original 32,768 instances),
 run `python src/scripts/bench-shadow-edit.py --gather`.
 
+## Testing the jungle example
+
+In `src/examples`, `jungle-world` owns the ground height, stream, paths,
+collision grid, movement queries and ray casts. Only `glam` is a direct dependency.
+The game constructs the meshes and registers the obstacles. This keeps plant
+placement and walking on the same terrain. For example, a player wading in
+the stream stands on the bed while a shot hits the water surface.
+
+Run `cargo test -p jungle-world` to change those rules. Follow up with
+`cargo test -p jungle_shooter` for the meshes, player, ruins and headless game.
+The command to play is unchanged.
+
+| Edit and binary | Packages before / after | Before | After |
+|---|---|---:|---:|
+| Step height, focused tests | 419 / 9 | 4.62 s | 1.46 s |
+| Step height, game tests | 419 / 420 | 4.62 s | 5.77 s |
+| Step height, playable game | 419 / 420 | 4.70 s | 6.86 s |
+| Player radius, playable game | 419 / 420 | 4.85 s | 4.28 s |
+
+Before extraction, the game test binary contained the collision tests. The
+first two rows share that baseline. A step-height change now rebuilds both
+the world library and its consumer when building the game. A player-only
+change still compiles just the game. Prefer the smaller target for iterating
+on collisions. Expect a cost when taking the same edit through to play.
+
+These are pooled medians of two Windows rounds. Each cell has six accepted
+samples except the game tests after extraction, which have five. The script
+discarded 15 step-height attempts and seven player-radius attempts that waited
+on Cargo locks. Other machine load varied too. One accepted game test rebuild
+took 18.40 s. Counts include the root and build dependencies, plus dev
+dependencies for tests.
+
+Run the following from the changed checkout with a clean checkout of
+`4a69d987` at `../story-before`. Use a primed shared cache. The test benchmark
+rebuilds the selected test binary without running it. The game benchmark uses
+`cargo build --locked --profile iterate -p jungle_shooter --bin jungle_shooter`.
+
+```bash
+export CARGO_BUILD_JOBS=5 CARGO_NET_OFFLINE=true
+bench="$PWD/src/scripts/bench-crate-edits.py"
+before() {
+    (cd ../story-before && python "$bench" --jungle-world && python "$bench" --jungle-build)
+}
+after() {
+    python "$bench" --jungle-world
+    python "$bench" --jungle-world --parents
+    python "$bench" --jungle-build
+}
+before
+after
+after
+before
+
+# A separate control edit in the player, with the opposite order.
+python "$bench" --jungle-player
+(cd ../story-before && python "$bench" --jungle-player && python "$bench" --jungle-player)
+python "$bench" --jungle-player
+```
+
 ## Editing input, particles and editor tools
 
 Keep existing game imports. For a quick feedback loop, run
@@ -408,9 +467,69 @@ build without password authentication. For the eight secret-loading scenarios, r
 `cargo test --locked --profile iterate -p space3d-server-secrets-tests --test it`.
 Both targets build independently of the server executable and database.
 
+For a change to the token bucket, start with
+`cargo test --locked --profile iterate -p space3d-server-admission`.
+The replication server owns the per-link buckets. The gateway chooses its
+keys and limits. Both supply the clock. Settings use protocol IDs directly
+and no longer pull in the replication drivers.
+
+Use the same benchmark script from the changed checkout in both trees.
+Run `python src/scripts/bench-crate-edits.py --server-settings` to change
+the default queue wait, then add `--parents` for the server library. Use
+`--bucket-test` to change the refill rate in a unit test. That edit only
+affects the test binary, so there is no corresponding parent rebuild.
+
+| Edit and test target | Packages before → after | Warm median before → after |
+|---|---:|---:|
+| Queue wait, server security | 203 → 95 | 2.55 → 2.34 s |
+| Queue wait, server | 258 → 259 | 13.24 → 8.64 s |
+| Refill fixture, replication → server admission | 209 → 1 | 5.47 → 1.19 s |
+
+These Windows runs compared `4a69d987` with `71f14418` using the shared
+cache and five Cargo jobs. Each median pools six samples across two rounds
+with the order reversed. Eight attempts with lock waits were discarded.
+Other jobs were active. The server samples ranged from 7.98 to 43.41 s
+before and 6.70 to 22.98 s after. Treat the server timings as noisy.
+The clearest improvement is the independent refill test. With default
+features disabled, the security package count fell from 198 to 54.
+
 The server still exposes `space3d_server::config`, `space3d_server::security` and
 `space3d_server::game::RoomSpec`. Run `cargo test --locked --profile iterate -p space3d-server`
 to check the integration with the room manager and player service.
+
+## Editing stories
+
+Use `space3d-story-data` for story definitions, grouping, filters and parameter
+values. Its only dependencies are `space3d-core` and Serde. The setup function
+receives an `App` and the resolved parameters, so a test can call `Story::apply`
+and inspect resources without starting the gallery. The viewer, game and screenshot
+tests can keep importing the same types from `space3d_stories`.
+
+| Change | Test command |
+|---|---|
+| Knob values, story definitions or filtering | `cargo test --locked --profile iterate -p space3d-story-data` |
+| Runner or gallery with custom stories | `cargo test --locked --profile iterate -p space3d-stories --no-default-features` |
+| Built-in catalog, including glTF, physics and particles | `cargo test --locked --profile iterate -p space3d-stories` |
+
+The runner still depends on the renderer. The `engine` feature adds the built-in
+catalog and its asset loaders. Add `--features ui` for the UI stories.
+
+To measure a change to the formatting of a color parameter and a separate change
+to the gallery's timing display, run these commands from a disposable checkout.
+The second checkout supplies the original code. Use an idle shared Cargo cache.
+
+```bash
+bench="$PWD/src/scripts/bench-crate-edits.py"
+export CARGO_BUILD_JOBS=5
+(cd /path/to/checkout-at-4a69d987 && python "$bench" --story-data)
+python "$bench" --story-data
+python "$bench" --story-data --parents
+```
+
+The script times warm library test binary builds. The gallery edit always builds
+the host. The color edit builds just the definitions after the split unless
+`--parents` is set. Compare both targets before drawing conclusions about the cost
+of integrating a story change.
 
 ## Editing assets and multiplayer code
 

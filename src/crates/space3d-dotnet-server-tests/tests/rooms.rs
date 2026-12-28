@@ -5,14 +5,15 @@
 use space3d_core::{App, Entity, EventReader, Events};
 use space3d_dotnet_schema::{CsInput, Look, MessageSlot, MovementHost, Pose, Protocol, StateSlot, install};
 use space3d_dotnet_server::CsGame;
-use space3d_dotnet_server::abi::{self, Callbacks, RoomInfo};
-use space3d_replication::api::{Assignment, LeaderboardRow, PlayerDataEntry, SessionTokens};
+use space3d_dotnet_server::abi::{self, Callbacks, ModeEntry, RoomInfo};
+use space3d_replication::api::{Assignment, CreateLobbyRequest, LeaderboardRow, PlayerDataEntry, SessionTokens};
 use space3d_replication::client::{ConnectionState, FailReason, Mispredicted, NetClient};
 use space3d_replication::harness::{ClientHandle, ClientSpec, HarnessConfig, NetHarness};
 use space3d_replication::protocol::handshake::{DisconnectCode, RejectCode};
 use space3d_replication::server::{PlayerJoined, PlayerLeft};
 use space3d_replication::{AppReplicationExt, ControlledBy, FromServer, MatchId, NetId, PlayerId, Simulated};
-use space3d_server::game::GameDefinition;
+use space3d_server::config::QueueConfig;
+use space3d_server::game::{GameDefinition, RoomSpec};
 use space3d_server::gs::room::{MatchResult, PlayerDataLoaded, RoomControl, RoomRequest};
 use space3d_server::lifecycle::LifecycleHandle;
 use space3d_server::testing::{TestCluster, TestClusterConfig};
@@ -90,13 +91,15 @@ fn description(changed: bool, aim: bool) -> Vec<u8> {
 /// `save <key> <value>` ask for the player's saved data; `score <board> <score>` submits a score of the sender; `end`
 /// (or `end <winning team>`) ends the match with the sender first and the others second, `end-tie` with the others
 /// first and the sender second; `shut`, `open` and `open?` are whether newcomers are let in; `close <why>` closes the
-/// room; `who` tells the sender's team and rating.
+/// room; `who` tells the sender's team and rating, and `lobby?` whether the room is a lobby's.
 #[derive(Default)]
 struct Room {
     runners: Vec<(u64, u64)>,
     requests: u32,
     /// Each player's team and rating, as they joined.
     who: Vec<(u64, i32, f64)>,
+    mode: String,
+    lobby: u32,
 }
 
 /// Tell everyone `words` in the name of `player`. 1 if it was sent.
@@ -137,7 +140,14 @@ unsafe extern "C" fn room_new(
         if (*info).tick_hz != 60.0 || (*info).max_players == 0 {
             return throw(error, error_room, "a strange room");
         }
-        *room = Box::into_raw(Box::new(Room::default())).cast();
+        let mode = std::slice::from_raw_parts((*info).mode, (*info).mode_len as usize);
+        let mode = String::from_utf8_lossy(mode).into_owned();
+        *room = Box::into_raw(Box::new(Room {
+            mode,
+            lobby: (*info).lobby,
+            ..Default::default()
+        }))
+        .cast();
     }
     0
 }
@@ -347,6 +357,10 @@ unsafe fn results(room: *mut c_void, ctx: *mut c_void, player: u64, words: &str)
     } else if words == "open?" {
         // SAFETY: the context is that of the call that runs.
         say(format!("open {}", unsafe { abi::s3ds_is_open(ctx) }));
+    } else if words == "mode" {
+        say(room.mode.clone());
+    } else if words == "lobby?" {
+        say(format!("lobby {}", room.lobby));
     } else if words == "who" {
         let found = room.who.iter().find(|(id, ..)| *id == player);
         say(found.map_or_else(String::new, |(_, team, rating)| format!("{team} {rating}")));
@@ -401,6 +415,20 @@ fn game() -> CsGame {
 }
 
 fn game_of(protocol: Vec<u8>) -> CsGame {
+    game_with(protocol, &[])
+}
+
+/// The game with the modes that C# names, each with its teams and the players of a team.
+fn game_with(protocol: Vec<u8>, modes: &[(&str, u32, u32)]) -> CsGame {
+    let modes: Vec<ModeEntry> = modes
+        .iter()
+        .map(|(name, teams, team_size)| ModeEntry {
+            name: name.as_ptr(),
+            name_len: name.len() as u32,
+            teams: *teams,
+            team_size: *team_size,
+        })
+        .collect();
     let callbacks = Callbacks {
         size: size_of::<Callbacks>() as u32,
         protocol_len: protocol.len() as u32,
@@ -415,8 +443,10 @@ fn game_of(protocol: Vec<u8>) -> CsGame {
         tick,
         loaded,
         movement,
+        modes: modes.as_ptr(),
+        mode_count: modes.len() as u32,
     };
-    // SAFETY: the protocol lives during the call, and the functions are those above.
+    // SAFETY: the protocol and the modes live during the call, and the functions are those above.
     unsafe { CsGame::new(callbacks) }.expect("a protocol")
 }
 
@@ -559,6 +589,31 @@ mod play;
 #[test]
 fn rooms_are_of_the_mode_play() {
     assert_eq!(game().modes(), ["play"]);
+    let room = game().dev_room_spec();
+    assert_eq!((room.mode.as_str(), room.max_players), ("play", 16));
+}
+
+#[test]
+fn each_mode_of_a_game_is_a_queue_of_its_name() {
+    let modes = [("duel", 2, 1), ("play", 0, 8), ("solo", 0, 1)];
+    let game = game_with(description(false, false), &modes);
+    assert_eq!(game.modes(), ["duel", "play", "solo"]);
+    let queues: Vec<_> = game
+        .queues()
+        .into_iter()
+        .map(|q| (q.name, q.mode, q.teams, q.team_size, q.min_players, q.backfill))
+        .collect();
+    let queue =
+        |name: &str, teams: u16, size: u16, least: u16| (name.to_owned(), name.to_owned(), teams, size, least, false);
+    assert_eq!(
+        queues,
+        [queue("duel", 2, 1, 2), queue("play", 1, 8, 2), queue("solo", 1, 1, 1)]
+    );
+    // The developer's room is of "play", else of the first mode.
+    let room = game.dev_room_spec();
+    assert_eq!((room.mode.as_str(), room.max_players), ("play", 8));
+    let room = game_with(description(false, false), &[("duel", 2, 3)]).dev_room_spec();
+    assert_eq!((room.mode.as_str(), room.max_players), ("duel", 6));
 }
 
 /// What the room asked of the engine since the last look.
@@ -644,7 +699,7 @@ fn the_result_of_a_match_names_the_room_and_its_players_and_shuts_the_room() {
     // Without one of matchmaking, the match gets a number of its own, not the room's: the player service records a
     // number once, and a room can be made again under its number.
     assert_ne!(result.match_id, MatchId(spec.room_id.0));
-    assert_eq!((result.room_id, result.mode.as_str()), (spec.room_id, "dev"));
+    assert_eq!((result.room_id, result.mode.as_str()), (spec.room_id, "play"));
     assert!(result.started_ms > 0 && result.ended_ms >= result.started_ms);
     assert_eq!(result.winner_team, Some(3));
     let lines: Vec<_> = result
@@ -807,6 +862,145 @@ fn a_real_player_service_keeps_the_best_scores_and_rates_a_match_once() {
         matches!(state, ConnectionState::Failed(FailReason::Disconnected(DisconnectCode::RoomClosed, why)) if why == "done for today"),
         "{state:?}"
     );
+}
+
+#[test]
+fn a_room_of_a_lobby_keeps_what_its_mode_says() {
+    let game = game_with(description(false, false), &[("play", 0, 4), ("duel", 2, 1)]);
+    let spec = |mode: &str, max_players: u16, teams: &[&[u64]], match_id: Option<u64>| RoomSpec {
+        mode: mode.into(),
+        max_players,
+        teams: teams
+            .iter()
+            .map(|team| team.iter().map(|&id| PlayerId(id)).collect())
+            .collect(),
+        match_id: match_id.map(MatchId),
+        ..Default::default()
+    };
+    // A lobby's: its members on one team, and no match.
+    assert!(game.validate_spec(&spec("play", 4, &[&[1, 2, 3]], None)).is_ok());
+    // More players than the mode takes, a mode with teams, and one that the game does not have.
+    assert!(game.validate_spec(&spec("play", 5, &[&[1, 2, 3]], None)).is_err());
+    assert!(game.validate_spec(&spec("duel", 2, &[&[1, 2]], None)).is_err());
+    assert!(game.validate_spec(&spec("other", 2, &[&[1, 2]], None)).is_err());
+    // A match's, and a room of quick play.
+    assert!(game.validate_spec(&spec("duel", 2, &[&[1], &[2]], Some(7))).is_ok());
+    assert!(game.validate_spec(&spec("play", 4, &[], None)).is_ok());
+}
+
+#[test]
+fn a_room_of_a_lobby_is_told_so_and_rates_nobody() {
+    let protocol = game().schema().clone();
+    let mut cluster = TestCluster::new(game(), TestClusterConfig::default());
+    let players = ["alice", "bob", "carol"].map(|name| cluster.guest(name));
+    let request = CreateLobbyRequest {
+        mode: "play".into(),
+        max_players: 4,
+        ..Default::default()
+    };
+    let lobby = cluster.api(&players[0]).create_lobby(&request).block();
+    let lobby = lobby.expect("an answer").expect("a lobby");
+    let joined = cluster.api(&players[1]).join_lobby(&lobby.code).block();
+    joined.expect("an answer").expect("in");
+    let started = cluster.api(&players[0]).lobby_action(&lobby.lobby_id, "start").block();
+    started.expect("an answer").expect("started");
+    let tickets = [0, 1].map(|i| {
+        for _ in 0..600 {
+            let seen = cluster.api(&players[i]).poll_lobby(&lobby.lobby_id, 0).block();
+            if let Some(assignment) = seen.expect("an answer").expect("the lobby").assignment {
+                return assignment;
+            }
+            cluster.step();
+        }
+        panic!("no room");
+    });
+    let clients = tickets.map(|ticket| enter(&mut cluster, &protocol, &ticket));
+    connected(&mut cluster, &clients);
+    for client in clients {
+        assert_eq!(hears(&mut cluster, client, "lobby?"), "lobby 1");
+        assert_eq!(hears(&mut cluster, client, "who"), "-1 1500");
+    }
+    // A match that is ended there is recorded, on one team: nobody gains or loses by it.
+    assert_eq!(hears(&mut cluster, clients[0], "end"), "ended 1");
+    let teams = |c: &TestCluster| -> Vec<Option<i64>> {
+        let rows = c
+            .player_service()
+            .db
+            .query("SELECT team FROM match_players", ())
+            .block();
+        rows.expect("an answer").expect("rows")
+    };
+    assert!(
+        cluster.settle(Duration::from_secs(20), |c| teams(c).len() == 2),
+        "not recorded"
+    );
+    assert_eq!(teams(&cluster), [Some(0), Some(0)]);
+    assert_eq!([0, 1].map(|i| rating(&cluster, &players[i])), [1500.0; 2]);
+    // The room of quick play is none of a lobby.
+    let ticket = cluster.quick_play(&players[2], "play").expect("a room");
+    let carol = enter(&mut cluster, &protocol, &ticket);
+    connected(&mut cluster, &[carol]);
+    assert_eq!(hears(&mut cluster, carol, "lobby?"), "lobby 0");
+}
+
+#[test]
+fn quick_play_keeps_out_of_a_matched_room() {
+    let protocol = game().schema().clone();
+    let mut config = TestClusterConfig::default();
+    // Two teams of two that start with two players: a matched room with seats to spare.
+    config.server.matchmaking.queues = vec![QueueConfig {
+        name: "pairs".into(),
+        mode: "play".into(),
+        teams: 2,
+        team_size: 2,
+        min_players: 2,
+        max_wait: Duration::from_secs(1),
+        ..Default::default()
+    }];
+    let mut cluster = TestCluster::new(game(), config);
+    let players = ["alice", "bob", "carol"].map(|name| cluster.guest(name));
+    let matched = cluster.matchmake(&[&players[0], &players[1]], "pairs");
+    assert_eq!(matched[0].room_id, matched[1].room_id);
+    let clients = [0, 1].map(|i| enter(&mut cluster, &protocol, &matched[i]));
+    connected(&mut cluster, &clients);
+    let mut told = clients.map(|client| hears(&mut cluster, client, "who"));
+    told.sort();
+    assert_eq!(told, ["0 1500", "1 1500"]);
+    // The two free seats are the match's.
+    let carol = cluster.quick_play(&players[2], "play").expect("a room");
+    assert_ne!(carol.room_id, matched[0].room_id);
+}
+
+#[test]
+fn a_match_of_a_mode_without_teams_is_free_for_all() {
+    let game = || game_with(description(false, false), &[("ffa", 0, 4), ("coop", 1, 2)]);
+    let protocol = game().schema().clone();
+    let mut config = TestClusterConfig::default();
+    let mut queues = game().queues();
+    queues[0].max_wait = Duration::from_secs(1);
+    config.server.matchmaking.queues = queues;
+    let mut cluster = TestCluster::new(game(), config);
+    let players = ["alice", "bob", "carol"].map(|name| cluster.guest(name));
+    let matched = cluster.matchmake(&[&players[0], &players[1]], "ffa");
+    assert_eq!(matched[0].room_id, matched[1].room_id);
+    let clients = [0, 1].map(|i| enter(&mut cluster, &protocol, &matched[i]));
+    connected(&mut cluster, &clients);
+    // One team for the player service, none for the room.
+    for client in clients {
+        assert_eq!(hears(&mut cluster, client, "who"), "-1 1500");
+        assert_eq!(hears(&mut cluster, client, "mode"), "ffa");
+    }
+    // It is the match's room all the same: quick play opens another.
+    let carol = cluster.quick_play(&players[2], "ffa").expect("a room");
+    assert_ne!(carol.room_id, matched[0].room_id);
+    // The one team of a mode that names it is a team.
+    let others = ["dave", "erin"].map(|name| cluster.guest(name));
+    let matched = cluster.matchmake(&[&others[0], &others[1]], "coop");
+    let clients = [0, 1].map(|i| enter(&mut cluster, &protocol, &matched[i]));
+    connected(&mut cluster, &clients);
+    for client in clients {
+        assert_eq!(hears(&mut cluster, client, "who"), "0 1500");
+    }
 }
 
 #[test]
