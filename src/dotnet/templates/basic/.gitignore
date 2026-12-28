@@ -4,3 +4,5 @@ obj/
 # Keys that sign an app: never in a repository.
 *.keystore
 *.jks
+*.p12
+*.mobileprovision

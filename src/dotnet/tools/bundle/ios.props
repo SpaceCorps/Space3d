@@ -1,0 +1,113 @@
+<Project>
+  <!--
+    How a game in C# becomes an iOS app. The game's ios/Game.iOS.csproj imports this, and `dotnet build ios -c Release`
+    in the game's folder makes the app, on a Mac with Xcode: for the Simulator as it is, for a phone signed with the
+    author's Apple account. It needs the .NET workload `ios`; no Rust.
+
+    The app is the game's code (src/), the files of assets/, the engine, linked into the app's program, and
+    Program.cs, which starts the engine and gives it the game. The game's own Info.plist and PrivacyInfo.xcprivacy,
+    beside its project, say how iOS starts it and what it uses.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- iOS 15: the oldest that .NET 11 allows, and the engine's library is built for it. -->
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <!-- Not under Game or Space3d: a namespace of that name would hide the classes of those names. -->
+    <RootNamespace>Space3dApp</RootNamespace>
+    <!-- The app starts in Program.cs, also when the game's code has a Main of its own. -->
+    <StartupObject>Space3dApp.Program</StartupObject>
+    <!-- The game's code is compiled as game.props compiles it. -->
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS8618</NoWarn>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- So that the trace of what the game throws names the file and the line, as on a desktop. -->
+    <DebugType>embedded</DebugType>
+    <!--
+      For others (-c Release), the symbols name the sources from the game's folder, and say nothing of where that
+      lies: not by Source Link either, which names the folder of the game's repository.
+    -->
+    <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)=space3d/,$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/..'))=.</PathMap>
+    <EnableSourceLink Condition="'$(Configuration)' == 'Release'">false</EnableSourceLink>
+    <!-- On the Simulator too, whose default trims nothing; a phone trims the libraries that say they can be. -->
+    <TrimMode>partial</TrimMode>
+    <!-- What the trimmer warns about is Space3d's own use of reflection, and rooting it (below) keeps what that needs. -->
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <!-- Xcode would pack the game's PNGs in Apple's own form, which the engine cannot read. -->
+    <OptimizePNGs>false</OptimizePNGs>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(MSBuildThisFileDirectory)ios/Space3d.dll;$(MSBuildThisFileDirectory)ios/Space3d.Hosting.dll" />
+    <!-- Classes of a game are found by name, so the library that does it stays whole. -->
+    <TrimmerRootAssembly Include="Space3d" />
+    <Using Include="System;System.Collections.Generic;System.Linq;System.Numerics;Space3d" />
+    <Compile Include="../src/**/*.cs" LinkBase="game" />
+    <Compile Include="$(MSBuildThisFileDirectory)ios/Program.cs" Link="space3d/Program.cs" />
+    <!-- The game's files, under assets in the app's folder, where Program.cs reads them. -->
+    <BundleResource Include="../assets/**/*" LogicalName="assets/%(RecursiveDir)%(Filename)%(Extension)" />
+    <BundleResource Include="$(MSBuildProjectDirectory)/PrivacyInfo.xcprivacy" LogicalName="PrivacyInfo.xcprivacy"
+                    Condition="Exists('$(MSBuildProjectDirectory)/PrivacyInfo.xcprivacy')" />
+    <!-- The engine, as part of the app's program: C# calls it as "__Internal". -->
+    <NativeReference Include="$(MSBuildThisFileDirectory)ios/space3d_dotnet_native.xcframework">
+      <Kind>Static</Kind>
+      <!-- The whole library: C# finds its functions by name at run time, where the linker sees no use of them. -->
+      <ForceLoad>true</ForceLoad>
+      <!-- Those that the engine's crates name (rustc's native-static-libs): tools/build-engine.sh checks them. -->
+      <Frameworks>AudioToolbox AVFAudio CoreAudio CoreFoundation CoreGraphics Foundation Metal QuartzCore Security UIKit</Frameworks>
+      <!-- Rust's standard library needs it; .NET adds it only for Mono. -->
+      <LinkerFlags>-liconv</LinkerFlags>
+    </NativeReference>
+  </ItemGroup>
+
+  <!--
+    Program.cs writes Apple's names with this alias of Microsoft.iOS: with global::, a class of the game named
+    Foundation would be found first, and the app would not build.
+  -->
+  <Target Name="Space3dIosNames" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferencePath Condition="'%(Filename)' == 'Microsoft.iOS'">
+        <Aliases>global,space3d_ios</Aliases>
+      </ReferencePath>
+    </ItemGroup>
+  </Target>
+
+  <!--
+    The zip dates every file 1980. A newer release, unpacked over an older one, would so look older than what was
+    built from that one, and MSBuild would keep the old C# beside the new engine library. So a file dated like that
+    gets the date of now before a build, once, and all that is made from it is made again.
+  -->
+  <Target Name="Space3dNewFiles" BeforeTargets="BeforeBuild">
+    <ItemGroup>
+      <Space3dIosPart Include="$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)ios/**" />
+      <Space3dUnpacked Include="@(Space3dIosPart)" Condition="$([System.String]::Copy('%(ModifiedTime)').StartsWith('19'))" />
+    </ItemGroup>
+    <Touch Files="@(Space3dUnpacked)" ContinueOnError="true" />
+  </Target>
+
+  <!-- What would fail later, with less to say, or end on the device, is an error here. -->
+  <Target Name="Space3dCheck" BeforeTargets="BeforeBuild">
+    <PropertyGroup>
+      <Space3dFor>;$(RuntimeIdentifiers);$(RuntimeIdentifier);</Space3dFor>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)/Info.plist')"
+           Text="There is no Info.plist beside $(MSBuildProjectFile): copy the one of space3d/template/ios." />
+    <Error Condition="$(Space3dFor.Contains(';iossimulator-x64;'))"
+           Text="The engine runs on iPhones and iPads (ios-arm64) and on the Simulator of a Mac with Apple silicon (iossimulator-arm64), not on that of an Intel Mac." />
+    <Error Condition="!Exists('$(MSBuildThisFileDirectory)ios/space3d_dotnet_native.xcframework/Info.plist')"
+           Text="There is no engine library for iOS in $(MSBuildThisFileDirectory)ios: unpack space3d-dotnet-ios.zip there." />
+  </Target>
+
+  <!-- Files of different releases do not belong together: the web part, where it is unpacked too, says its own. -->
+  <Target Name="Space3dOneRelease" BeforeTargets="BeforeBuild"
+          Condition="Exists('$(MSBuildThisFileDirectory)page/bundle.json') And Exists('$(MSBuildThisFileDirectory)ios/bundle.json')">
+    <PropertyGroup>
+      <Space3dPageAbout>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)page/bundle.json'))</Space3dPageAbout>
+      <Space3dPageId>$([System.Text.RegularExpressions.Regex]::Match($(Space3dPageAbout), '&quot;id&quot;:\s*&quot;(\w+)&quot;').Groups[1].Value)</Space3dPageId>
+      <Space3dIosAbout>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)ios/bundle.json'))</Space3dIosAbout>
+      <Space3dIosId>$([System.Text.RegularExpressions.Regex]::Match($(Space3dIosAbout), '&quot;id&quot;:\s*&quot;(\w+)&quot;').Groups[1].Value)</Space3dIosId>
+    </PropertyGroup>
+    <Error Condition="'$(Space3dIosId)' != '' And '$(Space3dIosId)' != '$(Space3dPageId)'"
+           Text="The iOS part in $(MSBuildThisFileDirectory)ios is not of this release of the bundle: unpack space3d-dotnet-ios.zip of the same release there." />
+  </Target>
+</Project>
