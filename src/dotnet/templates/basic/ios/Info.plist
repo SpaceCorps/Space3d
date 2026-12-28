@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!--
+    How iOS starts the game. The identifier, the name and the version are the project's (Game.iOS.csproj), and .NET
+    adds its own. Add what your game needs; leave the scene as it is, for the engine needs it so.
+  -->
+  <key>LSRequiresIPhoneOS</key>
+  <true/>
+  <!-- iPhones (1) and iPads (2). -->
+  <key>UIDeviceFamily</key>
+  <array>
+    <integer>1</integer>
+    <integer>2</integer>
+  </array>
+  <!-- An empty launch screen: without one iOS runs the app letterboxed, at an old size. -->
+  <key>UILaunchScreen</key>
+  <dict/>
+  <!-- The scene life cycle, which the iOS 27 SDK asks for. The delegate is the engine's class. -->
+  <key>UIApplicationSceneManifest</key>
+  <dict>
+    <key>UIApplicationSupportsMultipleScenes</key>
+    <false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+      <key>UIWindowSceneSessionRoleApplication</key>
+      <array>
+        <dict>
+          <key>UISceneConfigurationName</key>
+          <string>Default</string>
+          <key>UISceneDelegateClassName</key>
+          <string>Space3dSceneDelegate</string>
+        </dict>
+      </array>
+    </dict>
+  </dict>
+  <!--
+    The icon: the files of Icons/, found by name. Replace them with yours. With an asset catalog instead (README.md),
+    take these two entries out.
+  -->
+  <key>CFBundleIcons</key>
+  <dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+      <key>CFBundleIconFiles</key>
+      <array>
+        <string>Icon60x60</string>
+      </array>
+    </dict>
+  </dict>
+  <key>CFBundleIcons~ipad</key>
+  <dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+      <key>CFBundleIconFiles</key>
+      <array>
+        <string>Icon60x60</string>
+        <string>Icon76x76</string>
+      </array>
+    </dict>
+  </dict>
+  <key>UIRequiresFullScreen</key>
+  <true/>
+  <key>UIStatusBarHidden</key>
+  <true/>
+  <key>UIViewControllerBasedStatusBarAppearance</key>
+  <false/>
+  <!-- Landscape, either way round. -->
+  <key>UISupportedInterfaceOrientations</key>
+  <array>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+  <key>UISupportedInterfaceOrientations~ipad</key>
+  <array>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+</dict>
+</plist>

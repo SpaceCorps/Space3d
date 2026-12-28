@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The game as an iOS app: `dotnet build ios -c Release` in the game's folder makes it, on a Mac with Xcode
+    (README.md). The bundle says how: ios.props of space3d-dotnet-ios.zip, unpacked beside the rest of the bundle.
+  -->
+  <PropertyGroup>
+    <!-- The iOS SDK that the .NET workload 11.0.101.2 builds with; it wants Xcode 27.3. -->
+    <TargetFramework>net11.0-ios27.3</TargetFramework>
+    <!-- Yours, such as com.yourname.yourgame: the app ID that you register with Apple. -->
+    <ApplicationId>com.example.gemhunt</ApplicationId>
+    <!-- The name under the icon. -->
+    <ApplicationTitle>Gem Hunt</ApplicationTitle>
+    <!-- A whole number that grows with each version you hand out. -->
+    <ApplicationVersion>1</ApplicationVersion>
+  </PropertyGroup>
+  <Import Project="$(Space3dBundle)/ios.props" Condition="Exists('$(Space3dBundle)/ios.props')" />
+  <Target Name="Space3dNoIosPart" BeforeTargets="Restore;BeforeBuild" Condition="!Exists('$(Space3dBundle)/ios.props')">
+    <Error Text="There is no ios.props in $(Space3dBundle): unpack space3d-dotnet-ios.zip of the release into that folder." />
+  </Target>
+</Project>
