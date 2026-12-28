@@ -109,6 +109,24 @@ impl Proc {
         self.child.as_mut()?.try_wait().ok().flatten()
     }
 
+    /// End a `--watched` bot: its standard input ends, and it prints its summary and exits.
+    pub fn release(&mut self) {
+        drop(self.child.as_mut().and_then(|c| c.stdin.take()));
+    }
+
+    /// What a `--watched` bot last said: whether it is connected, how many cubes it sees and how often it has
+    /// connected.
+    pub fn sees(&self) -> Option<(bool, usize, u32)> {
+        let output = self.output();
+        let line = output.lines().rev().find_map(|l| l.split_once("client: sees "))?.1;
+        let mut values = line.split(' ').filter_map(|part| Some(part.split_once('=')?.1));
+        Some((
+            values.next()?.parse().ok()?,
+            values.next()?.parse().ok()?,
+            values.next()?.parse().ok()?,
+        ))
+    }
+
     /// Everything printed so far (stdout and stderr, ANSI colours removed).
     pub fn output(&self) -> String {
         strip_ansi(&self.output.lock().unwrap())
@@ -276,12 +294,14 @@ pub fn server_cmd(dir: &std::path::Path) -> Command {
     cmd
 }
 
-/// A headless bot client playing `seconds` through the player service at `ps`.
-pub fn bot(name: &str, ps: &str, seconds: u32) -> Proc {
+/// A headless bot client playing through the player service at `ps` until [`Proc::release`]: how long that takes is
+/// up to the test, so that a slow machine only takes longer. `--seconds` ends one that nobody releases.
+pub fn bot(name: &str, ps: &str) -> Proc {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_client"));
-    cmd.args(["--headless", "--bot", "--seconds", &seconds.to_string(), "--name", name])
+    cmd.args(["--headless", "--bot", "--watched", "--seconds", "180", "--name", name])
         .args(["--ps", ps])
-        .env("RUST_LOG", "warn");
+        .env("RUST_LOG", "warn")
+        .stdin(Stdio::piped());
     Proc::spawn(name, cmd)
 }
 
