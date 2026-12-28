@@ -53,7 +53,7 @@ def compile_engine(dlss):
     # A single Cargo build picks one version and feature set for the entire SDK.
     result = run([
         "cargo", "rustc", "--profile", "runtime", "--locked", "-p", "space3d-dotnet-native",
-        "--lib", "--crate-type=rlib", "--features", "dlss" if dlss else "sdk",
+        "--lib", "--crate-type=rlib", "--features", "dlss" if dlss else "sdk,tools" if MAC else "sdk",
         "--message-format=json-render-diagnostics",
     ], stdout=subprocess.PIPE)
     paths, native = set(), set()
@@ -80,13 +80,24 @@ def metadata_only(src, dest):
         while h := f.read(60):
             size = int(h[48:58].strip())
             padded = size + size % 2
-            if h.startswith(b"lib.rmeta"):
-                body = f.read(padded)
+            # BSD/Darwin archives store long member names (including
+            # lib.rmeta) in the payload. Keep the original ar header and
+            # padding so that rustc can map the metadata without copying it.
+            name = h[:16].rstrip(b" /")
+            prefix = b""
+            if name.startswith(b"#1/"):
+                count = int(name[3:])
+                if count > size:
+                    raise ValueError(f"Invalid archive member in {src}")
+                prefix = f.read(count)
+                name = prefix.rstrip(b"\0")
+            if name == b"lib.rmeta":
+                body = prefix + f.read(padded - len(prefix))
                 if len(body) != padded:
                     raise ValueError(f"Truncated metadata {src}")
                 dest.write_bytes(magic + h + body)
                 return
-            f.seek(padded, 1)
+            f.seek(padded - len(prefix), 1)
     raise ValueError(f"Missing lib.rmeta in {src}")
 
 

@@ -1,6 +1,7 @@
 //! Rust extension API for the same binary as the stable C exports.
 //! All native extensions are built with the exact compiler in manifest.json.
 
+pub use native::sdk::DLSS_COMPILED;
 pub use native::sdk::engine::*;
 pub use native::sdk::{
     bytemuck, egui, engine, geometry, pipeline, replication, reqwest, serde, serde_json, server, tracing, tracing_log,

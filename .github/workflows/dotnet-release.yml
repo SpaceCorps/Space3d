@@ -72,6 +72,14 @@ jobs:
       - name: Python for the desktop SDK in Debian
         if: matrix.container
         run: apt-get install -y python3
+      - name: Pin the desktop SDK compiler and test the metadata reader
+        if: matrix.part == 'native'
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+          python3 src/scripts/test_runtime.py
       - run: bash src/dotnet/tools/bundle.sh ${{ matrix.part }}
         shell: bash
       - uses: actions/upload-artifact@v7
@@ -278,13 +286,17 @@ jobs:
         with: { path: src/dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
       - name: The Rust SDK, .NET SDK and desktop player carry identical engines
         run: python3 src/dotnet/tools/desktop_runtime.py --verify win-x64 linux-x64 osx-arm64
+      - name: Checksums for individual desktop SDK downloads
+        working-directory: src/dotnet/artifacts/bundle
+        run: |
+          for file in space3d-runtime-*.zip; do sha256sum "$file" > "$file.sha256"; done
       - run: node src/dotnet/tools/pack.mjs sums
       - name: Add the files to the release
         if: needs.which.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.which.outputs.tag }}
-        run: gh release upload "$TAG" src/dotnet/artifacts/bundle/space3d-dotnet-* src/dotnet/artifacts/bundle/space3d-runtime-*.zip --clobber
+        run: gh release upload "$TAG" src/dotnet/artifacts/bundle/space3d-dotnet-* src/dotnet/artifacts/bundle/space3d-runtime-*.zip* --clobber
 
   # The part for iOS, added after the others, with its line in the sums. Its job needs a Mac and an Xcode that the
   # runner's image has as a release candidate only: when one of them is missing, the release has the other parts all

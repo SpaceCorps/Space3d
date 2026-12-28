@@ -21,6 +21,8 @@ sdk = [
     "dep:tracing", "dep:tracing-subscriber", "dep:tracing-log",
 ]
 dlss = ["sdk", "space3d/dlss"]
+# Desktop game authoring tools are part of the Apple silicon SDK.
+tools = ["sdk", "space3d/editor", "space3d/stories"]
 
 [dependencies]
 reqwest = { workspace = true, optional = true }
