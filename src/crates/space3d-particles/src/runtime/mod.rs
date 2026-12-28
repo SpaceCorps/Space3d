@@ -20,7 +20,7 @@ mod tests;
 pub(crate) use alloc::RangeAllocator;
 pub(crate) use layer::{LayerSim, capacity, ring_speed_for, window_ticks};
 pub(crate) use log::{TickLog, WorldAttractor, XformRow};
-pub(crate) use path::Path;
+pub(crate) use path::{FramePaths, Path};
 pub(crate) use ribbon::{RibbonPoint, Track};
 
 use crate::components::{FinishAction, OnRemove, ParticleAttractor, ParticleEmitter};
@@ -747,21 +747,33 @@ impl Runtime {
         }
     }
 
-    /// Conservative world bounds of the particles of layer instance `e` (GPU backend culling;
-    /// the CPU backend measures them): the emitter's path over the life window (its render
-    /// position for local-space layers) grown by [`LayerSim::reach`] and the largest sprite
-    /// (`sprite` world units per unit of size).
-    pub fn entry_bounds(&self, e: &Entry, poses: &[(Vec3, Quat)], sprite: f32, draw_scale: f32) -> (Vec3, Vec3) {
+    /// Same center as entry_center, reusing the history read for culling.
+    pub fn draw_center(&self, paths: &mut FramePaths, e: &Entry, poses: &[(Vec3, Quat)]) -> Vec3 {
+        if e.sim.local {
+            poses.get(e.instance as usize).map_or(Vec3::ZERO, |p| p.0)
+        } else {
+            paths.world(self, e.instance as usize).3
+        }
+    }
+
+    /// Conservative culling box. Several world layers of an emitter use the same path,
+    /// but each has its own reach, size and draw scale. Local layers follow the render pose.
+    #[inline]
+    pub fn entry_bounds(
+        &self,
+        paths: &mut FramePaths,
+        e: &Entry,
+        pose: Vec3,
+        sprite: f32,
+        draw_scale: f32,
+    ) -> (Vec3, Vec3) {
         let i = e.instance as usize;
         let inst = &self.instances[i];
-        let pose = poses.get(i).map_or(inst.pos, |p| p.0);
         let (lo, hi, speed) = if e.sim.local {
             (pose, pose, 0.0)
         } else {
-            match self.paths.get(i).and_then(|p| p.bounds(self.tick)) {
-                Some(b) => b,
-                None => (inst.pos, inst.pos, inst.velocity.length()),
-            }
+            let (lo, hi, speed, _) = paths.world(self, i);
+            (lo, hi, speed)
         };
         let s = &e.sim;
         let size = s.size.0.abs().max(s.size.1.abs()) * draw_scale.abs() * sprite;

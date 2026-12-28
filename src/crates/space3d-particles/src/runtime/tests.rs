@@ -278,9 +278,16 @@ fn entry_bounds_case(
         }
         h.step();
         let poses: Vec<(Vec3, Quat)> = h.rt.instances.iter().map(|i| (i.pos, i.rot)).collect();
+        let mut paths = FramePaths::default();
+        paths.begin();
         for (i, entry) in h.rt.entries.iter().enumerate().filter(|(_, e)| e.live) {
-            let (lo, hi) = h.rt.entry_bounds(entry, &poses, 0.0, h.rt.draw_tint_scale(entry).1);
             let (pp, pr) = poses[entry.instance as usize];
+            let (lo, hi) =
+                h.rt.entry_bounds(&mut paths, entry, pp, 0.0, h.rt.draw_tint_scale(entry).1);
+            prop_assert_eq!(
+                h.rt.draw_center(&mut paths, entry, &poses),
+                h.rt.entry_center(entry, &poses)
+            );
             for (slot, p) in h.alive() {
                 if p.misc[2] != i as u32 || p.pos_age[3] < 0.0 {
                     continue;
