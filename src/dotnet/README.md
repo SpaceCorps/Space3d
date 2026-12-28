@@ -268,6 +268,8 @@ public override void Tick()
   a random secret: on the desktop in `online.db` in the folder `Space3d` of the local application data
   (`SPACE3D_DATA_DIR` names another), on the page in the browser's `localStorage`, which every page of the same origin
   can read, so give a game an origin of its own. There is no password and no recovery: lose the file, lose the account.
+- **Deleting it.** Both app stores require that a player can delete their account in the game, a guest account too:
+  `Net.DeleteAccount`, below.
 - **Name.** `--name` (`?name=`), else the one given to `Net.Connect`, else the account's own (`Guest-` and six
   characters for a new one). `Net.Name` reads it and sets it: the account is renamed at once when signed in, else at the
   next sign-in, and the name set stays over the one given to `Net.Connect` until that gives another one. A room keeps
@@ -281,6 +283,27 @@ public override void Tick()
   that is not seen (a tab behind another, a minimised window), and after 10 seconds without a sign of a player the
   server drops it: when the page is seen again, the player joins again, with its things if the server still keeps them
   (20 seconds), else anew.
+
+### Deleting the account
+
+```csharp
+// After the player said yes to "Delete your account and everything saved with it? This cannot be undone."
+playing = false;   // first stop what calls Net.Connect
+Net.DeleteAccount(
+    deleted: () => Log.Info("your account is deleted"),
+    failed: why => Log.Warn($"your account is not deleted: {why}"));
+```
+
+- **What it does.** The server removes the account's name, saved data, leaderboard rows and match history, the device
+  forgets the account's secret, and the room is left. It signs in by itself, as `Net.Load` does, so it works with a
+  room or without one.
+- **Ask first.** Nothing asks the player: a confirmation is the game's job. There is no undo.
+- **What a game has to stop.** The next `Net.Connect`, load or save makes a new, empty account. A game that writes
+  `if (!Net.Online) Net.Connect();` in `Tick` stops doing that before it deletes, or it has a new account at once.
+- **When it fails** (no server, or the player is banned), `failed` says why, and the account and the secret are as they
+  were. Loads, saves and leaderboards asked for while it is under way fail too.
+- **Without the game.** Google Play also asks for a web page: what the server's operator can do for it, and what the
+  server keeps, is in the [server guide](../docs/server.md#51-deleting-an-account).
 
 ### What is saved
 

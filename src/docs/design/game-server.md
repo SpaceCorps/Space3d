@@ -757,6 +757,7 @@ Game plugins go **after** `ServerReplicationPlugin` and `ClientReplicationPlugin
 | `POST /v1/auth/register`, `/login` | `RegisterRequest` / `PasswordLoginRequest` → `SessionTokens` (feature `password-auth`; argon2id) |
 | `POST /v1/auth/refresh`, `/logout` | `RefreshRequest` → `SessionTokens` / 204 (rotation; reuse revokes the family) |
 | `GET/PATCH /v1/me` | → `Profile` / `UpdateProfileRequest` → `Profile` |
+| `DELETE /v1/me` | → 204: the caller's account and what is stored about it are deleted (server.md §5.1) |
 | `GET/PUT /v1/me/data/{key}` | → `PlayerDataEntry` / `PutPlayerDataRequest` (only `client_writable_keys`) |
 | `POST /v1/matchmaking/tickets`, `GET …/{id}?wait=20`, `DELETE …/{id}` | `MatchmakeRequest` → `MatchmakeResponse`; → `TicketStatus` (`searching` / `found{assignment}` / `expired` / `cancelled`) |
 | `POST /v1/play/quick` | `QuickPlayRequest` → `Assignment` (best open room with seats) |
@@ -767,7 +768,7 @@ Game plugins go **after** `ServerReplicationPlugin` and `ClientReplicationPlugin
 
 - Errors return `ApiError{code, message, retry_after_ms}`.
 - The HTTP body limit is 64 KiB, CORS uses an allowlist, the request rate is limited per IP, and login attempts are limited per IP and per username.
-- **Client:** `services::PlayerServiceClient` (on `space3d_net::Http`, native and web) exposes `login_guest`, `login_password`, `refresh`, `logout`, `me`, `matchmake`, `poll_ticket`, `cancel_ticket`, `quick_play`, `rejoin`, `create_lobby`, `join_lobby` and `leaderboard`. Each returns a pollable `Task`.
+- **Client:** `services::PlayerServiceClient` (on `space3d_net::Http`, native and web) exposes `login_guest`, `login_password`, `refresh`, `logout`, `me`, `matchmake`, `poll_ticket`, `cancel_ticket`, `quick_play`, `rejoin`, `create_lobby`, `join_lobby`, `leaderboard` and `delete_account` (which forgets the device's credentials too). Each returns a pollable `Task`.
 - **Device credentials:** `DeviceCredentials` is persisted with `space3d_db::KvStore` (localStorage on the web).
 
 **Internal endpoints** (fleet token):
@@ -795,7 +796,8 @@ Game plugins go **after** `ServerReplicationPlugin` and `ClientReplicationPlugin
 
 ### 11.4 Storage (`ps/schema.rs`, `ps/store.rs`)
 
-- **Tables:** `accounts`, `refresh_tokens` (hashed; `family`; `rotated`, `revoked`), `player_data` (JSON value, optimistic `version`), `applied_ops` (idempotency), `matches`, `match_players`, `room_checkpoints`, `bans`, `audit_log`. Leaderboards use `space3d_db::Leaderboard`.
+- **Tables:** `accounts`, `refresh_tokens` (hashed; `family`; `rotated`, `revoked`), `player_data` (JSON value, optimistic `version`), `applied_ops` (idempotency), `matches`, `match_players`, `room_checkpoints`, `bans`, `audit_log`, `deleted_accounts`. Leaderboards use `space3d_db::Leaderboard`.
+- **Deleting an account** (`space3d-server-erasure`) is one transaction: the account and its rows go, its id stays in `deleted_accounts`, and whatever arrives for that id later (a token, a room's save or score, a match result) is refused or left out, so nothing comes back.
 - **Every game-server op** runs in one transaction: check `applied_ops`, apply, insert `op_id`. Retries are therefore exactly-once in effect.
 - **Scale envelope:** SQLite in WAL mode on SSD handles thousands of small transactions per second, which covers tens of thousands of CCU. Beyond that, the path is a Postgres `PlayerStore`, a leader-elected matcher and leases in the DB (deferred).
 - **Backups:** `POST /admin/v1/backup` runs `VACUUM INTO`.
@@ -889,6 +891,7 @@ Room stats: `NetServer::room_stats()` returns cumulative `RoomNetStats` counters
 - **Read:** `GET /admin/v1/status | rooms | rooms/{id} | players | config | schema`.
 - **Room actions:** `POST /admin/v1/rooms/{id}/close | rooms/{id}/checkpoint | players/{id}/kick`.
 - **Bans:** `POST /admin/v1/bans` and `DELETE /admin/v1/bans/{id}` (the PS persists the ban and pushes it to GSs).
+- **Accounts:** `DELETE /admin/v1/players/{id}` deletes one on request.
 - **Server actions:** `POST /admin/v1/broadcast | drain | backup`.
 - **Probes:** `GET /metrics`, `/healthz`, `/readyz`.
 

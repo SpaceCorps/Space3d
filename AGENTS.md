@@ -62,6 +62,8 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-server-ops` | Native process lifecycle, clocks, health probes and metrics |
 | `space3d-server-security` | Native server configuration, secrets, room tickets, passwords, rate limits and bans |
 | `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see src/docs/server.md |
+| `space3d-server-erasure` | Deleting a player's account and what is stored about them from the player service's database, in one transaction (native) |
+| `space3d-server-erasure-tests` | tests of account deletion: what goes and stays, that nothing brings it back, bans and running rooms |
 | `space3d-db` | SQLite (rusqlite, native), KV + save slots + migrations, web fallback |
 | `space3d-workflow-templates` | Generate GitHub Actions workflows for game projects without an HTTP client |
 | `space3d-github` | GitHub REST: releases, issues (crash reports), CI templates |
