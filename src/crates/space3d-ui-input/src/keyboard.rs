@@ -1,6 +1,6 @@
 //! Matching physical and layout-dependent platform keys to egui keys.
 
-use space3d_platform::{Input, KeyCode, LogicalKey, NamedKey, is_writing_system_key};
+use space3d_input::{Input, KeyCode, LogicalKey, NamedKey, is_writing_system_key};
 
 /// Map a logical (layout) key to an egui key — the mapping egui-winit uses: characters by
 /// [`egui::Key::from_name`] (`"z"` → `Z`, `"?"` → `Questionmark`), named keys (Enter, arrows,
@@ -95,7 +95,7 @@ pub(super) fn press_key(input: &Input, code: KeyCode) -> Option<egui::Key> {
 
 /// The physical key that sends `key` to egui on the player's current layout when pressed
 /// without modifiers — the inverse of the translation above. Relates egui key reads
-/// (`i.key_pressed(egui::Key::M)`) to physical-key bindings ([`space3d_platform::Binding::Key`],
+/// (`i.key_pressed(egui::Key::M)`) to physical-key bindings ([`space3d_input::Binding::Key`],
 /// [`Input::pressed`]): on AZERTY egui's `M` is `KeyCode::Semicolon`, on Dvorak `G` is
 /// `KeyCode::KeyU`, on QWERTY and QWERTZ it is `KeyCode::KeyM`.
 ///
@@ -107,7 +107,7 @@ pub(super) fn press_key(input: &Input, code: KeyCode) -> Option<egui::Key> {
 /// pressed yet), or no key sends it.
 ///
 /// Cheap enough for every frame: it walks the layout's cached reverse map
-/// ([`KeyboardLayout::key_for_label_matching`](space3d_platform::KeyboardLayout::key_for_label_matching)),
+/// ([`KeyboardLayout::key_for_label_matching`](space3d_input::KeyboardLayout::key_for_label_matching)),
 /// which is rebuilt only when the labels change, and does not allocate otherwise.
 pub fn physical_key_for_egui_key(input: &Input, key: egui::Key) -> Option<KeyCode> {
     // What egui reads for a typed character: `egui_logical_key(&LogicalKey::Character(label))`.

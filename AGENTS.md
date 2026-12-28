@@ -79,6 +79,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-platform` | winit runner: desktop, web, Android, iOS; input |
 | `space3d-metal-sim` | Apple's Simulator only: its Metal aborts on indirect command buffers, which wgpu 31 tries while it opens a device (gfx-rs/wgpu#11504); this makes it answer no, and the renderer calls it |
 | `space3d-ui-theme` | egui density presets, style synchronization and theme previews without the renderer |
+| `space3d-ui-input` | egui event translation, key repeat, IME and pointer cancellation without the renderer |
 | `space3d-ui` | egui integration, debug overlay, profiler |
 | `space3d-editor-model` | Model editing, mesh operations, face picking and offscreen preview without the editor host |
 | `space3d-editor-scene` | Editor scene operations, component access and undo history without the editor host |
@@ -110,6 +111,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-render-post` | post-processing, screen effects and transient texture pool |
 | `space3d-render-lighting` | directional shadow fit, skybox and environment bindings |
 | `space3d-test-image` | image comparisons and PNG I/O without app or renderer dependencies |
+| `space3d-test-input` | input scripts, gesture builders, recording and replay without the headless renderer |
 | `space3d-test` | test harness: headless app, input simulation, golden screenshot diffing |
 | `space3d-dotnet-wire` | games in C#: the memory that Rust and .NET share, written by hand only here |
 | `space3d-dotnet-gen` | games in C#: makes the C#, JavaScript and Markdown files from that layout |

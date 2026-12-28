@@ -6785,18 +6785,17 @@ dependencies = [
 name = "space3d-test"
 version = "0.2.0"
 dependencies = [
- "ron",
  "serde",
  "serde_json",
  "space3d-core",
  "space3d-input",
  "space3d-render",
  "space3d-test-image",
+ "space3d-test-input",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "web-time",
- "winit",
 ]
 
 [[package]]
@@ -6808,6 +6807,20 @@ dependencies = [
  "space3d-core",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "space3d-test-input"
+version = "0.2.0"
+dependencies = [
+ "ron",
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-input",
+ "tempfile",
+ "thiserror 2.0.21",
+ "winit",
 ]
 
 [[package]]
@@ -6832,12 +6845,23 @@ dependencies = [
  "space3d-platform",
  "space3d-render",
  "space3d-stories",
+ "space3d-ui-input",
  "space3d-ui-theme",
  "toml",
  "tracing",
  "tracing-subscriber",
  "tracing-wasm",
  "web-time",
+]
+
+[[package]]
+name = "space3d-ui-input"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+ "space3d-input",
+ "winit",
 ]
 
 [[package]]

@@ -78,7 +78,7 @@ pub mod console;
 mod context;
 pub mod debug;
 mod dock;
-mod input;
+use space3d_ui_input as input;
 mod overlay;
 pub mod profiler;
 mod textures;
