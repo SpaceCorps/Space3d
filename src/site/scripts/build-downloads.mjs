@@ -15,12 +15,16 @@ const names = [
   "space3d-dotnet-starter-win-x64-signed.zip.sha256",
   "space3d-dotnet-win-x64-signed.zip",
   "space3d-dotnet-win-x64-signed.zip.sha256",
+  "space3d-runtime-linux-x64.zip",
+  "space3d-runtime-linux-x64.zip.sha256",
   "space3d-runtime-win-x64-signed.cat",
   "space3d-runtime-win-x64-signed.cat.sha256",
   "space3d-runtime-win-x64-signed.zip",
   "space3d-runtime-win-x64-signed.zip.sha256",
   "space3d-v0.4.0-x86_64-pc-windows-msvc-signed.zip",
   "space3d-v0.4.0-x86_64-pc-windows-msvc-signed.zip.sha256",
+  "space3d-v0.4.0-x86_64-unknown-linux-gnu.tar.gz",
+  "space3d-v0.4.0-x86_64-unknown-linux-gnu.tar.gz.sha256",
 ];
 
 const dir = join(site, "downloads");
