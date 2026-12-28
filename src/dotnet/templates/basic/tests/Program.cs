@@ -39,6 +39,17 @@ Test("A finger moves the player", game =>
     return game.Find("player").Position.X > before.X + 3;
 });
 
+Test("A finger on the pause button stops the ball", game =>
+{
+    game.Finger(game.ButtonCentre("pause")!.Value);
+    game.LiftFinger();
+    game.Step(2);
+    var before = game.Find("player").Position;
+    game.Down(Key.ArrowLeft);
+    game.Step(60);
+    return game.Game<GemHunt>().IsPaused && Vector3.Distance(game.Find("player").Position, before) < 0.1f;
+});
+
 Test("The gate stays shut while gems are missing", game =>
 {
     for (var tick = 0; tick < 600; tick++)

@@ -4,5 +4,7 @@
 //! packet delivery and tick pacing without opening sockets or starting an engine.
 #![warn(missing_docs)]
 
+pub mod priority;
+pub mod stats;
 pub mod time;
 pub mod transport;

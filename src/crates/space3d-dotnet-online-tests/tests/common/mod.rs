@@ -104,6 +104,8 @@ fn config(port: u16, dir: &std::path::Path) -> ServerConfig {
     config.limits.handshakes_per_ip_per_min = 10_000;
     config.player_service.http_rps_per_ip = 10_000;
     config.player_service.login_attempts_per_min = 10_000;
+    // Guests may make themselves an account.
+    config.player_service.password_auth = true;
     config
 }
 

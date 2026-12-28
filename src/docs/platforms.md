@@ -124,7 +124,8 @@ on Android:
 - **Lifecycle**: in the background the surface is dropped and the loop sleeps (no frames, no
   systems); on resume the surface is recreated, meshes and textures survive. What must stop at
   once hangs on `space3d_core::BackgroundHooks` (no frame runs to read an event):
-  `AudioPlugin` pauses everything that plays there and resumes it on return.
+  `AudioPlugin` pauses everything that plays there and resumes it on return. A hook that needs the world too
+  (C# games run their `Paused` this way) goes in with `BackgroundHooks::add_system`.
 - **The activity's end**: when the activity is destroyed (Back, the task swiped away, a
   re-creation `configChanges` does not cover) the runner leaves the loop and
   `android_main_entry` ends the process with `_exit`. winit 0.30 only logs `onDestroy`, whose
@@ -237,7 +238,8 @@ What iOS needed from the engine (all in `space3d-platform` unless said):
   runner turns such insets (`SafeArea::turned_for_landscape`: the top's at both sides, two
   thirds of the bottom's). A guess until a device shows what UIKit answers there.
 - **`UiPlugin::short_side_points`**: a UI scale from the screen's short side, for a UI made for
-  a laptop's window.
+  a laptop's window. With `short_side_only_shrinks` it never goes above the window's own scale,
+  so a tablet keeps the size its system asks for.
 
 The on-screen keyboard's Return arrives from winit as the text "
 " of an unidentified key;

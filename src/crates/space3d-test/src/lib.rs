@@ -22,7 +22,7 @@
 //! # A game testing itself
 //! ```no_run
 //! use space3d_core::prelude::*;
-//! use space3d_platform::{ActionMap, ActionState, Binding, KeyCode};
+//! use space3d_input::{ActionMap, ActionState, Binding, KeyCode};
 //! use space3d_test::prelude::*;
 //!
 //! struct Player;

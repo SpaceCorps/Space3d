@@ -575,16 +575,18 @@ app.add_plugin(ReplicationPlugin::default())        // core.transform (Transform
 
 ### 8.3 Change detection: encode once (`server/change.rs`)
 
-On send ticks (`tick % send_interval == 0`), `server_collect` runs in `Stage::Render`, after all game PostUpdate systems and transform propagation:
+A **send tick** is the tick of an update in which at least `send_interval` ticks have passed since the last one. The dedicated server runs one tick per update, so it sends every `send_interval`-th tick. A room driven by frame time runs none, one or several ticks per update: it sends at most once in each, and never sooner than `send_interval` ticks after the last time.
+
+On send ticks, `server_collect` runs in `Stage::Render`, after all game PostUpdate systems and transform propagation:
 1. Iterate the `Replicated` entities. Assign `NetId`s to new ones. Entities that are gone (or lost `Replicated`) become despawn tombstones.
 2. Encode each present component with its codec, compare with the cached bytes, and update `changed_tick` on a difference.
 3. A presence difference sets `structure_tick` and the `removed` mask.
 
 The result is an `EntityRecord { entity, net_id, present, comps: [CompSlot{kind, changed_tick, bytes}], owner, controller, team, pos, priority }`.
 
-The bytes are copied into every recipient's packet, so there is no per-client re-encoding. Comparing quantized bytes suppresses sub-quantum jitter. `SendRule::Interval(n)` skips encoding between intervals.
+The bytes are copied into every recipient's packet, so there is no per-client re-encoding. Comparing quantized bytes suppresses sub-quantum jitter. A `SendRule::Interval(n)` component is encoded again by the first collect `n` or more ticks after the last one that looked at it.
 
-**`quantize_authoritative`** (on by default for `Predict*` modes) writes the decoded value back into the server component every tick. The client does the same after each predicted tick. Both sides then simulate identical values, and mispredictions are exact byte differences.
+**`quantize_authoritative`** (on by default for `Predict*` modes) writes the decoded value back into the server component every tick. The client does the same after each predicted tick. Both sides then simulate identical values, and mispredictions are exact byte differences. (`server_collect` does it for the last tick of an update, `server_tick` between the ticks of one that runs several.)
 
 ### 8.4 Per-client state, baselines and acks (`server/send.rs`)
 
@@ -714,12 +716,13 @@ PreUpdate
  3 room::commands                  RoomCommand (kick, broadcast, close, drain, checkpoint, joinable, inspect)
 FixedUpdate
  4 replication::server_tick        tick += 1; PlayerInput<I> ← buffer/repeat/neutral; run_sim(Server);
-                                   quantize-authoritative write-back; resume-window expiry → PlayerLeft
+                                   resume-window expiry → PlayerLeft
  5 game FixedUpdate systems        non-predicted rules (AI, spawners, scoring)
 Update                             game logic (reads PlayerJoined / FromClient<M>, NetServer::send)
 PostUpdate                         core::propagate_transforms; (phase 2) lag-comp record
 Render
- 6 replication::server_collect     send ticks: NetIds, tombstones, encode-once, change ticks
+ 6 replication::server_collect     quantize-authoritative write-back; on send ticks: NetIds, tombstones,
+                                   encode-once, change ticks
  7 replication::server_send        send ticks: per client flow control → interest → priority/budget →
                                    Data packet(s) → LinkTx::send (rayon above 32 clients)
 Last
@@ -1048,7 +1051,7 @@ All changes are additive; the §18.1 contract is unchanged.
   - `ps::FleetHub::add_local(peer)` attaches more in-process game servers.
   - `gs::shard::rebuild_crashed` is shared by the shard threads and `TestCluster`.
 - **Fleet registry:** a `Register` from a known `server_id` orphans that server's reported rooms until its next heartbeat lists them again. A restarted pod with a stable id therefore leaves its lost rooms eligible for rejoin and restore, while a link blip is healed by the next heartbeat. Orphaned rooms are never forgotten because a heartbeat omits them.
-- **`services.rs`:** the client refreshes tokens automatically when the access token expires within 30 s. A rejected refresh ends the local session. Beyond the listed calls it also offers `register`, `update_profile`, `get_data`/`put_data`, `poll_lobby`, `lobby_action`, `leaderboard_me`, `status`, `set_session`, and `OnlineError::{status, code, retry_after_ms, is_retryable}`.
+- **`services.rs`:** the client refreshes tokens automatically when the access token expires within 30 s (at most once a minute) and when a call gets `401`, which it then sends once more. One refresh runs at a time, the calls that were under way meanwhile take what it brought, and the HTTP client's retries never send it again. After an error that is not a rejection the session keeps its token and the next refresh sends it again, as the client cannot tell whether the service took it. A call is never sent with the token of another player than the one signed in when it was made. A rejected refresh ends the local session. Beyond the listed calls it also offers `register`, `update_profile`, `get_data`/`put_data`, `poll_lobby`, `lobby_action`, `leaderboard_me`, `status`, `set_session`, and `OnlineError::{status, code, retry_after_ms, is_retryable}`.
 - **`loadtest`:** `LoadTestConfig::{from_args, try_from_args}` (clap) plus `parse_histogram` and `histogram_quantile`, which compute the tick p99 from `/metrics` scrapes taken before and after the run.
 - **Restored state reaches clients (resolved in the integration pass):** `full_state::restore` pre-maps `NetId`s; `server::change` now adopts pre-mapped entities on its first collect (records re-sorted by `NetId`, pre-mapped entities despawned before that collect are forgotten). The crash and server-loss tests in `tests/cluster.rs` check what clients see and are no longer ignored.
 

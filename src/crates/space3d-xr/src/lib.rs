@@ -4,7 +4,7 @@
 //! [`XrPlugin`] spawns one camera per eye, each rendering with the existing renderer into its
 //! own render target, and drives them from the head pose every frame. Controllers move the
 //! entities tagged [`XrController`], and their buttons and sticks arrive as a virtual gamepad
-//! ([`XR_GAMEPAD_ID`]) in `space3d_platform::Input`, so `ActionMap` bindings work unchanged.
+//! ([`XR_GAMEPAD_ID`]) in `space3d_input::Input`, so `ActionMap` bindings work unchanged.
 //!
 //! Backends ([`XrBackendKind`]):
 //! * **OpenXR** (desktop, feature `openxr`): the Khronos loader and whatever runtime the PC
@@ -50,10 +50,10 @@ pub use webxr::{WebXrStatus, end_webxr_session, request_webxr_session, webxr_sup
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use space3d_core::prelude::*;
 use space3d_core::{AppExit, Events};
-use space3d_platform::{GamepadAxis, GamepadButton, Input};
+use space3d_input::{GamepadAxis, GamepadButton, Input};
 use space3d_render::{Camera3d, Projection, RenderAssets, RenderTarget, Renderer, TextureHandle};
 
-/// Gamepad id of the XR controllers in `space3d_platform::Input` (`"XR\0\0"`). Both hands share
+/// Gamepad id of the XR controllers in `space3d_input::Input` (`"XR\0\0"`). Both hands share
 /// one virtual pad, laid out like a gamepad (see [`XrPlugin`]).
 pub const XR_GAMEPAD_ID: u32 = 0x5852_0000;
 

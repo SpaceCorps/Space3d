@@ -17,7 +17,9 @@ public sealed unsafe class TestGame : IDisposable
     nint app;
     readonly GCHandle self;
     readonly Session session;
-    System.Numerics.Vector2? finger;
+    /// <summary>Where each finger on the screen is.</summary>
+    readonly Dictionary<int, System.Numerics.Vector2> fingers = [];
+    bool touchAsMouse;
 
     /// <summary>A game with the files in the folder <c>assets</c> of its own folder.</summary>
     public TestGame(Assembly game, string folder, uint seed = 1) : this(game, Files(folder), seed) { }
@@ -88,23 +90,64 @@ public sealed unsafe class TestGame : IDisposable
         return Native.s3d_step(App, (uint)ticks) != 0;
     }
 
+    /// <summary>The app leaves the screen, as a phone's does: <see cref="Space3d.Game.Paused"/> runs, and no tick.</summary>
+    public void Pause() => Away(1);
+    /// <summary>The app comes back: <see cref="Space3d.Game.Resumed"/> runs.</summary>
+    public void Resume() => Away(0);
+    /// <summary>The game asked to be closed with <see cref="Space3d.App.Quit"/>.</summary>
+    public bool QuitAsked => Playing.QuitAsked;
+
+    void Away(uint away)
+    {
+        using var turn = Turn.EnterScope();
+        Native.s3d_background(App, away);
+    }
+
+    /// <summary>
+    /// The middle of the button that <see cref="Space3d.Input.ScreenButton"/> put on the screen, in pixels of a
+    /// picture of 1280 by 720; null until a tick has placed it.
+    /// </summary>
+    public System.Numerics.Vector2? ButtonCentre(string name)
+    {
+        var at = stackalloc float[2];
+        if (Native.s3d_button(App, (uint)Playing.Action(name, false), at) == 0) return null;
+        return new System.Numerics.Vector2(at[0], at[1]);
+    }
+
     public void Down(Key key) => Press(key, 1);
     public void Up(Key key) => Press(key, 0);
 
     /// <summary>Move the mouse. In pixels from the top left of a picture of 1280 by 720.</summary>
     public void Mouse(System.Numerics.Vector2 at) => Native.s3d_mouse(App, at.X, at.Y);
 
-    /// <summary>Put a finger on the screen, or move the one that is there. In pixels; up is -Y.</summary>
-    public void Finger(System.Numerics.Vector2 at)
+    /// <summary>
+    /// A finger is the mouse too (<see cref="Key.MouseLeft"/>, <see cref="Space3d.Input.Mouse"/>), as in a phone's
+    /// app, but not one on a button of <see cref="Space3d.Input.ScreenButton"/>. Off, as on a desktop, until it is
+    /// set.
+    /// </summary>
+    public bool TouchAsMouse
     {
-        Native.s3d_finger(app, finger == null ? 0u : 1u, at.X, at.Y);
-        finger = at;
+        get => touchAsMouse;
+        set
+        {
+            Native.s3d_touch_mouse(App, value ? 1u : 0u);
+            touchAsMouse = value;
+        }
     }
 
-    public void LiftFinger()
+    /// <summary>
+    /// Put a finger on the screen, or move it if it is there. In pixels; up is -Y. Each <paramref name="number"/> is
+    /// another finger.
+    /// </summary>
+    public void Finger(System.Numerics.Vector2 at, int number = 0)
     {
-        if (finger is { } at) Native.s3d_finger(app, 2, at.X, at.Y);
-        finger = null;
+        Native.s3d_finger(App, (uint)number, fingers.ContainsKey(number) ? 1u : 0u, at.X, at.Y);
+        fingers[number] = at;
+    }
+
+    public void LiftFinger(int number = 0)
+    {
+        if (fingers.Remove(number, out var at)) Native.s3d_finger(App, (uint)number, 2, at.X, at.Y);
     }
 
     void Press(Key key, uint down)

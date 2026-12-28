@@ -1,7 +1,7 @@
 //! Rate limiting with injected time (deterministic in tests).
 
 use super::netaddr::rate_key;
-pub use space3d_replication::server::receive::TokenBucket;
+pub use space3d_server_admission::TokenBucket;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use std::net::IpAddr;

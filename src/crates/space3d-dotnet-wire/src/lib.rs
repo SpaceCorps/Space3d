@@ -124,6 +124,9 @@ block! {
         width: f32,
         /// How high it is.
         height: f32,
+        /// [`APP_RUNS`] on a tick. With [`APP_PAUSED`] or [`APP_RESUMED`] the rules run for that news alone: no
+        /// tick.
+        app_state: u32,
     }
 }
 
@@ -301,6 +304,13 @@ numbers! {
         /// Where a text stands on the screen.
         CORNER_CENTRE = 4,
 
+        /// The rules run for a tick.
+        APP_RUNS = 0,
+        /// The app left the screen, as on a phone: no tick comes until it is back.
+        APP_PAUSED = 1,
+        /// The app is back.
+        APP_RESUMED = 2,
+
         /// The connection of a multiplayer game: not connected.
         NET_OFFLINE = 0,
         /// Connecting, or the things of the room are still coming.
@@ -446,6 +456,10 @@ ops! {
     NET_READY = 23, "ready u32";
     /// In a lobby that the player hosts: start it, so that everyone goes into one room. Elsewhere it does nothing.
     NET_START_LOBBY = 24, "";
+    /// Put a button on the screen for an action, or change it; an empty label takes it away.
+    SCREEN_BUTTON = 25, "action u32, corner u32, label text";
+    /// Close the window, or on Android the app. An iPhone app and a web page stay.
+    QUIT = 26, "";
 
     /// What a scene file holds. It can be longer than one answer: ask again from where the last one ended.
     DESCRIBE = 64, "path text, from u32 -> length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))";

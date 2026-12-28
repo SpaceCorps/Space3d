@@ -1,6 +1,6 @@
 //! Every `KeyCode` variant of winit 0.30 (used by the input recorder to detect single-frame taps).
 
-use space3d_platform::KeyCode;
+use space3d_input::KeyCode;
 
 /// All keyboard key codes, in declaration order.
 #[rustfmt::skip]
