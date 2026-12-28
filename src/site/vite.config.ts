@@ -22,7 +22,7 @@ try {
 // scripts/build-pricing.mjs: pricing/index.html (a designed page, not markdown).
 const contentPages: string[] = [];
 try {
-  for (const name of [...readdirSync(join(root, "content", "pages")).map((f) => f.replace(/\.md$/, "")), "pricing"]) {
+  for (const name of [...readdirSync(join(root, "content", "pages")).map((f) => f.replace(/\.md$/, "")), "pricing", "downloads"]) {
     try {
       statSync(join(root, name, "index.html"));
       contentPages.push(name);

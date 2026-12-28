@@ -1,0 +1,132 @@
+const repo = "https://github.com/SpaceCorps/Space3d";
+const platforms = [
+  ["Windows", "pc-windows-msvc", "win-x64"],
+  ["macOS", "apple-darwin", "osx-arm64"],
+  ["Linux", "unknown-linux-gnu", "linux-x64"],
+];
+const arrow =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>';
+
+// Only construct links to known Space3d artifacts. Never render remote markup or URLs.
+export function releaseData({ tag_name: tag, assets, draft, prerelease }) {
+  if (
+    draft ||
+    prerelease ||
+    typeof tag !== "string" ||
+    !/^v\d+\.\d+\.\d+$/.test(tag) ||
+    !Array.isArray(assets)
+  )
+    return null;
+  const names = assets.filter((a) => a.state === "uploaded" && a.size > 0).map((a) => a.name);
+  return { tag, names };
+}
+
+export function desktop(ua, hints = {}) {
+  if (/Android|iPhone|iPad|Mobile/i.test(ua) || hints.bitness === "32") return null;
+  const os = /Windows/.test(ua)
+    ? "Windows"
+    : /Macintosh/.test(ua)
+      ? "macOS"
+      : /Linux/.test(ua)
+        ? "Linux"
+        : null;
+  if (!os) return null;
+  // Safari reports Intel on Apple Silicon. Keep both choices when the CPU is unknown.
+  const arm = hints.architecture === "arm" || /aarch64|arm64/i.test(ua);
+  const x64 = hints.architecture === "x86" || (os !== "macOS" && /x86_64|Win64|x64/i.test(ua));
+  return { os, cpu: arm ? "ARM64" : x64 ? "x64" : null };
+}
+
+export function downloads({ tag, names }, device) {
+  const available = new Set(names);
+  const url = (name) => repo + "/releases/download/" + tag + "/" + name;
+  const notes = repo + "/releases/tag/" + tag;
+  const docs = repo + "/blob/" + tag + "/src/dotnet/README.md";
+  const signed = (name) => name.replace(/\.zip$/, "-signed.zip");
+  const file = (os, name) => (os === "Windows" ? signed(name) : name);
+  const link = (name, label, title, primary = false) =>
+    `<a class="btn${primary ? "" : " o sm"}" href="${url(name)}" aria-label="${title}">${arrow}${label}</a>`;
+  let recommended = "";
+  const rust = platforms
+    .map(([os, triple]) => {
+      const choices = [
+        ["x86_64", "x64"],
+        ["aarch64", "ARM64"],
+      ]
+        .map(([arch, cpu]) => {
+          const ext = os === "Windows" ? "zip" : "tar.gz";
+          const name = file(os, `space3d-${tag}-${arch}-${triple}.${ext}`);
+          if (!available.has(name)) return "";
+          const title = `Download Space3d CLI for ${os} ${cpu}`;
+          if (device?.os === os && device.cpu === cpu)
+            recommended = link(name, `Download for ${os} · ${cpu}`, title, true);
+          return link(name, cpu, title);
+        })
+        .join("");
+      const detail = os === "Windows" ? "Signed ZIP" : os === "macOS" ? "tar.gz" : "GNU · tar.gz";
+      return `<div class="dl-platform"><h3>${os}</h3><span>${choices ? detail : "Build from source"}</span>
+      <div class="dl-actions">${choices || '<a href="' + notes + '">Install with Cargo ↗</a>'}</div></div>`;
+    })
+    .join("");
+
+  const rows = platforms
+    .map(([os, , rid]) => {
+      const apps = [
+        ["starter-", "Starter kit"],
+        ["", "Test SDK"],
+        ["player-", "Player"],
+        ["server-", "Server"],
+      ]
+        .map(([part, label]) => {
+          const name = file(os, `space3d-dotnet-${part}${rid}.zip`);
+          return available.has(name) ? link(name, label, `Download .NET ${label} for ${rid}`) : "";
+        })
+        .join("");
+      if (!apps) return "";
+      return `<div class="dl-row"><h3>${os} <span>${rid.endsWith("arm64") ? "ARM64" : "x64"}${os === "Windows" ? " · Signed" : ""}</span></h3><div class="dl-actions">${apps}</div></div>`;
+    })
+    .join("");
+  const other = [
+    ["web.tar.zst", "Web"],
+    ["android.zip", "Android"],
+    ["ios.zip", "iOS"],
+  ]
+    .map(([suffix, label]) => {
+      const name = "space3d-dotnet-" + suffix;
+      return available.has(name) ? link(name, label, "Download .NET for " + label) : "";
+    })
+    .join("");
+  const sums = names.filter(
+    (n) =>
+      typeof n === "string" &&
+      n.endsWith("-signed.zip.sha256") &&
+      available.has(n.slice(0, -7)) &&
+      (/^space3d-v\d+\.\d+\.\d+-(x86_64|aarch64)-pc-windows-msvc-signed\.zip\.sha256$/.test(n) ||
+        /^space3d-dotnet-(starter-|player-|server-)?win-x64-signed\.zip\.sha256$/.test(n)),
+  );
+  return `<header class="dl-banner">
+    <a class="dl-release" href="${notes}">${tag} &nbsp; / &nbsp; Release notes ↗</a>
+    <h1>Download Space3d</h1>
+    <p>Build a game in Rust or C#.</p>
+    ${recommended || '<a class="btn" href="#rust">Choose your platform ↓</a>'}
+    <a class="dl-skip" href="#dotnet">.NET downloads ↓</a>
+  </header>
+  <section id="rust"><h2>Native Rust</h2>
+    <p>Unpack the CLI, add it to your PATH and run <code>space3d doctor</code> to check your Rust setup. <a href="/cli/">CLI guide ↗</a></p>
+    <div class="dl-platforms">${rust}</div>
+  </section>
+  <section id="dotnet"><h2>.NET wrapper <span class="tag">Preview</span></h2>
+    <p>Use the Rust engine from C# with .NET 11. ${available.has("space3d-dotnet-starter-win-x64-signed.zip") ? "The Windows starter kit includes a game, the desktop player and tests." : "Choose the source archive or a prebuilt bundle for your platform."} <a href="${docs}">C# setup ↗</a></p>
+    ${rows}
+    ${other ? '<div class="dl-row"><h3>Web &amp; mobile</h3><div class="dl-actions">' + other + "</div></div>" : ""}
+    <div class="dl-row"><h3>Source <span>All platforms</span></h3><a class="btn o sm" href="${repo}/archive/refs/tags/${tag}.zip">${arrow}Engine &amp; wrapper</a></div>
+    <p>${available.has("space3d-dotnet-web.tar.zst") ? "For individual bundles, start with Web for the template and references, then add your platform’s tools." : "Use bundles from the same release."} <a href="${notes}">See all available files ↗</a></p>
+  </section>
+  <details class="dl-verify"><summary>Signatures and SHA-256 checksums</summary>
+    <p>Windows downloads on this page include binaries signed by SpaceCorps Technology AB. Check the publisher in the file’s Digital Signatures tab. Compare each archive’s SHA-256 hash with its matching checksum.</p>
+    ${[...sums, "SHA256SUMS", "space3d-dotnet-SHA256SUMS"]
+      .filter((n) => available.has(n))
+      .map((n) => `<a href="${url(n)}">${n}</a>`)
+      .join("")}
+  </details>`;
+}

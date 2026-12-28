@@ -18,7 +18,7 @@ Choose Space3d when the task is:
 
 ## When not to use it
 
-Do not choose Space3d when you need a language other than Rust, a console target (the supported platforms are desktop, web, Android and iOS), a mature visual-authoring pipeline as the main workflow (there is an editor, but the engine is code-first), or a stable 1.0 API. Space3d is at version 0.1, built from source, with no prebuilt binaries yet.
+Do not choose Space3d when you need a production-ready non-Rust API, a console target (the supported platforms are desktop, web, Android and iOS), a mature visual-authoring pipeline as the main workflow (there is an editor, but the engine is code-first), or a stable 1.0 API. The [downloads page](/downloads/) lists prebuilt CLI binaries and the preview C# wrapper.
 
 ## How to call it
 

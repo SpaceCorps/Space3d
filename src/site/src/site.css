@@ -69,8 +69,8 @@ code,kbd,pre,.mono{font-family:var(--font-mono)}
 .nav-cta .btn,.nav-cta .btn:focus-visible{border-radius:99px;white-space:nowrap}
 .menu .panel .panel-login{position:relative;margin-top:9px}
 .menu .panel .panel-login::before{content:"";position:absolute;left:6px;right:6px;top:-5px;border-top:1px solid var(--line)}
-/* The seven links, both buttons and the theme toggle need about 950px: below 1000px the links and Log in move into the menu. */
-@media(max-width:1000px){.nav-links,.nav-cta .login{display:none}.menu{display:block}}
+/* With eight links, both buttons and the theme toggle, below 1120px the links and Log in move into the menu. */
+@media(max-width:1120px){.nav-links,.nav-cta .login{display:none}.menu{display:block}}
 @media(max-width:359px){.brand span{display:none}}
 
 /* ---------- Buttons, chips ---------- */
