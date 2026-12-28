@@ -339,9 +339,17 @@ try {
     const joins = (name) => Math.max(0, ...[...server.said().matchAll(new RegExp(`arena: ${name} has joined (\\d+) times`, "g"))].map((found) => Number(found[1])));
     const counted = names.map(joins);
     if (counted.includes(0)) throw new Error("the room counted no joins");
-    // The room's scores go to the player service after its tick, and the next run reads the board at once: give them
-    // the time to arrive.
-    await sleep(3000);
+    // The room's scores go to the player service after its tick, and the next run reads the board once, at its start:
+    // wait until both are on it.
+    await until("each player's score was on the leaderboard", async () => {
+      try {
+        const top = await fetch(`http://127.0.0.1:${port}/v1/leaderboards/arena.greetings`, { signal: AbortSignal.timeout(2000) });
+        const rows = top.ok ? await top.json() : [];
+        return names.every((name) => rows.some((row) => row.display_name === name));
+      } catch {
+        return false;
+      }
+    }, 60, [server]);
     const again = [];
     if (chrome) {
       const mark = chrome.lines.length;
