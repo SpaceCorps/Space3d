@@ -146,6 +146,8 @@ pub trait PlayerStore: Send + Sync + 'static {
         expires_ms: i64,
         now_ms: i64,
     ) -> Task<Result<Rotation, StoreError>>;
+    /// Whose refresh token this is while it can be rotated (not used, revoked or expired). Changes nothing.
+    fn refresh_owner(&self, token_hash: [u8; 32], now_ms: i64) -> Task<Result<Option<PlayerId>, StoreError>>;
     /// Delete `player`'s account and what is stored about them in one transaction ([`space3d_server_erasure`]).
     /// `actor` (who asked) goes to the audit log.
     fn delete_account(&self, player: PlayerId, actor: String, now_ms: i64) -> Task<Result<Erased, StoreError>>;

@@ -4,4 +4,5 @@
 mod account;
 mod ban;
 mod harness;
+mod refresh;
 mod room;

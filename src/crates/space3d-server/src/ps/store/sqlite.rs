@@ -279,6 +279,19 @@ impl PlayerStore for SqliteStore {
         })
     }
 
+    fn refresh_owner(&self, token_hash: [u8; 32], now_ms: i64) -> Task<Result<Option<PlayerId>, StoreError>> {
+        self.tx(move |c| {
+            Ok(c.prepare_cached(
+                "SELECT account_id FROM refresh_tokens
+                 WHERE token_hash = ?1 AND rotated = 0 AND revoked = 0 AND expires_ms > ?2",
+            )?
+            .query_row(params![&token_hash[..], now_ms], |r| {
+                Ok(PlayerId(r.get::<_, i64>(0)? as u64))
+            })
+            .optional()?)
+        })
+    }
+
     fn delete_account(&self, player: PlayerId, actor: String, now_ms: i64) -> Task<Result<Erased, StoreError>> {
         self.tx(move |c| Ok(space3d_server_erasure::erase(c, player, &actor, now_ms)?))
     }

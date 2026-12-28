@@ -9,7 +9,7 @@ use space3d_replication::services::{DeviceCredentials, OnlineError};
 use space3d_server::clock::UnixClock;
 
 /// Ban `player` through the admin API; the ban's id.
-fn ban(ps: &Ps, player: PlayerId, duration_s: Option<u64>) -> u64 {
+pub fn ban(ps: &Ps, player: PlayerId, duration_s: Option<u64>) -> u64 {
     let body = json!({ "player": player, "duration_s": duration_s, "reason": "cheating" });
     let (status, body) = ps.admin(Method::POST, "/admin/v1/bans", Some(body));
     assert_eq!(status, 201, "{body}");

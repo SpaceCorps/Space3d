@@ -406,8 +406,11 @@ pub async fn refresh(
         return Err(limited(15_000));
     }
     let old = sha256(req.refresh_token.as_bytes());
-    let (token, new) = new_refresh_token();
     let now = svc.now_ms();
+    // The account and its bans are read before the token is rotated, so that a read that fails, or a ban, leaves the
+    // token unused: a token that is rotated and not answered costs the session.
+    let account = refreshing_account(svc, old, now).await?;
+    let (token, new) = new_refresh_token();
     let exp = now + svc.config.player_service.refresh_ttl.as_millis() as i64;
     let rotation = svc
         .store
@@ -417,16 +420,9 @@ pub async fn refresh(
         .ok_or_else(|| api_err(500, "internal", "worker gone"))?
         .map_err(store_err)?;
     match rotation {
-        Rotation::Rotated { player, family } => {
-            let account = svc
-                .store
-                .account(player)
-                .wait()
-                .await
-                .ok_or_else(|| api_err(500, "internal", "worker gone"))?
-                .map_err(store_err)?
-                .ok_or_else(|| api_err(401, "unauthorized", "account gone"))?;
-            check_banned(svc, &account)?;
+        Rotation::Rotated { family, .. } => {
+            // Only a token that had an owner above can be rotated.
+            let account = account.ok_or_else(|| api_err(500, "internal", "a token without an owner"))?;
             if svc.is_revoked(&family) {
                 return Err(api_err(401, "unauthorized", "session revoked"));
             }
@@ -455,6 +451,22 @@ pub async fn refresh(
             Err(api_err(401, "unauthorized", "invalid refresh token"))
         }
     }
+}
+
+/// The account of a refresh token that can be rotated, unless it is banned. `None` for a token that is used, revoked,
+/// expired or unknown: the rotation says which, and revokes the family of one that is used twice.
+async fn refreshing_account(svc: &PlayerService, token_hash: [u8; 32], now: i64) -> Result<Option<Account>, ApiErr> {
+    let gone = || api_err(500, "internal", "worker gone");
+    let owner = svc.store.refresh_owner(token_hash, now).wait().await.ok_or_else(gone)?;
+    let Some(player) = owner.map_err(store_err)? else {
+        return Ok(None);
+    };
+    let account = svc.store.account(player).wait().await.ok_or_else(gone)?;
+    let account = account
+        .map_err(store_err)?
+        .ok_or_else(|| api_err(401, "unauthorized", "account gone"))?;
+    check_banned(svc, &account)?;
+    Ok(Some(account))
 }
 
 /// `POST /v1/auth/logout`: revoke the refresh token's family.
