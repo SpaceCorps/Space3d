@@ -176,11 +176,68 @@ template's app on a running x86_64 emulator and checks the pictures; start that 
 SwiftShader (emulator 37.2) only one of the first frames reaches the screen. CI does all of this from the zip alone
 (`dotnet-android.yml`).
 
-## On iOS (a first proof)
+## On iOS
 
-Not a way to ship a game yet. `src/Space3d.iOS` is Gem Hunt as an app: the engine is a static library linked into the
-app's program, and C#'s `Main` runs the game as the desktop player does, while the engine's loop starts UIKit. It needs
-a Mac with Xcode 27.3 and the .NET workload `ios`. From the repository:
+A game made from the template also becomes an app for iPhones and iPads (iOS 15 and newer), and for the Simulator of a
+Mac with Apple silicon. It is the same C#: the engine's library is linked into the app, and `Program.cs` runs the game as
+the desktop player does. Releases after 0.2.0 bring what it takes as `space3d-dotnet-ios.zip`: the engine as an
+XCFramework, `Space3d.dll` and `Space3d.Hosting.dll`, `ios.props` (how a game becomes an app), `Program.cs` and the
+template.
+
+On the Mac you need the .NET SDK 11, its iOS workload, and Xcode 27.3 with an iOS Simulator; no Rust.
+
+```bash
+sudo dotnet workload install ios --version 11.0.101.2   # once; without sudo where .NET is in your home folder
+
+mkdir -p my-game/space3d && cd my-game
+unzip -qo ../space3d-dotnet-ios.zip -d space3d          # beside the other parts of the same release, if you have them
+cp -r space3d/template/. .                              # Gem Hunt, to start from
+dotnet build ios -c Release -p:RuntimeIdentifier=iossimulator-arm64
+```
+
+A game that you have already, made from the template, needs only the app's folder: unpack the zip into its `space3d`
+in the same way, and `cp -r space3d/template/ios .`, which changes none of its files. The app is called Gem Hunt, with
+the ID `com.example.gemhunt`, until you change that in `ios/Game.iOS.csproj`. `ios/Info.plist` says how iOS starts it
+(in landscape, either way round) and `ios/PrivacyInfo.xcprivacy` what it says about privacy.
+
+To run it on a simulator, with Apple's tools:
+
+```bash
+open -a Simulator                       # and start an iPhone in it, if none runs
+xcrun simctl install booted ios/bin/Release/net11.0-ios27.3/iossimulator-arm64/Game.iOS.app
+SIMCTL_CHILD_CFLOG_FORCE_STDERR=1 xcrun simctl launch --console-pty booted com.example.gemhunt
+```
+
+The last command shows what the app writes, until you stop it. What the game throws is shown over the picture too.
+
+An iPhone or iPad takes an app only when it is signed with the certificate and provisioning profile of an Apple account,
+which the bundle cannot bring. Without them, `dotnet build ios -c Release -p:RuntimeIdentifier=ios-arm64
+-p:EnableCodeSigning=false` shows that the app builds for them, and no more. With your own Apple account, you still have
+to do this, none of which has been tried here:
+
+1. Join the [Apple Developer Program](https://developer.apple.com/programs/) (paid, by the year).
+2. Change `com.example.gemhunt` to an ID of your own, and register it in your account.
+3. Make a certificate and a provisioning profile for that ID: a development one (with the phone's ID in it) for your own
+   iPhone, an Apple Distribution one for TestFlight and the App Store.
+4. Give the app an icon, an asset catalog with an `AppIcon`: the template has none, and the App Store wants one.
+5. Make the `.ipa` (it lands in `ios/bin/Release/net11.0-ios27.3/ios-arm64/publish/`), upload it to App Store Connect
+   with Apple's Transporter, and hand it out with TestFlight or send it to review:
+
+   ```bash
+   dotnet publish ios -c Release -p:RuntimeIdentifier=ios-arm64 -p:ArchiveOnBuild=true \
+     -p:CodesignKey="Apple Distribution: <your name> (<team>)" -p:CodesignProvision="<the profile's name>"
+   ```
+
+6. Answer App Store Connect's questions on privacy and encryption (the engine brings its own TLS, for multiplayer).
+   `ios/PrivacyInfo.xcprivacy` gives the reasons that .NET needs; the engine's own use of Apple's APIs has not been
+   checked against it. Add what your game and its packages use.
+
+No iPhone or iPad has run a game yet, and touch is untested there.
+
+From the repository, with Rust, on a Mac: `bash tools/bundle.sh ios` makes the zip in `artifacts/bundle`, and
+`bash tools/check-app.sh <app>` checks what a built app has in it. CI does both, and from the zip alone builds the
+template's app and plays it on a simulator (`dotnet-ios.yml`). `src/Space3d.iOS`, the first proof, builds Gem Hunt
+from the repository's own projects (CI no longer builds it):
 
 ```bash
 dotnet workload install ios --version 11.0.101.2
@@ -546,6 +603,8 @@ A game is tested without a window, tick by tick, and the same input gives the sa
 | `space3d-dotnet-<system>.zip` | `native/`: the engine as a library, `Space3d.Testing.dll`, `test.props`, `bundle.json` |
 | `space3d-dotnet-player-<system>.zip` | `player/<system>/`: the desktop player with .NET and the engine library, licences, `bundle.json` |
 | `space3d-dotnet-server-<system>.zip` | `server/<system>/`: the server of multiplayer games, as the player; for Linux also `server/Dockerfile` |
+| `space3d-dotnet-android.zip` | `android/`: the engine's libraries, the dlls, `MainActivity.cs`; `android.props` (how), `template/`. Made by `bash tools/bundle.sh android` |
+| `space3d-dotnet-ios.zip` | `ios/`: the engine as an XCFramework, the dlls, `Program.cs`; `ios.props` (how), `template/`. Made by `bash tools/bundle.sh ios`, on a Mac |
 | `space3d-dotnet-SHA256SUMS` | The sums of the others |
 
 `bundle.json` holds the version, the hash of the memory layout, the commit, the tools and the sum of each file. **Files of
@@ -591,9 +650,9 @@ and the page in headless Chrome.
 | `src/Space3d` | What games use. Knows no platform |
 | `src/Space3d.Browser` | .NET for the browser, trimmed by `games-may-use.xml`. The only project that knows the browser |
 | `src/Space3d.Testing` | `TestGame`: a game without a window |
-| `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and the Android app |
+| `src/Space3d.Hosting` | `GameHost`: one game in the engine's window, for the desktop player and the apps of phones |
 | `src/Space3d.Player` | The desktop player: the game's dll and files from a folder, `--watch`, scripted keys |
-| `src/Space3d.iOS` | Gem Hunt as an iOS app, the engine linked in; `src/Space3d.Hosting.iOS` is `GameHost` built for iOS |
+| `src/Space3d.iOS` | The first proof of iOS: Gem Hunt as an app; `src/Space3d.Hosting.iOS` is `GameHost` built for iOS |
 | `src/Space3d.Server` | The server of a multiplayer game: loads its dll into the engine's server |
 | `samples/roll-and-collect` | The sample: one C# file, two scene files, one sound |
 | `samples/arena` | The multiplayer sample: shared, server and player C# files, two scene files |
@@ -605,7 +664,7 @@ and the page in headless Chrome.
 | `tools/gameserver.mjs` | Makes the server of multiplayer games for a system |
 | `tools/try-multiplayer.mjs`, `tools/try-image.mjs` | Check a multiplayer game end to end (desktop and page), and the server's Docker image |
 | `tools/check-apk.sh`, `tools/try-android.mjs` | Check an Android APK, and play the template's app on an emulator |
-| `tools/try-ios.mjs` | Runs the iOS app on a simulator and checks its log and a picture |
+| `tools/check-app.sh`, `tools/try-ios.mjs` | Check an iOS app, and play the template's app on a simulator |
 | `tools/measure` | The measurements of `docs/PROOF.md` |
 | `tools/Space3d.Measure` | Times ticks on desktop .NET, for `tools/measure/native.mjs` |
 | `artifacts` | Everything that is built, not in git. Several GB with the cargo folder of the prebuilt engine |
