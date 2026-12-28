@@ -13,15 +13,17 @@ use space3d_replication::time::{ManualClock, NetClockHandle};
 use space3d_replication::transport::{CloseCode, Lane, LinkTx, PeerInfo, TransportCaps, TransportError};
 use space3d_replication::wire::Writer;
 use space3d_replication::{LinkId, ReplicationRegistry};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const STEP: Duration = Duration::from_nanos(16_666_667);
 
-/// A link that only remembers why it was closed.
+/// A link that only remembers why it was closed, with whatever backlog a test says it has.
 #[derive(Default)]
-struct FakeTx {
+pub(crate) struct FakeTx {
     closed: Mutex<Option<String>>,
+    pub(crate) backlog: AtomicUsize,
 }
 
 impl LinkTx for FakeTx {
@@ -32,7 +34,7 @@ impl LinkTx for FakeTx {
         Ok(())
     }
     fn backlog_bytes(&self) -> usize {
-        0
+        self.backlog.load(Ordering::Relaxed)
     }
     fn close(&self, _code: CloseCode, reason: &str) {
         self.closed.lock().unwrap().get_or_insert_with(|| reason.to_owned());
@@ -49,15 +51,15 @@ struct Shout;
 impl NetMessage for Shout {}
 
 /// A room with one client whose packets are written by hand.
-struct Cheat {
+pub(crate) struct Cheat {
     app: App,
     clock: ManualClock,
     inbox: RoomSender,
-    link: Arc<FakeTx>,
+    pub(crate) link: Arc<FakeTx>,
 }
 
 impl Cheat {
-    fn join() -> Self {
+    pub(crate) fn join() -> Self {
         let clock = ManualClock::new();
         let mut app = App::new().with_tickrate(60.0);
         app.insert_resource(NetClockHandle(Arc::new(clock.clone())));
@@ -126,9 +128,14 @@ impl Cheat {
         assert!(self.inbox.try_send(RoomInbound::Packet { link, bytes }).is_ok());
     }
 
-    fn tick(&mut self) {
-        self.clock.advance(STEP);
-        self.app.update(STEP);
+    pub(crate) fn tick(&mut self) {
+        self.frame(1);
+    }
+
+    /// One update of the room that runs `ticks` ticks, as a long frame does.
+    pub(crate) fn frame(&mut self, ticks: u32) {
+        self.clock.advance(STEP * ticks);
+        self.app.update(STEP * ticks);
     }
 
     /// Run the room, sending an empty packet now and then so that it does not time out.
@@ -162,7 +169,7 @@ impl Cheat {
         self.tick();
     }
 
-    fn net(&self) -> &NetServer {
+    pub(crate) fn net(&self) -> &NetServer {
         self.app.resources.expect::<NetServer>()
     }
 

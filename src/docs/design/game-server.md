@@ -575,16 +575,18 @@ app.add_plugin(ReplicationPlugin::default())        // core.transform (Transform
 
 ### 8.3 Change detection: encode once (`server/change.rs`)
 
-On send ticks (`tick % send_interval == 0`), `server_collect` runs in `Stage::Render`, after all game PostUpdate systems and transform propagation:
+A **send tick** is the tick of an update in which at least `send_interval` ticks have passed since the last one. The dedicated server runs one tick per update, so it sends every `send_interval`-th tick. A room driven by frame time runs none, one or several ticks per update: it sends at most once in each, and never sooner than `send_interval` ticks after the last time.
+
+On send ticks, `server_collect` runs in `Stage::Render`, after all game PostUpdate systems and transform propagation:
 1. Iterate the `Replicated` entities. Assign `NetId`s to new ones. Entities that are gone (or lost `Replicated`) become despawn tombstones.
 2. Encode each present component with its codec, compare with the cached bytes, and update `changed_tick` on a difference.
 3. A presence difference sets `structure_tick` and the `removed` mask.
 
 The result is an `EntityRecord { entity, net_id, present, comps: [CompSlot{kind, changed_tick, bytes}], owner, controller, team, pos, priority }`.
 
-The bytes are copied into every recipient's packet, so there is no per-client re-encoding. Comparing quantized bytes suppresses sub-quantum jitter. `SendRule::Interval(n)` skips encoding between intervals.
+The bytes are copied into every recipient's packet, so there is no per-client re-encoding. Comparing quantized bytes suppresses sub-quantum jitter. A `SendRule::Interval(n)` component is encoded again by the first collect `n` or more ticks after the last one that looked at it.
 
-**`quantize_authoritative`** (on by default for `Predict*` modes) writes the decoded value back into the server component every tick. The client does the same after each predicted tick. Both sides then simulate identical values, and mispredictions are exact byte differences.
+**`quantize_authoritative`** (on by default for `Predict*` modes) writes the decoded value back into the server component every tick. The client does the same after each predicted tick. Both sides then simulate identical values, and mispredictions are exact byte differences. (`server_collect` does it for the last tick of an update, `server_tick` between the ticks of one that runs several.)
 
 ### 8.4 Per-client state, baselines and acks (`server/send.rs`)
 
@@ -714,12 +716,13 @@ PreUpdate
  3 room::commands                  RoomCommand (kick, broadcast, close, drain, checkpoint, joinable, inspect)
 FixedUpdate
  4 replication::server_tick        tick += 1; PlayerInput<I> ← buffer/repeat/neutral; run_sim(Server);
-                                   quantize-authoritative write-back; resume-window expiry → PlayerLeft
+                                   resume-window expiry → PlayerLeft
  5 game FixedUpdate systems        non-predicted rules (AI, spawners, scoring)
 Update                             game logic (reads PlayerJoined / FromClient<M>, NetServer::send)
 PostUpdate                         core::propagate_transforms; (phase 2) lag-comp record
 Render
- 6 replication::server_collect     send ticks: NetIds, tombstones, encode-once, change ticks
+ 6 replication::server_collect     quantize-authoritative write-back; on send ticks: NetIds, tombstones,
+                                   encode-once, change ticks
  7 replication::server_send        send ticks: per client flow control → interest → priority/budget →
                                    Data packet(s) → LinkTx::send (rayon above 32 clients)
 Last
