@@ -2604,7 +2604,7 @@ lands during PM3/PM4 → PM5; PA4 after PO5 → I.
 * **HDR display output** (scRGB/PQ; the composite is the single place to add it); reverse-Z.
 * **Materials and IBL:** compute IBL-bake accelerator; `MaterialHandle` fast path; per-map texture transforms;
   KTX2/Basis.
-* **Post:** local exposure, depth of field, motion blur, SSAO/SSR.
+* **Post:** local exposure. Depth of field, camera motion blur and SSAO/SSR shipped after v1 (see [post.md](../graphics/post.md)).
 * **Upstream:** a wgpu-hal patch recognising the unprefixed `EXT_color_buffer_half_float`.
 * *(Added at the M2 review.)*
   * **Auto exposure sky weight:** metering ignores only black; a skybox is metered like the scene (a nebula

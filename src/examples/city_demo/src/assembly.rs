@@ -55,6 +55,7 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
         .with_metallic_roughness(0.0, 0.52)
         .with_alpha_mask(0.42);
     let paving_mat = lit_material(&upload(assets, rest.paving), 0.0)
+        .with_parallax(knob("CITY_PARALLAX", 0.0))
         .with_shader(assets.add_shader(CustomShader::new("city_kerb", include_str!("kerb.wgsl"))));
     let roof_mat = lit_material(&upload(assets, rest.roof), 0.0);
     let (pb, po, pe) = (

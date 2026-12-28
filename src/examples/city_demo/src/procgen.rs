@@ -783,7 +783,12 @@ pub fn paving_textures(seed: u32) -> TextureSet {
         t.base *= mix(1.0, 0.8, wet);
         t
     });
-    layers.finish(1.0)
+    let heights: Vec<_> = layers.height.iter().map(|h| to_unorm8((h + 3.5) / 4.5)).collect();
+    let mut maps = layers.finish(1.0);
+    for (texel, height) in maps.normal.pixels.chunks_exact_mut(4).zip(heights) {
+        texel[3] = height;
+    }
+    maps
 }
 
 /// Rooftop tar and gravel (8 m tile).
