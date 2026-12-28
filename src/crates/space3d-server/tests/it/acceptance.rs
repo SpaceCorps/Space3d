@@ -711,11 +711,7 @@ fn separate_player_service_and_game_server_ticket_then_connect() {
         .expect("player service starts");
     let ps_url = ps.resources.expect::<PlayerServiceHandle>().url();
     // Game server: dials the player service's fleet WebSocket; no shared memory.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = crate::common::free_port();
     let mut gs_config = node_config(gs_dir.path(), Role::GameServer, "gs-a");
     gs_config.game.bind = format!("127.0.0.1:{port}").parse().unwrap();
     gs_config.game.public_url = format!("ws://127.0.0.1:{port}/play");

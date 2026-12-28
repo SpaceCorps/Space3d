@@ -4,7 +4,7 @@
 
 use crate::common;
 
-use common::{DuelProtocol, GAME_ID, Move, remote_count};
+use common::{DuelProtocol, GAME_ID, Move, free_port, remote_count};
 use space3d_core::{App, EventReader, Events};
 use space3d_replication::bots::scripted;
 use space3d_replication::client::{ClientConfig, ClientReplicationPlugin, ConnectTarget, ConnectionEvent, NetClient};
@@ -23,14 +23,6 @@ use space3d_server::{AdminHandle, BuildOptions, ServerMain};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
 
 pub(crate) fn all_in_one(dir: &std::path::Path) -> ServerConfig {
     let port = free_port();
@@ -266,6 +258,7 @@ fn second_signal_checkpoints_rooms_locally_and_disconnects_clients() {
     drop(db);
 
     // Next start: the rescue checkpoint moves to the configured (player-service) store.
+    common::wait_released(config.player_service.bind);
     let mut server = build(config);
     let ps = server.resources.expect::<PlayerServiceHandle>().clone();
     let moved = pump_until(&mut server, &mut [], Duration::from_secs(5), |_, _| {

@@ -69,11 +69,7 @@ fn player_service(dir: &std::path::Path) -> App {
 }
 
 fn game_server(dir: &std::path::Path, id: &str, ps_url: &str) -> App {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = common::free_port();
     let mut c = base(dir, Role::GameServer, id);
     c.game.bind = format!("127.0.0.1:{port}").parse().unwrap();
     c.game.public_url = format!("ws://127.0.0.1:{port}/play");

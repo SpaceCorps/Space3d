@@ -28,10 +28,28 @@ impl GameDefinition for Bare {
     fn build_room(&self, _app: &mut App, _spec: &RoomSpec) {}
 }
 
+/// A port that nobody listens on, below those that systems give to connections (from 32768 up on Linux, 49152 on
+/// macOS and Windows): none takes it before the server that is to listen there does. Each process starts at a random
+/// place among them, so that the tests that run side by side do not walk the same ones.
+fn free_port() -> u16 {
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: LazyLock<AtomicU16> =
+        LazyLock::new(|| AtomicU16::new((RandomState::new().hash_one(0) % 12_000) as u16));
+    for _ in 0..12_000 {
+        let port = 20_000 + NEXT.fetch_add(1, Ordering::Relaxed) % 12_000;
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free port between 20000 and 32000");
+}
+
 /// Game server and player service in one process on one port, as the server of a C# game runs, with the page of
 /// `dir/page`.
 fn config(dir: &Path) -> ServerConfig {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = free_port();
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let mut config = ServerConfig {
         role: Role::AllInOne,

@@ -15,12 +15,22 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+/// A port that nobody listens on, below those that systems give to connections (from 32768 up on Linux, 49152 on
+/// macOS and Windows): none takes it before the server that is to listen there does. Each process starts at a random
+/// place among them, so that the tests that run side by side do not walk the same ones.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: LazyLock<AtomicU16> =
+        LazyLock::new(|| AtomicU16::new((RandomState::new().hash_one(0) % 12_000) as u16));
+    for _ in 0..12_000 {
+        let port = 20_000 + NEXT.fetch_add(1, Ordering::Relaxed) % 12_000;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free port between 20000 and 32000");
 }
 
 pub struct Server {
@@ -41,6 +51,11 @@ impl Server {
         let (stop, stopped) = channel();
         let (ready, registered) = channel();
         let thread = std::thread::spawn(move || {
+            // A server that ran on this port before lets it go a moment after it is dropped.
+            let end = Instant::now() + Duration::from_secs(10);
+            while TcpListener::bind(("127.0.0.1", port)).is_err() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             let dir = tempfile::tempdir().unwrap();
             let mut config = config(port, dir.path());
             config.matchmaking.queues = queues;

@@ -112,11 +112,7 @@ fn room_spans_on_shards_stay_one_tick_long_in_text_logs() {
     let room = space3d_replication::RoomId(0x5eed);
     tracing::subscriber::with_default(subscriber, || {
         let dir = tempfile::tempdir().unwrap();
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = free_port();
         let mut c = ServerConfig {
             role: Role::AllInOne,
             server_id: "log-1".into(),
@@ -190,4 +186,22 @@ fn room_spans_on_shards_stay_one_tick_long_in_text_logs() {
         .unwrap_or_else(|| panic!("tick in {line}"));
     assert!(tick >= 10, "the room ran on its shard for a while: {line}");
     assert!(line.len() < 400, "{} bytes: {line}", line.len());
+}
+
+/// A port that nobody listens on, below those that systems give to connections (from 32768 up on Linux, 49152 on
+/// macOS and Windows): none takes it before the server that is to listen there does. Each process starts at a random
+/// place among them, so that the tests that run side by side do not walk the same ones.
+fn free_port() -> u16 {
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: LazyLock<AtomicU16> =
+        LazyLock::new(|| AtomicU16::new((RandomState::new().hash_one(0) % 12_000) as u16));
+    for _ in 0..12_000 {
+        let port = 20_000 + NEXT.fetch_add(1, Ordering::Relaxed) % 12_000;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free port between 20000 and 32000");
 }
