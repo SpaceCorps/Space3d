@@ -117,6 +117,8 @@ internal sealed class Session(Engine engine)
     {
         world?.End();
         world = null;
+        // A test's game is freed next, its engine with it: what logs after that is to find none, not freed memory.
+        if (ReferenceEquals(Engine.Current, engine)) Engine.Current = null!;
     }
 
     /// <summary>
