@@ -57,12 +57,15 @@ pub extern "C" fn s3d_abi_version() -> u32 {
 pub mod sdk {
     /// Build capability only. The driver and GPU must also support DLSS.
     pub const DLSS_COMPILED: bool = cfg!(all(
-        feature = "dlss",
+        feature = "sdk",
         target_arch = "x86_64",
         any(target_os = "windows", target_os = "linux")
     ));
+    #[cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")))]
+    pub use ash;
     pub use bytemuck;
     pub use egui;
+    pub use postcard;
     pub use reqwest;
     pub use serde;
     pub use serde_json;

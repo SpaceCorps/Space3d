@@ -256,7 +256,7 @@ pub(crate) fn surface_formats(
 /// [`Renderer::new_headless`] for tests/tools). Rendering happens in `Stage::Render`.
 pub struct Renderer {
     #[cfg(all(
-        feature = "dlss",
+        any(feature = "dlss", feature = "dlss-provider"),
         target_arch = "x86_64",
         any(target_os = "windows", target_os = "linux")
     ))]
@@ -623,7 +623,7 @@ impl Renderer {
         let timer = crate::timing::GpuTimer::new(graphics.timestamps, queue.get_timestamp_period());
         let mut renderer = Self {
             #[cfg(all(
-                feature = "dlss",
+                any(feature = "dlss", feature = "dlss-provider"),
                 target_arch = "x86_64",
                 any(target_os = "windows", target_os = "linux")
             ))]

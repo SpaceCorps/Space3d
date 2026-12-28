@@ -105,7 +105,7 @@ type MeshScratch = Vec<(
 /// All persistent per-frame GPU buffers, caches and reusable scratch memory.
 pub(crate) struct FrameState {
     #[cfg(all(
-        feature = "dlss",
+        any(feature = "dlss", feature = "dlss-provider"),
         target_arch = "x86_64",
         any(target_os = "windows", target_os = "linux")
     ))]
@@ -277,7 +277,7 @@ impl FrameState {
             light_order: Vec::new(),
             post_depths: Vec::new(),
             #[cfg(all(
-                feature = "dlss",
+                any(feature = "dlss", feature = "dlss-provider"),
                 target_arch = "x86_64",
                 any(target_os = "windows", target_os = "linux")
             ))]
@@ -683,7 +683,7 @@ impl Renderer {
         drop(span);
         let span = part("render.submit.queue");
         #[cfg(all(
-            feature = "dlss",
+            any(feature = "dlss", feature = "dlss-provider"),
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         ))]
@@ -693,7 +693,7 @@ impl Renderer {
             self.queue.submit([commands])
         };
         #[cfg(not(all(
-            feature = "dlss",
+            any(feature = "dlss", feature = "dlss-provider"),
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         )))]

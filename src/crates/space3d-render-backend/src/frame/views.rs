@@ -216,7 +216,7 @@ impl FrameState {
             let camera_view = cam.transform.inverse();
             let proj = fit * cam.camera.projection.matrix(aspect);
             #[cfg(all(
-                feature = "dlss",
+                any(feature = "dlss", feature = "dlss-provider"),
                 target_arch = "x86_64",
                 any(target_os = "windows", target_os = "linux")
             ))]

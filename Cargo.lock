@@ -5498,8 +5498,10 @@ dependencies = [
 name = "space3d-dotnet-native"
 version = "0.4.0"
 dependencies = [
+ "ash",
  "bytemuck",
  "egui",
+ "postcard",
  "reqwest",
  "serde",
  "serde_json",
@@ -6276,6 +6278,7 @@ dependencies = [
  "futures",
  "glam 0.34.4",
  "image",
+ "libloading 0.9.1",
  "pollster",
  "rayon",
  "space3d-core",

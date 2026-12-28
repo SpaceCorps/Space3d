@@ -51,11 +51,15 @@ def manifest(out):
 
 def compile_engine(dlss):
     # A single Cargo build picks one version and feature set for the entire SDK.
+    # The companion provider and the engine exchange Rust GPU objects. Reject
+    # a plugin built against any other revision, compiler or feature set.
+    identity = read(["git", "rev-parse", "HEAD"]) + read(["rustc", "-vV"]) + str(dlss)
+    env = dict(os.environ, SPACE3D_PROVIDER_ID=hashlib.sha256(identity.encode()).hexdigest())
     result = run([
         "cargo", "rustc", "--profile", "runtime", "--locked", "-p", "space3d-dotnet-native",
         "--lib", "--crate-type=rlib", "--features", "dlss" if dlss else "sdk,tools" if MAC else "sdk",
         "--message-format=json-render-diagnostics",
-    ], stdout=subprocess.PIPE)
+    ], stdout=subprocess.PIPE, env=env)
     paths, native = set(), set()
     for line in result.stdout.splitlines():
         item = json.loads(line)
@@ -213,6 +217,18 @@ def main():
     shutil.copyfile(doc / "COPYRIGHT-library.html", out / "rust-licenses/COPYRIGHT-library.html")
     shutil.copyfile(ROOT / "src/runtime/README.md", out / "README.md")
     shutil.copyfile(ROOT / "src/runtime/probe.rs", out / "probe.rs")
+    # Never include local build output, generated bindings or vendor SDK files.
+    if not MAC and not args.dlss:
+        plugin = ROOT / "src/runtime/dlss"
+        for name in (
+            "Cargo.toml", "Cargo.lock", "README.md", "enable.py", "probe.rs", "src/lib.rs",
+            "ash/Cargo.toml", "ash/src/lib.rs", "wgpu/Cargo.toml", "wgpu/src/lib.rs",
+            "sdk/Cargo.toml", "sdk/build.rs", "sdk/src/lib.rs",
+        ):
+            target = out / "dlss" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(plugin / name, target)
+    shutil.copyfile(ROOT / "src/runtime/benchmark.py", out / "benchmark.py")
     manifest(out)
     with tempfile.TemporaryDirectory(prefix="space3d-portable-") as tmp:
         project = Path(tmp) / "game"

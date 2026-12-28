@@ -14,6 +14,7 @@ categories = ["game-engines", "graphics", "wasm"]
 [features]
 default = ["render", "platform", "assets", "audio", "physics", "scene", "level", "level-assets", "net", "db", "ui"]
 ## Native Vulkan DLSS Super Resolution (requires NVIDIA and Vulkan SDKs).
+dlss-provider = ["render", "space3d-render/dlss-provider"]
 dlss = ["render", "space3d-render/dlss"]
 ## wgpu renderer (meshes, materials, lights, instancing, headless capture, post, render nodes).
 render = ["dep:space3d-render", "space3d-assets?/render"]

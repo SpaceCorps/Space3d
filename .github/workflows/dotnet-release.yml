@@ -16,7 +16,7 @@ on:
         required: true
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
-    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/desktop_runtime.py", "src/scripts/build-runtime.py", "src/dotnet/src/DesktopRuntime.cs", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/check-app.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/templates/basic/ios/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
+    paths: ["src/runtime/**", "src/rust-player/**", "src/scripts/test_runtime.py", ".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/desktop_runtime.py", "src/scripts/build-runtime.py", "src/dotnet/src/DesktopRuntime.cs", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/check-app.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/templates/basic/ios/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
 
 permissions:
   contents: read
@@ -69,6 +69,9 @@ jobs:
         with: { ref: "${{ needs.which.outputs.ref }}" }
       - uses: ./.github/actions/dotnet-tools
         with: { web: "${{ matrix.part == 'web' }}", cache: "false" }
+      - uses: actions/setup-python@v7
+        if: matrix.part == 'native' && !matrix.container
+        with: { python-version: '3.13' }
       - name: Python for the desktop SDK in Debian
         if: matrix.container
         run: apt-get install -y python3

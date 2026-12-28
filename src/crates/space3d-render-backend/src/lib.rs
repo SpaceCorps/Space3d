@@ -34,7 +34,7 @@
 
 mod display;
 #[cfg(all(
-    feature = "dlss",
+    any(feature = "dlss", feature = "dlss-provider"),
     target_arch = "x86_64",
     any(target_os = "windows", target_os = "linux")
 ))]
@@ -207,7 +207,7 @@ pub struct DlssView(pub space3d_core::Entity);
 impl Renderer {
     /// Conventional rendering has no DLSS input resolution.
     #[cfg(not(all(
-        feature = "dlss",
+        any(feature = "dlss", feature = "dlss-provider"),
         target_arch = "x86_64",
         any(target_os = "windows", target_os = "linux")
     )))]
@@ -223,7 +223,7 @@ impl Renderer {
         target: Option<wgpu::SurfaceTarget<'static>>,
     ) -> Option<Self> {
         #[cfg(all(
-            feature = "dlss",
+            any(feature = "dlss", feature = "dlss-provider"),
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         ))]
@@ -232,7 +232,7 @@ impl Renderer {
             Err(err) => tracing::warn!("DLSS initialization failed, using standard rendering: {err}"),
         }
         #[cfg(not(all(
-            feature = "dlss",
+            any(feature = "dlss", feature = "dlss-provider"),
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         )))]

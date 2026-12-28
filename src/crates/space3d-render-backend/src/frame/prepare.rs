@@ -225,7 +225,7 @@ impl Renderer {
         let lights = SceneLights::collect(world, &mut f.point_lights);
         f.plan.collect_cameras(world);
         #[cfg(all(
-            feature = "dlss",
+            any(feature = "dlss", feature = "dlss-provider"),
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         ))]
