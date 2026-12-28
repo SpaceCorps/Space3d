@@ -43,6 +43,9 @@ pub fn on_lake(p: Vec2) -> bool {
     d.length() < shore(d.to_angle())
 }
 
+/// The boulevard's width.
+const BOULEVARD_WIDTH: f32 = 24.0;
+
 /// The boulevard that loops around the tower and the lake.
 fn boulevard() -> Vec<Vec2> {
     (0..72)
@@ -170,18 +173,18 @@ const WARM: Vec4 = Vec4::new(0.583, 0.436, 0.283, 1.0);
 fn landmarks(m: &mut MeshBuilder, glow: &mut MeshBuilder) {
     let sand = Vec4::new(0.34, 0.24, 0.14, 0.13);
     let pale = Vec4::new(0.22, 0.21, 0.2, 0.57);
-    let mall = Vec2::new(318.0, 170.0);
+    let mall = Vec2::new(308.0, 150.0);
     m.prism(
-        &rectangle(mall, Vec2::new(90.0, 250.0), 0.12),
+        &rectangle(mall, Vec2::new(74.0, 230.0), 0.0),
         mall,
         0.0,
         27.0,
         1.0,
         pale,
     );
-    let upper = mall + Vec2::new(12.0, -30.0);
+    let upper = mall + Vec2::new(8.0, -25.0);
     m.prism(
-        &rectangle(upper, Vec2::new(60.0, 150.0), 0.12),
+        &rectangle(upper, Vec2::new(52.0, 140.0), 0.0),
         upper,
         27.0,
         36.0,
@@ -200,7 +203,7 @@ fn landmarks(m: &mut MeshBuilder, glow: &mut MeshBuilder) {
         glow.cuboid(Vec3::new(x, h + 0.4, z), Vec3::new(w * 0.7, 0.5, 0.5), WARM);
     }
     // The hotel: a slab with rounded ends that steps in twice, under a glowing arch.
-    let hotel = Vec2::new(222.0, 455.0);
+    let hotel = Vec2::new(190.0, 400.0);
     let cream = Vec4::new(0.36, 0.31, 0.25, 0.47);
     for (w, d, y0, y1) in [
         (78.0, 34.0, 0.0, 24.0),
@@ -223,7 +226,7 @@ fn landmarks(m: &mut MeshBuilder, glow: &mut MeshBuilder) {
     glow.prism(&round(hotel, 1.0, 6), hotel, 288.0, 306.0, 0.3, WARM);
     // The old town: sand-colored houses in an arc behind the tower.
     for ring in 0..3 {
-        let radius = 165.0 + 58.0 * ring as f32;
+        let radius = 130.0 + 52.0 * ring as f32;
         let count = 11 + 4 * ring;
         for i in 0..count {
             let r = |seed: u32| random(i, ring, seed + 40);
@@ -381,7 +384,7 @@ fn ground() -> MeshData {
         }
     };
     let edge = shore_line(0.0, 96);
-    ring(&edge, &edge, 0.0, WALL_FOOT, true, 1.0);
+    ring(&edge, &edge, WALL_FOOT, 0.0, true, 1.0);
     let mut inner = edge;
     for (out, paving) in [(24.0, 1.0), (60.0, 0.0), (260.0, 0.0), (900.0, 0.0), (5500.0, 0.0)] {
         let outer = shore_line(out, 96);
@@ -399,10 +402,12 @@ fn roads() -> MeshData {
     // Color: r the half width (100 m), g how busy (b is the direction, set by the ribbon).
     let look = |width: f32, busy: f32| Vec4::new(width * 0.005, busy, 0.0, 1.0);
     for (at, along_z, width) in STREETS {
+        // Streets that cross lie at different heights, or they would flicker.
+        let y = if along_z { 0.35 } else { 0.6 };
         let ends = [-2600.0f32, 2600.0].map(|t| if along_z { Vec2::new(at, t) } else { Vec2::new(t, at) });
-        m.ribbon(&ends, false, width, 0.35, look(width, 0.45));
+        m.ribbon(&ends, false, width, y, look(width, 0.45));
     }
-    m.ribbon(&boulevard(), true, 24.0, 0.55, look(24.0, 0.6));
+    m.ribbon(&boulevard(), true, BOULEVARD_WIDTH, 0.55, look(BOULEVARD_WIDTH, 0.6));
     let highway = [Vec2::new(-4500.0, HIGHWAY_Z), Vec2::new(4500.0, HIGHWAY_Z)];
     m.ribbon(&highway, false, HIGHWAY_WIDTH, 0.8, look(HIGHWAY_WIDTH, 1.0));
     m.data
@@ -435,6 +440,62 @@ mod tests {
         assert!(!buildable(Vec2::new(900.0, HIGHWAY_Z), 10.0));
         assert!(buildable(Vec2::new(880.0, 200.0), 20.0));
         assert!(on_lake(LAKE) && !on_lake(Vec2::ZERO));
+    }
+
+    #[test]
+    fn the_ground_and_the_lake_wall_face_the_viewer() {
+        crate::geometry::tests::faces_outward(&ground());
+    }
+
+    /// The distance from `p` to the segment `a`..`b`.
+    fn distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+        let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+        p.distance(a + (b - a) * t)
+    }
+
+    #[test]
+    fn no_building_stands_on_the_boulevard() {
+        let (path, towers) = (boulevard(), generate().towers);
+        let foot = |i: u32| Some(Vec3::from_array(towers.positions[i as usize])).filter(|p| p.y == 0.0);
+        for t in towers.indices.as_chunks::<3>().0 {
+            for (i, j) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (Some(a), Some(b)) = (foot(i), foot(j)) else {
+                    continue;
+                };
+                for k in 0..=8 {
+                    let p = a.lerp(b, k as f32 / 8.0);
+                    let p = Vec2::new(p.x, p.z);
+                    let near = (0..path.len()).map(|n| distance(p, path[n], path[(n + 1) % path.len()]));
+                    let gap = near.fold(f32::MAX, f32::min) - BOULEVARD_WIDTH * 0.5;
+                    assert!(gap > 1.0, "{gap} m from the kerb at {p}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_flight_stays_clear_of_the_buildings() {
+        let c = generate();
+        let mut boxes = Vec::new();
+        for m in [&c.burj, &c.towers] {
+            for t in m.indices.as_chunks::<3>().0 {
+                let p = t.map(|i| Vec3::from_array(m.positions[i as usize]));
+                boxes.push((p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2])));
+            }
+        }
+        let mut near = Vec::new();
+        for i in 0..(crate::flight::LAP * 10.0) as u32 {
+            let time = i as f32 / 10.0;
+            let at = crate::flight::sample(time).0;
+            let gap = boxes
+                .iter()
+                .map(|&(lo, hi)| at.distance(at.clamp(lo, hi)))
+                .fold(f32::MAX, f32::min);
+            if gap < 12.0 {
+                near.push((time, gap));
+            }
+        }
+        assert!(near.is_empty(), "(seconds, metres to a building): {near:?}");
     }
 
     #[test]

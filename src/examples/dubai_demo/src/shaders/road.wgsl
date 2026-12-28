@@ -20,7 +20,7 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
     c += vec3<f32>(0.14) * line * (1.0 - smoothstep(0.1, 0.4, wu));
     // Cars: right-hand traffic, faster toward the middle.
     let index = floor(lane);
-    let way = select(-1.0, 1.0, u > 0.0);
+    let way = select(1.0, -1.0, u > 0.0);
     if (index >= 0.0 && (index + 1.0) * lane_width + 1.4 < half) {
         let speed = (27.0 - 2.2 * index) * (0.45 + 0.55 * in.color.g);
         let gap = 30.0;

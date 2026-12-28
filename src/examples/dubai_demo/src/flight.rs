@@ -17,7 +17,7 @@ const PATH: [(Vec3, Vec3); 8] = [
     // Over the highway, then back across the city.
     (Vec3::new(330.0, 330.0, -720.0), Vec3::new(20.0, 180.0, -80.0)),
     (Vec3::new(760.0, 300.0, 40.0), Vec3::new(0.0, 230.0, 40.0)),
-    (Vec3::new(500.0, 130.0, 690.0), Vec3::new(0.0, 215.0, 60.0)),
+    (Vec3::new(500.0, 205.0, 690.0), Vec3::new(0.0, 215.0, 60.0)),
 ];
 
 /// Seconds of one lap.

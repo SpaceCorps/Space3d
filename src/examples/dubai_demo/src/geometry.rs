@@ -188,11 +188,11 @@ pub fn random(x: i32, y: i32, seed: u32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// Every triangle winds the way its normal points (else it would be culled away).
-    fn faces_outward(m: &MeshData) {
+    pub fn faces_outward(m: &MeshData) {
         for t in m.indices.as_chunks::<3>().0 {
             let [a, b, c] = t.map(|i| Vec3::from_array(m.positions[i as usize]));
             let n = Vec3::from_array(m.normals[t[0] as usize]);

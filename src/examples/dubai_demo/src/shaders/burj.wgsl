@@ -9,12 +9,13 @@ fn vertex_hook(v: VertexInput, inst: InstanceInput, out: VsOut) -> VsOut {
 fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
     let top = in.color.r * 1000.0;
     let foot = in.color.g * 1000.0;
+    let p = in.uv / vec2<f32>(1.45, 3.7);
+    // Before the first return: browsers allow derivatives in uniform control flow only.
+    let width = fwidth(p);
     if (abs(in.normal.y) > 0.5) {
         return vec4<f32>(0.10, 0.085, 0.06, 1.0);
     }
     let y = in.uv.y;
-    let p = in.uv / vec2<f32>(1.45, 3.7);
-    let width = fwidth(p);
     let cell = floor(p);
     let f = p - cell;
     let detail = 1.0 - smoothstep(0.4, 1.2, max(width.x, width.y));

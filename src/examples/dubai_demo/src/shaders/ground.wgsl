@@ -1,20 +1,22 @@
 // The land: gardens and paving around the lake, side streets between the towers, and the lights
 // of the districts out to the horizon. Vertex color: r the promenade's paving.
 
-// A lamp-lit street every `every` metres, `half` wide: x the street, y its lamps.
-fn dubai_street(at: f32, along: f32, every: f32, half: f32) -> vec2<f32> {
+// A lamp-lit street every `every` metres, `half` wide: x the street, y its lamps. `w` is
+// the size of a pixel across it.
+fn dubai_street(at: f32, along: f32, every: f32, half: f32, w: f32) -> vec2<f32> {
     let d = abs(fract(at / every) - 0.5) * every;
-    let w = fwidth(at);
     let body = 1.0 - smoothstep(half - w, half + w, d);
     let l = (fract(along / 27.0) - 0.5) * 27.0;
     return vec2<f32>(body, exp(-(l * l) / 60.0) * exp(-d * d / 90.0));
 }
 
 fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
+    let p = in.world_pos.xz;
+    // Before the first return: browsers allow derivatives in uniform control flow only.
+    let pixel = fwidth(p);
     if (abs(in.normal.y) < 0.5) {
         return vec4<f32>(0.13, 0.082, 0.042, 1.0);
     }
-    let p = in.world_pos.xz;
     let warm = vec3<f32>(1.0, 0.60, 0.28);
     let grain = dubai_noise(p * 0.05) * 0.6 + dubai_noise(p * 0.4) * 0.4;
     var c = vec3<f32>(0.012, 0.010, 0.0085) * (0.5 + 0.9 * grain);
@@ -27,8 +29,8 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
     let lamp = exp(-dot(d, d) * 40.0) * step(0.45, dubai_hash(at + 19.0));
     let garden = vec3<f32>(0.0065, 0.0085, 0.0045) * (0.5 + grain) + mix(warm, vec3<f32>(0.8, 0.9, 0.4), 0.3) * lamp * 0.10;
     // Outside: side streets on the towers' grid.
-    let across = dubai_street(p.x, p.y, 82.0, 5.0);
-    let down = dubai_street(p.y, p.x, 82.0, 5.0);
+    let across = dubai_street(p.x, p.y, 82.0, 5.0, pixel.x);
+    let down = dubai_street(p.y, p.x, 82.0, 5.0, pixel.y);
     let street = warm * (max(across.x, down.x) * 0.030 + (across.y + down.y) * 0.11) * (0.35 + 0.65 * dubai_noise(p * 0.004));
     c = mix(c + street, garden, inside);
     // The promenade, paved in rings.
@@ -39,7 +41,7 @@ fn fragment_hook(in: VsOut, color: vec4<f32>) -> vec4<f32> {
     if (far > 0.0) {
         let s = p / 34.0;
         let cell = floor(s);
-        let w = max(max(fwidth(s.x), fwidth(s.y)), 0.02);
+        let w = max(max(pixel.x, pixel.y) / 34.0, 0.02);
         let h = dubai_hash(cell);
         let district = smoothstep(0.25, 0.75, dubai_noise(p * 0.0021 + 4.0));
         let point = step(0.6, h) * (1.0 - smoothstep(0.0, 0.10 + w, length(fract(s) - 0.3 - 0.4 * fract(h * 47.0))));
