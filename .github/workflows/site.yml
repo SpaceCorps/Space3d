@@ -66,7 +66,7 @@ jobs:
     permissions: { contents: read, packages: read }
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - run: node src/site/scripts/sync-tokens.mjs
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}", SYNC_SOFT_FAIL: "1" }
@@ -77,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - run: corepack enable && corepack install
         working-directory: src/site
