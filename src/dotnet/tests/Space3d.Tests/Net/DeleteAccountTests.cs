@@ -18,7 +18,7 @@ public unsafe class DeleteAccountTests
     static int Ask(uint op, int length)
     {
         var reply = op == Op.NetData ? (answers.TryDequeue(out var next) ? next : Words(0))
-            : op == Op.NetAccount ? Words(0, 0, "", "", 0)
+            : op == Op.NetAccount ? Words(0, 0, "", "", 0, 0)
             : Words((int)status, 0, 0, 0, "");
         reply.CopyTo(new Span<byte>(region + Wire.CallAt, Wire.CallBytes));
         return reply.Length;
