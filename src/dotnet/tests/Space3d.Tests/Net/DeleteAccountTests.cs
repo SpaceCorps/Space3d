@@ -70,7 +70,7 @@ public unsafe class DeleteAccountTests
             status = NetStatus.Online;
             net.Poll();
 
-            net.DeleteAccount(() => deleted++, failures.Add);
+            net.DeleteAccount(() => deleted++, failures.Add, null);
             answers.Enqueue(Words(1, 1, Wire.DataFailed, "cannot reach it"));
             net.Poll();
             Assert.Equal((0, "Ann"), (deleted, net.Name));
@@ -78,14 +78,14 @@ public unsafe class DeleteAccountTests
             // Still the same account, so this changes nothing.
             net.Connect(Server, "Ann");
 
-            net.DeleteAccount(() => deleted++, failures.Add);
+            net.DeleteAccount(() => deleted++, failures.Add, null);
             answers.Enqueue(Words(1, 2, Wire.DataDone, ""));
             net.Poll();
             Assert.Equal((1, ""), (deleted, net.Name));
             // The same address again signs in again, without the old name.
             net.Connect(Server, null);
             // A server that the game names goes in place of that of the last Connect.
-            net.DeleteAccount(url: " https://other.example ");
+            net.DeleteAccount(null, null, " https://other.example ");
 
             var commands = Commands();
             Assert.Equal(

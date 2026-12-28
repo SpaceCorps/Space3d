@@ -584,7 +584,7 @@ These live on `admin.bind`.
 | `GET /admin/v1/rooms`, `GET /admin/v1/rooms/{id}` | room list and detail: phase, players, tick cost, entities |
 | `POST /admin/v1/rooms/{id}/close` | Close a room. Body: `{"reason": "…"}`, optional. |
 | `POST /admin/v1/rooms/{id}/checkpoint` | Checkpoint now. Returns 202. |
-| `GET /admin/v1/players` | connected players; with `?q=Ann`, the accounts whose name or username starts so (where the player service runs) |
+| `GET /admin/v1/players` | connected players; with `?q=Ann`, the accounts whose name or username starts so (where the player service runs, [§5.1](#51-deleting-an-account)) |
 | `POST /admin/v1/players/{id}/kick` | Kick a player from every room of the server |
 | `DELETE /admin/v1/players/{id}` | PS: delete a player's account and what is stored about them ([§5.1](#51-deleting-an-account)). 204, also when asked again; 404 when there is no account of that id. |
 | `POST /admin/v1/bans`, `GET /admin/v1/bans`, `DELETE /admin/v1/bans/{id}` | Body: `{"player": "<id>"}` or `{"cidr": "10.0.0.0/8"}`, plus `"reason"` and an optional `"duration_s"`. The PS persists bans and pushes them to every GS. A player ban removes the player from every room they are in and refuses their resumes (`Disconnect(Banned)`); an IP/CIDR ban also closes connections already open from that range. |
@@ -601,7 +601,12 @@ is one call, [`Net.DeleteAccount`](../dotnet/README.md#multiplayer) in C# and
 access token and then forget the secret that the device keeps. Neither asks anything: the game
 asks the player first. The Rust call takes the `KvStore` that
 `DeviceCredentials::load_or_create` was given, or `None` when what it holds is the key to another
-account (a password login on a device that had played as a different guest).
+account (a password login on a device that had played as a different guest). Drop the
+`DeviceCredentials` value as well, and call `load_or_create` again before the next guest login: a
+login with the deleted account's secret, from this or another running copy of the game, makes an
+account that the device keeps no way into. Both clients ask once more when the answer is lost on the
+way; after a failure that says the server was not reached, the account may be deleted, and asking
+again is safe.
 
 `DELETE /v1/me` takes the bearer token and nothing else (there are no cookies, so no page of
 another site can make the request), is rate limited as every route is, and answers 204, also
@@ -631,9 +636,12 @@ It is one transaction, so an account is deleted whole or not at all:
 - **Bans.** When a banned account is deleted, the record also keeps the hash of its device's
   secret, and that device makes no new account while the ban lasts. So deleting is no way out
   of a ban. A ban on a guest account never held more than that: a reinstalled game has a new
-  secret.
+  secret. The hash is removed within seconds of the ban running out or being lifted.
 - **What is the game's.** The `data` of a match result, the `stats` of other players in it and
   the state of a room are written by the game: a game that puts names there keeps them.
+- **The database file.** The player service writes zeros over what it deletes (SQLite
+  `secure_delete`). Earlier copies of a changed page can stay in the write-ahead log beside the
+  file (`-wal`) until it is written over.
 - **What is yours.** Logs and backups. A backup made before a deletion still has the account:
   delete it again after a restore.
 
@@ -659,6 +667,12 @@ delete it:
 curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9090/admin/v1/players?q=Ann"   # name or username starts so
 curl -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9090/admin/v1/players/0123456789abcdef
 ```
+
+The search gives at most 100 accounts, the oldest first, each with its `username` (of a password
+account), `created_ms` and `last_login_ms` (Unix milliseconds) to hold against what the player
+says. The image of a C# game's server has no shell and no curl, and keeps the admin address on its
+own `127.0.0.1`: run curl in a container that shares its network, as
+`docker run --rm --network container:NAME curlimages/curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9090/admin/v1/players?q=Ann"`.
 
 The id is 16 hex digits. A player may also give it to you: it is `Net.Me.Id` in a room (a game
 can show it, as `$"{Net.Me?.Id:x16}"`) and the `player_id` of their leaderboard rows.
