@@ -18,6 +18,8 @@ const POLL_SECONDS: u8 = 20;
 /// The same for a lobby: short, since it sees a change between two questions only at the next change, or when that
 /// time is up.
 const LOBBY_SECONDS: u8 = 1;
+/// The service's answer to a sign-in with the secret of an account that was deleted a short while ago.
+const ACCOUNT_DELETED: &str = "account_deleted";
 
 /// Why the way into a room failed, and whether asking again may help.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +72,8 @@ pub struct Account {
     place: Secret,
     /// This way to the account is deleting it: it may sign in while the account goes.
     deletes: bool,
+    /// The last sign-in was answered that the account of the secret is deleted.
+    gone: bool,
     /// The server's address, for what is said when it cannot be reached.
     server: String,
     name: String,
@@ -100,11 +104,19 @@ pub fn sign_in(
             secret,
             place,
             deletes: false,
+            gone: false,
             server,
             name: String::new(),
         };
         let given = (!name.is_empty()).then_some(name.as_str());
-        account.log_in(given).await?;
+        if let Err(trouble) = account.log_in(given).await {
+            // Deleted already: a sign-in to delete it goes on, since the device's secret is left to forget.
+            return if account.gone && !account.place.makes() {
+                Ok(account)
+            } else {
+                Err(trouble)
+            };
+        }
         // A login names only a new account.
         if given.is_some_and(|given| given != account.name) {
             let update = UpdateProfileRequest {
@@ -332,22 +344,23 @@ impl Account {
     /// Delete the account at the server, and forget the secret that the device keeps for it. While it goes, nothing
     /// else signs in to it.
     pub(crate) async fn delete(&mut self) -> Result<(), String> {
-        // The device keeps another secret when another copy of the game has deleted this account and made a new one:
-        // that one stays.
-        let kept = self.place.kept().await.map_err(|trouble| trouble.why().to_owned())?;
-        let store = (kept.as_ref() == Some(&self.secret)).then(|| self.place.store.clone());
         self.place.set_going(true);
-        self.deletes = true;
-        let answer = self.ask(|api| api.delete_account(store.as_ref())).await;
+        (self.deletes, self.gone) = (true, false);
+        // The secret is forgotten here and not by the client: also when the service says that the account is gone.
+        let answer = self.ask(|api| api.delete_account(None)).await;
+        let deleted = match answer {
+            // Deleted: the answer of an earlier try was lost, or somebody else deleted it.
+            _ if self.gone => Ok(()),
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(err)) => Err(self.trouble(&err, "").why().to_owned()),
+            Err(trouble) => Err(trouble.why().to_owned()),
+        };
+        if deleted.is_ok() {
+            self.place.forget(&self.secret).await;
+        }
         self.deletes = false;
         self.place.set_going(false);
-        match answer.map_err(|trouble| trouble.why().to_owned())? {
-            Ok(()) => {
-                self.place.forget_run();
-                Ok(())
-            }
-            Err(err) => Err(self.trouble(&err, "").why().to_owned()),
-        }
+        deleted
     }
 
     /// A call of the service as this player. The client renews a session that runs out; one that is gone, or that
@@ -383,6 +396,7 @@ impl Account {
 
     async fn log_in(&mut self, name: Option<&str>) -> Result<(), Trouble> {
         let tokens = answered(self.api.login_guest(&self.secret, name)).await;
+        self.gone = matches!(&tokens, Err(OnlineError::Api { error, .. }) if error.code == ACCOUNT_DELETED);
         // Whatever a server answers: a name as a server takes it, so it has room where it goes.
         self.name = clean_name(&tokens.map_err(|err| self.trouble(&err, ""))?.profile.display_name);
         Ok(())

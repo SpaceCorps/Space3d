@@ -765,11 +765,11 @@ impl space3d_core::Plugin for PlayerServicePlugin {
             if sessions.is_none() && now.saturating_sub(last_sessions) >= SESSIONS_METRIC_EVERY_MS {
                 last_sessions = now;
                 sessions = Some(svc.store.active_sessions(now));
-                // The device of a banned account that was deleted is remembered while the ban lasts, no longer.
-                let forgotten = svc.store.forget_unbanned_devices(now);
+                // The device of a deleted account is remembered while the account's tokens count, and while a ban lasts.
+                let forgotten = svc.store.forget_devices(auth::token_counts_ms(&svc), now);
                 space3d_tasks::spawn(async move {
                     if let Some(Err(e)) = forgotten.wait().await {
-                        tracing::warn!(error = %e, "devices of lifted bans not forgotten");
+                        tracing::warn!(error = %e, "devices of deleted accounts not forgotten");
                     }
                 });
             }

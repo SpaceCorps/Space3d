@@ -5,12 +5,15 @@
 //! leaderboard rows, match rows, its entries in match results, and the ids by which repeats of its own writes are told
 //! apart. What stays: bans and the audit log (moderation records, which name the random id alone), other players'
 //! rows, and a record that the id is deleted ([`MIGRATION`], [`is_erased`]): what arrives later for it (a room's save,
-//! a score, a match result, a sign-in under way) is refused, so nothing comes back. An account that is banned when it
-//! is deleted also keeps the hash of its device's secret, so that the same device makes no new account while the ban
-//! lasts ([`banned_device`]); once no ban holds it, the hash goes too ([`forget_unbanned_devices`]).
+//! a score, a match result, a sign-in under way) is refused, so nothing comes back.
+//!
+//! The record also keeps the hash of the device's secret for as long as the access tokens of the account would count
+//! ([`deleted_device`]): the same device makes no new account in that time, so that another running copy of the game,
+//! signing in while the deletion is under way, cannot make one with a secret that no device keeps afterwards. A banned
+//! account keeps it as long as the ban lasts ([`banned_device`]). Then the hash goes too ([`forget_devices`]).
 //!
 //! So that what goes does not stay readable in the database file, the connection writes zeros over what is deleted
-//! ([`overwrite_deleted`]).
+//! ([`overwrite_deleted`]), and the deletion is folded into the file from the log beside it ([`fold_into_file`]).
 //!
 //! Every table is read by an index, so a deletion costs what the account has stored, not what the service has: the
 //! results that name a player are found by the names noted with each one ([`note_named`]).
@@ -26,6 +29,7 @@ use space3d_db::Migration;
 use space3d_db::rusqlite::types::Type;
 use space3d_db::rusqlite::{self, Connection, OptionalExtension, params};
 use space3d_replication_protocol::PlayerId;
+use std::time::Duration;
 
 /// The table of deleted accounts, and what [`erase`] needs to find a player's rows: a migration of the player service,
 /// whose versions are 100 to 199.
@@ -37,10 +41,16 @@ CREATE INDEX deleted_accounts_device ON deleted_accounts(device_hash) WHERE devi
 
 -- The players that each stored match result names, in `players` or `scores`; also of the results stored before.
 CREATE TABLE match_names(player TEXT NOT NULL, match_id INTEGER NOT NULL, PRIMARY KEY(player, match_id)) WITHOUT ROWID;
+-- A result that is damaged (no JSON, or an entry of another kind) names no one and is left as it is: the server does
+-- not stop for it. The rows go in in the order of the key, several times faster than as they come.
 INSERT OR IGNORE INTO match_names
-    SELECT json_extract(named.value, '$.player'), matches.id FROM matches, json_each(matches.result, '$.players') named;
+    SELECT json_extract(CASE named.type WHEN 'object' THEN named.value END, '$.player'), matches.id
+    FROM matches, json_each(CASE WHEN json_valid(matches.result) THEN matches.result ELSE '{}' END, '$.players') named
+    ORDER BY 1, 2;
 INSERT OR IGNORE INTO match_names
-    SELECT json_extract(scored.value, '$[1]'), matches.id FROM matches, json_each(matches.result, '$.scores') scored;
+    SELECT json_extract(CASE scored.type WHEN 'array' THEN scored.value END, '$[1]'), matches.id
+    FROM matches, json_each(CASE WHEN json_valid(matches.result) THEN matches.result ELSE '{}' END, '$.scores') scored
+    ORDER BY 1, 2;
 
 CREATE INDEX IF NOT EXISTS space3d_leaderboard_by_player ON space3d_leaderboard(player);
 CREATE INDEX refresh_tokens_account ON refresh_tokens(account_id);
@@ -50,6 +60,18 @@ CREATE INDEX refresh_tokens_account ON refresh_tokens(account_id);
 /// otherwise, where anyone with the file can read it. Call it once for the player service's connection.
 pub fn overwrite_deleted(c: &Connection) -> rusqlite::Result<()> {
     c.pragma_update(None, "secure_delete", "ON")
+}
+
+/// Copy what the write-ahead log holds into the database file and empty the log, so that the old pages of what was just
+/// deleted stay nowhere. Call it after the transaction of [`erase`] is committed, not within one. Another connection
+/// that reads just then keeps some of it in the log until the next time; the answer says whether it was all done.
+pub fn fold_into_file(c: &Connection) -> rusqlite::Result<bool> {
+    // Not waited for: a reader that stays would hold up every call of the service.
+    let waited: i64 = c.query_row("PRAGMA busy_timeout", [], |r| r.get(0))?;
+    c.busy_timeout(Duration::from_millis(100))?;
+    let busy: rusqlite::Result<i64> = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0));
+    c.busy_timeout(Duration::from_millis(waited.max(0) as u64))?;
+    Ok(busy? == 0)
 }
 
 /// What [`erase`] found.
@@ -70,14 +92,13 @@ pub fn erase(c: &Connection, player: PlayerId, actor: &str, now_ms: i64) -> rusq
         return Ok(Erased::Before);
     }
     let id = player.0 as i64;
-    let account: Option<(Option<Vec<u8>>, Option<i64>)> = c
-        .prepare_cached("SELECT device_hash, banned_until_ms FROM accounts WHERE id = ?1")?
-        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+    let account: Option<Option<Vec<u8>>> = c
+        .prepare_cached("SELECT device_hash FROM accounts WHERE id = ?1")?
+        .query_row([id], |r| r.get(0))
         .optional()?;
-    let Some((device_hash, banned_until)) = account else {
+    let Some(device_hash) = account else {
         return Ok(Erased::NoAccount);
     };
-    let banned = banned_until.is_some_and(|until| until > now_ms) || has_ban(c, player, now_ms)?;
     let hex = player.to_string();
 
     // The match results that name the player: their entry goes, the others' stay.
@@ -111,7 +132,7 @@ pub fn erase(c: &Connection, player: PlayerId, actor: &str, now_ms: i64) -> rusq
         .execute([format!("client:{hex}:"), format!("client:{hex};")])?;
 
     c.prepare_cached("INSERT INTO deleted_accounts(id, deleted_ms, device_hash) VALUES (?1, ?2, ?3)")?
-        .execute(params![id, now_ms, device_hash.filter(|_| banned)])?;
+        .execute(params![id, now_ms, device_hash])?;
     c.prepare_cached("INSERT INTO audit_log(at_ms, actor, action, detail) VALUES (?1, ?2, 'account_delete', ?3)")?
         .execute(params![now_ms, actor, format!("{{\"player\":\"{hex}\"}}")])?;
     Ok(Erased::Now)
@@ -153,31 +174,35 @@ pub fn banned_device(c: &Connection, device_hash: &[u8], now_ms: i64) -> rusqlit
     .optional()
 }
 
-/// Forget the hashes of the devices that no ban holds any more: it ran out, or was lifted. The service calls this now
-/// and then; until then [`banned_device`] already lets such a device in.
-pub fn forget_unbanned_devices(c: &Connection, now_ms: i64) -> rusqlite::Result<()> {
+/// Whether an account of the device whose secret hashes to `device_hash` was deleted at or after `since_ms`: that
+/// device makes no new account yet.
+pub fn deleted_device(c: &Connection, device_hash: &[u8], since_ms: i64) -> rusqlite::Result<bool> {
+    let found = c
+        .prepare_cached("SELECT 1 FROM deleted_accounts WHERE device_hash = ?1 AND deleted_ms >= ?2")?
+        .query_row(params![device_hash, since_ms], |_| Ok(()))
+        .optional()?;
+    Ok(found.is_some())
+}
+
+/// Forget the hashes of the devices that were deleted before `since_ms` and that no ban holds any more: it ran out, or
+/// was lifted. The service calls this now and then; until then [`deleted_device`] and [`banned_device`] already let
+/// such a device in.
+pub fn forget_devices(c: &Connection, since_ms: i64, now_ms: i64) -> rusqlite::Result<()> {
     c.prepare_cached(
-        "UPDATE deleted_accounts SET device_hash = NULL WHERE device_hash IS NOT NULL AND NOT EXISTS (
+        "UPDATE deleted_accounts SET device_hash = NULL
+         WHERE device_hash IS NOT NULL AND deleted_ms < ?1 AND NOT EXISTS (
              SELECT 1 FROM bans WHERE bans.account_id = deleted_accounts.id
-             AND (bans.until_ms IS NULL OR bans.until_ms > ?1))",
+             AND (bans.until_ms IS NULL OR bans.until_ms > ?2))",
     )?
-    .execute([now_ms])?;
+    .execute([since_ms, now_ms])?;
     Ok(())
 }
 
-/// Forget the hash of a device that has a new account: no ban holds it any more.
+/// Forget the hash of a device that has a new account: nothing holds it any more.
 pub fn release_device(c: &Connection, device_hash: &[u8]) -> rusqlite::Result<()> {
     c.prepare_cached("UPDATE deleted_accounts SET device_hash = NULL WHERE device_hash = ?1")?
         .execute([device_hash])?;
     Ok(())
-}
-
-fn has_ban(c: &Connection, player: PlayerId, now_ms: i64) -> rusqlite::Result<bool> {
-    let found = c
-        .prepare_cached("SELECT 1 FROM bans WHERE account_id = ?1 AND (until_ms IS NULL OR until_ms > ?2)")?
-        .query_row(params![player.0 as i64, now_ms], |_| Ok(()))
-        .optional()?;
-    Ok(found.is_some())
 }
 
 /// A stored match result without `player` in its `players` and `scores`.

@@ -63,6 +63,12 @@ fn a_banned_player_is_deleted_by_the_operator_and_their_device_stays_banned() {
         ps.admin(Method::DELETE, &format!("/admin/v1/bans/{ban_id}"), None).0,
         204
     );
+    // Lifted: the device waits only as that of any deleted account does.
+    assert_eq!(
+        sign_in(&ps, &device).expect_err("so soon").code(),
+        Some("account_deleted")
+    );
+    ps.outlast_deletions();
     assert_ne!(sign_in(&ps, &device).expect("the ban is lifted"), id);
 }
 
@@ -85,8 +91,8 @@ fn a_ban_that_runs_out_frees_the_device() {
     assert_eq!(count(&db, held, row_id(id)), 0);
 }
 
-/// The hash of the device's secret is kept for the ban alone: when that ends or is lifted, the server forgets it, also
-/// when the device never comes back.
+/// The hash of the device's secret is kept while the account's tokens count and while a ban holds it: after that, or
+/// when the ban is lifted, the server forgets it, also when the device never comes back.
 #[test]
 fn a_device_is_forgotten_when_no_ban_holds_it() {
     let db = Db::open_in_memory();
@@ -115,15 +121,15 @@ fn a_device_is_forgotten_when_no_ban_holds_it() {
 
     let path = format!("/admin/v1/bans/{ban_id}");
     assert_eq!(ps.admin(Method::DELETE, &path, None).0, 204);
-    ps.clock.set_ms(ps.clock.now_ms() + 3_600_000);
+    ps.outlast_deletions();
     ps.app.update(Duration::from_millis(100));
     assert_eq!((held(lifted), held(ran_out), held(lasts)), (0, 0, 1));
 }
 
 #[test]
-fn a_device_that_was_not_banned_is_not_remembered() {
+fn a_device_that_was_not_banned_is_not_remembered_for_long() {
     let db = Db::open_in_memory();
-    let ps = Ps::start(&db);
+    let mut ps = Ps::start(&db);
     let id = ps
         .guest(&DeviceCredentials::generate(), "alice")
         .session()
@@ -135,6 +141,9 @@ fn a_device_that_was_not_banned_is_not_remembered() {
         204
     );
     let held = "SELECT COUNT(*) FROM deleted_accounts WHERE id = ?1 AND device_hash IS NOT NULL";
+    assert_eq!(count(&db, held, row_id(id)), 1);
+    ps.outlast_deletions();
+    ps.app.update(Duration::from_millis(100));
     assert_eq!(count(&db, held, row_id(id)), 0);
 
     assert_eq!(

@@ -756,7 +756,7 @@ Game plugins go **after** `ServerReplicationPlugin` and `ClientReplicationPlugin
 
 | route | body → response |
 |---|---|
-| `POST /v1/auth/guest` | `GuestLoginRequest{device_id, device_secret, display_name?}` → `SessionTokens` (creates on first use; per-IP limited) |
+| `POST /v1/auth/guest` | `GuestLoginRequest{device_id, device_secret, display_name?}` → `SessionTokens` (creates on first use; per-IP limited; 403 `account_deleted` for a device whose account was deleted while its access tokens would count) |
 | `POST /v1/auth/register`, `/login` | `RegisterRequest` / `PasswordLoginRequest` → `SessionTokens` (feature `password-auth`; argon2id) |
 | `POST /v1/auth/refresh`, `/logout` | `RefreshRequest` → `SessionTokens` / 204 (rotation; reuse revokes the family) |
 | `GET/PATCH /v1/me` | → `Profile` / `UpdateProfileRequest` → `Profile` |

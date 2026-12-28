@@ -33,6 +33,9 @@ pub enum StoreError {
     /// A ban stands in the way; its reason.
     #[error("banned: {0}")]
     Banned(String),
+    /// The account of this device was deleted a short while ago.
+    #[error("account deleted")]
+    AccountDeleted,
     /// Database failure.
     #[error("db: {0}")]
     Db(String),
@@ -108,12 +111,14 @@ pub enum Rotation {
 /// sessions) is refused or left out.
 pub trait PlayerStore: Send + Sync + 'static {
     /// Find the guest bound to `device_hash` (SHA-256 of `device_id:device_secret`) or create it. None is created for
-    /// a device whose account was deleted while banned, as long as the ban lasts ([`StoreError::Banned`]).
+    /// a device whose account was deleted less than `hold_ms` ago ([`StoreError::AccountDeleted`]), or while banned, as
+    /// long as the ban lasts ([`StoreError::Banned`]).
     fn guest(
         &self,
         device_hash: [u8; 32],
         display_name: Option<String>,
         now_ms: i64,
+        hold_ms: i64,
     ) -> Task<Result<Account, StoreError>>;
     /// Create a password account (or upgrade the `upgrade` guest).
     fn create_password(
@@ -217,8 +222,8 @@ pub trait PlayerStore: Send + Sync + 'static {
     fn add_ban(&self, ban: Ban, now_ms: i64) -> Task<Result<Ban, StoreError>>;
     /// Remove a ban.
     fn remove_ban(&self, id: u64) -> Task<Result<bool, StoreError>>;
-    /// Forget the devices of deleted accounts that no ban holds any more.
-    fn forget_unbanned_devices(&self, now_ms: i64) -> Task<Result<(), StoreError>>;
+    /// Forget the devices of accounts that were deleted more than `hold_ms` ago and that no ban holds.
+    fn forget_devices(&self, hold_ms: i64, now_ms: i64) -> Task<Result<(), StoreError>>;
     /// Append to the audit log.
     fn audit(
         &self,

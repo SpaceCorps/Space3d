@@ -8,7 +8,7 @@ use crate::security::netaddr::Cidr;
 use space3d_db::rusqlite::{self, Connection, OptionalExtension, params};
 use space3d_replication::api::{AccountKind, LeaderboardRow, PlayerDataEntry};
 use space3d_replication::{PlayerId, RoomId};
-use space3d_server_erasure::{banned_device, is_erased, note_named, release_device};
+use space3d_server_erasure::{banned_device, deleted_device, is_erased, note_named, release_device};
 use space3d_tasks::Task;
 use std::collections::HashSet;
 
@@ -147,6 +147,7 @@ impl PlayerStore for SqliteStore {
         device_hash: [u8; 32],
         display_name: Option<String>,
         now_ms: i64,
+        hold_ms: i64,
     ) -> Task<Result<Account, StoreError>> {
         self.tx(move |c| {
             let existing: Option<i64> = c
@@ -162,6 +163,9 @@ impl PlayerStore for SqliteStore {
                 None => {
                     if let Some(reason) = banned_device(c, &device_hash, now_ms)? {
                         return Err(StoreError::Banned(reason));
+                    }
+                    if deleted_device(c, &device_hash, now_ms.saturating_sub(hold_ms))? {
+                        return Err(StoreError::AccountDeleted);
                     }
                     release_device(c, &device_hash)?;
                     let id = new_player_id(c)?;
@@ -297,7 +301,23 @@ impl PlayerStore for SqliteStore {
     }
 
     fn delete_account(&self, player: PlayerId, actor: String, now_ms: i64) -> Task<Result<Erased, StoreError>> {
-        self.tx(move |c| Ok(space3d_server_erasure::erase(c, player, &actor, now_ms)?))
+        let erasing = self.tx(move |c| Ok(space3d_server_erasure::erase(c, player, &actor, now_ms)?));
+        let db = self.db.clone();
+        space3d_tasks::spawn(async move {
+            let erased = erasing
+                .wait()
+                .await
+                .unwrap_or_else(|| Err(StoreError::Db("database worker gone".into())))?;
+            if erased == Erased::Now {
+                // Committed by now: what was deleted is in the log beside the file until it is folded in.
+                let folding = db.with_connection(|c| Ok(space3d_server_erasure::fold_into_file(c)?));
+                match folding.wait().await {
+                    Some(Ok(true)) => {}
+                    other => tracing::warn!(?other, "what was deleted stays in the database's log for now"),
+                }
+            }
+            Ok(erased)
+        })
     }
 
     fn deleted_accounts(&self) -> Task<Result<Vec<PlayerId>, StoreError>> {
@@ -667,8 +687,11 @@ impl PlayerStore for SqliteStore {
         })
     }
 
-    fn forget_unbanned_devices(&self, now_ms: i64) -> Task<Result<(), StoreError>> {
-        self.tx(move |c| Ok(space3d_server_erasure::forget_unbanned_devices(c, now_ms)?))
+    fn forget_devices(&self, hold_ms: i64, now_ms: i64) -> Task<Result<(), StoreError>> {
+        self.tx(move |c| {
+            let since = now_ms.saturating_sub(hold_ms);
+            Ok(space3d_server_erasure::forget_devices(c, since, now_ms)?)
+        })
     }
 
     fn remove_ban(&self, id: u64) -> Task<Result<bool, StoreError>> {

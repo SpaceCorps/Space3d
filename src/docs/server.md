@@ -614,11 +614,13 @@ access token and then forget the secret that the device keeps. Neither asks anyt
 asks the player first. The Rust call takes the `KvStore` that
 `DeviceCredentials::load_or_create` was given, or `None` when what it holds is the key to another
 account (a password login on a device that had played as a different guest). Drop the
-`DeviceCredentials` value as well, and call `load_or_create` again before the next guest login: a
-login with the deleted account's secret, from this or another running copy of the game, makes an
-account that the device keeps no way into. Both clients ask once more when the answer is lost on the
-way; after a failure that says the server was not reached, the account may be deleted, and asking
-again is safe.
+`DeviceCredentials` value as well, and call `load_or_create` again before the next guest login. For
+as long as the access tokens of the deleted account would count (`session_ttl`, an hour unless set),
+a login with its secret is refused with `account_deleted`, so that another running copy of the game
+cannot make the account anew while the deletion is under way; after that, such a login makes an
+account that the device keeps no way into. Both clients ask once more, with the same token, when the
+answer is lost on the way; after a failure that says the server was not reached, the account may be
+deleted, and asking again is safe.
 
 `DELETE /v1/me` takes the bearer token and nothing else (there are no cookies, so no page of
 another site can make the request), is rate limited as every route is, and answers 204, also
@@ -629,7 +631,8 @@ It is one transaction, so an account is deleted whole or not at all:
 
 | what is stored | what deletion does |
 |---|---|
-| the account: display name, username, password hash, hash of the device secret, rating, times | removed; the username is free again |
+| the account: display name, username, password hash, rating, times | removed; the username is free again |
+| the hash of the device secret | kept while the access tokens would count, or while a ban lasts, then removed |
 | refresh tokens | removed; access tokens are refused from then on |
 | saved data | removed |
 | leaderboard rows | removed |
@@ -645,15 +648,22 @@ It is one transaction, so an account is deleted whole or not at all:
   issued less than a minute before can still enter a room, and a game server that is not
   connected at that moment keeps the seat until the player leaves: nothing of theirs is stored
   from either.
-- **Bans.** When a banned account is deleted, the record also keeps the hash of its device's
-  secret, and that device makes no new account while the ban lasts. So deleting is no way out
-  of a ban. A ban on a guest account never held more than that: a reinstalled game has a new
-  secret. The hash is removed within seconds of the ban running out or being lifted.
+- **Deleted by you.** A game whose account you delete on request keeps its secret. Until the
+  account's access tokens would have run out it is told `account_deleted` ("the account of this
+  device was deleted") and gets no new account, so it makes none by itself; after that its next
+  sign-in makes a new one. `Net.DeleteAccount` on such a device answers that it is done.
+- **Bans.** When a banned account is deleted, the record keeps the hash of its device's secret
+  while the ban lasts, and that device makes no new account in that time. So deleting is no way
+  out of a ban. A ban on a guest account never held more than that: a reinstalled game has a new
+  secret. The hash is removed within seconds of the ban running out or being lifted (never before
+  the account's access tokens would have run out).
 - **What is the game's.** The `data` of a match result, the `stats` of other players in it and
   the state of a room are written by the game: a game that puts names there keeps them.
 - **The database file.** The player service writes zeros over what it deletes (SQLite
-  `secure_delete`). Earlier copies of a changed page can stay in the write-ahead log beside the
-  file (`-wal`) until it is written over.
+  `secure_delete`), and then folds the write-ahead log beside the file (`-wal`) into it and empties
+  the log, so that neither holds what was deleted. If something else reads the database at that
+  moment (a backup tool, say), the log keeps earlier copies of changed pages until it is written
+  over or the server stops cleanly.
 - **What is yours.** Logs and backups. A backup made before a deletion still has the account:
   delete it again after a restore.
 

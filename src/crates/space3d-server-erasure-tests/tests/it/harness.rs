@@ -85,6 +85,12 @@ impl Ps {
         }
     }
 
+    /// Move the service's clock past the time for which the device of a deleted account gets no new one.
+    pub fn outlast_deletions(&self) {
+        let session = self.service().config.player_service.session_ttl.as_millis() as i64;
+        self.clock.set_ms(self.clock.now_ms() + session + 6_000);
+    }
+
     pub fn service(&self) -> Arc<PlayerService> {
         self.app.resources.expect::<PlayerServiceHandle>().service.clone()
     }

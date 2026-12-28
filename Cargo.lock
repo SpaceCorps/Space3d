@@ -5510,6 +5510,7 @@ dependencies = [
 name = "space3d-dotnet-online-tests"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "space3d",
  "space3d-core",
  "space3d-db",

@@ -399,17 +399,22 @@ Net.DeleteAccount(
 ```
 
 - **What it does.** The server removes the account's name, saved data, leaderboard rows and match history, the device
-  forgets the account's secret, and the room is left. It signs in by itself, as `Net.Load` does, so it works with a
-  room or without one.
+  forgets the account's secret, and the room or lobby is left. It signs in by itself, as `Net.Load` does, so it works
+  with a room or without one.
 - **Which server.** `--server` (`?server=`), else the `url` given to `Net.DeleteAccount`, else that of the last
-  `Net.Connect` or `Net.Match`, else the one that `Net.Connect` would take: a game whose players pick their server names
-  it, or connects first. No account is made only to be deleted: a device that has none there is told so by `failed`.
+  `Net.Connect`, `Net.Match`, `Net.Host` or `Net.Join`, else the one that `Net.Connect` would take: a game whose players
+  pick their server names it, or connects first. No account is made only to be deleted: a device that has none there is
+  told so by `failed`.
 - **Ask first.** Nothing asks the player: a confirmation is the game's job. There is no undo.
-- **What a game has to stop.** The next `Net.Connect`, `Net.Match`, `Net.Load`, `Net.Save`, `Net.Leaderboard` or
-  `Net.MyScore` makes a new, empty account. A game that does one of these by itself (`Net.Connect` in `Tick`, an
-  autosave, a board on its menu) stops that before it deletes, or it has a new account at once.
-- **Other running copies.** A second copy that was signed in to the account (another browser tab) does not sign in to it
-  again, so it cannot bring it back: its calls fail until it connects anew or starts again.
+- **What a game has to stop.** The next `Net.Connect`, `Net.Match`, `Net.Host`, `Net.Join`, `Net.Load`, `Net.Save`,
+  `Net.Leaderboard` or `Net.MyScore` makes a new, empty account. A game that does one of these by itself (`Net.Connect`
+  in `Tick`, an autosave, a board on its menu) stops that before it deletes, or it has a new account at once.
+- **Other running copies.** A second copy that was signed in to the account (another browser tab) cannot bring it back:
+  the server gives a deleted account's device no new account while the old one's access tokens would count
+  (`session_ttl`, an hour unless set), and once the secret is removed the copy does not sign in again. Its calls fail
+  until it connects anew or starts again.
+- **Deleted by the operator.** A game whose account the operator deletes is told "the account of this device was
+  deleted" for that hour, after which it makes a new one; `Net.DeleteAccount` on it answers that it is done.
 - **When it fails** (no server, or the player is banned), `failed` says why. When the server was not reached, the
   account may be deleted all the same, as the answer can be lost on the way (the game asks once more before it gives
   up): asking again is safe. Loads, saves and leaderboards asked for while it is under way fail too.

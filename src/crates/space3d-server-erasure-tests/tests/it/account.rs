@@ -7,10 +7,12 @@ use space3d_net::Method;
 use space3d_replication::api::{CreateLobbyRequest, MatchmakeRequest, PutPlayerDataRequest, RegisterRequest};
 use space3d_replication::services::{DeviceCredentials, OnlineError};
 use space3d_replication::{MatchId, PlayerId, RoomId};
+use space3d_server::clock::UnixClock;
 use space3d_server::gs::fleet::DataWrite;
 use space3d_server::gs::room::{MatchResult, PlayerResult};
 use space3d_server::ps::matchmaker::TicketState;
 use space3d_server::ps::store::StoreError;
+use std::path::Path;
 
 fn write(key: &str) -> Vec<DataWrite> {
     vec![DataWrite {
@@ -162,7 +164,8 @@ fn a_deleted_account_is_gone_and_nothing_brings_it_back() {
     assert_nothing_left(&db, alice_id);
     assert_eq!(count(&db, bobs, row_id(bob_id)), 2);
 
-    // The same device starts anew.
+    // The same device starts anew, once the tokens of the account count no more.
+    ps.outlast_deletions();
     let again = ps.guest(&device, "alice");
     assert_ne!(again.session().unwrap().profile.player_id, alice_id);
     assert_eq!(err(again.get_data("settings")).status(), Some(404));
@@ -192,7 +195,47 @@ fn an_account_stays_deleted_after_a_restart() {
     let old = ps.client();
     old.set_session(Some(tokens.clone()));
     assert_eq!(err(old.refresh()).status(), Some(401));
+    assert_eq!(
+        err(ps.client().login_guest(&device, None)).code(),
+        Some("account_deleted")
+    );
+    ps.outlast_deletions();
     let again = ps.guest(&device, "alice").session().unwrap();
+    assert_ne!(again.profile.player_id, tokens.profile.player_id);
+}
+
+/// A copy of the game that signs in while its account is being deleted gets no account with the secret, which the
+/// deleting copy forgets next: for as long as the access tokens of the account count.
+#[test]
+fn the_device_of_a_deleted_account_gets_no_new_one_while_its_tokens_count() {
+    let db = Db::open_in_memory();
+    let ps = Ps::start(&db);
+    let device = DeviceCredentials::generate();
+    let tokens = ps.guest(&device, "alice").session().unwrap();
+    assert_eq!(ps.public(Method::DELETE, "/v1/me", Some(&tokens.access_token)).0, 204);
+
+    let deleted_at = ps.clock.now_ms();
+    let session = ps.service().config.player_service.session_ttl.as_millis() as i64;
+    let sign_in = || ps.client().login_guest(&device, None).block().expect("task");
+    // Until the last access token is refused: its end, and the leeway of the check.
+    for after in [0, session / 2, session + 4_000] {
+        ps.clock.set_ms(deleted_at + after);
+        let refused = sign_in().expect_err("a new account");
+        let code = (refused.status(), refused.code());
+        assert_eq!(code, (Some(403), Some("account_deleted")), "after {after} ms");
+    }
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM accounts WHERE kind = ?1",
+            "guest".to_string()
+        ),
+        0
+    );
+    // Another device is not held, and this one is free after that.
+    ok(ps.client().login_guest(&DeviceCredentials::generate(), None));
+    ps.clock.set_ms(deleted_at + session + 6_000);
+    let again = sign_in().expect("a new account");
     assert_ne!(again.profile.player_id, tokens.profile.player_id);
 }
 
@@ -241,17 +284,20 @@ fn nothing_of_a_deleted_account_stays_readable_in_the_database_file() {
         },
     ));
     let token = client.session().unwrap().access_token;
+    // In the file or in the write-ahead log beside it.
     let in_file = |text: &str| {
-        // What the write-ahead log holds goes to the file, and the log is emptied.
-        db.with_connection(|c| Ok(c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?))
-            .block()
-            .expect("task")
-            .expect("checkpoint");
-        let file = std::fs::read(&path).unwrap();
-        file.windows(text.len()).any(|w| w == text.as_bytes())
+        let holds =
+            |path: &Path| std::fs::read(path).is_ok_and(|file| file.windows(text.len()).any(|w| w == text.as_bytes()));
+        holds(&path) || holds(&folder.path().join("players.db-wal"))
     };
+    // What the write-ahead log holds goes to the file, and the log is emptied.
+    db.with_connection(|c| Ok(c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?))
+        .block()
+        .expect("task")
+        .expect("checkpoint");
     assert!(in_file("Zyxwvutsrqpon") && in_file("Mlkjihgfedcba"));
 
+    // Nobody runs a checkpoint after this: the deletion does that itself.
     assert_eq!(ps.public(Method::DELETE, "/v1/me", Some(&token)).0, 204);
     assert!(!in_file("Zyxwvutsrqpon"), "the name");
     assert!(!in_file("Mlkjihgfedcba"), "the saved data");
@@ -331,6 +377,42 @@ fn match_results_of_an_older_database_are_found() {
     let path = format!("/admin/v1/players/{dan}");
     assert_eq!(ps.admin(Method::DELETE, &path, None).0, 204);
     assert_eq!(names(dan), 0);
+}
+
+/// A stored result that is damaged, by hand or by the disk, names no one: the server starts over it all the same, and
+/// finds the players of the others.
+#[test]
+fn a_damaged_match_result_does_not_stop_the_upgrade() {
+    let db = Db::open_in_memory();
+    let older = space3d_server::ps::schema::migrations();
+    db.blocking()
+        .migrate(older.into_iter().filter(|m| m.version < 103))
+        .expect("the schema of before");
+    let alice = PlayerId(0xa11ce);
+    let account = "INSERT INTO accounts(id, kind, display_name, created_ms) VALUES (?1, 'guest', 'x', 0)";
+    db.blocking().execute(account, [row_id(alice)]).expect("an account");
+    let good = serde_json::to_string(&duel(1, alice, PlayerId(0xb0b))).unwrap();
+    let damaged = [
+        // Cut off, empty, entries of another kind, and no lists at all.
+        r#"{"players":[{"player":"#,
+        "",
+        r#"{"players":["00000000000a11ce"],"scores":["wins"]}"#,
+        r#"{"players":7,"scores":{"wins":"00000000000a11ce"}}"#,
+    ];
+    for (id, result) in [good.as_str()].into_iter().chain(damaged).enumerate() {
+        let insert = "INSERT INTO matches(id, result) VALUES (?1, ?2)";
+        db.blocking()
+            .execute(insert, (id as i64 + 1, result.to_owned()))
+            .expect("a match");
+    }
+
+    let ps = Ps::start(&db);
+    let noted = "SELECT COUNT(*) FROM match_names WHERE player = ?1";
+    assert_eq!(count(&db, noted, alice.to_string()), 1);
+    let path = format!("/admin/v1/players/{alice}");
+    assert_eq!(ps.admin(Method::DELETE, &path, None).0, 204);
+    let named = "SELECT COUNT(*) FROM matches WHERE id = 1 AND instr(result, ?1) > 0";
+    assert_eq!(count(&db, named, alice.to_string()), 0);
 }
 
 /// A deleted player is in no queue and no lobby: not matched, and a lobby that they hosted is closed.

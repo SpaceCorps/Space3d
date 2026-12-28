@@ -71,6 +71,7 @@ pub fn store_err(e: StoreError) -> ApiErr {
         StoreError::VersionMismatch => api_err(409, "version_mismatch", "stale version"),
         StoreError::NotFound => api_err(404, "not_found", "not found"),
         StoreError::Banned(reason) => api_err(403, "banned", &reason),
+        StoreError::AccountDeleted => api_err(403, "account_deleted", "the account of this device was deleted"),
         StoreError::Db(m) => {
             tracing::error!(error = %m, "store failure");
             api_err(500, "internal", "storage failure")

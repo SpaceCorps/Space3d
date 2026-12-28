@@ -142,7 +142,7 @@ fn namespace(game: &str, server: &Address, profile: &str) -> String {
 #[derive(Clone)]
 pub struct Secret {
     /// Where it stays, between runs.
-    pub(crate) store: KvStore,
+    store: KvStore,
     run: Arc<Mutex<HashMap<String, DeviceCredentials>>>,
     going: Arc<Mutex<HashSet<String>>>,
     namespace: String,
@@ -155,6 +155,11 @@ impl Secret {
     pub(crate) fn only_kept(mut self) -> Self {
         self.make = false;
         self
+    }
+
+    /// Whether a sign-in makes a secret when there is none.
+    pub(crate) fn makes(&self) -> bool {
+        self.make
     }
 
     /// The secret to sign in with: the kept one, or else a new one that is kept from now on. `None` when there is none
@@ -202,9 +207,16 @@ impl Secret {
         run.get(&self.namespace).cloned()
     }
 
-    /// Forget the secret of this run.
-    pub(crate) fn forget_run(&self) {
+    /// Forget the secret `was` of a deleted account, while the device still keeps it: another running copy of the
+    /// game may have put a new one there.
+    pub(crate) async fn forget(&self, was: &DeviceCredentials) {
         self.run.lock().expect("no thread panicked").remove(&self.namespace);
+        if matches!(self.kept().await, Ok(Some(kept)) if kept == *was)
+            // The account is gone either way: a secret that stays opens nothing of it.
+            && let Some(Err(err)) = self.store.delete(DeviceCredentials::KEY).wait().await
+        {
+            tracing::warn!(%err, "the secret of the deleted account is not removed");
+        }
     }
 
     /// Whether the account is being deleted.

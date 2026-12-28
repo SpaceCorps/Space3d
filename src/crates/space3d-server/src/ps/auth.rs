@@ -59,6 +59,14 @@ pub fn new_refresh_token() -> (String, [u8; 32]) {
     (token, hash)
 }
 
+/// How far past its end an access token still counts.
+const TOKEN_LEEWAY_MS: i64 = 5_000;
+
+/// How long an access token that is made now counts: its lifetime and the leeway of the check.
+pub(super) fn token_counts_ms(svc: &PlayerService) -> i64 {
+    svc.config.player_service.session_ttl.as_millis() as i64 + TOKEN_LEEWAY_MS
+}
+
 fn mint_access(svc: &PlayerService, account: &Account, family: [u8; 16]) -> (String, i64) {
     let now = svc.now_ms();
     let exp = now + svc.config.player_service.session_ttl.as_millis() as i64;
@@ -116,7 +124,7 @@ pub(super) fn bearer_claims(svc: &PlayerService, authorization: Option<&str>) ->
         .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
         .map(str::trim)
         .ok_or_else(|| unauthorized("missing bearer token"))?;
-    verify(&svc.keys, token, svc.now_ms(), 5_000).map_err(|e| unauthorized(&e.to_string()))
+    verify(&svc.keys, token, svc.now_ms(), TOKEN_LEEWAY_MS).map_err(|e| unauthorized(&e.to_string()))
 }
 
 /// Verify a bearer header value.
@@ -235,9 +243,11 @@ pub async fn guest_login(
     }
     let name = req.display_name.as_deref().map(sanitize_name).transpose()?;
     let hash = sha256(format!("{}:{}", req.device_id, req.device_secret.to_ascii_lowercase()).as_bytes());
+    // A device whose account was just deleted gets no new one while the old one's tokens count: a copy of the game that
+    // signs in during the deletion would make one with a secret that the deleting copy then forgets.
     let account = svc
         .store
-        .guest(hash, name, svc.now_ms())
+        .guest(hash, name, svc.now_ms(), token_counts_ms(svc))
         .wait()
         .await
         .ok_or_else(|| api_err(500, "internal", "worker gone"))?

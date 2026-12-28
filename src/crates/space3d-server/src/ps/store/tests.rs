@@ -17,12 +17,12 @@ fn b<T>(t: Task<T>) -> T {
 #[test]
 fn guest_accounts_are_bound_to_devices() {
     let s = store();
-    let a = b(s.guest([1; 32], Some("alice".into()), 10)).unwrap();
-    let again = b(s.guest([1; 32], None, 20)).unwrap();
+    let a = b(s.guest([1; 32], Some("alice".into()), 10, 0)).unwrap();
+    let again = b(s.guest([1; 32], None, 20, 0)).unwrap();
     assert_eq!(a.id, again.id);
     assert_eq!(again.display_name, "alice");
     assert_eq!(a.kind, AccountKind::Guest);
-    let other = b(s.guest([2; 32], None, 30)).unwrap();
+    let other = b(s.guest([2; 32], None, 30, 0)).unwrap();
     assert_ne!(other.id, a.id);
     assert!(other.display_name.starts_with("Guest-"));
     assert_eq!(
@@ -35,7 +35,7 @@ fn guest_accounts_are_bound_to_devices() {
 #[test]
 fn password_accounts_upgrade_and_conflicts() {
     let s = store();
-    let guest = b(s.guest([1; 32], None, 0)).unwrap();
+    let guest = b(s.guest([1; 32], None, 0, 0)).unwrap();
     let up = b(s.create_password("alice".into(), "$phc".into(), "Alice".into(), Some(guest.id), 1)).unwrap();
     assert_eq!(up.id, guest.id);
     assert_eq!(up.kind, AccountKind::Password);
@@ -51,7 +51,7 @@ fn password_accounts_upgrade_and_conflicts() {
 #[test]
 fn refresh_rotation_and_reuse_detection() {
     let s = store();
-    let a = b(s.guest([1; 32], None, 0)).unwrap();
+    let a = b(s.guest([1; 32], None, 0, 0)).unwrap();
     b(s.insert_refresh(a.id, [5; 16], [10; 32], 1_000)).unwrap();
     assert_eq!(
         b(s.rotate_refresh([10; 32], [11; 32], 2_000, 100)).unwrap(),
@@ -87,7 +87,7 @@ fn refresh_rotation_and_reuse_detection() {
 #[test]
 fn data_writes_are_idempotent_and_versioned() {
     let s = store();
-    let p = b(s.guest([1; 32], None, 0)).unwrap().id;
+    let p = b(s.guest([1; 32], None, 0, 0)).unwrap().id;
     let w = |key: &str, v: i64, expected: Option<i64>| DataWrite {
         key: key.into(),
         value: serde_json::json!({ "v": v }),
@@ -116,8 +116,8 @@ fn data_writes_are_idempotent_and_versioned() {
 #[test]
 fn match_results_update_ratings_history_and_boards_once() {
     let s = store();
-    let a = b(s.guest([1; 32], None, 0)).unwrap().id;
-    let c = b(s.guest([2; 32], None, 0)).unwrap().id;
+    let a = b(s.guest([1; 32], None, 0, 0)).unwrap().id;
+    let c = b(s.guest([2; 32], None, 0, 0)).unwrap().id;
     let result = MatchResult {
         match_id: MatchId(77),
         room_id: RoomId(5),
@@ -190,7 +190,7 @@ fn checkpoints_bans_audit_backup() {
     assert_eq!(b(s.get_checkpoint(RoomId(2))).unwrap(), None);
     assert_eq!(b(s.get_checkpoint(RoomId(3))).unwrap(), Some((300, vec![2])));
 
-    let p = b(s.guest([1; 32], None, 0)).unwrap().id;
+    let p = b(s.guest([1; 32], None, 0, 0)).unwrap().id;
     let ban = b(s.add_ban(
         Ban {
             id: 0,

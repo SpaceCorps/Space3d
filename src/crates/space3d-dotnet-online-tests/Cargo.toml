@@ -12,6 +12,7 @@ test = false
 doctest = false
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+serde_json.workspace = true
 space3d = { path = "../space3d", default-features = false, features = ["physics", "platform"] }
 space3d-core.workspace = true
 space3d-db.workspace = true

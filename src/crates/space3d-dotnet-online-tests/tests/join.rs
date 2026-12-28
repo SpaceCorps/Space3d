@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{Answer, Fake, Server, free_port};
+use common::{Answer, Fake, Proxy, Server, free_port};
 use space3d::platform::ActionMap;
 use space3d::prelude::*;
 use space3d_db::Db;
@@ -12,9 +12,11 @@ use space3d_dotnet_client::Hooks;
 use space3d_dotnet_host::{Bridge, BridgePlugin, Reader, Rules, Writer, call};
 use space3d_dotnet_schema::{MovementHost, Pose, Protocol, install};
 use space3d_dotnet_wire as wire;
+use space3d_net::Http;
 use space3d_replication::PlayerId;
 use space3d_replication::client::{ConnectionState, NetClient};
 use space3d_replication::server::PlayerJoined;
+use space3d_replication::services::{DeviceCredentials, PlayerServiceClient};
 use space3d_server::config::QueueConfig;
 use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
 use space3d_server::gs::room::{PlayerDataLoaded, RoomControl};
@@ -22,7 +24,7 @@ use std::ffi::c_void;
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -1482,6 +1484,69 @@ fn another_running_copy_does_not_bring_a_deleted_account_back() {
     two.data_of_kim(wire::NET_LOAD, url, folder.path(), 6, &["settings"]);
     assert_eq!(two.answers(1), [done(6)]);
     assert_eq!((accounts(&db), secrets(folder.path())), (1, 1));
+}
+
+/// Two copies with one account, and the one that does not delete it saves while the deletion is under way: the server
+/// gives its device no new account, which nothing could delete once the first copy has forgotten the secret.
+#[test]
+fn a_copy_that_saves_while_the_account_is_deleted_does_not_make_it_anew() {
+    let db = Db::open_in_memory();
+    let server = server(free_port(), db.clone());
+    let proxy = Proxy::start(&server.url);
+    let (url, folder) = (&proxy.url, tempfile::tempdir().unwrap());
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.data_of_kim(wire::NET_SAVE, url, folder.path(), 1, &["settings", "loud"]);
+    assert_eq!(one.answers(1), [done(1)]);
+    two.data_of_kim(wire::NET_LOAD, url, folder.path(), 2, &["settings"]);
+    assert_eq!(two.answers(1), [value(2, "loud")]);
+
+    // The server has deleted the account, and the first copy does not know it yet: it keeps the secret.
+    proxy.hold.store(true, SeqCst);
+    one.data_of_kim(wire::NET_DELETE_ACCOUNT, url, folder.path(), 3, &[]);
+    run_until(&mut [&mut one], "deleted at the server", SOON, |_| accounts(&db) == 0);
+    two.data_of_kim(wire::NET_SAVE, url, folder.path(), 4, &["settings", "quiet"]);
+    assert_eq!(two.answers(1), [failed(4, "the account of this device was deleted")]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (0, 1));
+
+    proxy.hold.store(false, SeqCst);
+    assert_eq!(one.answers(1), [done(3)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (0, 0));
+}
+
+/// Deleted by somebody else (the operator, or a deletion whose answers were all lost) while the device keeps the
+/// secret: a load says so, and the player's own deletion is done, with no account made to be deleted.
+#[test]
+fn a_device_whose_account_is_deleted_elsewhere_is_told_so_and_can_delete_it() {
+    let db = Db::open_in_memory();
+    let server = server(free_port(), db.clone());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    player.data_of_kim(wire::NET_SAVE, url, folder.path(), 1, &["settings", "loud"]);
+    assert_eq!(player.answers(1), [done(1)]);
+    drop(player);
+    delete_elsewhere(url, folder.path());
+    assert_eq!((accounts(&db), secrets(folder.path())), (0, 1));
+
+    // The next run.
+    let mut player = Player::new(protocol(false));
+    player.data_of_kim(wire::NET_LOAD, url, folder.path(), 2, &["settings"]);
+    assert_eq!(player.answers(1), [failed(2, "the account of this device was deleted")]);
+    player.data_of_kim(wire::NET_DELETE_ACCOUNT, url, folder.path(), 3, &[]);
+    assert_eq!(player.answers(1), [done(3)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (0, 0));
+}
+
+/// Delete the account whose secret the device of `folder` keeps, as another client of the server does: the device
+/// hears nothing of it.
+fn delete_elsewhere(url: &str, folder: &Path) {
+    let device = Db::open(folder.join("online.db"));
+    let secret = device
+        .blocking()
+        .query_one::<String>("SELECT value FROM space3d_kv", ());
+    let secret: DeviceCredentials = serde_json::from_str(&secret.unwrap().unwrap()).unwrap();
+    let client = PlayerServiceClient::new(&Http::new(), url);
+    client.login_guest(&secret, None).block().unwrap().unwrap();
+    client.delete_account(None).block().unwrap().unwrap();
 }
 
 /// A deletion asked for before the first sign-in makes no account to delete: at the wrong server, it would say "done".
