@@ -6636,6 +6636,7 @@ dependencies = [
  "space3d-server-matchmaking",
  "space3d-server-ops",
  "space3d-server-security",
+ "space3d-server-transport",
  "space3d-tasks",
  "tempfile",
  "thiserror 2.0.21",
@@ -6719,6 +6720,22 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "tracing",
+]
+
+[[package]]
+name = "space3d-server-transport"
+version = "0.2.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-scene",
+ "space3d-server-ops",
+ "space3d-server-security",
  "tracing",
 ]
 
