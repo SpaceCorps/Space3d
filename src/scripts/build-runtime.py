@@ -183,6 +183,18 @@ def main():
     if out.exists() and any(out.iterdir()):
         parser.error("Choose an empty output directory")
     link_sdk(out, *compile_engine(args.dlss))
+    (out / "rust").mkdir()
+    run(RUSTC + [
+        "--crate-type=rlib", "--crate-name=player", "--cfg", "unified_runtime",
+        "-Copt-level=3", "-Cpanic=abort", "src/rust-player/player.rs",
+        "-o", out / "rust/libplayer.rlib",
+    ])
+    starter = out / "starter"
+    starter.mkdir()
+    version = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+    (starter / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{version}"\nprofile = "minimal"\n')
+    for path in ("src/rust-player/game.rs", "src/rust-player/scene.ron", "src/runtime/build.py"):
+        shutil.copyfile(ROOT / path, starter / Path(path).name)
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(ROOT / name, out / name)
     doc = Path(read(["rustc", "--print", "sysroot"])) / "share/doc/rust"
@@ -191,6 +203,10 @@ def main():
     shutil.copyfile(ROOT / "src/runtime/README.md", out / "README.md")
     shutil.copyfile(ROOT / "src/runtime/probe.rs", out / "probe.rs")
     manifest(out)
+    with tempfile.TemporaryDirectory(prefix="space3d-portable-") as tmp:
+        project = Path(tmp) / "game"
+        shutil.copytree(starter, project)
+        run([sys.executable, project / "build.py", "--sdk", out, "--test"])
 
 
 if __name__ == "__main__":

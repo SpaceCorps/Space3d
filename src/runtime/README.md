@@ -2,6 +2,10 @@
 
 The engine is compiled once with optimizations. Both the .NET player and native Rust extensions load the same engine. Keep the files in `bin` together. The standard library paired with the compiler is part of the runtime.
 
+## Build the Rust starter
+
+Set `SPACE3D_SDK` to the verified extracted SDK directory. With the 0.4 CLI, run `space3d new pilot --runtime`. Alternatively copy `starter` to a new directory. Inside the project run `python build.py --test` with Python 3.11 or later. This checks 61 engine ticks and the final position. Use `--run` for a window or `--release` to optimize gameplay. The engine is already optimized in both modes. Edit `game.rs` to change the simulation and `scene.ron` to change the level.
+
 ## Native Rust extensions
 
 Use the Rust compiler identified by `rustc` in `manifest.json`. These extensions exchange typed ECS components and GPU objects with the engine. Their metadata depends on the exact compiler, crate versions and features. Rebuild extensions after updating the SDK. No Rust type is part of the stable C interface.
@@ -9,7 +13,7 @@ Use the Rust compiler identified by `rustc` in `manifest.json`. These extensions
 Run this example in PowerShell from the extracted directory.
 
 ```powershell
-rustc --edition=2024 -Clinker=rust-lld.exe --extern space3d=bin/space3d.dll -L dependency=deps -L native=native probe.rs -o bin/probe.exe
+rustc --edition=2024 '-Clinker=rust-lld.exe' --extern space3d=bin/space3d.dll -L dependency=deps -L native=native probe.rs -o bin/probe.exe
 if ($LASTEXITCODE) { throw 'Build failed' }
 ./bin/probe.exe
 ```
