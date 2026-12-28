@@ -24,7 +24,7 @@ import { createServer } from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { open, sleep } from "./chrome.mjs";
-import { artifacts, dotnet, root, site } from "./parts.mjs";
+import { artifacts, dotnet, freePort, root, site } from "./parts.mjs";
 import { desktop, player, SYSTEMS } from "./player.mjs";
 import { serve } from "./serve.mjs";
 
@@ -93,15 +93,6 @@ function playOn(chrome) {
   })();
   return () => { stopped = true; return done; };
 }
-
-/** A port of this computer that nobody listens on. */
-const freePort = () => new Promise((done, failed) => {
-  const server = net.createServer().on("error", failed);
-  server.listen(0, "127.0.0.1", () => {
-    const { port } = server.address();
-    server.close(() => done(port));
-  });
-});
 
 /** Passes connections of a free port on to `port`, and can cut all of them, as a network does. */
 async function proxy(port) {

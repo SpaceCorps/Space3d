@@ -366,13 +366,27 @@ public class ServerTests
         return done();
     }
 
+    static readonly HashSet<int> picked = [];
+
+    /// <summary>
+    /// A port that nobody listens on, below those that systems give to connections (from 32768 up on Linux, 49152 on
+    /// macOS and Windows): no connection takes it before the server listens, which it does only once .NET and the
+    /// engine are loaded.
+    /// </summary>
     static int FreePort()
     {
-        var listener = new TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
+        while (true)
+        {
+            var port = Random.Shared.Next(20_000, 32_000);
+            if (!picked.Add(port)) continue;
+            try
+            {
+                using var listener = new TcpListener(System.Net.IPAddress.Loopback, port);
+                listener.Start();
+                return port;
+            }
+            catch (SocketException) { }
+        }
     }
 
     /// <summary>The dotnet that runs these tests.</summary>

@@ -1,6 +1,6 @@
 // Shared by the tools: where things are, the compile service, and the files of one game.
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createServer } from "node:http";
@@ -34,6 +34,26 @@ export async function serveFolder(folder, port) {
   });
   await new Promise((ready) => server.listen(port, "127.0.0.1", ready));
   return { url: `http://localhost:${port}/`, close: () => { server.closeAllConnections(); server.close(); } };
+}
+
+const picked = new Set();
+/**
+ * A port of this computer that nobody listens on, for a program that is yet to start: below the ports that systems give
+ * to connections (from 32768 up on Linux, 49152 on macOS and Windows), so that no connection takes it before the program
+ * listens, which a .NET server does only once it has loaded.
+ */
+export async function freePort() {
+  for (let tries = 0; tries < 100; tries++) {
+    const port = randomInt(20_000, 32_000);
+    if (picked.has(port)) continue;
+    const server = createServer();
+    const free = await new Promise((done) => server.once("error", () => done(false)).listen(port, "127.0.0.1", () => done(true)));
+    if (!free) continue;
+    await new Promise((done) => server.close(done));
+    picked.add(port);
+    return port;
+  }
+  throw new Error("no free port between 20000 and 32000");
 }
 
 /** Which .NET library a game is compiled against: a game only plays where the same one is. */

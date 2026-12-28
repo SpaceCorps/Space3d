@@ -11,10 +11,9 @@
 // artifacts/multiplayer-android, pictures to artifacts/pictures.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { artifacts, dotnet, root } from "./parts.mjs";
+import { artifacts, dotnet, freePort, root } from "./parts.mjs";
 import { built, desktop, player, SYSTEMS } from "./player.mjs";
 import { pixels, white } from "./screen.mjs";
 
@@ -115,14 +114,6 @@ async function press(what, button, done) {
     return false;
   });
 }
-
-const freePort = () => new Promise((done, failed) => {
-  const server = net.createServer().on("error", failed);
-  server.listen(0, "127.0.0.1", () => {
-    const { port } = server.address();
-    server.close(() => done(port));
-  });
-});
 
 // The server and the desktop player, as try-multiplayer.mjs builds them.
 const library = process.env.SPACE3D_SERVER_NATIVE ?? path.join(artifacts, "server", SYSTEMS[system].server);
