@@ -3,3 +3,6 @@
 src/crates/space3d-cli/templates/*/assets/*.ron text eol=lf
 # Unified diffs require LF and a single space on blank context lines.
 src/third_party/epaint.kinsoku.patch text eol=lf whitespace=-blank-at-eol
+# The vendor check compares file bytes to the upstream crate and patch.
+src/third_party/epaint/** text eol=lf
+src/third_party/epaint/LICENSE-APACHE -text
