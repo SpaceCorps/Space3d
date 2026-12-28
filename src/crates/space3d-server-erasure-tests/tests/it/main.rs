@@ -3,6 +3,7 @@
 
 mod account;
 mod ban;
+mod hangup;
 mod harness;
 mod refresh;
 mod room;
