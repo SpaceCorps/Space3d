@@ -10,7 +10,7 @@ publish.workspace = true
 [features]
 default = ["engine"]
 ## Built-in engine storybook (`engine_storybook()`), including physics and particle stories.
-engine = ["dep:space3d-assets", "dep:space3d-physics", "particles"]
+engine = ["dep:space3d-showcase", "dep:space3d-assets", "dep:space3d-physics", "particles"]
 ## Particle stories (`Engine/Particles/*`) in the engine storybook.
 particles = ["dep:space3d-particles"]
 ## UI stories (`Engine/UI/Theme/*`, `Engine/UI/Tools/*`) in the engine storybook (pulls in
@@ -20,6 +20,7 @@ ui = ["engine", "dep:space3d-ui"]
 
 [dependencies]
 space3d-story-data.workspace = true
+space3d-showcase = { workspace = true, optional = true }
 space3d-core.workspace = true
 space3d-render.workspace = true
 # The glTF material stories load `assets/ship.glb` through the render bridge.

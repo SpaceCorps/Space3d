@@ -29,7 +29,7 @@ One system keeps the previews turning, registered next to the rest of the game:
 app.add_system(Stage::FixedUpdate, showcase::turn_previews);
 ```
 
-Inside [`scenes.rs`](https://github.com/SpaceCorps/Space3d/blob/main/src/crates/space3d-stories/src/engine/showcase/scenes.rs), `spawn_previews` makes two 256 by 256 targets, one for a frigate and one for a gunship. Turning is a plain rotation driven by the fixed tick, so a headless capture shows the same angle for the same tick.
+Inside [`scenes.rs`](https://github.com/SpaceCorps/Space3d/blob/main/src/crates/space3d-showcase/src/scenes.rs), `spawn_previews` makes two 256 by 256 targets, one for a frigate and one for a gunship. Turning is a plain rotation driven by the fixed tick, so a headless capture shows the same angle for the same tick.
 
 ## How do I create a render target and a camera for it?
 

@@ -34,8 +34,8 @@ use space3d::prelude::*;
 use space3d::render::{
     DirectionalShadow, EnvironmentLight, FrameSettings, GpuTimings, GraphicsQuality, RenderStats, Renderer, ShadowFit,
 };
-use space3d::stories::showcase::{self, BattleHandles, BattleScene, ContentOptions, ShowcaseAssets, ShowcaseContent};
 use space3d::tasks::Task;
+use space3d_showcase::{self as showcase, BattleHandles, BattleScene, ContentOptions, ShowcaseAssets, ShowcaseContent};
 
 /// The scene's state and what the keys toggle.
 struct Showcase {

@@ -7,6 +7,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
-# `stories`: the showcase content and scenes (`space3d::stories::showcase`); `test`: the
-# headless PNG.
-space3d = { workspace = true, features = ["particles", "stories", "test"] }
+space3d = { workspace = true, features = ["particles", "test"] }
+space3d-showcase.workspace = true
