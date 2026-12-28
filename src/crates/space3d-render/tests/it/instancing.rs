@@ -2,6 +2,7 @@
 
 mod culling;
 mod formats;
+mod streams;
 
 use crate::common;
 use common::*;
