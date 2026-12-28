@@ -2,7 +2,7 @@
 //! each running copy of a game holds.
 
 use crate::{Address, Trouble, clean_name};
-use space3d_db::Db;
+use space3d_db::{Db, KvStore};
 use space3d_replication::services::DeviceCredentials;
 use space3d_tasks::{Task, spawn};
 use std::collections::HashMap;
@@ -118,10 +118,20 @@ impl Device {
         }
     }
 
+    /// Where the secret of a profile's account is, to remove it once the account is deleted.
+    pub(crate) fn kept(&self, game: &str, server: &Address, profile: &str) -> Kept {
+        let namespace = namespace(game, server, profile);
+        Kept {
+            store: self.db.kv(namespace.clone()),
+            run: self.run.clone(),
+            namespace,
+        }
+    }
+
     /// The secret of a profile's account: the kept one, or a new one that is kept from now on. A secret that cannot
     /// be read is never replaced: it would lose the account.
     pub fn secret(&self, game: &str, server: &Address, profile: &str) -> Task<Result<DeviceCredentials, Trouble>> {
-        let namespace = format!("space3d.online/{game}/{}/{profile}", server.origin());
+        let namespace = namespace(game, server, profile);
         let store = self.db.kv(namespace.clone());
         let run = self.run.clone();
         spawn(async move {
@@ -141,6 +151,26 @@ impl Device {
                 None => Err(failed("the storage stopped")),
             }
         })
+    }
+}
+
+/// The name of the storage of one profile's account.
+fn namespace(game: &str, server: &Address, profile: &str) -> String {
+    format!("space3d.online/{game}/{}/{profile}", server.origin())
+}
+
+/// Where a device keeps the secret of one profile's account.
+pub(crate) struct Kept {
+    /// Where it stays, between runs.
+    pub store: KvStore,
+    run: Arc<Mutex<HashMap<String, DeviceCredentials>>>,
+    namespace: String,
+}
+
+impl Kept {
+    /// Forget the secret of this run (a browser that keeps nothing).
+    pub fn forget_run(&self) {
+        self.run.lock().expect("no thread panicked").remove(&self.namespace);
     }
 }
 

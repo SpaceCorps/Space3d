@@ -1,7 +1,9 @@
-//! The player's saved data, name and leaderboards, with a room or without one: one load, save, leaderboard or new name
-//! after another, each signing in first when need be. A call that fails is answered with why; nothing is tried again.
+//! The player's saved data, name and leaderboards, and the end of the account, with a room or without one: one load,
+//! save, leaderboard, new name or deletion after another, each signing in first when need be. A call that fails is
+//! answered with why; nothing is tried again.
 
 use crate::account::Score;
+use crate::device::Kept;
 use crate::requests::MOST_WHY;
 use crate::signer::Signer;
 use crate::way::Build;
@@ -13,6 +15,8 @@ use std::collections::VecDeque;
 pub(crate) const MOST_VALUE: usize = 16 * 1024;
 /// The most calls that wait their turn.
 const MOST_WAITING: usize = 64;
+/// What a call for an account that is being deleted is answered with.
+const DELETING: &str = "the account is being deleted";
 
 /// Who a call is for: the account that a sign-in with these takes.
 pub(crate) struct Who {
@@ -38,6 +42,12 @@ impl Key {
             folder: folder.to_owned(),
         }
     }
+
+    /// The account that a call for `who` is about, if its server has an address.
+    pub fn of(who: &Who) -> Option<Self> {
+        let server = Address::parse(&who.url).ok()?;
+        Some(Self::new(&server, &who.profile, &who.folder))
+    }
 }
 
 pub(crate) enum What {
@@ -49,6 +59,8 @@ pub(crate) enum What {
     MyScore(String),
     /// The name of the account becomes that of [`Who`].
     Rename,
+    /// The account is deleted. Where the device keeps its secret is filled in when the call starts.
+    Delete(Option<Kept>),
 }
 
 /// What a call found.
@@ -88,10 +100,19 @@ struct Done {
     outcome: Result<Found, String>,
 }
 
+/// What a step of the calls changed about an account.
+pub(crate) enum Change {
+    /// It has a new name.
+    Renamed(Key, Box<Account>),
+    /// It is gone.
+    Deleted(Key),
+}
+
 struct Busy {
     id: u32,
     key: Key,
     rename: bool,
+    delete: bool,
     /// The call signs in first: this device's secret is read, and made when there is none.
     signs_in: bool,
     task: Task<Done>,
@@ -103,6 +124,8 @@ pub(crate) struct Saves {
     waiting: VecDeque<(u32, Who, What)>,
     busy: Option<Busy>,
     answers: VecDeque<Answer>,
+    /// Deletions that were asked again while the first one had not ended: they are answered with it.
+    again: Vec<(Key, u32)>,
     /// The session of the last sign-in, of the way into a room or of a call: the next calls of that account take it.
     account: Option<(Key, Account)>,
 }
@@ -110,13 +133,26 @@ pub(crate) struct Saves {
 impl Saves {
     /// Do `what` once its turn comes. A rename takes no answer, and its `id` is 0. Only the last name of an account
     /// counts: the one that still waits goes, and the new one waits behind the loads and saves asked before it, which
-    /// may sign in with an older name. Renames take no room from loads and saves.
+    /// may sign in with an older name. Renames take no room from loads and saves. Once a deletion of an account was
+    /// asked, nothing else is taken for it until that has ended: a save after it would bring the data back.
     pub fn ask(&mut self, id: u32, who: Who, what: What) {
+        if let Some(key) = Key::of(&who)
+            && self.deletes(&key)
+        {
+            match what {
+                What::Delete(_) => self.again.push((key, id)),
+                What::Rename => {}
+                _ => self.answers.push_back(Answer::new(id, Err(DELETING.into()))),
+            }
+            return;
+        }
         if matches!(what, What::Rename) {
             let same =
                 |other: &Who| (&other.url, &other.profile, &other.folder) == (&who.url, &who.profile, &who.folder);
             self.waiting.retain(|(id, other, _)| *id != 0 || !same(other));
-        } else if self.waiting.iter().filter(|(id, ..)| *id != 0).count() >= MOST_WAITING {
+        } else if !matches!(what, What::Delete(_))
+            && self.waiting.iter().filter(|(id, ..)| *id != 0).count() >= MOST_WAITING
+        {
             let why = "too many loads, saves and leaderboards wait their turn";
             self.answers.push_back(Answer::new(id, Err(why.into())));
             return;
@@ -128,6 +164,15 @@ impl Saves {
     /// device, two sign-ins at once would each make a secret, and only one of the two would be kept.
     pub fn signs_in(&self, key: &Key) -> bool {
         self.busy.as_ref().is_some_and(|busy| busy.signs_in && busy.key == *key)
+    }
+
+    /// Whether the account of `key` waits to be deleted or is being deleted.
+    pub fn deletes(&self, key: &Key) -> bool {
+        self.busy.as_ref().is_some_and(|busy| busy.delete && busy.key == *key)
+            || self
+                .waiting
+                .iter()
+                .any(|(_, who, what)| matches!(what, What::Delete(_)) && Key::of(who).as_ref() == Some(key))
     }
 
     /// A sign-in of the way into a room.
@@ -150,19 +195,14 @@ impl Saves {
     }
 
     /// One step: the answer of the call under way, and the start of the next. `signing_in` is the account that the
-    /// way into a room signs in just now: its calls wait for that session. Gives the account that got a new name.
-    pub fn advance(
-        &mut self,
-        signer: &mut Signer,
-        build: Option<&Build>,
-        signing_in: Option<&Key>,
-    ) -> Option<(Key, Account)> {
-        let renamed = self.finish();
+    /// way into a room signs in just now: its calls wait for that session. Gives what changed about an account.
+    pub fn advance(&mut self, signer: &mut Signer, build: Option<&Build>, signing_in: Option<&Key>) -> Option<Change> {
+        let change = self.finish();
         while self.busy.is_none() && self.start(signer, build, signing_in) {}
-        renamed
+        change
     }
 
-    fn finish(&mut self) -> Option<(Key, Account)> {
+    fn finish(&mut self) -> Option<Change> {
         let busy = self.busy.as_mut()?;
         let done = if busy.task.state() == TaskState::Cancelled {
             Done {
@@ -172,17 +212,59 @@ impl Saves {
         } else {
             busy.task.poll()?
         };
-        let Busy { id, key, rename, .. } = self.busy.take()?;
+        let Busy {
+            id,
+            key,
+            rename,
+            delete,
+            ..
+        } = self.busy.take()?;
+        if delete {
+            return self.deleted(id, key, done);
+        }
         let account = done.account.map(|account| (key, account));
         if let Some(account) = &account {
             self.account = Some(account.clone());
         }
         match done.outcome {
             Err(why) if rename => tracing::warn!(%why, "the new name was not kept"),
-            Ok(_) if rename => return account,
+            Ok(_) if rename => return account.map(|(key, account)| Change::Renamed(key, Box::new(account))),
             outcome => self.answers.push_back(Answer::new(id, outcome)),
         }
         None
+    }
+
+    /// The end of a deletion: everyone who asked for it is told.
+    fn deleted(&mut self, id: u32, key: Key, done: Done) -> Option<Change> {
+        let why = done.outcome.err();
+        self.answer_deletion(id, &key, why.as_deref());
+        if why.is_some() {
+            // The account is there still, and so is its session.
+            if let Some(account) = done.account {
+                self.account = Some((key, account));
+            }
+            return None;
+        }
+        if self.account.as_ref().is_some_and(|(of, _)| *of == key) {
+            self.account = None;
+        }
+        Some(Change::Deleted(key))
+    }
+
+    /// Answer the deletion of the account of `key`, and those asked again: done, or `why` not.
+    fn answer_deletion(&mut self, id: u32, key: &Key, why: Option<&str>) {
+        let mut ids = vec![id];
+        self.again.retain(|(of, id)| {
+            let same = of == key;
+            if same {
+                ids.push(*id);
+            }
+            !same
+        });
+        for id in ids {
+            let found = why.map_or(Ok(Found::Value(None)), |why| Err(why.into()));
+            self.answers.push_back(Answer::new(id, found));
+        }
     }
 
     /// Take the next call. Gives false when there is none to take now.
@@ -198,6 +280,18 @@ impl Saves {
         if signing_in == Some(&key) {
             return false;
         }
+        // A deletion forgets the secret too: where that is kept is settled before anything is sent.
+        let kept = if matches!(what, What::Delete(_)) {
+            let Some(build) = build else {
+                return false;
+            };
+            match signer.kept(build, &server, &who.folder, &who.profile) {
+                Ok(kept) => Some(kept),
+                Err(trouble) => return self.refuse(trouble.why().into()),
+            }
+        } else {
+            None
+        };
         let account = self.account.as_ref().filter(|(of, _)| *of == key);
         let signed = match account {
             Some((_, account)) => Signed::Have(account.clone()),
@@ -210,19 +304,26 @@ impl Saves {
                 let Some(build) = build else {
                     return false;
                 };
-                match signer.sign_in(build, &server, &who.folder, &who.profile, &who.name) {
+                // What is to be deleted is not renamed first.
+                let name = if kept.is_some() { "" } else { &who.name };
+                match signer.sign_in(build, &server, &who.folder, &who.profile, name) {
                     Ok(task) => Signed::SigningIn(task),
                     Err(trouble) => return self.refuse(trouble.why().into()),
                 }
             }
         };
-        let Some((id, who, what)) = self.waiting.pop_front() else {
+        let Some((id, who, mut what)) = self.waiting.pop_front() else {
             return false;
         };
+        let delete = kept.is_some();
+        if delete {
+            what = What::Delete(kept);
+        }
         self.busy = Some(Busy {
             id,
             key,
             rename: matches!(what, What::Rename),
+            delete,
             signs_in: matches!(signed, Signed::SigningIn(_)),
             task: spawn(run(signed, who.name, what)),
         });
@@ -233,6 +334,10 @@ impl Saves {
     fn refuse(&mut self, why: String) -> bool {
         match self.waiting.pop_front() {
             Some((0, ..)) | None => {}
+            Some((id, who, What::Delete(_))) => match Key::of(&who) {
+                Some(key) => self.answer_deletion(id, &key, Some(&why)),
+                None => self.answers.push_back(Answer::new(id, Err(why))),
+            },
             Some((id, ..)) => self.answers.push_back(Answer::new(id, Err(why))),
         }
         true
@@ -249,6 +354,7 @@ fn server(who: &Who, what: &What) -> Result<Address, String> {
     if who.url.starts_with("ws://") || who.url.starts_with("wss://") {
         let needs = match what {
             What::Leaderboard(..) | What::MyScore(_) => "leaderboards need",
+            What::Delete(_) => "deleting an account needs",
             _ => "saved data needs",
         };
         return Err(format!("{needs} a server with accounts: connect with https://host"));
@@ -282,6 +388,8 @@ async fn run(signed: Signed, name: String, what: What) -> Done {
             row.map(|row| Found::Scores(row.into_iter().collect()))
         }
         What::Rename => account.rename(&name).await.map(|()| Found::Value(None)),
+        What::Delete(Some(kept)) => account.delete(&kept).await.map(|()| Found::Value(None)),
+        What::Delete(None) => Err("it is not known where the account is kept".into()),
     };
     Done {
         account: Some(account),

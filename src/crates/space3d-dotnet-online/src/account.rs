@@ -1,6 +1,7 @@
-//! The guest account at a server: signing in with the device's secret, the name, quick play, saved data and the
-//! leaderboards.
+//! The guest account at a server: signing in with the device's secret, the name, quick play, saved data, the
+//! leaderboards and its deletion.
 
+use crate::device::Kept;
 use crate::saves::MOST_VALUE;
 use crate::{Address, clean_name};
 use space3d_net::{Http, NetError};
@@ -197,6 +198,18 @@ impl Account {
         match answer.map_err(|trouble| trouble.why().to_owned())? {
             Ok(profile) => {
                 self.name = clean_name(&profile.display_name);
+                Ok(())
+            }
+            Err(err) => Err(self.trouble(&err, "").why().to_owned()),
+        }
+    }
+
+    /// Delete the account at the server, and forget the secret that the device keeps for it.
+    pub(crate) async fn delete(&mut self, kept: &Kept) -> Result<(), String> {
+        let answer = self.ask(|api| api.delete_account(Some(&kept.store))).await;
+        match answer.map_err(|trouble| trouble.why().to_owned())? {
+            Ok(()) => {
+                kept.forget_run();
                 Ok(())
             }
             Err(err) => Err(self.trouble(&err, "").why().to_owned()),

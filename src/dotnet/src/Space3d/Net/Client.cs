@@ -108,6 +108,18 @@ public static class Net
     public static void MyScore(string board, System.Action<NetScore?> got, System.Action<string>? failed = null) =>
         Play.MyScore(board, got, failed);
 
+    /// <summary>
+    /// Delete this player's account, for good: the server removes their name, saved data, leaderboard rows and match
+    /// history, and the device forgets the secret of the account. There is no undo and nothing asks here: have the
+    /// player confirm first. <paramref name="deleted"/> is called in a later tick once it is done,
+    /// <paramref name="failed"/> with why when it is not. It signs in by itself, as <see cref="Load"/> does, and once it
+    /// is done the room that the player joined is left. Loads, saves and leaderboards asked for before the answer fail.
+    /// The next <see cref="Connect"/>, load or save makes a new, empty account, so a game that connects in every tick
+    /// stops doing that first.
+    /// </summary>
+    public static void DeleteAccount(System.Action? deleted = null, System.Action<string>? failed = null) =>
+        Play.DeleteAccount(deleted, failed);
+
     /// <summary>Call this each time <see cref="Status"/> changes.</summary>
     public static void OnStatus(System.Action<NetStatus> handle) => Play.StatusChanged += handle;
 
@@ -187,7 +199,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
     string? server;
     /// <summary>
     /// The calls of the player service that wait for their answer, by their number: what takes the value of a load (null
-    /// after a save) or the rows of a leaderboard.
+    /// after a save or a deletion) or the rows of a leaderboard.
     /// </summary>
     readonly Dictionary<uint, (System.Action<string?>? Value, System.Action<NetScore[]>? Rows, System.Action<string>? Failed,
         string What)> calls = [];
@@ -251,6 +263,15 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         engine.NetMyScore(Who, ++requests, board);
         calls[requests] = (null, rows => got(rows.Length > 0 ? rows[0] : null), failed, "Net.MyScore");
     }
+
+    public void DeleteAccount(System.Action? deleted, System.Action<string>? failed)
+    {
+        engine.NetDeleteAccount(Who, ++requests);
+        calls[requests] = (_ => { Forget(); deleted?.Invoke(); }, null, failed, "Net.DeleteAccount");
+    }
+
+    /// <summary>What was kept of an account that is gone: the next one starts without its names.</summary>
+    void Forget() => (asked, renamed, given, name) = (null, null, null, "");
 
     public void Connect(string? url, string? called)
     {
@@ -442,7 +463,7 @@ internal sealed unsafe class NetPlay(World world, Engine engine, NetProtocol pro
         Answers();
     }
 
-    /// <summary>The loads, saves and leaderboards that were answered since the last tick.</summary>
+    /// <summary>The loads, saves, leaderboards and deletions that were answered since the last tick.</summary>
     void Answers()
     {
         while (calls.Count > 0)

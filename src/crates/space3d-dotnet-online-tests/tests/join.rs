@@ -847,6 +847,87 @@ fn a_room_is_told_when_saved_data_cannot_be_read() {
     assert_eq!(told.lock().unwrap()[1], (progress, 0, true));
 }
 
+/// How many accounts the server has.
+fn accounts(db: &Db) -> i64 {
+    let count = db.blocking().query_one("SELECT COUNT(*) FROM accounts", ());
+    count.unwrap().unwrap()
+}
+
+/// How many secrets the device of `folder` keeps.
+fn secrets(folder: &Path) -> i64 {
+    let device = Db::open(folder.join("online.db"));
+    let count = device.blocking().query_one("SELECT COUNT(*) FROM space3d_kv", ());
+    count.unwrap().unwrap()
+}
+
+#[test]
+fn a_deleted_account_leaves_the_room_and_the_device_forgets_it() {
+    let db = Db::open_in_memory();
+    let server = server(free_port(), db.clone());
+    let (url, folder) = (&server.url, tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    player.sign_in(url, "", folder.path(), "play");
+    let online = |g: &[&Game]| g[0].status == wire::NET_ONLINE;
+    run_until(&mut [&mut player], "in a room", SOON, online);
+    let first = player.game().player;
+    player.data(wire::NET_SAVE, url, "", folder.path(), 1, &["settings", "loud"]);
+    assert_eq!(player.answers(1), [done(1)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (1, 1));
+
+    // A save asked for while the account is being deleted would bring the data back: it fails.
+    player.data(wire::NET_DELETE_ACCOUNT, url, "", folder.path(), 2, &[]);
+    player.data(wire::NET_SAVE, url, "", folder.path(), 3, &["settings", "quiet"]);
+    assert_eq!(player.answers(2), [failed(3, "the account is being deleted"), done(2)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (0, 0));
+    run_until(&mut [&mut player], "out of the room", SOON, |g| {
+        !g[0].owns && g[0].status == wire::NET_OFFLINE
+    });
+    run_for(&mut [&mut player], Duration::from_millis(500));
+    assert_eq!(accounts(&db), 0, "nothing signs in again by itself");
+    assert_eq!(*player.client().state(), ConnectionState::Idle);
+
+    // The next sign-in is a new account.
+    player.sign_in(url, "", folder.path(), "play");
+    run_until(&mut [&mut player], "in a room again", SOON, online);
+    let second = player.game().player;
+    assert!(second != first && second != 0, "{first} {second}");
+
+    // Deleted and connected again in one tick: the old account goes first, and the room is a new account's.
+    player.data(wire::NET_DELETE_ACCOUNT, url, "", folder.path(), 4, &[]);
+    player.sign_in(url, "", folder.path(), "play");
+    assert_eq!(player.answers(1), [done(4)]);
+    run_until(&mut [&mut player], "in a room as another", SOON, |g| {
+        g[0].status == wire::NET_ONLINE && g[0].player != second
+    });
+    assert_eq!((accounts(&db), secrets(folder.path())), (1, 1));
+}
+
+#[test]
+fn a_deletion_that_does_not_reach_the_server_leaves_the_account() {
+    let (port, db) = (free_port(), Db::open_in_memory());
+    let first = server(port, db.clone());
+    let (url, folder) = (first.url.clone(), tempfile::tempdir().unwrap());
+    let mut player = Player::new(protocol(false));
+    player.data(wire::NET_LOAD, &url, "", folder.path(), 1, &["settings"]);
+    assert_eq!(player.answers(1), [done(1)]);
+    drop(first);
+
+    // Asked twice before there is an answer: both are told the same.
+    player.data(wire::NET_DELETE_ACCOUNT, &url, "", folder.path(), 2, &[]);
+    player.data(wire::NET_DELETE_ACCOUNT, &url, "", folder.path(), 3, &[]);
+    let why = format!("cannot reach {url}");
+    assert_eq!(player.answers(2), [failed(2, &why), failed(3, &why)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (1, 1));
+
+    let _second = server(port, db.clone());
+    player.data(wire::NET_DELETE_ACCOUNT, &url, "", folder.path(), 4, &[]);
+    let ws = "ws://127.0.0.1:1/play";
+    player.data(wire::NET_DELETE_ACCOUNT, ws, "", folder.path(), 5, &[]);
+    let needs = "deleting an account needs a server with accounts: connect with https://host";
+    assert_eq!(player.answers(2), [done(4), failed(5, needs)]);
+    assert_eq!((accounts(&db), secrets(folder.path())), (0, 0));
+}
+
 /// A game whose rooms put each player who joins on the board "points", with 10 more than the one before.
 struct Scoring(Arc<Protocol>, Arc<AtomicUsize>);
 

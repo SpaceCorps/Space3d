@@ -223,6 +223,14 @@ internal sealed unsafe class Engine
         End(words);
     }
 
+    /// <summary>The account of <paramref name="who"/> is deleted.</summary>
+    public void NetDeleteAccount(in NetWho who, uint request)
+    {
+        var words = For(Op.NetDeleteAccount, who, 4);
+        words.UInt(request);
+        End(words);
+    }
+
     /// <summary>The account's name becomes that of <paramref name="who"/>.</summary>
     public void NetName(in NetWho who) => End(For(Op.NetName, who, 0));
 
