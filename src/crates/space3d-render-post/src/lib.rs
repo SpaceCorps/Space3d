@@ -45,6 +45,8 @@ mod fxaa;
 mod grading;
 mod lut;
 mod plan;
+#[cfg(not(target_arch = "wasm32"))]
+mod warm;
 pub use space3d_rt as raytracing;
 mod readback;
 mod screenfx;
@@ -255,6 +257,8 @@ impl OutputKind {
 /// Post state: pool users, per-camera history (exposure, distortion buffers), pipelines,
 /// readback.
 pub struct PostState {
+    #[cfg(not(target_arch = "wasm32"))]
+    warming: Vec<warm::Pending>,
     frame: u64,
     distortion: FastMap<Entity, DistortionTarget>,
     /// `GpuPost` of every post group planned this frame, one aligned slot each.
@@ -528,6 +532,8 @@ impl PostState {
         let align = device.limits().min_uniform_buffer_offset_alignment as usize;
         let bloom = BloomState::new(device, align);
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            warming: Vec::new(),
             frame: 0,
             distortion: FastMap::default(),
             params: TrackedBuffer::new("space3d post params", wgpu::BufferUsages::UNIFORM),
@@ -581,6 +587,8 @@ impl PostState {
         self.metered = 0;
         self.meters.begin_frame();
         self.readback.begin_frame(self.tick);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_warming();
         self.poll_hooks();
         self.planned = 0;
         self.params.begin();

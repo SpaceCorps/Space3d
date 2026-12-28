@@ -388,9 +388,9 @@ pub(super) struct BloomState {
     /// level (or `S`) and the exposure texture.
     params_bgl: wgpu::BindGroupLayout,
     source_bgl: wgpu::BindGroupLayout,
-    layout: wgpu::PipelineLayout,
-    module: wgpu::ShaderModule,
-    pipelines: FastMap<wgpu::TextureFormat, BloomPipelines>,
+    pub(super) layout: wgpu::PipelineLayout,
+    pub(super) module: wgpu::ShaderModule,
+    pub(super) pipelines: FastMap<wgpu::TextureFormat, BloomPipelines>,
     params_bg: Option<(wgpu::BindGroup, u32)>,
     /// Source bind groups by (0 = scene texture / 1 = pooled chain / 2 = the prefilter's
     /// half-resolution target, its generation, the exposure texture's generation for the scene
