@@ -91,6 +91,7 @@ space3d-editor-model = { path = "src/crates/space3d-editor-model" }
 space3d-editor-scene = { path = "src/crates/space3d-editor-scene" }
 space3d-editor-tools = { path = "src/crates/space3d-editor-tools" }
 space3d-editor-viewport = { path = "src/crates/space3d-editor-viewport" }
+space3d-editor-viewer = { path = "src/crates/space3d-editor-viewer" }
 space3d-editor-browser = { path = "src/crates/space3d-editor-browser" }
 space3d-editor = { path = "src/crates/space3d-editor" }
 space3d-stories = { path = "src/crates/space3d-stories" }
