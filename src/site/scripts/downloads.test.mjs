@@ -139,3 +139,24 @@ test("the Windows catalog and checksum belong to the same runtime", () => {
   const html = downloads({ tag: "v0.4.0", names: [...pair, cat, sum] });
   for (const name of [cat, sum]) assert.ok(html.includes("download/v0.4.0/" + name + '"'));
 });
+
+test("Linux SDK and Unix CLI checksums are linked only for uploaded archives", () => {
+  const zip = "space3d-runtime-linux-x64.zip";
+  const names = [zip, linux, mac];
+  const checksums = names.map((name) => name + ".sha256");
+  const ready = downloads({ tag, names: [...names, ...checksums] }, desktop("Linux x86_64"));
+  const partial = downloads({ tag, names: checksums });
+  for (const name of checksums) {
+    assert.ok(ready.includes("download/" + tag + "/" + name + '"'));
+    assert.ok(!partial.includes(name));
+  }
+  assert.ok(
+    ready.includes(
+      'class="btn" href="https://github.com/SpaceCorps/Space3d/releases/download/' +
+        tag +
+        "/" +
+        zip +
+        '"',
+    ),
+  );
+});

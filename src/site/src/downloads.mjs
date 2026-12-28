@@ -150,6 +150,9 @@ export function downloads({ tag, names }, device) {
       n.endsWith(".sha256") &&
       available.has(n.slice(0, -7)) &&
       (/^space3d-v\d+\.\d+\.\d+-(x86_64|aarch64)-pc-windows-msvc-signed\.zip\.sha256$/.test(n) ||
+        /^space3d-v\d+\.\d+\.\d+-(x86_64|aarch64)-(unknown-linux-gnu|apple-darwin)\.tar\.gz\.sha256$/.test(
+          n,
+        ) ||
         /^space3d-runtime-(win-(x64|arm64)-signed|(osx|linux)-(x64|arm64))\.zip\.sha256$/.test(n) ||
         /^space3d-dotnet-(starter-|player-|server-)?win-x64-signed\.zip\.sha256$/.test(n)),
   );
