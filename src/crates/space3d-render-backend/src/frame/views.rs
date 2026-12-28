@@ -410,7 +410,7 @@ impl FrameState {
         let multi = matches!(path, DrawPath::GpuMultiDraw | DrawPath::GpuMultiDrawCount);
         let mut opaque_end = None;
         let jobs_start = f.jobs.len();
-        // Current multi-draw run: (layout, class, material, run_base, draw cmd index, first args).
+        // Current multi-draw run: (layout, class, bound material, run_base, draw cmd index, first args).
         let mut run: Option<(u16, u8, u32, u64, usize, u32)> = None;
 
         for si in 0..f.scene.sources.len() {
@@ -444,7 +444,15 @@ impl FrameState {
             // GPU culling writes the visible instances into this view's region of
             // `cull_out`, which is bound as one storage binding: a region that would end
             // past it falls back to CPU culling for this view.
-            let run_key = (s.layout, s.class, s.material);
+            // A vertex-only shadow pipeline binds no material. Keep each mesh's
+            // culling job and indirect args, but share the draw across adjacent
+            // materials. Color and alpha-tested shadows still need their own bindings.
+            let bound_material = if depth && f.caster_pass(s.class) == crate::pipeline::PassKind::Depth {
+                0
+            } else {
+                s.material
+            };
+            let run_key = (s.layout, s.class, bound_material);
             let same_run = multi && matches!(run, Some((l, c, m, ..)) if (l, c, m) == run_key);
             let region_start = if multi && !same_run {
                 align_up(*out_cursor, 256)
@@ -492,7 +500,7 @@ impl FrameState {
                         kind,
                         ..base_cmd
                     });
-                    run = Some((s.layout, s.class, s.material, *out_cursor, cmd_index, f.args_count));
+                    run = Some((s.layout, s.class, bound_material, *out_cursor, cmd_index, f.args_count));
                     f.run_count += 1;
                 }
                 let region = *out_cursor;

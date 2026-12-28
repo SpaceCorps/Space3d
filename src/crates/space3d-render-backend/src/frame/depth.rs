@@ -302,7 +302,7 @@ impl FrameState {
 
     /// The depth pipeline kind of a caster of pipeline class `class`
     /// ([`super::extract::caster_pass`]; the `crate::testing` override first).
-    fn caster_pass(&self, class: u8) -> PassKind {
+    pub(super) fn caster_pass(&self, class: u8) -> PassKind {
         self.force_caster_pass
             .unwrap_or_else(|| super::extract::caster_pass(class))
     }

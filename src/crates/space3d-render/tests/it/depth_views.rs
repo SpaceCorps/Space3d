@@ -268,6 +268,12 @@ fn depth_view_renders_caster_depth() {
 fn depth_views_add_no_dispatches_on_gpu_paths() {
     let Some(mut app) = headless_app(S, S) else { return };
     shadow_scene(&mut app);
+    // Keep an ECS job in the camera pass. Its other small ECS sources are entirely
+    // offscreen, so early rejection would otherwise leave only the explicit buffer.
+    // The light can share a dispatch only if the camera uses that buffer too.
+    let cube = app.resources.expect_mut::<RenderAssets>().add_mesh(MeshData::cube(1.0));
+    app.world
+        .spawn((cube_at(12.0, 0.5, 0.0), Mesh3d(cube), Material::srgb(0.8, 0.3, 0.2)));
     for path in paths_up_to(best_path(&app)).into_iter().filter(|p| p.gpu_culling()) {
         set_path(&mut app, path);
         render(&mut app);
