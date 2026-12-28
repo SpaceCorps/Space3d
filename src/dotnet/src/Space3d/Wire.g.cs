@@ -6,19 +6,19 @@ namespace Space3d;
 
 internal static class Wire
 {
-    public const ulong Hash = 0xca5659c3863df882;
+    public const ulong Hash = 0xe76d3c1fcb27f5e5;
     public const int MaxActions = 32;
     public const int MaxEvents = 1024;
     public const int MaxRows = 16384;
     public const int CommandBytes = 262144;
     public const int CallBytes = 65536;
-    public const int ActionsAt = 48;
-    public const int EventsAt = 560;
-    public const int RowsAt = 25136;
-    public const int OutAt = 1335856;
-    public const int CommandsAt = 1335872;
-    public const int CallAt = 1598016;
-    public const int RegionBytes = 1663552;
+    public const int ActionsAt = 64;
+    public const int EventsAt = 576;
+    public const int RowsAt = 25152;
+    public const int OutAt = 1335872;
+    public const int CommandsAt = 1335888;
+    public const int CallAt = 1598032;
+    public const int RegionBytes = 1663568;
     public const int Held = 1;
     public const int Pressed = 2;
     public const int Released = 4;
@@ -46,6 +46,9 @@ internal static class Wire
     public const int CornerBottomLeft = 2;
     public const int CornerBottomRight = 3;
     public const int CornerCentre = 4;
+    public const int AppRuns = 0;
+    public const int AppPaused = 1;
+    public const int AppResumed = 2;
     public const int NetOffline = 0;
     public const int NetConnecting = 1;
     public const int NetOnline = 2;
@@ -112,6 +115,10 @@ internal static class Op
     public const uint NetReady = 23;
     /// <summary></summary>
     public const uint NetStartLobby = 24;
+    /// <summary>action u32, corner u32, label text</summary>
+    public const uint ScreenButton = 25;
+    /// <summary></summary>
+    public const uint Quit = 26;
     /// <summary>path text, from u32 gives length u32, then the bytes that fit of: count u32, count x (name text, body u32, position vec3, rotation quat, scale vec3, components u32, components x (name text, fields u32, fields x (name text, value)))</summary>
     public const uint Describe = 64;
     /// <summary>count u32, count x (origin vec3, direction vec3, longest f32, ignored slot + 1 u32) gives count x (hit slot + 1 u32, generation u32, distance f32, point vec3, normal vec3)</summary>
@@ -130,7 +137,7 @@ internal static class Op
     public const uint NetLobbyState = 71;
 }
 
-[StructLayout(LayoutKind.Explicit, Size = 48)]
+[StructLayout(LayoutKind.Explicit, Size = 52)]
 internal struct Header
 {
     [FieldOffset(0)] public uint HashLow;
@@ -145,6 +152,7 @@ internal struct Header
     [FieldOffset(36)] public float MouseY;
     [FieldOffset(40)] public float Width;
     [FieldOffset(44)] public float Height;
+    [FieldOffset(48)] public uint AppState;
 }
 
 [StructLayout(LayoutKind.Explicit, Size = 16)]
@@ -207,7 +215,7 @@ public readonly record struct Counts(
     double Stale,
     double NotFinite);
 
-/// <summary>Where a text stands on the screen.</summary>
+/// <summary>Where a text or a button stands on the screen.</summary>
 public enum Corner
 {
     TopLeft = 0,

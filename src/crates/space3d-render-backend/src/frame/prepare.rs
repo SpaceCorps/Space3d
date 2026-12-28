@@ -54,8 +54,16 @@ impl Renderer {
     /// views, the forward pipelines of the requested materials × instance layouts, every node's
     /// `prewarm` for the targets its slots draw with, and the composite pipelines of the
     /// intermediate groups' targets.
-    pub(crate) fn prewarm_pipelines(&mut self, request: &crate::renderer::PrewarmRequest) {
+    pub(crate) fn prewarm_pipelines(
+        &mut self,
+        request: &crate::renderer::PrewarmRequest,
+        instance_assets: Option<&RenderAssets>,
+    ) {
         let primary = self.primary_display();
+        // Keep GL contexts and the single-threaded web renderer on their owning thread.
+        let background = instance_assets.is_some()
+            && cfg!(not(target_arch = "wasm32"))
+            && self.caps.adapter.backend != wgpu::Backend::Gl;
         let Renderer {
             device,
             frame: f,
@@ -66,23 +74,36 @@ impl Renderer {
             ..
         } = self;
         let ecs = <crate::instance::InstanceTransform as crate::instance::InstanceData>::LAYOUT;
-        let layouts: Vec<u16> = std::iter::once(ecs)
+        let layouts: Vec<u16> = instance_assets
+            .is_none()
+            .then_some(ecs)
+            .into_iter()
             .chain(request.layouts.iter().copied())
             .map(|l| pipelines.layout_id(l))
             .collect();
         let forward = |f: &FrameState, pipelines: &mut Pipelines, format, samples, output| {
             for m in &request.materials {
                 let shader = match m.shader {
-                    Some(h) => match pipelines.custom_version(h) {
-                        Some(v) => Some((h, v)),
-                        // Custom shaders are prewarmed once drawn (their source is synced then).
-                        None => continue,
-                    },
+                    Some(h) => {
+                        if let Some(assets) = instance_assets {
+                            let Some(e) = assets.shaders.get(h.raw()) else { continue };
+                            pipelines.sync_custom(h, e.version, &e.shader);
+                        }
+                        let Some(version) = pipelines.custom_version(h) else {
+                            continue;
+                        };
+                        Some((h, version))
+                    }
                     None => None,
                 };
                 for &layout in &layouts {
                     // The materials area's key (class, texture kinds, globals) and caster.
-                    f.prewarm_material(device, pipelines, m, shader, layout, (format, samples, output));
+                    let key = f.prewarm_material(device, pipelines, m, shader, layout, (format, samples, output));
+                    if background {
+                        pipelines.warm_forward(device, key);
+                    } else {
+                        pipelines.forward(device, key);
+                    }
                 }
             }
         };
@@ -91,7 +112,10 @@ impl Renderer {
         } else {
             crate::output::OutputEncoding::Linear
         };
-        forward(f, pipelines, primary.format, primary.samples, primary_output);
+        // An instance rendered into HDR has no direct-to-display pass.
+        if instance_assets.is_none() || f.views.is_empty() {
+            forward(f, pipelines, primary.format, primary.samples, primary_output);
+        }
         for v in 0..f.views.len() {
             let is_primary = matches!(f.views[v].target, ViewTarget::Primary);
             let extra = request
@@ -397,7 +421,7 @@ impl FrameState {
         shader: Option<(crate::handles::ShaderHandle, u32)>,
         layout: u16,
         (format, samples, output): (wgpu::TextureFormat, u32, crate::output::OutputEncoding),
-    ) {
+    ) -> crate::pipeline::PipelineKey {
         use crate::material::CLASS_EXT;
         use extract::{caster_pass, material_casts, material_class};
 
@@ -417,7 +441,6 @@ impl FrameState {
             pass: crate::pipeline::PassKind::Forward,
             globals: self.scene.materials.globals,
         };
-        pipelines.forward(device, key);
         if material_casts(m) {
             let pass = caster_pass(class);
             for d in &self.depth_views {
@@ -432,5 +455,6 @@ impl FrameState {
                 );
             }
         }
+        key
     }
 }

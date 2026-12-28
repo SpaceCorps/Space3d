@@ -71,6 +71,7 @@ struct FormatRenderer {
 }
 
 pub(crate) struct EguiOverlay {
+    pub(crate) base_vertex: bool,
     primitives: Vec<egui::ClippedPrimitive>,
     pixels_per_point: f32,
     textures: HashMap<egui::TextureId, MirrorTexture>,
@@ -84,6 +85,7 @@ pub(crate) struct EguiOverlay {
 impl EguiOverlay {
     pub(crate) fn new(dithering: bool) -> Self {
         Self {
+            base_vertex: false,
             primitives: Vec::new(),
             pixels_per_point: 1.0,
             textures: HashMap::new(),
@@ -316,7 +318,8 @@ impl RenderOverlay for EguiOverlay {
             size_in_pixels: [target.size.0, target.size.1],
             pixels_per_point: self.pixels_per_point,
         };
-        r.renderer.render(pass, &self.primitives, &screen);
+        r.renderer
+            .render_with_base_vertex(pass, &self.primitives, &screen, self.base_vertex);
     }
 }
 
@@ -387,3 +390,6 @@ mod tests {
         assert!(o.textures.is_empty());
     }
 }
+
+#[cfg(test)]
+mod mesh_tests;

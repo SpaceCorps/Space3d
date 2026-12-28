@@ -106,7 +106,8 @@ See the [platform setup guide](src/docs/platforms.md) for the WebAssembly toolch
 and Xcode on macOS. The [web build guide](src/docs/web-size.md) covers compression and hosting.
 
 **Can I write a game in C#?** The [C# SDK preview](src/dotnet/README.md) exposes a subset of the
-engine on desktop and in the browser. Its API can change. Rust projects do not require .NET.
+engine on desktop, in the browser and on Android (on iOS as a first proof). Its API can change. Rust
+projects do not require .NET.
 
 ## Repository layout
 

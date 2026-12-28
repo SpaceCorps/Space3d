@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What a phone and Google Play ask of a game's APK, and what the bundle puts in it: signed; aligned for 16 KB pages,
 # the APK (zipalign) and every library in it, .NET's too; every library made for the processor of its folder; the
-# engine for each processor that it claims; the game's files. Prints the sizes. Needs ANDROID_HOME (build-tools 35 or
+# engine for each processor that it claims; the game's files; an icon. Prints the sizes. Needs ANDROID_HOME (build-tools 35 or
 # newer) and a JDK.
 #   bash tools/check-apk.sh <apk> [abi...]     arm64-v8a and x86_64 when none are named
 set -euo pipefail
@@ -27,6 +27,8 @@ for abi in "$@"; do
   grep -qx "lib/$abi/libspace3d_dotnet_native.so" <<< "$entries" || { echo "no engine for $abi" >&2; exit 1; }
 done
 grep -qx assets/space3d-game.zip <<< "$entries" || { echo "the game's files are not in it" >&2; exit 1; }
+badging="$("$tools/aapt2" dump badging "$apk")"
+grep -q "^application: .* icon='res/" <<< "$badging" || { echo "the app has no icon" >&2; exit 1; }
 
 # A library of another processor than its folder's ends the app on the device. And every part of a library that is
 # loaded into memory is aligned to 16384 bytes or more.
