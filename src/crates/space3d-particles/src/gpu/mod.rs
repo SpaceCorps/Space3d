@@ -26,13 +26,15 @@
 mod readback;
 mod uploads;
 use uploads::DrawOrder;
+#[cfg(test)]
+mod plan_tests;
 pub(crate) mod sort;
 pub(crate) mod tables;
 #[cfg(test)]
 mod tests;
 
 use crate::cpu::{INSTANCE_SIZE, PackItem, PackLayer, Particle};
-use crate::runtime::{Entry, Runtime};
+use crate::runtime::{Entry, FramePaths, Runtime};
 use space3d_core::glam::{Quat, Vec3};
 use space3d_render::{PrepareContext, wgpu};
 use tables::{ENTRY_WORDS, GpuFrame, GpuSpawn, GpuTick, GpuXform, Word};
@@ -184,6 +186,7 @@ pub(crate) struct GpuSim {
     /// Per entry: particles of the tick still to be written (scratch, `u32::MAX` untouched).
     keep: Vec<u32>,
     order: DrawOrder,
+    paths: FramePaths,
     group_words: Vec<Word>,
     frame_params: Option<GpuFrame>,
     pub readback: readback::AliveReadback,
@@ -310,6 +313,7 @@ impl GpuSim {
             tick_bytes: Vec::new(),
             keep: Vec::new(),
             order: DrawOrder::default(),
+            paths: FramePaths::default(),
             group_words: Vec::new(),
             frame_params: None,
             readback: readback::AliveReadback::default(),
@@ -329,6 +333,7 @@ impl GpuSim {
             + self.spawn_list.capacity()
             + self.tick_bytes.capacity()
             + self.keep.capacity()
+            + self.paths.capacity()
             + self.order.input.capacity()
             + self.order.sorted.capacity()
             + self.group_words.capacity()
@@ -382,6 +387,7 @@ impl GpuSim {
             layer_of(e).map(|l| (l.id, e.serial, i as u32))
         }));
         let jobs_at = self.entry_cap * ENTRY_WORDS;
+        self.paths.begin();
         self.words.truncate(jobs_at);
         self.group_words.clear();
         let (mut records, mut out, mut blocks) = (0u32, 0u32, 0u32);
@@ -419,7 +425,7 @@ impl GpuSim {
                     .extend(tables::job_words(ei, tail, records, g, tint, pose, scale));
                 records += cap.div_ceil(LANES);
                 out += cap;
-                let (lo, hi) = rt.entry_bounds(e, input.poses, layer.extent, scale);
+                let (lo, hi) = rt.entry_bounds(&mut self.paths, e, pose.0, layer.extent, scale);
                 min = min.min(lo);
                 max = max.max(hi);
             }
@@ -433,7 +439,7 @@ impl GpuSim {
                 serial,
                 min,
                 max,
-                center: rt.entry_center(e0, input.poses),
+                center: rt.draw_center(&mut self.paths, e0, input.poses),
                 args: g,
             });
             k = end;
@@ -453,7 +459,9 @@ impl GpuSim {
             for k in 0..cap.div_ceil(LANES) {
                 let first = k * LANES;
                 let lanes = (cap - first).min(LANES);
-                let slot = entry.base + (tail + first) % cap;
+                // Both tail and first are below cap. At most one wrap, even on a partial final record.
+                let offset = tail + first;
+                let slot = entry.base + if offset >= cap { offset - cap } else { offset };
                 self.words.push([j as u32 | lanes << 24, slot, entry.base, cap]);
             }
         }
