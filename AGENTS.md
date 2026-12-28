@@ -46,6 +46,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-render-targets` | Camera grouping, viewport clipping, pass formats and reusable frame textures |
 | `space3d-render` | wgpu renderer: meshes, materials, cameras, lights, instancing, HDR frame modes + tonemapping, post (bloom, FXAA, vignette, CA, grain), RenderNode extension API, overlay stages, headless capture; see src/docs/graphics/ |
 | `space3d-particle-data` | Particle definitions, curve sampling, RON parsing and validation |
+| `space3d-particle-material` | Particle vertex formats, textures and draw pipelines for sprites, strips and distortion |
 | `space3d-particle-sim` | Spawn scheduling, layer sizing, deterministic tick replay and CPU particle kernels |
 | `space3d-particles` | GPU/CPU particle system: emitters, effect prefabs (RON), curves, flipbooks, soft particles, bridges; see src/docs/graphics/particles.md |
 | `space3d-mesh-edit` | CPU mesh operations, tangents and OBJ/glTF export |

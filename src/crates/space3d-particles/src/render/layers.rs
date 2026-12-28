@@ -10,6 +10,7 @@ use crate::effect::{
 };
 use crate::pack::f16_bits;
 use crate::registry::{EffectHandle, ParticleEffects};
+use space3d_particle_material::textures::builtin_layers;
 use space3d_render::TextureHandle;
 
 /// Shape id of textured sprites (`S3dpDraw::mode.z`).
@@ -113,14 +114,6 @@ fn blend_id(b: ParticleBlend) -> u32 {
         ParticleBlend::Alpha => 1,
         ParticleBlend::Premultiplied => 2,
         _ => 0,
-    }
-}
-
-/// Texture layers of a built-in texture.
-pub(crate) fn builtin_layers(t: BuiltinTexture) -> u32 {
-    match t {
-        BuiltinTexture::Fireball16 | BuiltinTexture::Smoke16 => 16,
-        _ => 1,
     }
 }
 
