@@ -7,6 +7,13 @@ import { downloads } from "../src/downloads.mjs";
 const tag = "v0.3.0";
 const names = [
   "SHA256SUMS",
+  "space3d-dotnet-SHA256SUMS",
+  "space3d-dotnet-web.tar.zst",
+  "space3d-dotnet-linux-x64.zip",
+  "space3d-dotnet-player-linux-x64.zip",
+  "space3d-dotnet-server-linux-x64.zip",
+  "space3d-dotnet-player-win-x64-signed.zip",
+  "space3d-dotnet-server-win-x64-signed.zip",
   "space3d-dotnet-starter-win-x64-signed.zip",
   "space3d-dotnet-win-x64-signed.zip",
 ];
@@ -22,7 +29,7 @@ writeFileSync(
   join(dir, "index.html"),
   page(loadChrome({ docs: false }), {
     title: "Download Space3d — Rust and .NET",
-    desc: "Get the native Rust CLI and the .NET wrapper for the Space3d game engine.",
+    desc: "Download the Space3d game engine and development tools for Rust and .NET.",
     head: '<link rel="stylesheet" href="/src/downloads.css"><script type="module" src="/src/download-page.js"></script>',
     mainClass: "downloads wrap",
     current: "/downloads/",
