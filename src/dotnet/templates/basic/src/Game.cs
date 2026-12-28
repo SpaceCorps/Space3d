@@ -8,10 +8,30 @@ public sealed class GemHunt : Game
 
     public bool GateIsOpen => Found == Places.Length;
 
+    public bool IsPaused { get; private set; }
+
     public override void Setup()
     {
         Input.Stick("move", Keys.Arrows, Keys.Wasd);
         Input.Drag("move"); // a finger on a touch screen
+        Input.Button("pause", Key.KeyP, Key.Escape); // Escape is also Back on an older Android
+        Input.ScreenButton("pause", "II", Corner.TopRight); // for a finger or the mouse
+    }
+
+    public override void Tick()
+    {
+        if (Input.Pressed("pause")) Pause(!IsPaused);
+    }
+
+    /// <summary>On a phone, when its player turns to another app: the game waits for them.</summary>
+    public override void Paused() => Pause(true);
+
+    void Pause(bool on)
+    {
+        IsPaused = on;
+        Input.ScreenButton("pause", on ? ">" : "II", Corner.TopRight);
+        if (on) Ui.Text("pause", "Paused", Corner.Centre, size: 48);
+        else Ui.Remove("pause");
     }
 
     public override void Start()
@@ -60,6 +80,12 @@ public sealed class Player : Behaviour<GemHunt>
 
     public override void Tick()
     {
+        if (Game.IsPaused)
+        {
+            Velocity = Velocity with { X = 0, Z = 0 };
+            Spin = Vector3.Zero;
+            return;
+        }
         var stick = Input.Stick("move");
         var want = new Vector3(stick.X, 0, -stick.Y) * Speed;
         Velocity = Maths.Lerp(Velocity with { Y = 0 }, want, 6f * Time.Step) with { Y = Velocity.Y };

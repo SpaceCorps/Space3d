@@ -31,8 +31,11 @@ internal static unsafe partial class Native
     [LibraryImport(Library)] public static partial void s3d_begin(nint app);
     [LibraryImport(Library)] public static partial uint s3d_step(nint app, uint ticks);
     [LibraryImport(Library)] public static partial uint s3d_key(nint app, byte* name, uint length, uint down);
-    [LibraryImport(Library)] public static partial void s3d_finger(nint app, uint what, float x, float y);
+    [LibraryImport(Library)] public static partial void s3d_finger(nint app, uint finger, uint what, float x, float y);
+    [LibraryImport(Library)] public static partial void s3d_touch_mouse(nint app, uint on);
     [LibraryImport(Library)] public static partial void s3d_mouse(nint app, float x, float y);
+    [LibraryImport(Library)] public static partial void s3d_background(nint app, uint away);
+    [LibraryImport(Library)] public static partial uint s3d_button(nint app, uint action, float* to);
     [LibraryImport(Library)] public static partial int s3d_call(uint op, uint length);
     [LibraryImport(Library)] public static partial double* s3d_numbers(nint app);
     [LibraryImport(Library)] public static partial uint s3d_problem(nint app, byte* to, uint room);

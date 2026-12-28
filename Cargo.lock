@@ -5407,11 +5407,20 @@ dependencies = [
  "serde_json",
  "space3d",
  "space3d-dotnet-bounds",
+ "space3d-dotnet-buttons",
  "space3d-dotnet-files",
  "space3d-dotnet-gen",
  "space3d-dotnet-host",
  "space3d-dotnet-rows",
  "space3d-dotnet-scenes",
+ "space3d-dotnet-wire",
+]
+
+[[package]]
+name = "space3d-dotnet-buttons"
+version = "0.2.0"
+dependencies = [
+ "space3d",
  "space3d-dotnet-wire",
 ]
 
@@ -5468,6 +5477,7 @@ version = "0.2.0"
 dependencies = [
  "serde_json",
  "space3d",
+ "space3d-dotnet-buttons",
  "space3d-dotnet-files",
  "space3d-dotnet-rows",
  "space3d-dotnet-scenes",

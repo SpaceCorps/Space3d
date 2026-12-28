@@ -1,1 +1,2 @@
+mod scale;
 mod shortcuts;

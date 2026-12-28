@@ -46,8 +46,8 @@ public sealed unsafe partial class MainActivity : space3d_android::Android.App.N
     static void Play()
     {
         var app = space3d_android::Android.App.Application.Context;
-        // C# says in `adb logcat -s space3d` that it ticks: once; about once a second after
-        // `adb shell setprop log.tag.space3d VERBOSE`.
+        // C# says in `adb logcat -s space3d` that it ticks, and where it has the mouse: once; about once a second
+        // after `adb shell setprop log.tag.space3d VERBOSE`.
         var often = space3d_android::Android.Util.Log.IsLoggable(Tag, space3d_android::Android.Util.LogPriority.Verbose);
         global::Space3d.Hosting.GameHost? host = null;
         var said = 0u;
@@ -59,7 +59,8 @@ public sealed unsafe partial class MainActivity : space3d_android::Android.App.N
             {
                 var ticks = host!.Ticks;
                 if (ticks == 0 || (said > 0 && (!often || ticks < said + 60))) return;
-                space3d_android::Android.Util.Log.Info(Tag, $"C# tick {said = ticks}");
+                var mouse = global::Space3d.Input.Mouse;
+                space3d_android::Android.Util.Log.Info(Tag, $"C# tick {said = ticks}, mouse {mouse.X:0} {mouse.Y:0}");
             },
         };
         try
