@@ -20,8 +20,8 @@ Install [Rust](https://rustup.rs/) 1.98 or newer. On Linux, install the [native 
 Use a [prebuilt CLI](https://github.com/SpaceCorps/Space3d/releases/latest) or build it from source with Cargo.
 
 ```sh
-cargo install --locked --git https://github.com/SpaceCorps/Space3d space3d-cli
-space3d new my_game
+cargo install --locked --git https://github.com/SpaceCorps/Space3d --tag v0.3.0 space3d-cli
+space3d new my_game --rev v0.3.0
 cd my_game
 space3d run
 ```
@@ -40,6 +40,33 @@ in [`src/lib.rs`](src/crates/space3d-cli/templates/basic/src/lib.rs) from `3.0` 
 For a physics game, start with `space3d new arena --template 3d`. For a client and an
 authoritative server, use `space3d new party --template multiplayer`.
 The [getting started guide](src/docs/getting-started.md) walks through the generated files.
+
+## Use the same release across projects
+
+The CLI and the engine are separate dependencies. The quickstart pins both to
+[v0.3.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.3.0). Pass `--rev v0.3.0`
+to `space3d new` with any template to pin the engine and its text layout patch together.
+
+For an existing Rust workspace, keep your feature selections and use the same Git URL
+and revision for every direct Space3d dependency. For example, a workspace with the
+default engine features can use the following entries in its root `Cargo.toml`.
+
+```toml
+[workspace.dependencies]
+space3d = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.3.0" }
+
+[patch.crates-io]
+epaint = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.3.0" }
+```
+
+Member crates can then use `space3d.workspace = true` in `[dependencies]`.
+Run `cargo check`, review and commit the updated `Cargo.lock`, and use `--locked` in CI.
+If you maintain a local copy of [the text layout patch](src/third_party/README.md),
+refresh it from the same revision instead of adding a second patch.
+
+When upgrading from 0.2, update checkout-relative paths from `crates/`, `examples/`
+and `third_party/` to `src/crates/`, `src/examples/` and `src/third_party/`.
+The workspace manifest stays at the repository root.
 
 ## Playable Rust examples
 
