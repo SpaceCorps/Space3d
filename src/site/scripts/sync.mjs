@@ -56,6 +56,12 @@ canvas{position:fixed;inset:0;display:block;width:100vw!important;height:100vh!i
 #load.busy .bar i{width:40%;animation:run 1.2s ease-in-out infinite}
 @keyframes run{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
 #load .step{color:#cfcfd6;font:12px/1.6 "Geist Mono Variable",ui-monospace,monospace}
+/* Over everything but the way back to the examples. */
+#lost{z-index:8;position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:#04070a}
+#lost[hidden],#lost [hidden]{display:none}
+#lost p{margin:0;max-width:34em;font-size:16px;line-height:1.5}
+#lost a{color:#00cc92}
+#lost a:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 </style><noscript><style>#load{display:none}</style></noscript></head><body${e.chrome === "editor" ? ' class="editor"' : ""}>
 <main class="sr"><h1>${esc(e.title)}: a Space3d example</h1>
@@ -66,10 +72,30 @@ canvas{position:fixed;inset:0;display:block;width:100vw!important;height:100vh!i
 <div id="bar"><a href="/examples.html" aria-label="Back to examples">← Examples</a></div>
 <div id="load" role="status"><p class="name">${esc(e.title)}</p><div class="bar"><i></i></div><p class="step">Loading…</p></div>
 <div id="status" class="gone"></div>
+<div id="lost" role="alert" hidden><p>The graphics card stopped responding, so the example can't go on.</p>
+<p id="lighter"><a href="?webgl2">Try the lighter version (WebGL2)</a></p><p><a href="">Reload the page</a></p></div>
 <script type="module">
 import init from "./${e.id}.js";
 // ?webgl2 hides WebGPU so wgpu falls back to WebGL2 (to compare the two paths).
-if (new URLSearchParams(location.search).has("webgl2")) Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
+const webgl2 = new URLSearchParams(location.search).has("webgl2");
+if (webgl2) Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
+// A lost GPU device does not come back: say so instead of leaving the page black.
+function showLost() {
+  document.getElementById("lighter").hidden = webgl2 || !navigator.gpu;
+  document.getElementById("lost").hidden = false;
+  status.hidden = true;
+}
+if (globalThis.GPUAdapter) {
+  const requestDevice = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = async function (...args) {
+    const device = await requestDevice.apply(this, args);
+    // "destroyed": the engine let go of it itself.
+    device.lost.then((info) => { if (info.reason !== "destroyed") showLost(); });
+    return device;
+  };
+}
+// It does not bubble, and the engine may have made the canvas itself: listen on the way down.
+document.addEventListener("webglcontextlost", showLost, true);
 const status = document.getElementById("status");
 const load = document.getElementById("load");
 const fill = load.querySelector("i");
