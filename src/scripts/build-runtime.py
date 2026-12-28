@@ -36,7 +36,7 @@ def sha256(path):
 
 def manifest(out):
     data = {
-        "version": tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"],
+        "version": tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"],
         "abi": 65536,
         "rustc": read(["rustc", "-vV"]),
         "commit": read(["git", "rev-parse", "HEAD"]),
@@ -189,7 +189,7 @@ def main():
     args = parser.parse_args()
     out = args.out.resolve()
     if args.after_signing:
-        prior = json.loads((out / "manifest.json").read_text())
+        prior = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
         if prior["commit"] != read(["git", "rev-parse", "HEAD"]) or prior["rustc"] != read(["rustc", "-vV"]):
             raise ValueError("Rebuild before signing with another revision or compiler")
         check_binary(out / "bin")
@@ -206,7 +206,7 @@ def main():
     ])
     starter = out / "starter"
     starter.mkdir()
-    version = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+    version = tomllib.loads((ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
     (starter / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{version}"\nprofile = "minimal"\n')
     for path in ("src/rust-player/game.rs", "src/rust-player/scene.ron", "src/runtime/build.py"):
         shutil.copyfile(ROOT / path, starter / Path(path).name)
