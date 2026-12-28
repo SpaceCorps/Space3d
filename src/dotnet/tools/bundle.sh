@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The files that others take instead of building Rust, in artifacts/bundle:
 #   space3d-dotnet-web.tar.zst     the page's parts, what games are compiled against, the template
+#   space3d-runtime-<system>.zip   Rust SDK with the very same desktop runtime
 #   space3d-dotnet-<system>.zip    the native library of this system, and what tests need
 #   space3d-dotnet-player-<system>.zip  the desktop player of this system, for `dotnet build` of a game
 #   space3d-dotnet-server-<system>.zip  the server of a multiplayer game on this system (Linux: with a Dockerfile)
@@ -24,7 +25,7 @@ if [ "$what" = all ] || [ "$what" = web ]; then
   node tools/pack.mjs web
 fi
 if [ "$what" = all ] || [ "$what" = native ]; then
-  bash tools/build-engine.sh native
+  bash tools/build-engine.sh native --archive
   "${SPACE3D_DOTNET:-dotnet}" build src/Space3d.Testing -c Release --nologo
   node tools/pack.mjs native
 fi
