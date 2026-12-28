@@ -15,6 +15,29 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
 
     public NetProtocol Protocol { get; } = protocol;
 
+    /// <summary>The modes of the game as the engine reads them, and their names; pinned while this object lives.</summary>
+    readonly (ModeEntry[] Entries, byte[] Names) modes = Pinned(protocol.Modes);
+
+    static (ModeEntry[], byte[]) Pinned(NetModeSpec[] modes)
+    {
+        var names = GC.AllocateArray<byte>(modes.Sum(mode => Encoding.UTF8.GetByteCount(mode.Name)), pinned: true);
+        var entries = GC.AllocateArray<ModeEntry>(modes.Length, pinned: true);
+        var at = 0;
+        for (var i = 0; i < modes.Length; i++)
+        {
+            var length = Encoding.UTF8.GetBytes(modes[i].Name, names.AsSpan(at));
+            entries[i] = new ModeEntry
+            {
+                Name = (byte*)Unsafe.AsPointer(ref names[at]),
+                NameLength = (uint)length,
+                Teams = (uint)modes[i].Teams,
+                TeamSize = (uint)modes[i].TeamSize,
+            };
+            at += length;
+        }
+        return (entries, names);
+    }
+
     /// <summary>Run the engine's server with these arguments; its exit code.</summary>
     public static int Run(Hosting? game, IEnumerable<string> arguments)
     {
@@ -38,22 +61,28 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
     }
 
     /// <summary>The functions of a game; <paramref name="context"/> is a <see cref="GCHandle"/> of its hosting.</summary>
-    public static Callbacks CallbacksOf(nint context, byte* protocol, int length) => new()
+    public static Callbacks CallbacksOf(nint context, byte* protocol, int length)
     {
-        Size = (uint)sizeof(Callbacks),
-        ProtocolLength = (uint)length,
-        Protocol = protocol,
-        Context = context,
-        RoomNew = &RoomNew,
-        RoomFree = &RoomFree,
-        Start = &Start,
-        Joined = &Joined,
-        Left = &Left,
-        Message = &Message,
-        Tick = &Tick,
-        Loaded = &Loaded,
-        Movement = &Movement,
-    };
+        var entries = ((Hosting)GCHandle.FromIntPtr(context).Target!).modes.Entries;
+        return new()
+        {
+            Size = (uint)sizeof(Callbacks),
+            ProtocolLength = (uint)length,
+            Protocol = protocol,
+            Context = context,
+            RoomNew = &RoomNew,
+            RoomFree = &RoomFree,
+            Start = &Start,
+            Joined = &Joined,
+            Left = &Left,
+            Message = &Message,
+            Tick = &Tick,
+            Loaded = &Loaded,
+            Movement = &Movement,
+            Modes = (ModeEntry*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(entries)),
+            ModeCount = (uint)entries.Length,
+        };
+    }
 
     static HostedRoom Of(nint room) => (HostedRoom)GCHandle.FromIntPtr(room).Target!;
 
@@ -66,7 +95,8 @@ internal sealed unsafe class Hosting(NetProtocol protocol)
             Guard.Begin(Seconds);
             var made = (NetRoom)Activator.CreateInstance(game.Protocol.Room)!;
             var hosted = new HostedRoom(made, game.Protocol);
-            made.Attach(hosted, game.Protocol, info->Room, info->Seed, info->TickHz);
+            var mode = info->ModeLength == 0 ? "play" : Encoding.UTF8.GetString(info->Mode, (int)info->ModeLength);
+            made.Attach(hosted, game.Protocol, info->Room, info->Seed, info->TickHz, mode);
             *room = GCHandle.ToIntPtr(GCHandle.Alloc(hosted));
             return 0;
         }

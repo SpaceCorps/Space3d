@@ -1,5 +1,5 @@
-//! What C# asks: sign in, sign out, where the sign-in stands, the player's saved data and name, leaderboards, and the
-//! deletion of the account. `Net` of the C# library makes these.
+//! What C# asks: sign in, look for a match, sign out, where the sign-in stands, the player's saved data and name,
+//! leaderboards, and the deletion of the account. `Net` of the C# library makes these.
 
 use crate::Address;
 use crate::saves::{Answer, Found, Saves, What, Who};
@@ -23,7 +23,7 @@ impl Extension for Requests {
 
     fn command(&mut self, ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
         match op {
-            wire::NET_SIGN_IN => {
+            wire::NET_SIGN_IN | wire::NET_MATCH => {
                 let mut text = || Some(words.text()?.to_owned());
                 let target = Target {
                     url: text()?,
@@ -31,6 +31,7 @@ impl Extension for Requests {
                     profile: text()?,
                     folder: text()?,
                     mode: text()?,
+                    queue: op == wire::NET_MATCH,
                 };
                 start(ctx, target);
             }
@@ -188,12 +189,14 @@ fn account(ctx: &mut SystemCtx, reply: &mut Writer) -> Option<()> {
     let status = match (view.owns && !view.gave_up, view.returning) {
         (false, _) => wire::NET_OFFLINE,
         (true, true) => wire::NET_RECONNECTING,
+        (true, false) if view.searching => wire::NET_SEARCHING,
         (true, false) => wire::NET_CONNECTING,
     };
     reply.u32(view.owns.into());
     reply.u32(status);
     reply.text(&view.why[..view.why.floor_char_boundary(MOST_WHY)]);
     reply.text(view.name);
+    reply.floats(&[view.waited]);
     Some(())
 }
 

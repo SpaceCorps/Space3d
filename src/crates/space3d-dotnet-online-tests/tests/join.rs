@@ -1,5 +1,5 @@
-//! The way into a room, the player's saved data and the leaderboards: a real server on this machine, and players whose
-//! C# is played by Rust.
+//! The way into a room, matches, the player's saved data and the leaderboards: a real server on this machine, and
+//! players whose C# is played by Rust.
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
@@ -15,6 +15,7 @@ use space3d_dotnet_wire as wire;
 use space3d_replication::PlayerId;
 use space3d_replication::client::{ConnectionState, NetClient};
 use space3d_replication::server::PlayerJoined;
+use space3d_server::config::QueueConfig;
 use space3d_server::game::{GameDefinition, RecoveryPolicy, RoomSpec};
 use space3d_server::gs::room::{PlayerDataLoaded, RoomControl};
 use std::ffi::c_void;
@@ -78,9 +79,12 @@ fn host() -> MovementHost {
 /// What a room was told of saved data: the keys asked for, how many of them are saved, and whether reading failed.
 type Told = Arc<Mutex<Vec<(Vec<String>, usize, bool)>>>;
 
-/// The game of the server: rooms in the mode "play", with nothing in them. With a [`Told`], a room asks for the
-/// "progress" of each player who joins.
-struct Arena(Arc<Protocol>, Option<Told>);
+/// Who joined a room of the server, and on which team.
+type Seats = Arc<Mutex<Vec<(PlayerId, Option<u16>)>>>;
+
+/// The game of the server: rooms in the modes "play" and "versus", with nothing in them. With a [`Told`], a room asks
+/// for the "progress" of each player who joins.
+struct Arena(Arc<Protocol>, Option<Told>, Seats);
 
 impl GameDefinition for Arena {
     fn game_id(&self) -> &str {
@@ -88,7 +92,7 @@ impl GameDefinition for Arena {
     }
 
     fn modes(&self) -> Vec<String> {
-        vec!["play".into()]
+        vec!["play".into(), "versus".into()]
     }
 
     fn protocol(&self, app: &mut App) {
@@ -97,6 +101,12 @@ impl GameDefinition for Arena {
     }
 
     fn build_room(&self, app: &mut App, _spec: &RoomSpec) {
+        let (seats, mut seated) = (self.2.clone(), EventReader::default());
+        app.add_system_named(Stage::Update, "seats", move |ctx| {
+            let joined = seated.read(ctx.resources.expect::<Events<PlayerJoined>>());
+            let joined = joined.map(|joined: &PlayerJoined| (joined.identity.player, joined.identity.team));
+            seats.lock().unwrap().extend(joined);
+        });
         let Some(told) = self.1.clone() else {
             return;
         };
@@ -123,7 +133,21 @@ impl GameDefinition for Arena {
 }
 
 fn server(port: u16, db: Db) -> Server {
-    Server::start(Arena(protocol(false), None), port, db)
+    Server::start(Arena(protocol(false), None, Seats::default()), port, db)
+}
+
+/// A server with one queue of matches in the mode "versus": `teams` of `size`, which start after `wait` with two.
+fn matching(port: u16, db: Db, teams: u16, size: u16, wait: Duration, seats: Seats) -> Server {
+    let queue = QueueConfig {
+        name: "versus".into(),
+        mode: "versus".into(),
+        teams,
+        team_size: size,
+        min_players: 2,
+        max_wait: wait,
+        ..Default::default()
+    };
+    Server::matching(Arena(protocol(false), None, seats), port, db, vec![queue])
 }
 
 /// What the C# side of one player knows, as `Net` puts it together.
@@ -137,6 +161,8 @@ struct Game {
     statuses: Vec<u32>,
     why: String,
     name: String,
+    /// How long the search for a match has been, as `Net.Waited` has it.
+    waited: f32,
     player: u64,
     /// The answers of loads, saves and leaderboards, by their numbers: the outcome, and its text or rows.
     answers: Vec<(u32, u32, String)>,
@@ -178,6 +204,7 @@ impl Csharp {
         game.owns = reply.u32().unwrap() != 0;
         let (own_status, own_why) = (reply.u32().unwrap(), reply.text().unwrap());
         game.name = reply.text().unwrap().to_owned();
+        game.waited = reply.f32().unwrap();
         if game.owns {
             (status, why) = (own_status, own_why.to_owned());
         }
@@ -288,6 +315,12 @@ impl Player {
     fn sign_in(&self, url: &str, profile: &str, folder: &Path, mode: &str) {
         let folder = folder.to_str().unwrap();
         self.command(wire::NET_SIGN_IN, &[url, "", profile, folder, mode]);
+    }
+
+    /// Look for a match, as `Net.Match` does.
+    fn look_for(&self, url: &str, profile: &str, folder: &Path, mode: &str) {
+        let folder = folder.to_str().unwrap();
+        self.command(wire::NET_MATCH, &[url, "", profile, folder, mode]);
     }
 
     /// A load, a save (`id`, then `texts`) or a new name (`id` 0): who it is for, as `Net` writes it.
@@ -430,6 +463,136 @@ fn two_copies_share_a_room_and_are_back_after_the_server_restarts() {
     assert_eq!(one.game().why, "");
 }
 
+/// The player looks for a match, and has for a while.
+fn searching(game: &Game) -> bool {
+    game.owns && game.status == wire::NET_SEARCHING && game.waited > 1.0
+}
+
+#[test]
+fn two_who_look_for_a_match_get_a_room_of_teams_that_quick_play_keeps_out_of() {
+    // Two teams of two that start with two players after some seconds: a matched room with seats to spare.
+    let seats = Seats::default();
+    let server = matching(
+        free_port(),
+        Db::open_in_memory(),
+        2,
+        2,
+        Duration::from_secs(4),
+        seats.clone(),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.look_for(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut one], "searching", SOON, |g| searching(g[0]));
+    two.look_for(&server.url, "", folder.path(), "versus");
+    let online = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_ONLINE);
+    run_until(&mut [&mut one, &mut two], "matched", SOON, online);
+    assert_eq!(one.client().room_id(), two.client().room_id());
+    for player in [&one, &two] {
+        let game = player.game();
+        assert!(!game.owns && game.waited == 0.0, "{}", game.waited);
+        let way = [wire::NET_SEARCHING, wire::NET_CONNECTING, wire::NET_ONLINE];
+        assert!(game.statuses.ends_with(&way), "{:?}", game.statuses);
+    }
+    run_until(&mut [&mut one, &mut two], "seated", SOON, |_| {
+        seats.lock().unwrap().len() == 2
+    });
+    let mut teams: Vec<_> = seats.lock().unwrap().iter().map(|(_, team)| *team).collect();
+    teams.sort();
+    assert_eq!(teams, [Some(0), Some(1)]);
+
+    let mut three = Player::new(protocol(false));
+    three.sign_in(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut one, &mut two, &mut three], "in a room", SOON, |g| {
+        g[2].status == wire::NET_ONLINE
+    });
+    assert_ne!(three.client().room_id(), one.client().room_id());
+}
+
+#[test]
+fn a_search_that_is_given_up_matches_nobody() {
+    let server = matching(
+        free_port(),
+        Db::open_in_memory(),
+        2,
+        1,
+        Duration::from_secs(60),
+        Seats::default(),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let mut one = Player::new(protocol(false));
+    one.look_for(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut one], "searching", SOON, |g| searching(g[0]));
+    one.command(wire::NET_SIGN_OUT, &[]);
+    run_until(&mut [&mut one], "out", SOON, |g| !g[0].owns);
+    // The one who has looked longest is matched first: the first ticket would get one of these two, were it still there.
+    let (mut two, mut three) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    two.look_for(&server.url, "", folder.path(), "versus");
+    three.look_for(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut one, &mut two, &mut three], "matched", SOON, |g| {
+        g[1].status == wire::NET_ONLINE && g[2].status == wire::NET_ONLINE
+    });
+    assert_eq!(two.client().room_id(), three.client().room_id());
+    let game = one.game();
+    assert_eq!(
+        (game.owns, game.status, game.why.as_str()),
+        (false, wire::NET_OFFLINE, "")
+    );
+}
+
+#[test]
+fn a_search_that_finds_nobody_ends_offline() {
+    let server = matching(
+        free_port(),
+        Db::open_in_memory(),
+        2,
+        1,
+        Duration::from_secs(2),
+        Seats::default(),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let mut player = Player::new(protocol(false));
+    player.look_for(&server.url, "", folder.path(), "versus");
+    run_until(&mut [&mut player], "given up", SOON, |g| gave_up(g[0]));
+    let game = player.game();
+    assert_eq!((game.why.as_str(), game.waited), ("no match found", 0.0));
+    assert!(
+        game.statuses.ends_with(&[wire::NET_SEARCHING, wire::NET_OFFLINE]),
+        "{:?}",
+        game.statuses
+    );
+}
+
+#[test]
+fn a_match_that_is_lost_is_over() {
+    let (port, db) = (free_port(), Db::open_in_memory());
+    let first = matching(port, db.clone(), 2, 1, Duration::from_secs(60), Seats::default());
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Player::new(protocol(false)), Player::new(protocol(false)));
+    one.look_for(&first.url, "", folder.path(), "versus");
+    two.look_for(&first.url, "", folder.path(), "versus");
+    let online = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_ONLINE);
+    run_until(&mut [&mut one, &mut two], "matched", SOON, online);
+    drop(first);
+    let _second = matching(port, db, 2, 1, Duration::from_secs(60), Seats::default());
+    let over = |games: &[&Game]| games.iter().all(|g| g.status == wire::NET_OFFLINE && !g.why.is_empty());
+    run_until(&mut [&mut one, &mut two], "over", Duration::from_secs(60), over);
+    // Quick play would ask for another room after two seconds.
+    run_for(&mut [&mut one, &mut two], Duration::from_secs(5));
+    for player in [&one, &two] {
+        let game = player.game();
+        assert_eq!(
+            (game.owns, game.status),
+            (false, wire::NET_OFFLINE),
+            "{:?} {}",
+            game.statuses,
+            game.why
+        );
+        drop(game);
+        assert!(matches!(player.client().state(), ConnectionState::Failed(_)));
+    }
+}
+
 #[test]
 fn another_build_finds_no_room() {
     let server = server(free_port(), Db::open_in_memory());
@@ -463,6 +626,11 @@ fn what_is_wrong_is_said_to_the_game() {
         (why, player)
     };
     assert_eq!(why(&server.url, "duel").0, "the server has no mode 'duel'");
+    // Looking for a match of an unknown mode says the same.
+    let mut player = Player::new(protocol(false));
+    player.look_for(&server.url, "", folder.path(), "duel");
+    run_until(&mut [&mut player], "given up", SOON, |g| gave_up(g[0]));
+    assert_eq!(player.game().why, "the server has no mode 'duel'");
     let nobody = format!("http://127.0.0.1:{}", free_port());
     assert_eq!(why(&nobody, "play").0, format!("cannot reach {nobody}"));
     let (said, player) = why("http://192.168.0.2", "play");
@@ -829,7 +997,8 @@ fn a_load_and_a_sign_in_into_a_room_sign_in_once_between_them() {
 #[test]
 fn a_room_is_told_when_saved_data_cannot_be_read() {
     let (db, told) = (Db::open_in_memory(), Told::default());
-    let server = Server::start(Arena(protocol(false), Some(told.clone())), free_port(), db.clone());
+    let arena = Arena(protocol(false), Some(told.clone()), Seats::default());
+    let server = Server::start(arena, free_port(), db.clone());
     let folder = tempfile::tempdir().unwrap();
     let join = |name: &str, joins: usize| {
         let mut player = Player::new(protocol(false));

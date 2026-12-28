@@ -3,7 +3,7 @@
 //! shots and sight lines.
 
 use crate::terrain;
-use space3d::prelude::*;
+use glam::{Quat, Vec2, Vec3};
 use std::collections::HashMap;
 
 /// What a shot hit (it decides the dust).
@@ -284,6 +284,12 @@ impl Solids {
         self.list.push(s);
     }
 
+    /// Whether the map has no obstacles. Ground and water are always present.
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// The number of obstacles registered on this map.
     pub fn len(&self) -> usize {
         self.list.len()
     }
@@ -465,6 +471,36 @@ mod tests {
             Surface::Stone,
         ));
         s
+    }
+
+    #[test]
+    fn walking_uses_the_stream_bed_but_shots_hit_the_water_surface() {
+        let map = Solids::default();
+        let z = terrain::stream_z(0.0);
+        let (bed, kind) = map.floor(Vec2::new(0.0, z), 0.35, 0.0);
+        assert_eq!(kind, Surface::Water);
+        assert_eq!(bed, terrain::height(0.0, z));
+        assert!(bed < terrain::WATER);
+
+        let hit = map.cast(Vec3::new(0.0, 2.0, z), Vec3::NEG_Y, 5.0).unwrap();
+        assert_eq!(hit.surface, Surface::Water);
+        assert!((hit.point.y - terrain::WATER).abs() < 0.001);
+        assert_eq!(hit.normal, Vec3::Y);
+    }
+
+    #[test]
+    fn a_ledge_at_the_step_limit_is_walkable_but_a_higher_one_is_not() {
+        for (height, expected) in [(STEP, STEP), (STEP + 0.01, 0.0)] {
+            let mut map = Solids::default();
+            map.add(Solid::block(
+                Vec3::new(0.0, height * 0.5, -22.0),
+                Vec3::new(1.0, height * 0.5, 1.0),
+                0.0,
+                Surface::Stone,
+            ));
+            let (floor, _) = map.floor(Vec2::new(0.0, -22.0), 0.35, 0.0);
+            assert_eq!(floor, expected);
+        }
     }
 
     #[test]

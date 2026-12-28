@@ -18,7 +18,7 @@ public unsafe class DeleteAccountTests
     static int Ask(uint op, int length)
     {
         var reply = op == Op.NetData ? (answers.TryDequeue(out var next) ? next : Words(0))
-            : op == Op.NetAccount ? Words(0, 0, "", "")
+            : op == Op.NetAccount ? Words(0, 0, "", "", 0)
             : Words((int)status, 0, 0, 0, "");
         reply.CopyTo(new Span<byte>(region + Wire.CallAt, Wire.CallBytes));
         return reply.Length;
@@ -84,13 +84,16 @@ public unsafe class DeleteAccountTests
             Assert.Equal((1, ""), (deleted, net.Name));
             // The same address again signs in again, without the old name.
             net.Connect(Server, null);
+            // A server that the game names goes in place of that of the last Connect.
+            net.DeleteAccount(url: " https://other.example ");
 
             var commands = Commands();
             Assert.Equal(
-                [Op.NetSignIn, Op.NetDeleteAccount, Op.NetDeleteAccount, Op.NetSignIn],
+                [Op.NetSignIn, Op.NetDeleteAccount, Op.NetDeleteAccount, Op.NetSignIn, Op.NetDeleteAccount],
                 commands.Select(command => command.Op));
             Assert.Equal(Words(Server, "Ann", "", "", 1), commands[1].Words);
             Assert.Equal(Words(Server, "", "", "", "play"), commands[3].Words);
+            Assert.Equal(Words("https://other.example", "", "", "", 3), commands[4].Words);
         }
         finally
         {
