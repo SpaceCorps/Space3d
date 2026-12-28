@@ -472,7 +472,8 @@ fn s3d_relief(in: VsOut, uv: vec2<f32>) -> vec2<f32> {
     let fade = smoothstep(0.04, 0.22, facing) * (1.0 - smoothstep(0.35, 1.0, max(length(dx), length(dy)) / depth));
     if (fade <= 0.0) { return uv; }
     let steps = i32(mix(24.0, 8.0, saturate(facing)));
-    let stride = depth * fade * eye.xy / max(facing, 0.2);
+    // The bitangent points toward -V (green up), texture coordinates run down.
+    let stride = depth * fade * vec2<f32>(eye.x, -eye.y) / max(facing, 0.2);
     var above = 1.0 - s3d_height(uv, in.layer, dx, dy);
     for (var i = 1; i <= steps; i++) {
         let t = f32(i) / f32(steps);

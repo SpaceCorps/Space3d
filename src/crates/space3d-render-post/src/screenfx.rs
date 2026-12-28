@@ -823,6 +823,27 @@ mod tests {
     }
 
     #[test]
+    fn lens_requires_depth_and_hdr_without_a_gbuffer() {
+        let off = PostProcess::passthrough();
+        assert!(
+            !off.with_motion_blur(f32::NAN)
+                .with_depth_of_field(-1., 5.)
+                .screen_effects()
+        );
+        for settings in [off.with_motion_blur(0.8), off.with_depth_of_field(8., 6.)] {
+            assert!(settings.screen_effects());
+            let lens = plan(&settings, FrameMode::Hdr, false, true, false, false);
+            assert!(lens.lens && lens.any() && !lens.gbuffer() && !lens.traces());
+            assert!(!plan(&settings, FrameMode::Ldr, false, true, true, true).any());
+            assert!(!plan(&settings, FrameMode::Hdr, false, false, true, true).any());
+        }
+        assert_eq!(
+            off.with_motion_blur(8.).with_depth_of_field(8., 200.).lens(),
+            [1., 8., 12., 0.]
+        );
+    }
+
+    #[test]
     fn gpu_fx_is_448_bytes_and_fits_a_slot() {
         assert_eq!(std::mem::size_of::<GpuFx>(), 448);
         assert!(std::mem::size_of::<GpuFx>() as u64 <= SLOT);

@@ -32,6 +32,7 @@ fn material_defaults_are_legacy() {
     );
     assert_eq!(BlendMode::from_class(class), BlendMode::AlphaBlend);
     let t = handle(1);
+    assert_ne!(material_class(&Material::default().with_lightmap(t, 1.)) & CLASS_EXT, 0);
     assert_ne!(
         material_class(&Material::default().with_normal_map(t, 1.0)) & CLASS_EXT,
         0
@@ -65,6 +66,12 @@ fn material_key_covers_new_fields() {
         base.clone().with_uv1_maps(MapMask::NORMAL),
         base.clone().with_shadows(ShadowMode::None),
         base.clone().with_render_order(2),
+        base.clone().with_clear_coat(0.9, 0.2),
+        base.clone().with_clear_coat(0.9, 0.3),
+        base.clone().with_clear_coat(0.7, 0.3),
+        base.clone().with_parallax(0.04),
+        base.clone().with_lightmap(t, 0.5),
+        base.clone().with_lightmap(t, 1.0),
     ];
     let mut keys = vec![MaterialKey::new(&base)];
     for v in &variants {
