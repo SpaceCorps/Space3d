@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 space3d-core.workspace = true
 space3d-gpu.workspace = true
+space3d-pipeline-cache.workspace = true
 space3d-render-data.workspace = true
 space3d-render-geometry.workspace = true
 space3d-render-math.workspace = true

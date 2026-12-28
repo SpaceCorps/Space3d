@@ -99,8 +99,8 @@ fn s3dp_sprite(in: S3dpIn) -> S3dpOut {
     let curves = textureSampleLevel(s3dp_lut, s3dp_lut_sampler, vec2<f32>(lut_u, s3dp_draw.lut.y), 0.0);
 
     let center = in.pos_size.xyz;
-    let clip_center = view.view_proj * vec4<f32>(center, 1.0);
-    let w = max(clip_center.w, 1e-4);
+    let center_from_eye = center - view.camera_pos.xyz;
+    let w = max(s3d_clip_from_eye(center_from_eye).w, 1e-4);
     let p11 = view.proj[1][1];
     // Fill-rate guard: at most `max screen size` of the viewport height (the layer's, else the
     // settings').
@@ -160,10 +160,10 @@ fn s3dp_sprite(in: S3dpIn) -> S3dpOut {
         }
     }
     let aspect = s3dp_draw.lut.w;
-    let world = center + ax * (corner.x * half * aspect) + ay * (corner.y * half * stretch);
-    out.clip = view.view_proj * vec4<f32>(world, 1.0);
+    let from_eye = center_from_eye + ax * (corner.x * half * aspect) + ay * (corner.y * half * stretch);
+    out.clip = s3d_clip_from_eye(from_eye);
     out.uv = vec2<f32>(select(corner.x, -corner.x, in.pos_size.w < 0.0), corner.y);
-    out.view_depth = -(view.view * vec4<f32>(world, 1.0)).z;
+    out.view_depth = s3d_view_depth_from_eye(from_eye);
 
     let blend = s3dp_draw.mode.x;
     let bright = curves.y * dim;

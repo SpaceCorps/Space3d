@@ -101,6 +101,6 @@ pub fn create_pipeline(
             targets: &[Some(target.color_target(Some(blend)))],
         }),
         multiview_mask: None,
-        cache: None,
+        cache: space3d_pipeline_cache::of(device).as_ref(),
     })
 }

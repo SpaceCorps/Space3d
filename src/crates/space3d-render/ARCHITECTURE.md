@@ -48,12 +48,13 @@ they start with a package name.
 | `space3d-render-targets/src/nodes.rs`, `space3d-render-targets/src/scene_inputs.rs` | Node scheduling, pipeline prewarming, pass draws and scene depth bind groups |
 | `frame/depth.rs`, `frame/targets.rs` | Shadow map passes, group-0 bindings, intermediate scene textures, resolved depths and render-target feedback copies |
 | `frame/tests.rs`, `frame/tests/` | Shared fixtures and focused tests of frame behavior |
-| `space3d-instance-layout`, `instance.rs` | `InstanceData` trait, `InstanceLayout`/semantics, built-in formats, `InstanceBuffer<T>`, `InstanceBuffers`, `InstancedMesh` |
+| `space3d-instance-layout`, `instance.rs` | `InstanceData` trait, `InstanceLayout`/semantics, built-in formats, `InstanceBuffer<T>`, `InstanceBuffers`, `InstancedMesh`, `InstanceRange` |
 | `space3d-gpu/src/gpu.rs` | `Uploader` (staging ring), `GrowBuffer`, `TrackedBuffer` (shadow-diffed uploads), parallel staging copies |
 | `arena.rs` | mesh arena: shared vertex/index buffers, first-fit range allocator, GPU-side growth |
 | `space3d-render-resources/src/assets.rs` | `RenderAssets`: handle allocation without a GPU, pending uploads, textures/render targets |
 | `space3d-render-resources/src/texture.rs` | `write_texture` uploads (block-aware pitch), GPU mip generation, sampler cache |
-| `pipeline/` | `mod.rs` (pipeline cache, `PipelineKey`, the view layout, culling/blit/clear pipelines, culling uniforms), `view.rs` (`GpuView`, lights), `forward.rs` (forward shader composition, `GpuMaterial`, material layouts, forward pipelines, custom-shader validation), `depth.rs` (depth-only pipelines of depth views), `instance.rs` (instance attributes, generated `InstanceInput` WGSL) |
+| `pipeline/` | `mod.rs` (pipeline cache, `PipelineKey`, the view layout, culling/blit/clear pipelines, culling uniforms), `view.rs` (`GpuView`, lights), `forward.rs` (forward shader composition, `GpuMaterial`, material layouts, forward pipelines, custom-shader validation), `depth.rs` (depth-only pipelines of depth views), `build.rs` (compiling both on worker threads), `instance.rs` (instance attributes, generated `InstanceInput` WGSL) |
+| `space3d-pipeline-cache/src/` | `cache.rs` (one `wgpu::PipelineCache` per device, which everything that creates a pipeline asks for with `of(device)`, and its file), `file.rs` (the file's header and checksum) |
 | `shader.rs` | `CustomShader`: user WGSL hooks spliced into the forward shader |
 | `space3d-render-settings/src/settings.rs`, `space3d-render-resources/src/caps.rs`, `space3d-render-resources/src/output.rs`, `space3d-render-resources/src/node.rs`, `space3d-gpu/src/timing.rs`, `quality.rs` | graphics API (frame): `FrameSettings`/`CameraFrame`, `GraphicsCaps`, `OutputEncoding`/`Tonemapper`/`OUTPUT_WGSL`, the render-node API, `GpuTimings` and the `GpuTimer` recording them, `GraphicsQuality` (see `src/docs/graphics/api.md`) |
 | `testing.rs` | doc-hidden hooks of the crate's own integration tests (depth views injected without the lighting) |
@@ -67,7 +68,7 @@ they start with a package name.
 | `space3d-render-math/src/unproject.rs` | camera unprojection without the camera's position, in `f64`: `inverse_proj_rot` (`GpuView::inv_proj_rot`, what `sky.wgsl` unprojects with: the sky depends on the camera's rotation only, `src/docs/graphics/frame.md` "The sky does not depend on the camera's position"), `unproject_ray` (editor picking); the shadow fit's frustum corners use it too. The `f32` inverse of `proj * view` carries the camera position and is off by pixels far from the origin: never rebuild a direction or ray from it |
 | `space3d-gpu/src/dirty.rs` | `DirtyRanges`: sorted, coalescing range set |
 | `space3d-render-settings/src/stats.rs` | `RenderStats`, `DrawPath` |
-| `shaders/` | `forward.wgsl` (template), `depth.wgsl` (depth-only template), `cull.wgsl`, `compact.wgsl`, `blit.wgsl`, `clear.wgsl` (viewport clears); `common/` (`view`, `output`, `scene`, `fullscreen`, `hash`: the WGSL modules nodes and overlays compose), `frame/depth_resolve.wgsl` (minimum of a multisampled depth's samples); materials area: `sky.wgsl`, `ibl_bake{,_compute,_fragment}.wgsl`, `brdf_lut.bin` (64² split-sum table); `space3d-render-post/src/shaders/`: `composite.wgsl` (scene texture → display target: exposure, bloom, distortion apply, grading, tonemap), `{bloom,exposure,exposure_common,exposure_dl,fxaa,screenfx,distortion_mesh}.wgsl` |
+| `shaders/` | `forward.wgsl` (template), `depth.wgsl` (depth-only template), `cull.wgsl`, `compact.wgsl`, `blit.wgsl`, `clear.wgsl` (viewport clears); `common/` (`view`, `output`, `scene`, `fullscreen`, `hash`: the WGSL modules nodes and overlays compose), `frame/depth_resolve.wgsl` (the nearest of a multisampled depth's samples); materials area: `sky.wgsl`, `ibl_bake{,_compute,_fragment}.wgsl`, `brdf_lut.bin` (64² split-sum table); `space3d-render-post/src/shaders/`: `composite.wgsl` (scene texture → display target: exposure, bloom, distortion apply, grading, tonemap), `{bloom,exposure,exposure_common,exposure_dl,fxaa,screenfx,distortion_mesh}.wgsl` |
 
 ## Frame data flow
 
@@ -428,7 +429,7 @@ viewport and scissor, which are restored before built-in draws resume. The pass 
 when a reader of this view's depth has work: its SceneRead pass, the Distortion writers of its
 post group, or HdrScene overlays reading depth (after the last primary scene view). After the
 pass, by the depth matrix of `src/docs/graphics/frame.md`: a depth resolve
-(`shaders/frame/depth_resolve.wgsl`, the minimum of the samples into the group's
+(`shaders/frame/depth_resolve.wgsl`, the nearest of the samples into the group's
 `ResolvedDepth`, created at frame start by `ensure_resolved_depth`) for multisampled groups on
 read-only-depth devices, then the SceneRead pass — single sample, `Load` on the resolved color,
 the depth attached read-only (`depth_ops: None`) or not at all (GL) and bound in group 1 — or,
@@ -590,6 +591,11 @@ resource: four floats of its own, read as `view.globals` (a clock for swaying fo
 The engine never reads them; without the resource they are zero. Render nodes and overlays see
 the same member through `VIEW_WGSL`. Shadow and depth passes do not run vertex hooks.
 
+A hook that moves a vertex sets `out.clip = s3d_clip(out.world_pos)`, not `view.view_proj * …`:
+the built-in shader places vertices relative to the camera (`shaders/common/clip.wgsl`), and the
+two differ by the `f32` rounding of absolute coordinates, which changes with every camera pose
+and flickers between surfaces close behind each other. `VIEW_WGSL` has the function too.
+
 Each (instance layout, sRGB mode, texture kind, shader version) gets its own module and
 pipelines, cached like the built-in ones; the material's shader is part of its identity and
 of the batch order. `update_shader` (hot reload) bumps a version that drops the old
@@ -644,10 +650,13 @@ bounded instead of following the GPU's backlog (Metal accepts 4096 command buffe
 frees a chunk and creates one of exactly the request size whenever a write is larger than every
 chunk it has, so a growing upload leaked one mapped chunk per frame. `queue.write_buffer_with`
 was rejected: it allocates a fresh staging buffer per call in wgpu-core and runs before the
-encoder's copies.) Copies ≥ 1 MiB are split across rayon workers on native
-(`copy_to_staging`, disjoint `WriteOnly` sub-slices; checked byte for byte without a GPU in
-`gpu::tests::parallel_staging_copies_are_exact` and pixel for pixel — one instance per pixel
-of a 3.2 MB buffer — in `tests/it/instancing.rs::parallel_staging_copies_deliver_every_instance`).
+encoder's copies.) The calling thread copies the data itself, except for uploads ≥ 32 MiB,
+which are split across rayon workers on native: whoever hands work to the pool waits until a
+worker is free and awake, which takes longer than the copy on a machine with other work
+(`src/docs/performance.md`). (`copy_in_parallel`, disjoint `WriteOnly` sub-slices, checked byte for
+byte without a GPU in `gpu::tests::parallel_staging_copies_are_exact`. That every instance of a
+large buffer arrives is checked pixel for pixel — one instance per pixel of a 3.2 MB buffer — in
+`tests/it/instancing.rs::a_large_upload_delivers_every_instance`.)
 
 ### Change detection
 * **User buffers** — explicit dirty ranges (`DirtyRanges`: sorted, merged when adjacent or within
@@ -772,7 +781,7 @@ order, `sources`, `cameras`, `views`, `draws`, `jobs`, `dispatches`, culling mas
 parallel diff's per-chunk runs) lives in `FrameState` or its buffers and is cleared, not
 dropped. Asset and instance registries are moved out of the resource map with `mem::take`, and
 `render_system` borrows the `Renderer` with `Resources::scope`, which moves its existing Box
-out and back (no re-boxing). Large staging copies, ECS gathers and diffs, block-bounds
+out and back (no re-boxing). Huge staging copies, ECS gathers and diffs, block-bounds
 refreshes and large CPU culling batches use rayon parallel iterators, whose `join`-based jobs
 live on the stack (`scope.spawn` would box every task). `RenderStats::cpu_reallocations`
 counts scratch growth and is asserted to be 0 on steady frames

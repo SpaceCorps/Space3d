@@ -85,7 +85,7 @@ fn parallel_staging_copies_are_exact() {
     ] {
         let src: Vec<u8> = (0..len).map(|i| (i * 7 + i / 4093) as u8).collect();
         let mut dst = vec![0u8; len];
-        copy_to_staging(wgpu::WriteOnly::from_mut(&mut dst[..]), &src);
+        copy_in_parallel(wgpu::WriteOnly::from_mut(&mut dst[..]), &src);
         let first_bad = dst.iter().zip(&src).position(|(a, b)| a != b);
         assert_eq!(first_bad, None, "len {len}");
     }

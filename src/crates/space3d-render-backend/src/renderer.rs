@@ -50,6 +50,12 @@ pub struct RendererConfig {
     pub force_fallback_adapter: bool,
 }
 
+/// Folder to keep compiled pipelines in between runs (resource). Without it every run compiles
+/// them anew. The [`Renderer`] opens its file there before the first frame
+/// ([`Renderer::open_pipeline_cache`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PipelineCacheFolder(pub std::path::PathBuf);
+
 impl Default for RendererConfig {
     fn default() -> Self {
         Self {
@@ -316,6 +322,8 @@ pub struct Renderer {
     pub(crate) injected_depth_views: Vec<crate::lighting::DepthViewRequest>,
     /// HDR display output (see `display.rs`).
     pub(crate) hdr: crate::display::HdrState,
+    /// The file of the device's pipeline cache. (Dropped last: it is written then.)
+    pub(crate) pipeline_cache: Option<space3d_pipeline_cache::CacheFile>,
 }
 
 /// What [`Renderer::prewarm`] builds, in addition to the post pipelines of the current post
@@ -513,6 +521,9 @@ impl Renderer {
             label: Some("space3d device"),
             required_features: (adapter.features() & wanted) | rt_features,
             required_limits,
+            // Memory is taken in blocks of up to 64 MB instead of 256. Buffers, images and host memory
+            // have blocks of their own, and what stays empty in them is of no use to anybody else.
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         };
         if !rt_features.is_empty() {
@@ -538,6 +549,7 @@ impl Renderer {
             | wgpu::Features::TEXTURE_COMPRESSION_BC
             | wgpu::Features::TEXTURE_COMPRESSION_ASTC
             | wgpu::Features::TEXTURE_COMPRESSION_ETC2
+            | wgpu::Features::PIPELINE_CACHE
             | crate::caps::WANTED_FEATURES
     }
 
@@ -652,6 +664,7 @@ impl Renderer {
             lighting,
             injected_depth_views: Vec::new(),
             hdr: Default::default(),
+            pipeline_cache: None,
         };
         if let Some(surface) = surface {
             renderer.configure_surface(surface)?;
@@ -773,6 +786,30 @@ impl Renderer {
         self.post.reset_history(camera);
     }
 
+    /// Take compiled pipelines from a file in `folder`, and keep new ones there for the next
+    /// run. Returns whether the device can do that: only Vulkan has such a cache
+    /// (`wgpu::Features::PIPELINE_CACHE`). The pipelines that this renderer compiled before are
+    /// not in it, so open it early; a [`PipelineCacheFolder`] does so for the renderer of an app.
+    ///
+    /// `folder` is made when it does not exist and gets one file for each graphics card. It has
+    /// to be one that only the user's own programs write to, such as a folder of the game in
+    /// the user's cache folder. A second call changes nothing.
+    pub fn open_pipeline_cache(&mut self, folder: &std::path::Path) -> bool {
+        if self.pipeline_cache.is_none() {
+            let card = &self.caps.adapter;
+            self.pipeline_cache = space3d_pipeline_cache::CacheFile::open(&self.device, card, folder);
+        }
+        self.pipeline_cache.is_some()
+    }
+
+    /// Write the compiled pipelines to the file of [`Self::open_pipeline_cache`] now, and say
+    /// whether there were new ones. The renderer does this by itself some seconds after the last
+    /// new pipeline and when it is dropped; call it before a `std::process::exit`, which drops
+    /// nothing.
+    pub fn save_pipeline_cache(&self) -> std::io::Result<bool> {
+        self.pipeline_cache.as_ref().map_or(Ok(false), |cache| cache.save())
+    }
+
     /// Build pipelines ahead of use (loading screens: WebGL2 links programs at creation, 50–150
     /// ms each): for the pass signatures of the last rendered frame (render one frame of the
     /// scene first) and `request.formats` on primary views (the capture format when windowed),
@@ -782,7 +819,9 @@ impl Renderer {
     /// forward pipeline gets the class bits it has on each layout, its maps' texture kinds (as
     /// the last frame resolved them; single-layer for maps no frame has drawn yet) and the last
     /// frame's frame-wide overrides (shading model, normal maps, the casting light's filter);
-    /// casters also get their depth pipeline when the last frame drew a shadow.
+    /// casters also get their depth pipeline when the last frame drew a shadow. The mesh
+    /// pipelines compile at the same time; with [`crate::PipelineBuilds::background`] this does
+    /// not wait for them ([`crate::RenderStats::pending_pipelines`] counts what is missing).
     pub fn prewarm(&mut self, request: &PrewarmRequest) {
         self.prewarm_pipelines(request, None);
     }

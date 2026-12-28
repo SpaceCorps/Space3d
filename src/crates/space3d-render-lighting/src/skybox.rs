@@ -89,7 +89,7 @@ impl SkyboxNode {
                 targets: &[Some(target.color_target(None))],
             }),
             multiview_mask: None,
-            cache: None,
+            cache: space3d_pipeline_cache::of(device).as_ref(),
         });
         self.pipelines.push((target, pipeline));
         self.pipelines.last().map(|(_, p)| p)

@@ -97,6 +97,9 @@ pub struct RenderStats {
     /// Bytes of mesh and texture data still waiting for upload after this frame's uploads
     /// (`space3d_render::RenderAssets::pending_upload_bytes`).
     pub pending_upload_bytes: u64,
+    /// Mesh pipelines still being compiled after this frame, whose draws it left out or drew
+    /// with an earlier pipeline (see `space3d_render::PipelineBuilds`; 0 without `background`).
+    pub pending_pipelines: u32,
     /// Render passes recorded by the graphics features (0 in Direct mode without them).
     pub render_passes: u32,
     /// Compute passes recorded by the graphics features (particles, auto exposure, …); render

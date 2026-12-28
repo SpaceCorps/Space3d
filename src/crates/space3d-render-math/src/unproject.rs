@@ -25,8 +25,9 @@ fn view_linear(view: Mat4) -> DMat3 {
 /// `(proj · view without its translation)⁻¹`: clip space → the world-space *offset* from the
 /// camera. Multiplying `(ndc.xy, ndc.z, 1)` by it and dividing by `w` gives a world-space
 /// vector from the camera to the point of the pixel at that depth, so
-/// `unproject(ndc, 1) − unproject(ndc, 0)` is the pixel's world direction, with no camera
-/// position in it (`GpuView::inv_proj_rot`, `View::inv_proj_rot` in `space3d_render::VIEW_WGSL`).
+/// `unproject(ndc, 0) − unproject(ndc, 1)`, far minus near, is the pixel's world direction, with no
+/// camera position in it (`GpuView::inv_proj_rot`, and `s3d_ray(ndc)` in
+/// `space3d_render::VIEW_WGSL`).
 ///
 /// Computed as `R⁻¹ · proj⁻¹` in `f64`, `R` being the view's rotation (its upper-left 3×3), and
 /// rounded to `f32` once: the entries are independent of the camera position.
@@ -38,7 +39,7 @@ pub fn inverse_proj_rot(view: Mat4, proj: Mat4) -> Mat4 {
 /// the near plane and its unit direction, from the `f64` inverse of the projection and of the
 /// view (see the module docs; the result of `(proj * view).inverse()` in `f32` is off by
 /// several units far from the origin). `(origin, direction)`; a zero direction for a
-/// degenerate matrix.
+/// degenerate matrix. `proj` may have its near plane at either end of the depth range.
 pub fn unproject_ray(view: Mat4, proj: Mat4, ndc: Vec2) -> (Vec3, Vec3) {
     let inv_proj = proj.as_dmat4().inverse();
     let inv_rot = view_linear(view).inverse();
@@ -46,7 +47,9 @@ pub fn unproject_ray(view: Mat4, proj: Mat4, ndc: Vec2) -> (Vec3, Vec3) {
         let h = inv_proj * DVec4::new(ndc.x as f64, ndc.y as f64, z, 1.0);
         h.truncate() / h.w
     };
-    let (near, far) = (at(0.0), at(1.0));
+    // The view looks along −z.
+    let (one, other) = (at(1.0), at(0.0));
+    let (near, far) = if one.z >= other.z { (one, other) } else { (other, one) };
     // view = R · world + t, so world = R⁻¹ · (view point − t).
     let origin = inv_rot * (near - view.w_axis.truncate().as_dvec3());
     let direction = (inv_rot * (far - near)).normalize_or_zero();

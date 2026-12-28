@@ -184,20 +184,20 @@ impl FrameState {
                 let sp = s.mesh.sphere;
                 // Only the GPU address changes. Keep the original source in
                 // the sorted draw list, even when several meshes share a stream.
-                let (buffer, src_word) = match s.buffer {
+                let (buffer, base_word) = match s.buffer {
                     SourceBuffer::Explicit(slot) => {
                         match f.scene.explicit[slot as usize].as_ref().and_then(|g| g.stream_offset) {
                             Some(offset) => (SourceBuffer::Ecs, offset / 4),
                             None => (s.buffer, 0),
                         }
                     }
-                    SourceBuffer::Ecs => (s.buffer, s.first * s.stride / 4),
+                    SourceBuffer::Ecs => (s.buffer, 0),
                 };
                 f.jobs.push((
                     buffer,
                     GpuCullJob {
                         sphere: [sp.center.x, sp.center.y, sp.center.z, sp.radius],
-                        src_word,
+                        src_word: base_word + s.first * (s.stride / 4),
                         count: s.count,
                         stride_words: s.stride / 4,
                         kind,
@@ -302,9 +302,11 @@ impl FrameState {
                         None => (VertexSource::Explicit(slot), 0),
                     };
                     // Visible runs of culling blocks become one draw each, offset into
-                    // the instance buffer (no `first_instance` needed).
+                    // the instance buffer (no `first_instance` needed) and cut to the
+                    // instances that the source draws.
+                    let (first, last) = (s.first as usize, (s.first + s.count) as usize);
                     let mut draw = |f: &mut FrameState, start: usize, end: usize| {
-                        let end = end.min(s.count as usize);
+                        let (start, end) = (start.max(first), end.min(last));
                         f.draws.push(DrawCmd {
                             vb,
                             vb_offset: offset + (start * s.stride as usize) as u64,
@@ -337,13 +339,14 @@ impl FrameState {
                     match bounds {
                         Some(CullBounds::User(aabb)) => {
                             if seen(&aabb, 1.0) {
-                                draw(f, 0, s.count as usize);
+                                draw(f, first, last);
                             }
                         }
                         Some(CullBounds::Blocks { total, blocks }) => {
                             if seen(&total.0, total.1) {
                                 let mut start = None;
-                                for (b, (aabb, scale)) in blocks.iter().enumerate() {
+                                let touched = first / CULL_BLOCK..last.div_ceil(CULL_BLOCK);
+                                for (b, (aabb, scale)) in touched.clone().zip(&blocks[touched]) {
                                     if seen(aabb, *scale) {
                                         start.get_or_insert(b);
                                     } else if let Some(a) = start.take() {
@@ -351,11 +354,11 @@ impl FrameState {
                                     }
                                 }
                                 if let Some(a) = start {
-                                    draw(f, a * CULL_BLOCK, s.count as usize);
+                                    draw(f, a * CULL_BLOCK, last);
                                 }
                             }
                         }
-                        None => draw(f, 0, s.count as usize),
+                        None => draw(f, first, last),
                     }
                 }
             }
