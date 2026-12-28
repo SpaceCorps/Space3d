@@ -1,0 +1,34 @@
+name: Upload an artifact that the run needs
+description: actions/upload-artifact, and once more a minute later when the first try fails.
+inputs:
+  name:
+    description: The artifact's name.
+    required: true
+  path:
+    description: The files, as actions/upload-artifact takes them.
+    required: true
+runs:
+  using: composite
+  steps:
+    # The action gives up at the first DNS error or time-out of GitHub's API, which the Mac runners have now and
+    # then, after a build of a quarter of an hour.
+    - uses: actions/upload-artifact@v7
+      id: first
+      continue-on-error: true
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: error
+        retention-days: 7
+    - if: steps.first.outcome == 'failure'
+      shell: bash
+      run: sleep 60
+    # `overwrite`: the first try may have left a half-made artifact of that name.
+    - uses: actions/upload-artifact@v7
+      if: steps.first.outcome == 'failure'
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: error
+        retention-days: 7
+        overwrite: true

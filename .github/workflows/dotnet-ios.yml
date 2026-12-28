@@ -13,14 +13,16 @@ on:
             "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/ios.props", "src/dotnet/tools/bundle/Program.cs",
             "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs",
             "src/dotnet/tools/parts.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-app.sh",
-            "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
+            "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json",
+            ".github/actions/upload-artifact-retry/**"]
   pull_request:
     paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
             "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**",
             "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/ios.props", "src/dotnet/tools/bundle/Program.cs",
             "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs",
             "src/dotnet/tools/parts.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-app.sh",
-            "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
+            "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json",
+            ".github/actions/upload-artifact-retry/**"]
   workflow_dispatch:
 
 permissions:
@@ -58,12 +60,10 @@ jobs:
         run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" && xcodebuild -version
       - name: Build the library, and check its functions and what it needs from the app
         run: bash src/dotnet/tools/build-engine.sh ios
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-artifact-retry
         with:
           name: space3d-dotnet-native-ios
           path: src/dotnet/artifacts/ios
-          if-no-files-found: error
-          retention-days: 7
 
   # The iOS part as a release has it (space3d-dotnet-ios.zip), with the library of `library`; then what an author does,
   # on a Mac without Rust: the zip, .NET with its iOS workload, and Xcode. One job, so that no third Mac is waited for.
@@ -152,14 +152,14 @@ jobs:
           bash src/dotnet/tools/check-app.sh "$(built '*iossimulator*')" "$(built '*ios-arm64*')"
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: space3d-ios-pictures
           path: src/dotnet/artifacts/pictures
           if-no-files-found: ignore
           retention-days: 7
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-artifact-retry
         if: ${{ !cancelled() && steps.game.outcome == 'success' }}
         with:
           name: space3d-dotnet-ios
           path: src/dotnet/artifacts/bundle/space3d-dotnet-ios.zip
-          retention-days: 7

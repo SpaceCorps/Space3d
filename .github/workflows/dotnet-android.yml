@@ -15,6 +15,7 @@ on:
             "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/try-android.mjs",
             "src/dotnet/tools/try-android-multiplayer.mjs", "src/dotnet/tools/screen.mjs", "src/dotnet/samples/arena/**",
             "src/dotnet/src/Space3d.Server/**", "src/dotnet/src/Space3d.Player/**", ".github/actions/dotnet-tools/**",
+            ".github/actions/upload-artifact-retry/**",
             "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   pull_request:
     paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-android.yml",
@@ -23,6 +24,7 @@ on:
             "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/try-android.mjs",
             "src/dotnet/tools/try-android-multiplayer.mjs", "src/dotnet/tools/screen.mjs", "src/dotnet/samples/arena/**",
             "src/dotnet/src/Space3d.Server/**", "src/dotnet/src/Space3d.Player/**", ".github/actions/dotnet-tools/**",
+            ".github/actions/upload-artifact-retry/**",
             "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   workflow_dispatch:
 
@@ -65,12 +67,10 @@ jobs:
       # With the runner's latest NDK: its default one is older, and does not align for 16 KB pages by itself.
       - name: Build the library, and check what it needs, its functions and its pages
         run: bash src/dotnet/tools/build-engine.sh android "$ABI"
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-artifact-retry
         with:
           name: space3d-dotnet-native-${{ matrix.target }}
           path: src/dotnet/artifacts/android/${{ matrix.abi }}/libspace3d_dotnet_native.so
-          if-no-files-found: error
-          retention-days: 7
 
   # The Android part as a release has it (space3d-dotnet-android.zip), with the libraries of `library`.
   bundle:
@@ -98,12 +98,10 @@ jobs:
       - name: Space3d.Hosting and the zip
         working-directory: src/dotnet
         run: dotnet build src/Space3d.Hosting -c Release && node tools/pack.mjs android
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-artifact-retry
         with:
           name: space3d-dotnet-android
           path: src/dotnet/artifacts/bundle/space3d-dotnet-android.zip
-          if-no-files-found: error
-          retention-days: 7
 
   # What an author does, on a machine without Rust: the zip, .NET with its Android workload, a JDK and an Android SDK.
   # Then the app plays on an emulator (x86_64): C# has to tick, and a finger has to roll the ball.
@@ -167,6 +165,7 @@ jobs:
           script: node src/dotnet/tools/try-android.mjs src/dotnet/artifacts/apk/com.example.gemhunt-Signed.apk
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: space3d-android-app
           path: |
@@ -234,6 +233,7 @@ jobs:
           script: node src/dotnet/tools/try-android-multiplayer.mjs src/dotnet/artifacts/apk/com.example.arena-Signed.apk
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: space3d-android-multiplayer
           path: |
