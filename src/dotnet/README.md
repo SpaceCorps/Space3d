@@ -179,7 +179,15 @@ dotnet publish android -c Release -p:AndroidPackageFormats=aab -p:AndroidKeyStor
 
 `android/Game.Android.csproj` has the app's ID (change `com.example.gemhunt` before you hand it out), title and version,
 `android/AndroidManifest.xml` its permissions and `android/Resources` its icon; it plays in landscape, either way round.
-Multiplayer is untried on phones.
+
+[Multiplayer](#multiplayer) works in the app as on a desktop, and a released game reaches its server over `https://`.
+While you develop, `adb reverse tcp:7777 tcp:7777` lets a phone on a cable, or an emulator, reach a server on your
+computer at the default address. CI plays [the arena](samples/arena) as an app against a desktop player: a finger walks
+it, a button on the screen greets, it comes back after Android froze it in the background and the server removed it, and
+it deletes its account, which both app stores want a game with accounts to offer
+([deleting the account](#deleting-the-account)). A server on the
+player's own network behind `https` (at a 192.168.x.x or 10.x address) would also need `ACCESS_LOCAL_NETWORK` of
+Android 17, asked for while the app runs, which the app does not do.
 
 Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it is
 `Escape` to the game, which may close with `App.Quit()` (the template pauses). What the game throws is shown over the
@@ -212,7 +220,8 @@ node tools/try-ios.mjs artifacts/dotnet/bin/Space3d.iOS/release_iossimulator-arm
 `try-ios.mjs` runs it on a new simulator, waits for C#'s ticks in the log and checks a picture of the screen. A build
 for iPhones (`-p:RuntimeIdentifier=ios-arm64`) needs a signature to run on one; `-p:EnableCodeSigning=false` builds it
 without. No iPhone has run it, and touch is untested there: `simctl` cannot tap a simulator. Its icon (`Icons/`) is
-plain files that `Info.plist` names; the App Store would want an asset catalog.
+plain files that `Info.plist` names; the App Store would want an asset catalog. Multiplayer is untried on iOS: the
+simulator shares the Mac's network, so it reaches a server at `127.0.0.1`, while an iPhone needs an `https://` one.
 
 ## Multiplayer
 
@@ -578,7 +587,8 @@ It listens on port 7777 (`/healthz`, `/readyz`), has a health check, drains and 
 production ([put it online](#put-it-online)).
 
 To play the sample, [samples/arena](samples/arena) (walk, greet with Space, a duel with M, friends by a code with H and
-J), after `tools/build-engine.sh native` and `server` and `tools/build-dotnet.sh`:
+J; on a phone a finger walks, Hi greets and a button deletes the account), after `tools/build-engine.sh native` and
+`server` and `tools/build-dotnet.sh`:
 
 ```bash
 node tools/player.mjs win-x64 samples/arena             # or linux-x64, osx-arm64
