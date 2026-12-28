@@ -21,6 +21,24 @@ export function releaseData({ tag_name: tag, assets, draft, prerelease }) {
   return { tag, names };
 }
 
+// Only promote a new runtime after both languages have the signed Windows
+// package and checksums. CLI and other platform uploads can arrive separately.
+export function publishedRelease(snapshot, release) {
+  if (!release) return snapshot;
+  const [major, minor] = release.tag.slice(1).split(".").map(Number);
+  if (major > 0 || minor >= 4) {
+    const ready = ["runtime", "dotnet"].every((part) => {
+      const file = `space3d-${part}-win-x64-signed.zip`;
+      return release.names.includes(file) && release.names.includes(file + ".sha256");
+    });
+    return ready ? release : snapshot;
+  }
+  return release.tag === snapshot.tag &&
+    snapshot.names.every((name) => release.names.includes(name))
+    ? release
+    : snapshot;
+}
+
 export function desktop(ua, hints = {}) {
   if (/Android|iPhone|iPad|Mobile/i.test(ua) || hints.bitness === "32") return null;
   const os = /Windows/.test(ua)
@@ -47,7 +65,8 @@ export function downloads({ tag, names }, device) {
   const link = (name, label, title, primary = false) =>
     `<a class="btn${primary ? "" : " o sm"}" href="${url(name)}" aria-label="${title}">${arrow}${label}</a>`;
   let recommended = "";
-  const rust = platforms
+  let hasCli = false;
+  const cli = platforms
     .map(([os, triple]) => {
       const choices = [
         ["x86_64", "x64"],
@@ -57,6 +76,7 @@ export function downloads({ tag, names }, device) {
           const ext = os === "Windows" ? "zip" : "tar.gz";
           const name = file(os, `space3d-${tag}-${arch}-${triple}.${ext}`);
           if (!available.has(name)) return "";
+          hasCli = true;
           const title = `Download Space3d CLI for ${os} ${cpu}`;
           if (device?.os === os && device.cpu === cpu)
             recommended = link(name, `Download for ${os} · ${cpu}`, title, true);
@@ -66,6 +86,25 @@ export function downloads({ tag, names }, device) {
       const detail = os === "Windows" ? "Signed ZIP" : os === "macOS" ? "tar.gz" : "GNU · tar.gz";
       return `<div class="dl-platform"><h3>${os}</h3><span>${choices ? detail : "Build from source"}</span>
       <div class="dl-actions">${choices || '<a href="' + notes + '">Install with Cargo ↗</a>'}</div></div>`;
+    })
+    .join("");
+
+  const runtime = platforms
+    .map(([os, , rid]) => {
+      const choices = ["x64", "arm64"]
+        .map((arch) => {
+          const cpu = arch === "x64" ? "x64" : "ARM64";
+          const name = file(os, `space3d-runtime-${rid.split("-")[0]}-${arch}.zip`);
+          if (!available.has(name) || (os === "Windows" && !available.has(name + ".sha256")))
+            return "";
+          const title = `Download the runtime and Rust SDK for ${os} ${cpu}`;
+          if (device?.os === os && device.cpu === cpu)
+            recommended = link(name, `Rust SDK for ${os} · ${cpu}`, title, true);
+          return link(name, cpu, title);
+        })
+        .join("");
+      if (!choices) return "";
+      return `<div class="dl-row"><h3>${os} <span>${os === "Windows" ? "Signed ZIP" : "ZIP"}</span></h3><div class="dl-actions">${choices}</div></div>`;
     })
     .join("");
 
@@ -101,21 +140,34 @@ export function downloads({ tag, names }, device) {
   const sums = names.filter(
     (n) =>
       typeof n === "string" &&
-      n.endsWith("-signed.zip.sha256") &&
+      n.endsWith(".sha256") &&
       available.has(n.slice(0, -7)) &&
       (/^space3d-v\d+\.\d+\.\d+-(x86_64|aarch64)-pc-windows-msvc-signed\.zip\.sha256$/.test(n) ||
+        /^space3d-runtime-(win-(x64|arm64)-signed|(osx|linux)-(x64|arm64))\.zip\.sha256$/.test(n) ||
         /^space3d-dotnet-(starter-|player-|server-)?win-x64-signed\.zip\.sha256$/.test(n)),
   );
   return `<header class="dl-banner">
     <a class="dl-release" href="${notes}">${tag} &nbsp; / &nbsp; Release notes ↗</a>
     <h1>Download Space3d</h1>
-    <p>Build a game in Rust or C#.</p>
+    <p>${runtime ? "One native runtime for Rust and C#." : "Build a game in Rust or C#."}</p>
     ${recommended || '<a class="btn" href="#rust">Choose your platform ↓</a>'}
     <a class="dl-skip" href="#dotnet">.NET downloads ↓</a>
   </header>
   <section id="rust"><h2>Native Rust</h2>
+    ${
+      runtime
+        ? `<p>Get the compiled engine and Rust SDK together. Keep the runtime and bindings on the same release. <a href="/blog/space3d-unified-runtime/">How the runtime works ↗</a></p>
+    ${runtime}`
+        : ""
+    }
+    ${
+      hasCli
+        ? `${runtime ? '<h3 class="dl-tools">Command-line tools</h3>' : ""}
     <p>Unpack the CLI, add it to your PATH and run <code>space3d doctor</code> to check your Rust setup. <a href="/cli/">CLI guide ↗</a></p>
-    <div class="dl-platforms">${rust}</div>
+    <div class="dl-platforms">${cli}</div>`
+        : ""
+    }
+    <p><a href="/blog/rust-gameplay-build-time/">Measuring a Rust gameplay edit ↗</a>${runtime ? "" : ' · <a href="/blog/space3d-unified-runtime/">Inside the Unified Runtime design ↗</a>'}</p>
   </section>
   <section id="dotnet"><h2>.NET wrapper <span class="tag">Preview</span></h2>
     <p>Use the Rust engine from C# with .NET 11. ${available.has("space3d-dotnet-starter-win-x64-signed.zip") ? "The Windows starter kit includes a sample game, desktop player, multiplayer server and tests. Extract it and run <code>dotnet build -c Release</code> in the folder with <code>Game.csproj</code>." : "Choose the source archive or a prebuilt bundle for your platform."} <a href="${docs}">C# setup ↗</a></p>
