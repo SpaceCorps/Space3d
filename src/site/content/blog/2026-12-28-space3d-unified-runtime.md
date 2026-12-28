@@ -8,7 +8,7 @@ tags: [rust, dotnet, runtime]
 
 Two programmers change the same rule. One edits a Rust constant, the other a C# field. Both want to see a faster player on screen. Why should either of them have to compile a renderer?
 
-That question drives the **Unified Runtime design for Space3d 0.4.0**. We want to build and optimize the engine once for each platform and processor architecture. Each game can then choose how much time to spend optimizing its own code. The [downloads page](/downloads/) shows the release and packages you can use today.
+That question drives the **Unified Runtime in Space3d 0.4.0**. We build and optimize the engine once for each platform and processor architecture. Each game can then choose how much time to spend optimizing its own code. You can [install the runtime and test a movement change](/blog/first-runtime-game/) or browse the [downloads](/downloads/).
 
 ## Follow one movement update
 
@@ -43,7 +43,7 @@ First, check each archive against its own published SHA-256 checksum. On Windows
 
 ```powershell
 $rust = './rust-game/space3d.dll'
-$csharp = './csharp-game/space3d.dll'
+$csharp = './csharp-game/runtime/space3d.dll'
 Get-AuthenticodeSignature -FilePath $rust, $csharp |
     Select-Object Path, Status, @{Name='Publisher'; Expression={$_.SignerCertificate.Subject}}
 Get-FileHash -Algorithm SHA256 -Path $rust, $csharp

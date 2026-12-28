@@ -83,7 +83,7 @@ export function downloads({ tag, names }, device) {
           return link(name, cpu, title);
         })
         .join("");
-      const detail = os === "Windows" ? "Signed ZIP" : os === "macOS" ? "tar.gz" : "GNU · tar.gz";
+      const detail = os === "Windows" ? "Signed CLI" : os === "macOS" ? "tar.gz" : "GNU · tar.gz";
       return `<div class="dl-platform"><h3>${os}</h3><span>${choices ? detail : "Build from source"}</span>
       <div class="dl-actions">${choices || '<a href="' + notes + '">Install with Cargo ↗</a>'}</div></div>`;
     })
@@ -104,7 +104,7 @@ export function downloads({ tag, names }, device) {
         })
         .join("");
       if (!choices) return "";
-      return `<div class="dl-row"><h3>${os} <span>${os === "Windows" ? "Signed ZIP" : "ZIP"}</span></h3><div class="dl-actions">${choices}</div></div>`;
+      return `<div class="dl-row"><h3>${os} <span>${os === "Windows" ? "Signed DLL" : "ZIP"}</span></h3><div class="dl-actions">${choices}</div></div>`;
     })
     .join("");
 
@@ -137,6 +137,13 @@ export function downloads({ tag, names }, device) {
       return available.has(name) ? link(name, label, "Download .NET for " + label) : "";
     })
     .join("");
+  const catalog = "space3d-runtime-win-x64-signed.cat";
+  const verification =
+    available.has("space3d-runtime-win-x64-signed.zip") &&
+    available.has(catalog) &&
+    available.has(catalog + ".sha256")
+      ? [catalog, catalog + ".sha256"]
+      : [];
   const sums = names.filter(
     (n) =>
       typeof n === "string" &&
@@ -156,7 +163,7 @@ export function downloads({ tag, names }, device) {
   <section id="rust"><h2>Native Rust</h2>
     ${
       runtime
-        ? `<p>Get the compiled engine and Rust SDK together. Keep the runtime and bindings on the same release. <a href="/blog/space3d-unified-runtime/">How the runtime works ↗</a></p>
+        ? `<p>Get the optimized engine and Rust SDK together. <a href="/blog/first-runtime-game/">Build your first game ↗</a> · <a href="/blog/space3d-unified-runtime/">How the runtime works ↗</a> · <a href="/blog/first-runtime-game/#enable-dlss-super-resolution-in-a-native-rust-game">Enable DLSS ↗</a></p>
     ${runtime}`
         : ""
     }
@@ -170,15 +177,15 @@ export function downloads({ tag, names }, device) {
     <p><a href="/blog/rust-gameplay-build-time/">Measuring a Rust gameplay edit ↗</a>${runtime ? "" : ' · <a href="/blog/space3d-unified-runtime/">Inside the Unified Runtime design ↗</a>'}</p>
   </section>
   <section id="dotnet"><h2>.NET wrapper <span class="tag">Preview</span></h2>
-    <p>Use the Rust engine from C# with .NET 11. ${available.has("space3d-dotnet-starter-win-x64-signed.zip") ? "The Windows starter kit includes a sample game, desktop player, multiplayer server and tests. Extract it and run <code>dotnet build -c Release</code> in the folder with <code>Game.csproj</code>." : "Choose the source archive or a prebuilt bundle for your platform."} <a href="${docs}">C# setup ↗</a></p>
+    <p>Use the Rust engine from C# with .NET 11. ${available.has("space3d-dotnet-starter-win-x64-signed.zip") ? "The Windows starter kit includes a sample game, desktop player, multiplayer server and tests. Keep its signed references, player and server together. Extract it and run <code>dotnet build -c Release</code> in the folder with <code>Game.csproj</code>." : "Choose the source archive or a prebuilt bundle for your platform."} <a href="${docs}">C# setup ↗</a></p>
     ${rows}
     ${other ? '<div class="dl-row"><h3>Web &amp; mobile</h3><div class="dl-actions">' + other + "</div></div>" : ""}
     <div class="dl-row"><h3>Source <span>All platforms</span></h3><a class="btn o sm" href="${repo}/archive/refs/tags/${tag}.zip">${arrow}Engine &amp; wrapper</a></div>
-    <p>${available.has("space3d-dotnet-web.tar.zst") ? "For individual bundles, start with Web for the template and references, then add your platform’s tools." : "Use bundles from the same release."} <a href="${notes}">See all available files ↗</a></p>
+    <p>${available.has("space3d-dotnet-web.tar.zst") ? "For browser games, use Web and its matching bundles. The signed Windows starter has its own set of references." : "Use bundles from the same release."} <a href="${notes}">See all available files ↗</a></p>
   </section>
   <details class="dl-verify"><summary>Signatures and SHA-256 checksums</summary>
     <p>Windows downloads on this page include binaries signed by SpaceCorps Technology AB. Check the publisher in the file’s Digital Signatures tab. Compare each archive’s SHA-256 hash with its matching checksum.</p>
-    ${[...sums, "SHA256SUMS", "space3d-dotnet-SHA256SUMS"]
+    ${[...verification, ...sums, "SHA256SUMS", "space3d-dotnet-SHA256SUMS"]
       .filter((n) => available.has(n))
       .map((n) => `<a href="${url(n)}">${n}</a>`)
       .join("")}
