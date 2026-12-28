@@ -6579,6 +6579,7 @@ dependencies = [
  "space3d-replication",
  "space3d-scene",
  "space3d-server",
+ "space3d-server-erasure",
  "space3d-server-load",
  "space3d-server-ops",
  "space3d-server-security",
@@ -6590,6 +6591,29 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "space3d-server-erasure"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "space3d-db",
+ "space3d-replication-protocol",
+]
+
+[[package]]
+name = "space3d-server-erasure-tests"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "space3d-core",
+ "space3d-db",
+ "space3d-net",
+ "space3d-replication",
+ "space3d-server",
+ "space3d-tasks",
 ]
 
 [[package]]

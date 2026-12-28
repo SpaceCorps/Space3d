@@ -69,6 +69,7 @@ pub fn store_err(e: StoreError) -> ApiErr {
         StoreError::Conflict(m) => api_err(409, "conflict", &m),
         StoreError::VersionMismatch => api_err(409, "version_mismatch", "stale version"),
         StoreError::NotFound => api_err(404, "not_found", "not found"),
+        StoreError::Banned(reason) => api_err(403, "banned", &reason),
         StoreError::Db(m) => {
             tracing::error!(error = %m, "store failure");
             api_err(500, "internal", "storage failure")
@@ -173,7 +174,7 @@ pub fn public_router(svc: Arc<PlayerService>) -> Router {
     let limit = svc.config.player_service.max_body_bytes as usize;
     let origins = svc.config.player_service.cors_origins.clone();
     let api = Router::new()
-        .route("/v1/me", get(me_get).patch(me_patch))
+        .route("/v1/me", get(me_get).patch(me_patch).delete(super::deletion::me_delete))
         .route("/v1/me/data/{key}", get(data_get).put(data_put))
         .route("/v1/matchmaking/tickets", post(mm_create))
         .route("/v1/matchmaking/tickets/{id}", get(mm_poll).delete(mm_cancel))

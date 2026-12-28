@@ -171,6 +171,19 @@ impl Matchmaker {
         true
     }
 
+    /// Cancel the searching tickets of `player`, whose account was deleted.
+    pub fn forget(&mut self, player: PlayerId) {
+        let theirs: Vec<TicketId> = self
+            .tickets
+            .iter()
+            .filter(|(_, t)| t.player == player)
+            .map(|(ticket, _)| ticket.clone())
+            .collect();
+        for ticket in theirs {
+            self.cancel(&ticket);
+        }
+    }
+
     /// Owner of a ticket.
     pub fn owner(&self, ticket: &TicketId) -> Option<PlayerId> {
         self.tickets.get(ticket).map(|t| t.player)

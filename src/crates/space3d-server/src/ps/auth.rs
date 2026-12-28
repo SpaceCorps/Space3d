@@ -101,19 +101,30 @@ pub fn issue_session(
     })
 }
 
-/// Verify a bearer header value.
-pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<AuthedPlayer, ApiError> {
-    let unauthorized = |m: &str| ApiError {
+fn unauthorized(message: &str) -> ApiError {
+    ApiError {
         code: "unauthorized".into(),
-        message: m.into(),
+        message: message.into(),
         retry_after_ms: None,
-    };
+    }
+}
+
+/// The claims of a bearer header whose token the service signed and which has not expired. Whether the session still
+/// counts is for [`authenticate`].
+pub(super) fn bearer_claims(svc: &PlayerService, authorization: Option<&str>) -> Result<SessionClaims, ApiError> {
     let token = authorization
         .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
         .map(str::trim)
         .ok_or_else(|| unauthorized("missing bearer token"))?;
-    let claims: SessionClaims =
-        verify(&svc.keys, token, svc.now_ms(), 5_000).map_err(|e| unauthorized(&e.to_string()))?;
+    verify(&svc.keys, token, svc.now_ms(), 5_000).map_err(|e| unauthorized(&e.to_string()))
+}
+
+/// Verify a bearer header value.
+pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<AuthedPlayer, ApiError> {
+    let claims = bearer_claims(svc, authorization)?;
+    if svc.is_deleted(claims.player) {
+        return Err(unauthorized("account deleted"));
+    }
     if svc.is_revoked(&claims.sid) {
         return Err(unauthorized("session revoked"));
     }

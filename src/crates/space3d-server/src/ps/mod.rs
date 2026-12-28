@@ -7,6 +7,7 @@
 //! 10 Hz) against [`PlayerService`] state, so they are deterministic under a manual clock.
 
 pub mod auth;
+mod deletion;
 pub mod fleet;
 pub mod lobbies;
 pub mod matchmaker;
@@ -32,7 +33,7 @@ use space3d_core::{App, Stage};
 use space3d_net::{ClientId, Message, ServerEvent, WsServer};
 use space3d_replication::api::{Assignment, TicketId};
 use space3d_replication::{MatchId, PlayerId, RoomId};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -112,6 +113,8 @@ pub struct PlayerService {
     pub limits: Mutex<Limiters>,
     /// Revoked session ids (refresh families) → access-token expiry horizon (unix ms).
     pub revoked: Mutex<HashMap<[u8; 16], i64>>,
+    /// The deleted accounts (mirrors the store): their access tokens are refused.
+    deleted: Mutex<HashSet<PlayerId>>,
     /// Messages for game servers, flushed by the supervisor (`"*"` = every server).
     pub fleet_out: Mutex<Vec<(String, FleetDown)>>,
     /// Fleet bearer token (game servers; internal endpoints).
@@ -160,6 +163,15 @@ impl PlayerService {
                 .into_iter()
                 .map(|f| (f, now + session_ms))
                 .collect();
+            // An access token of a deleted account is refused after a restart too.
+            let deleted = store
+                .deleted_accounts()
+                .wait()
+                .await
+                .ok_or_else(|| crate::ServerError::Other("db worker gone".into()))?
+                .map_err(|e| crate::ServerError::Other(e.to_string()))?
+                .into_iter()
+                .collect();
             let lease = config.fleet.lease_ttl.as_millis() as i64;
             let orphan = config.persistence.recovery_max_age.as_millis() as i64;
             let trusted_proxies = config
@@ -174,6 +186,7 @@ impl PlayerService {
                 lobbies: Mutex::new(lobbies::Lobbies::default()),
                 limits: Mutex::new(Limiters::new(&config)),
                 revoked: Mutex::new(revoked),
+                deleted: Mutex::new(deleted),
                 fleet_out: Mutex::new(Vec::new()),
                 trusted_proxies,
                 config,
@@ -215,6 +228,11 @@ impl PlayerService {
     /// Whether a session id was revoked.
     pub fn is_revoked(&self, sid: &[u8; 16]) -> bool {
         self.revoked.lock().get(sid).is_some_and(|u| *u > self.now_ms())
+    }
+
+    /// Whether the account was deleted.
+    pub fn is_deleted(&self, player: PlayerId) -> bool {
+        self.deleted.lock().contains(&player)
     }
 
     /// Queue a message for a game server (`"*"` = all).

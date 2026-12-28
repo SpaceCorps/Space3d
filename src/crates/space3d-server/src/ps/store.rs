@@ -14,6 +14,7 @@ use space3d_db::rusqlite::{self, Connection};
 use space3d_db::{Db, DbError};
 use space3d_replication::api::{AccountKind, LeaderboardRow, PlayerDataEntry};
 use space3d_replication::{PlayerId, RoomId};
+pub use space3d_server_erasure::Erased;
 use space3d_tasks::Task;
 use std::sync::Arc;
 
@@ -26,9 +27,12 @@ pub enum StoreError {
     /// Optimistic version mismatch.
     #[error("version mismatch")]
     VersionMismatch,
-    /// Not found.
+    /// Not found, or of a deleted account.
     #[error("not found")]
     NotFound,
+    /// A ban stands in the way; its reason.
+    #[error("banned: {0}")]
+    Banned(String),
     /// Database failure.
     #[error("db: {0}")]
     Db(String),
@@ -98,9 +102,11 @@ pub enum Rotation {
     Invalid,
 }
 
-/// Storage operations used by the player service.
+/// Storage operations used by the player service. What comes for a deleted account (data, scores, match results,
+/// sessions) is refused or left out.
 pub trait PlayerStore: Send + Sync + 'static {
-    /// Find the guest bound to `device_hash` (SHA-256 of `device_id:device_secret`) or create it.
+    /// Find the guest bound to `device_hash` (SHA-256 of `device_id:device_secret`) or create it. None is created for
+    /// a device whose account was deleted while banned, as long as the ban lasts ([`StoreError::Banned`]).
     fn guest(
         &self,
         device_hash: [u8; 32],
@@ -140,6 +146,11 @@ pub trait PlayerStore: Send + Sync + 'static {
         expires_ms: i64,
         now_ms: i64,
     ) -> Task<Result<Rotation, StoreError>>;
+    /// Delete `player`'s account and what is stored about them in one transaction ([`space3d_server_erasure`]).
+    /// `actor` (who asked) goes to the audit log.
+    fn delete_account(&self, player: PlayerId, actor: String, now_ms: i64) -> Task<Result<Erased, StoreError>>;
+    /// The ids of the deleted accounts: their access tokens are refused.
+    fn deleted_accounts(&self) -> Task<Result<Vec<PlayerId>, StoreError>>;
     /// Revoke a family (logout / theft).
     fn revoke_family(&self, family: [u8; 16]) -> Task<Result<(), StoreError>>;
     /// Revoke the family of a refresh token (logout); returns the family if the token existed.

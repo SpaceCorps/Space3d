@@ -27,6 +27,8 @@
 //!   reason TEXT NOT NULL, created_by TEXT, created_ms INTEGER NOT NULL);
 //! CREATE TABLE audit_log(id INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, actor TEXT NOT NULL,
 //!   action TEXT NOT NULL, detail TEXT);
+//! -- v103 (space3d_server_erasure): the ids of deleted accounts
+//! CREATE TABLE deleted_accounts(id INTEGER PRIMARY KEY, deleted_ms INTEGER NOT NULL, device_hash BLOB);
 //! -- leaderboards: space3d_db::Leaderboard tables (player key = PlayerId hex)
 //! ```
 
@@ -114,6 +116,7 @@ pub fn migrations() -> Vec<Migration> {
     vec![
         Migration::new(101, "player_service_v1", V101),
         Migration::new(102, "room_checkpoint_epoch", V102),
+        space3d_server_erasure::MIGRATION,
     ]
 }
 
@@ -123,7 +126,7 @@ mod tests {
     fn migrations_apply_and_are_idempotent() {
         let db = space3d_db::Db::open_in_memory();
         let r = db.blocking().migrate(super::migrations()).unwrap();
-        assert_eq!(r.applied, vec![101, 102]);
+        assert_eq!(r.applied, vec![101, 102, 103]);
         let r = db.blocking().migrate(super::migrations()).unwrap();
         assert!(r.applied.is_empty());
     }
