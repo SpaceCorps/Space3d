@@ -268,6 +268,12 @@ fn depth_view_renders_caster_depth() {
 fn depth_views_add_no_dispatches_on_gpu_paths() {
     let Some(mut app) = headless_app(S, S) else { return };
     shadow_scene(&mut app);
+    // Keep an ECS job in the camera pass. Its other small ECS sources are entirely
+    // offscreen, so early rejection would otherwise leave only the explicit buffer.
+    // The light can share a dispatch only if the camera uses that buffer too.
+    let cube = app.resources.expect_mut::<RenderAssets>().add_mesh(MeshData::cube(1.0));
+    app.world
+        .spawn((cube_at(12.0, 0.5, 0.0), Mesh3d(cube), Material::srgb(0.8, 0.3, 0.2)));
     for path in paths_up_to(best_path(&app)).into_iter().filter(|p| p.gpu_culling()) {
         set_path(&mut app, path);
         render(&mut app);
@@ -402,4 +408,77 @@ fn several_depth_views_render_their_own_frustums() {
     assert!((d - 9.5 / 20.0).abs() < 0.01, "ECS cube from below: {d}");
     let d = at(Vec3::new(2.0, 0.0, 2.0));
     assert!((d - 10.5 / 20.0).abs() < 0.01, "instanced cube from below: {d}");
+}
+
+/// More materials than lanes in a compaction workgroup. The camera looks away from
+/// the grid, so every submitted cube here is needed only for its shadow.
+fn material_grid(app: &mut App) {
+    shadow_scene(app);
+    let mesh = app
+        .resources
+        .expect_mut::<RenderAssets>()
+        .add_mesh(MeshData::cube(0.35));
+    for i in 0..128 {
+        let x = (i % 16) as f32 * 0.5 - 3.75;
+        let z = (i / 16) as f32 - 3.5;
+        let h = (i % 7) as f32 * 0.5;
+        app.world.spawn((
+            Transform::from_xyz(x, h, z),
+            Mesh3d(mesh),
+            Material::srgb(i as f32 / 128.0, 0.7, 0.2),
+        ));
+    }
+}
+
+#[test]
+fn depth_only_multidraw_shares_materials_but_masks_keep_their_bindings() {
+    let Some(mut app) = headless_app(S, S) else { return };
+    material_grid(&mut app);
+    set_path(&mut app, DrawPath::CpuDirect);
+    let reference = render(&mut app);
+    for path in paths_up_to(best_path(&app)) {
+        set_path(&mut app, path);
+        for masked in [true, false] {
+            testing::force_depth_mask(app.resources.expect_mut::<Renderer>(), masked);
+            let image = render(&mut app);
+            let s = stats(&app);
+            let multi = matches!(path, DrawPath::GpuMultiDraw | DrawPath::GpuMultiDrawCount);
+            assert_eq!(s.shadow_casters, 132);
+            // The compact instance buffer has its own layout. All other casters use matrices.
+            let expected = if multi && !masked { 2 } else { 130 };
+            assert_eq!(s.shadow_draw_calls, expected, "{path:?} mask={masked}");
+            assert!(reference.pixels == image.pixels, "{path:?} mask={masked}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "manual CPU timing on an idle GPU host"]
+fn shadow_material_cpu() {
+    let Some(mut app) = headless_app(S, S) else { return };
+    material_grid(&mut app);
+    let path = best_path(&app);
+    set_path(&mut app, path);
+    render(&mut app);
+    let mut times = Vec::new();
+    for frame in 0..350 {
+        app.resources
+            .expect::<Renderer>()
+            .device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let start = std::time::Instant::now();
+        app.run_stage(Stage::Render);
+        if frame >= 50 {
+            times.push(start.elapsed().as_secs_f64() * 1e6);
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    let s = stats(&app);
+    assert_eq!(s.shadow_casters, 132);
+    assert_eq!(app.resources.expect::<Renderer>().gpu_error_count(), 0);
+    eprintln!(
+        "{path:?} {} shadow draws, Render CPU median {:.2} us p95 {:.2} us",
+        s.shadow_draw_calls, times[150], times[285]
+    );
 }

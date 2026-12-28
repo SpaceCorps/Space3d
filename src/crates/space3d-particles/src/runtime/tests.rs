@@ -279,7 +279,7 @@ fn entry_bounds_case(
         h.step();
         let poses: Vec<(Vec3, Quat)> = h.rt.instances.iter().map(|i| (i.pos, i.rot)).collect();
         for (i, entry) in h.rt.entries.iter().enumerate().filter(|(_, e)| e.live) {
-            let (lo, hi) = h.rt.entry_bounds(entry, &poses, 0.0);
+            let (lo, hi) = h.rt.entry_bounds(entry, &poses, 0.0, h.rt.draw_tint_scale(entry).1);
             let (pp, pr) = poses[entry.instance as usize];
             for (slot, p) in h.alive() {
                 if p.misc[2] != i as u32 || p.pos_age[3] < 0.0 {
@@ -459,6 +459,8 @@ fn tick_500_layer_instances_within_budget() {
     assert!(ms <= budget, "{ms:.4} ms > {budget:.3} ms");
 }
 
+mod entry_table;
+mod poses;
 mod visibility;
 
 /// The render-time bridges' CPU cost: 20 bolts (a sprite trail: glows per unit of distance) at

@@ -347,6 +347,8 @@ Keep existing game imports. For a quick feedback loop, run
 | Edit | Focused package | Integration package |
 |---|---|---|
 | Action bindings, keyboard layout, pointer gestures and input events | `space3d-input` | `space3d-platform` owns windows and event dispatch |
+| Keyboard shortcuts, text composition, key repeat and pointer cancellation in egui | `space3d-ui-input` | `space3d-ui` starts the egui pass and owns the overlay |
+| Gesture scripts, input recording, RON playback data | `space3d-test-input` | `space3d-test` schedules the script on a test app |
 | Spawn scheduling, forces, CPU tick replay and packing math | `space3d-particle-sim` | `space3d-particles` owns effect handles, ECS and GPU resources |
 | Scene operations, component access and undo history | `space3d-editor-scene` | `space3d-editor` and `space3d-editor-host-tests` exercise the editor and its host bridge |
 | Texture panel, project files and shared editor widgets | `space3d-editor-tools` | `space3d-editor` hosts the tools |
@@ -403,6 +405,28 @@ frames. The engine supplies its real handle and tests rendering in the integrati
 package. The texture panel and the UI plugin share a theme without either owning
 the other's initialization code.
 
+### Following input from a script to a widget
+
+Both input consumers depend on `space3d-input` and can run without the window runner
+or a renderer. Run `cargo test --locked --profile iterate -p space3d-test-input`
+for recording and replay or substitute `space3d-ui-input` to test event translation.
+
+For example, a test can hold Backspace for three ticks with
+`space3d_test::InputScript::new().hold_key(0, KeyCode::Backspace, 3)`.
+`TestApp::play` injects the press and release into the same `Input` resource
+that a window feeds. The UI translator reads that resource and synthesizes
+editing-key repeats using the app clock. Changing the repeat delay belongs in
+`space3d-ui-input`. It leaves the recording and its serialized format alone.
+Keep using `space3d_ui` and `space3d_test` in games that already depend on them.
+
+For the integration path, run
+`cargo test --locked --profile iterate -p space3d-ui -p space3d-ui-tests -p space3d-test`.
+The console log test needs info-level logging if you set `RUST_LOG`.
+The UI text layout test defines its own screenshot story. Workspace dependencies
+on `space3d-stories` opt into the built-in catalog with the `engine` or `ui` feature.
+The editor and the facade's `stories` feature both select `ui`, which includes
+`engine`.
+
 ### Timing these edits
 
 Use two disposable checkouts and the same toolchain and shared Cargo cache. From the
@@ -424,6 +448,22 @@ Times include Cargo startup, compilation and linking. They exclude test executio
 cold builds and game linking. Run on an idle machine. If Cargo reports a lock wait,
 the script discards that sample and retries for up to nine attempts per case. Check
 the sample counts and compiler output before comparing medians.
+
+For the two input consumers use the same setup, with `353ce7a1` as the original
+checkout. After setting `bench` above, run
+
+```bash
+for edit in --ui-input --test-input; do
+    (cd /path/to/checkout-at-353ce7a1 && python "$bench" "$edit")
+    python "$bench" "$edit"
+    python "$bench" "$edit" --parents
+done
+```
+
+`--ui-input` changes the key-repeat delay and then the frame delta clamp in the
+UI host. The clamp stays in the same crate and serves as a control.
+`--test-input` changes the release tick of a scripted drag. Each command restores
+the edited source before returning.
 
 To compare scene editing, run the same script with `--editor-scene` in checkouts
 before and after the split. This changes a label in the Add menu and then the

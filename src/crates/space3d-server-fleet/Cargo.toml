@@ -1,0 +1,17 @@
+[package]
+name = "space3d-server-fleet"
+description = "Space3d fleet messages, room allocation, leases and server presence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+serde.workspace = true
+serde_json.workspace = true
+space3d-player-services.workspace = true
+space3d-replication.workspace = true
+space3d-server-matchmaking.workspace = true
+space3d-server-security.workspace = true
+tracing.workspace = true

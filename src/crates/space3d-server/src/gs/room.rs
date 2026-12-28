@@ -22,14 +22,13 @@ use super::rooms::{RoomCommand, RoomEnv, RoomError, RoomOrigin, RoomPhase, RoomS
 use crate::game::RoomSpec;
 use crate::gs::fleet::FleetUp;
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 use space3d_core::{App, EventReader, Stage};
 use space3d_replication::protocol::control::NoticeLevel;
 use space3d_replication::protocol::handshake::{DisconnectCode, Reject, RejectCode};
 use space3d_replication::server::handshake::SecretSource;
 use space3d_replication::server::{NetInbox, NetServer, ServerReplicationPlugin, full_state};
 use space3d_replication::stats::RoomNetStats;
-use space3d_replication::{MatchId, PlayerId, RoomId};
+use space3d_replication::{PlayerId, RoomId};
 use space3d_tasks::{Task, TaskState};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -301,43 +300,7 @@ pub struct RoomContext {
     pub drain_deadline_ms: Option<i64>,
 }
 
-/// One player's outcome.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PlayerResult {
-    /// Player.
-    pub player: PlayerId,
-    /// Team.
-    pub team: Option<u16>,
-    /// Score.
-    pub score: i64,
-    /// Placement (1 = winner).
-    pub placement: Option<u16>,
-    /// Game stats.
-    pub stats: serde_json::Value,
-}
-
-/// Result of a match (→ outbox → player service: match history, leaderboards, Elo).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MatchResult {
-    /// Match.
-    pub match_id: MatchId,
-    /// Room.
-    pub room_id: RoomId,
-    /// Mode.
-    pub mode: String,
-    /// Start (unix ms).
-    pub started_ms: i64,
-    /// End (unix ms).
-    pub ended_ms: i64,
-    /// Winning team, if any.
-    pub winner_team: Option<u16>,
-    /// Players.
-    pub players: Vec<PlayerResult>,
-    /// Leaderboard submissions `(board, player, score)`.
-    pub scores: Vec<(String, PlayerId, i64)>,
-    /// Extra data.
-    pub data: serde_json::Value,
-}
+pub use space3d_server_fleet::rooms::{MatchResult, PlayerResult};
 
 /// Resource: room → outside world (all calls non-blocking; delivered at-least-once through the
 /// durable outbox, deduplicated by op id on the player service).

@@ -37,6 +37,7 @@ impl Runtime {
             self.track_by_entity();
         }
         reserve_to(&mut self.free_entries, entries);
+        reserve_to(&mut self.entry_versions, entries);
         self.released_entries
             .reserve(entries.saturating_sub(self.released_entries.len()));
         self.pool.reserve(entries + 1);
@@ -49,7 +50,7 @@ impl Runtime {
         [
             self.instances.capacity() + self.paths.capacity(),
             self.free_instances.capacity(),
-            self.entries.capacity(),
+            self.entries.capacity() + self.entry_versions.capacity(),
             self.released_entries.capacity() + self.free_entries.capacity(),
             self.pool.capacity(),
             self.log.capacity(),
@@ -102,10 +103,12 @@ impl Runtime {
         match self.free_entries.pop() {
             Some(i) => {
                 self.entries[i as usize] = entry;
+                self.entry_versions[i as usize] = self.entries_version;
                 i
             }
             None => {
                 self.entries.push(entry);
+                self.entry_versions.push(self.entries_version);
                 self.entries.len() as u32 - 1
             }
         }
@@ -444,8 +447,9 @@ impl Runtime {
             if entry.live {
                 entry.live = false;
                 self.pool.free(entry.base, entry.capacity);
+                // Liveness affects the draw jobs, never the static words. A pending
+                // tick may still read those words until the slot is reused.
                 self.released_entries.push_back((self.tick, e));
-                self.entries_version += 1;
             }
         }
     }
