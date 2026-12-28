@@ -55,7 +55,7 @@ fn kernels_validate_and_translate_to_gles_3_1() {
 }
 
 /// A device from a headless renderer (`None` without an adapter or without compute).
-fn device() -> Option<space3d_render::Renderer> {
+pub(super) fn device() -> Option<space3d_render::Renderer> {
     let r = pollster::block_on(space3d_render::Renderer::new_headless(64, 64)).ok()?;
     r.graphics_caps().compute.then_some(r)
 }

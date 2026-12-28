@@ -85,6 +85,56 @@ impl Path {
     }
 }
 
+/// Scratch owned by one GPU planner. No cross-frame or cross-runtime identity assumptions.
+#[derive(Default)]
+pub(crate) struct FramePaths {
+    emitters: Vec<Option<WorldPath>>,
+}
+
+#[derive(Clone, Copy)]
+struct WorldPath {
+    lo: Vec3,
+    hi: Vec3,
+    speed: f32,
+    center: Vec3,
+}
+
+impl FramePaths {
+    pub fn begin(&mut self) {
+        self.emitters.clear();
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.emitters.capacity()
+    }
+
+    pub(super) fn world(&mut self, rt: &super::Runtime, i: usize) -> (Vec3, Vec3, f32, Vec3) {
+        // Local-only draws never touch the path scratch.
+        if self.emitters.is_empty() {
+            self.emitters.resize(rt.instances.len(), None);
+        }
+        let p = self.emitters[i].get_or_insert_with(|| {
+            if let Some((lo, hi, speed)) = rt.paths.get(i).and_then(|path| path.bounds(rt.tick)) {
+                WorldPath {
+                    lo,
+                    hi,
+                    speed,
+                    center: (lo + hi) * 0.5,
+                }
+            } else {
+                let inst = &rt.instances[i];
+                WorldPath {
+                    lo: inst.pos,
+                    hi: inst.pos,
+                    speed: inst.velocity.length(),
+                    center: inst.pos,
+                }
+            }
+        });
+        (p.lo, p.hi, p.speed, p.center)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
