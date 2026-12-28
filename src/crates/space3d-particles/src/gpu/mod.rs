@@ -499,17 +499,25 @@ impl GpuSim {
         if n_entries > self.entry_cap {
             self.entry_cap = n_entries.max(64).next_power_of_two();
         }
-        let entries_rebuilt =
-            self.entry_cap * ENTRY_WORDS != jobs_at_before || self.entries_version != Some(rt.entries_version);
-        if entries_rebuilt {
-            self.entries_version = Some(rt.entries_version);
-            self.words.resize(self.entry_cap * ENTRY_WORDS, [0; 4]);
-            for (i, e) in rt.entries.iter().enumerate() {
-                tables::entry_words(e, &mut self.words[i * ENTRY_WORDS..(i + 1) * ENTRY_WORDS]);
-            }
-        }
+        let jobs_at = self.entry_cap * ENTRY_WORDS;
+        let previous =
+            if jobs_at == jobs_at_before && input.carry.is_none() && self.entries_version == rt.last_table_version {
+                self.entries_version
+            } else {
+                None
+            };
+        let dirty = {
+            let _span = tracing::trace_span!("system", name = "particles.prepare.entries").entered();
+            self.words.resize(jobs_at, [0; 4]);
+            tables::sync_entries(rt, previous, &mut self.words)
+        };
+        self.entries_version = Some(rt.entries_version);
+        rt.last_table_version = self.entries_version;
         items.clear();
-        self.plan(rt, layer_of, input, items);
+        {
+            let _span = tracing::trace_span!("system", name = "particles.prepare.jobs").entered();
+            self.plan(rt, layer_of, input, items);
+        }
 
         let rebind = self.ensure_buffers(ctx, rt, items, &mut stats);
         let (rebind_sim, rebind_compact) = rebind;
@@ -579,10 +587,12 @@ impl GpuSim {
 
         // Uploads: the changed table words (the entry section only when rebuilt), the carried
         // CPU pool, the tick data, the frame parameters.
-        let jobs_at = self.entry_cap * ENTRY_WORDS;
-        let from = if entries_rebuilt || rebind_compact { 0 } else { jobs_at };
+        let uploads_span = tracing::trace_span!("system", name = "particles.prepare.tables").entered();
         let mut tables_changed = false;
-        for range in uploads::ranges(&self.words, &self.uploaded, from).into_iter().flatten() {
+        for range in uploads::table_ranges(&self.words, &self.uploaded, dirty, jobs_at)
+            .into_iter()
+            .flatten()
+        {
             ctx.upload(
                 self.tables.get(),
                 (range.start * 16) as u64,
@@ -599,6 +609,7 @@ impl GpuSim {
         }
         self.uploaded.truncate(self.words.len());
         self.uploaded.extend_from_slice(&self.words[self.uploaded.len()..]);
+        drop(uploads_span);
         if let Some(carry) = input.carry {
             // The CPU pool continues on the GPU (whatever the GPU pool held before is stale).
             ctx.encoder.clear_buffer(self.pool.get(), 0, None);

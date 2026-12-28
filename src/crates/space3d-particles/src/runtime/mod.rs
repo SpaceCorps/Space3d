@@ -193,9 +193,12 @@ pub(crate) struct Runtime {
     free_instances: Vec<u32>,
     by_entity: FastMap<Entity, u32>,
     pub entries: Vec<Entry>,
-    /// Bumped whenever an entry is created, freed or gets new layer parameters (the GPU
-    /// backend re-uploads its entry table then).
+    /// Revision of the static GPU parameters, and the last write to each slot.
+    /// Keep these together so a renderer can scan revisions without loading every LayerSim.
     pub entries_version: u64,
+    pub entry_versions: Vec<u64>,
+    /// A replacement runtime can have the same revision but has never supplied this table.
+    pub last_table_version: Option<u64>,
     /// Pool budget for the resolved backend (set by the tick system; `None`:
     /// `ParticleSettings::max_particles_cpu`).
     pub budget: Option<u32>,
@@ -473,6 +476,8 @@ impl Runtime {
                     .all(|(r, &k)| self.tracks[k as usize].cap == ribbon::RibbonSim::new(r).max_points);
             if same {
                 for &e in inst.entries() {
+                    self.entries_version += 1;
+                    self.entry_versions[e as usize] = self.entries_version;
                     let entry = &mut self.entries[e as usize];
                     entry.sim = LayerSim::new(&effect.layers[entry.layer as usize]);
                 }
@@ -480,7 +485,6 @@ impl Runtime {
                     let tr = &mut self.tracks[k as usize];
                     tr.sim = ribbon::RibbonSim::new(&effect.ribbons[tr.layer as usize]);
                 }
-                self.entries_version += 1;
                 let inst = &mut self.instances[i as usize];
                 inst.looping = effect.looping;
                 inst.duration = effect.duration;
