@@ -24,11 +24,12 @@ pub mod handshake;
 pub mod inputs;
 pub mod interest;
 pub mod lagcomp;
-pub mod priority;
 pub mod receive;
 pub mod send;
 pub mod slots;
 mod stall;
+
+pub use space3d_replication_transport::priority;
 
 use crate::protocol::WireLimits;
 use crate::protocol::control::Notice;

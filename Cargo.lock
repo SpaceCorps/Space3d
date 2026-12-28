@@ -6438,6 +6438,7 @@ dependencies = [
  "space3d-replication-protocol",
  "space3d-replication-transport",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
