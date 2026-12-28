@@ -10,24 +10,7 @@ pub(crate) use space3d_particle_sim::cpu::{CpuSim, Particle, SUBTICKS, subtick_q
 use space3d_particle_sim::cpu::{spawn_particle, subtick};
 use std::f32::consts::TAU;
 
-/// A render instance (40 bytes, per-instance vertex attributes): written by the CPU pack (or
-/// the GPU backend's scatter kernel), read by the sprite vertex shader only.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct ParticleInstance {
-    /// `Float32x4`: world position, signed size (negative: mirrored).
-    pub pos_size: [f32; 4],
-    /// `Float16x4`: world velocity (the plane normal for plane facings), age / life.
-    pub vel_age: [u16; 4],
-    /// `Float16x4`: linear tint (HDR), alpha (coverage for premultiplied layers).
-    pub tint: [u16; 4],
-    /// `Uint32x2`: x = rotation (f32 bits, wrapped to ±π; for flipbooks played at frames per
-    /// second two halves: rotation, age in seconds), y = random bits.
-    pub rot_frame: [u32; 2],
-}
-
-/// Bytes per render instance.
-pub(crate) const INSTANCE_SIZE: u64 = std::mem::size_of::<ParticleInstance>() as u64;
+pub(crate) use space3d_particle_material::{INSTANCE_SIZE, ParticleInstance};
 
 /// The in-plane basis of a plane-facing sprite (the sprite shader's `s3dp_plane_basis`).
 pub(crate) fn plane_basis(n: Vec3) -> (Vec3, Vec3) {

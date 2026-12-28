@@ -59,7 +59,7 @@ impl ParticleEffects {
     /// generated now, once per process, so no render frame pays for them).
     pub fn add(&mut self, effect: ParticleEffect) -> Result<EffectHandle, EffectError> {
         effect.validate()?;
-        crate::render::textures::prepare_effect(&effect);
+        space3d_particle_material::textures::prepare_effect(&effect);
         // Reserved built-in slots are never handed out for user effects.
         while self.slots.len() < builtin::COUNT as usize {
             self.slots.push(Slot {
@@ -127,7 +127,7 @@ impl ParticleEffects {
 
     /// Register `effect` at a built-in handle.
     pub(crate) fn set_builtin(&mut self, handle: EffectHandle, effect: ParticleEffect) {
-        crate::render::textures::prepare_effect(&effect);
+        space3d_particle_material::textures::prepare_effect(&effect);
         while self.slots.len() <= handle.index as usize {
             self.slots.push(Slot {
                 generation: 0,
@@ -143,7 +143,7 @@ impl ParticleEffects {
     /// simulation parameters apply to new particles.
     pub fn set(&mut self, handle: EffectHandle, effect: ParticleEffect) -> Result<(), EffectError> {
         effect.validate()?;
-        crate::render::textures::prepare_effect(&effect);
+        space3d_particle_material::textures::prepare_effect(&effect);
         let slot = self
             .slots
             .get_mut(handle.index as usize)

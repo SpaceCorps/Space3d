@@ -31,7 +31,6 @@ mod layers;
 mod pipeline;
 mod simulate;
 pub(crate) mod strips;
-pub(crate) mod textures;
 mod upload;
 mod views;
 
@@ -47,11 +46,11 @@ use crate::{ParticleBackend, ParticleEffects, ParticleSettings, ParticleStats, r
 use layers::{GpuDrawParams, LayerKind, TexKey};
 use space3d_core::glam::{Quat, Vec3};
 use space3d_core::{Entity, GlobalTransform, Parent, Time, Transform};
+use space3d_particle_material::{DrawKind, PipelineKey, TexVariant, textures};
 use space3d_render::wgpu;
 use space3d_render::{
-    Aabb, DISTORTION_BLEND, DISTORTION_WGSL, DepthAccess, DrawContext, FrameMode, OUTPUT_WGSL, OutputEncoding,
-    PassTarget, PhaseSlot, PrepareContext, RenderNode, RenderNodes, RenderPhase, SceneReads, SlotMask, Tonemapper,
-    VIEW_WGSL, ViewInfo, ViewPrepareContext, scene_wgsl_for,
+    Aabb, DrawContext, FrameMode, OutputEncoding, PassTarget, PhaseSlot, PrepareContext, RenderNode, RenderNodes,
+    RenderPhase, SceneReads, SlotMask, Tonemapper, ViewInfo, ViewPrepareContext,
 };
 use strips::{POINT_SIZE, StripInput, StripPoint, StripScratch};
 
@@ -62,11 +61,6 @@ pub(crate) const SLOT_COLOR: usize = 0;
 /// Slot of distortion sprites (the post group's distortion buffer).
 pub(crate) const SLOT_DISTORTION: usize = 1;
 
-const COMMON_WGSL: &str = include_str!("../shaders/particles.wgsl");
-const SPRITE_WGSL: &str = include_str!("../shaders/sprite.wgsl");
-const STRIP_WGSL: &str = include_str!("../shaders/strip.wgsl");
-const DISTORTION_SPRITE_WGSL: &str = include_str!("../shaders/distortion.wgsl");
-
 static SLOTS_SOFT: [PhaseSlot; 2] = [
     PhaseSlot::new(RenderPhase::Transparent, 100).reading(SceneReads::DEPTH),
     PhaseSlot::new(RenderPhase::Distortion, 100),
@@ -75,9 +69,6 @@ static SLOTS_HARD: [PhaseSlot; 2] = [
     PhaseSlot::new(RenderPhase::Transparent, 100),
     PhaseSlot::new(RenderPhase::Distortion, 100),
 ];
-
-/// Premultiplied "over" for every particle blend (additive = alpha 0).
-pub(crate) const PARTICLE_BLEND: wgpu::BlendState = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
 
 /// Per-view flags (`S3dpView`, 32 bytes).
 #[repr(C)]
@@ -130,79 +121,6 @@ impl ViewList {
         }
     }
 }
-
-/// The per-instance vertex layout of `ParticleInstance`.
-const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![0 => Float32x4, 1 => Float16x4, 2 => Float16x4, 3 => Uint32x2];
-/// The two per-instance layouts of a strip segment: its first point, and the next one (the same
-/// buffer, bound one point further).
-const STRIP_A_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![0 => Float32x4, 1 => Float16x4, 2 => Float16x4, 3 => Uint32x2];
-const STRIP_B_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![4 => Float32x4, 5 => Float16x4, 6 => Float16x4, 7 => Uint32x2];
-
-/// What a pipeline draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum DrawKind {
-    /// Sprite billboards (`sprite.wgsl`).
-    Sprite,
-    /// Ribbons and beams (`strip.wgsl`).
-    Strip,
-    /// Distortion sprites (`sprite.wgsl`'s vertex stage, `distortion.wgsl`) into the post
-    /// distortion buffer.
-    Distortion,
-}
-
-/// The texture binding of a pipeline (group 3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum TexVariant {
-    /// No texture (three bind groups).
-    None,
-    /// A single-layer texture (`texture_2d`).
-    D2,
-    /// A texture array of 2 or more layers (`texture_2d_array`; flipbook frames).
-    Array,
-}
-
-/// The texture declarations of a variant: `s3dp_tex(uv, layer, ddx, ddy)`.
-fn texture_wgsl(tex: TexVariant) -> &'static str {
-    match tex {
-        TexVariant::None => {
-            "const S3DP_TEXTURED: bool = false;\n\
-             fn s3dp_tex(uv: vec2<f32>, layer: f32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {\n    return vec4<f32>(1.0);\n}\n"
-        }
-        TexVariant::D2 => {
-            "const S3DP_TEXTURED: bool = true;\n@group(3) @binding(0) var s3dp_tex_t: texture_2d<f32>;\n@group(3) @binding(1) var s3dp_tex_s: sampler;\n\
-             fn s3dp_tex(uv: vec2<f32>, layer: f32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {\n    \
-             return textureSampleGrad(s3dp_tex_t, s3dp_tex_s, uv, gx, gy);\n}\n"
-        }
-        TexVariant::Array => {
-            "const S3DP_TEXTURED: bool = true;\n@group(3) @binding(0) var s3dp_tex_t: texture_2d_array<f32>;\n@group(3) @binding(1) var s3dp_tex_s: sampler;\n\
-             fn s3dp_tex(uv: vec2<f32>, layer: f32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {\n    \
-             let l = clamp(i32(layer), 0, i32(textureNumLayers(s3dp_tex_t)) - 1);\n    \
-             return textureSampleGrad(s3dp_tex_t, s3dp_tex_s, uv, l, gx, gy);\n}\n"
-        }
-    }
-}
-
-/// The particle shader for a pass signature, a draw kind and a texture variant.
-pub(crate) fn shader_for(output: OutputEncoding, access: DepthAccess, kind: DrawKind, tex: TexVariant) -> String {
-    let body = match kind {
-        DrawKind::Sprite => SPRITE_WGSL.to_string(),
-        DrawKind::Strip => STRIP_WGSL.to_string(),
-        DrawKind::Distortion => format!("{DISTORTION_WGSL}\n{SPRITE_WGSL}\n{DISTORTION_SPRITE_WGSL}"),
-    };
-    format!(
-        "const S3DP_OUTPUT: u32 = {}u;\nconst S3DP_MANUAL_DEPTH: bool = {};\n{VIEW_WGSL}\n{}\n{OUTPUT_WGSL}\n{}\n{COMMON_WGSL}\n{body}",
-        output.id(),
-        access == DepthAccess::SampledOnly,
-        scene_wgsl_for(access),
-        texture_wgsl(tex),
-    )
-}
-
-/// A pipeline's key: pass signature, draw kind, texture variant.
-type PipelineKey = (PassTarget, DrawKind, TexVariant);
 
 /// The bind group of a texture a layer samples (group 3).
 struct TexBind {
@@ -636,7 +554,14 @@ impl RenderNode for ParticlesNode {
             // Color: untextured sprites always; strips and the textured variants the layers
             // use. Distortion: the variants of the distortion layers.
             if !distortion {
-                gpu.pipeline(device, (target, DrawKind::Sprite, TexVariant::None));
+                gpu.pipeline(
+                    device,
+                    PipelineKey {
+                        target,
+                        kind: DrawKind::Sprite,
+                        tex: TexVariant::None,
+                    },
+                );
             }
             for info in &self.layers.info {
                 if info.distortion != distortion {
@@ -655,7 +580,7 @@ impl RenderNode for ParticlesNode {
                 } else {
                     draw_kind(info.kind)
                 };
-                gpu.pipeline(device, (target, kind, tex));
+                gpu.pipeline(device, PipelineKey { target, kind, tex });
             }
         }
     }
@@ -731,7 +656,7 @@ impl ParticlesNode {
                     None => continue,
                 },
             };
-            let p = gpu.pipeline(device, (target, kind, tex));
+            let p = gpu.pipeline(device, PipelineKey { target, kind, tex });
             if current != Some(p) {
                 pass.set_pipeline(&gpu.pipelines[p].1);
                 current = Some(p);
@@ -894,87 +819,10 @@ impl ParticlesNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use naga::back::glsl;
-
-    /// The sprite and strip shaders validate for every depth access, output encoding and
-    /// texture variant, and translate to GLSL ES 3.00 (WebGL2) for both stages, the way wgpu's GL
-    /// backend does.
     #[test]
-    fn shaders_validate_and_translate_to_webgl2() {
-        let options = glsl::Options {
-            version: glsl::Version::Embedded {
-                version: 300,
-                is_webgl: true,
-            },
-            writer_flags: glsl::WriterFlags::ADJUST_COORDINATE_SPACE | glsl::WriterFlags::FORCE_POINT_SIZE,
-            binding_map: Default::default(),
-            zero_initialize_workgroup_memory: true,
-        };
-        for access in [
-            DepthAccess::None,
-            DepthAccess::ReadOnlyAttached,
-            DepthAccess::SampledOnly,
-        ] {
-            for (output, kind, tex) in [
-                (OutputEncoding::Linear, DrawKind::Sprite, TexVariant::None),
-                (OutputEncoding::ManualSrgb, DrawKind::Sprite, TexVariant::D2),
-                (OutputEncoding::Tonemapped, DrawKind::Sprite, TexVariant::Array),
-                (OutputEncoding::Linear, DrawKind::Strip, TexVariant::Array),
-                (OutputEncoding::ManualSrgb, DrawKind::Strip, TexVariant::None),
-                (OutputEncoding::Tonemapped, DrawKind::Strip, TexVariant::D2),
-                (OutputEncoding::Linear, DrawKind::Distortion, TexVariant::None),
-                (OutputEncoding::Linear, DrawKind::Distortion, TexVariant::D2),
-                (OutputEncoding::Linear, DrawKind::Distortion, TexVariant::Array),
-            ] {
-                let src = shader_for(output, access, kind, tex);
-                let module =
-                    naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
-                let info = naga::valid::Validator::new(
-                    naga::valid::ValidationFlags::all(),
-                    naga::valid::Capabilities::empty(),
-                )
-                .validate(&module)
-                .unwrap_or_else(|e| panic!("{access:?} {output:?} {kind:?} {tex:?}: {e:?}"));
-                let entries = match kind {
-                    DrawKind::Sprite => ["vs_sprite", "fs_sprite"],
-                    DrawKind::Strip => ["vs_strip", "fs_strip"],
-                    DrawKind::Distortion => ["vs_distortion", "fs_distortion"],
-                };
-                for (stage, entry) in [
-                    (naga::ShaderStage::Vertex, entries[0]),
-                    (naga::ShaderStage::Fragment, entries[1]),
-                ] {
-                    let pipeline = glsl::PipelineOptions {
-                        shader_stage: stage,
-                        entry_point: entry.to_string(),
-                        multiview: None,
-                    };
-                    let mut out = String::new();
-                    glsl::Writer::new(&mut out, &module, &info, &options, &pipeline, Default::default())
-                        .and_then(|mut w| w.write().map(drop))
-                        .unwrap_or_else(|e| panic!("{access:?} {output:?} {stage:?}: {e}"));
-                    // No storage buffers in any stage (WebGL2), and the vertex shader fetches
-                    // curves through `textureLod`.
-                    assert!(!out.contains("buffer "), "{stage:?} uses a storage buffer");
-                    if stage == naga::ShaderStage::Vertex {
-                        assert!(out.contains("textureLod"), "LUT fetch");
-                    }
-                }
-            }
-        }
-    }
-
-    /// The instance layout matches the vertex attributes: 40 bytes, WebGL2-safe formats.
-    #[test]
-    fn instance_layout() {
-        assert_eq!(INSTANCE_SIZE, 40);
-        let offsets: Vec<u64> = INSTANCE_ATTRIBUTES.iter().map(|a| a.offset).collect();
-        assert_eq!(offsets, [0, 16, 24, 32]);
+    fn uniform_sizes_and_render_slots() {
         assert_eq!(std::mem::size_of::<GpuParticleView>(), 32);
         assert_eq!(std::mem::size_of::<GpuDrawParams>(), 112);
-        assert_eq!(POINT_SIZE, 40);
-        let offsets: Vec<u64> = STRIP_B_ATTRIBUTES.iter().map(|a| a.offset).collect();
-        assert_eq!(offsets, [0, 16, 24, 32]);
         assert!(SLOTS_SOFT[0].reads.contains(SceneReads::DEPTH));
         assert!(!SLOTS_HARD[0].reads.contains(SceneReads::DEPTH));
         assert_eq!(SLOTS_SOFT[1].phase, RenderPhase::Distortion);
