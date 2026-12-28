@@ -6,6 +6,10 @@
 //! the per-IP rate and the fleet token in a middleware before any body is read, and bound
 //! the upload time of a checkpoint body.
 
+mod checkpoints;
+mod leaderboards;
+mod lobby;
+
 use super::PlayerService;
 use super::auth::{profile, require, sanitize_name};
 use super::fleet::Build;
@@ -180,12 +184,12 @@ pub fn public_router(svc: Arc<PlayerService>) -> Router {
         .route("/v1/matchmaking/tickets/{id}", get(mm_poll).delete(mm_cancel))
         .route("/v1/play/quick", post(quick_play))
         .route("/v1/sessions/rejoin", post(rejoin))
-        .route("/v1/lobbies", post(lobby_create))
-        .route("/v1/lobbies/join", post(lobby_join))
-        .route("/v1/lobbies/{id}", get(lobby_get))
-        .route("/v1/lobbies/{id}/{action}", post(lobby_action))
-        .route("/v1/leaderboards/{board}", get(lb_top))
-        .route("/v1/leaderboards/{board}/me", get(lb_me))
+        .route("/v1/lobbies", post(lobby::lobby_create))
+        .route("/v1/lobbies/join", post(lobby::lobby_join))
+        .route("/v1/lobbies/{id}", get(lobby::lobby_get))
+        .route("/v1/lobbies/{id}/{action}", post(lobby::lobby_action))
+        .route("/v1/leaderboards/{board}", get(leaderboards::lb_top))
+        .route("/v1/leaderboards/{board}/me", get(leaderboards::lb_me))
         .route("/v1/status", get(status))
         .with_state(svc.clone())
         .merge(super::auth::routes(svc.clone()));
@@ -231,9 +235,11 @@ pub fn internal_router(svc: Arc<PlayerService>) -> Router {
     Router::new()
         .route(
             "/internal/v1/rooms/{id}/checkpoint",
-            put(cp_put).get(cp_get).delete(cp_delete),
+            put(checkpoints::cp_put)
+                .get(checkpoints::cp_get)
+                .delete(checkpoints::cp_delete),
         )
-        .route("/internal/v1/checkpoints", get(cp_recent))
+        .route("/internal/v1/checkpoints", get(checkpoints::cp_recent))
         .with_state(svc.clone())
         .layer(DefaultBodyLimit::max(crate::gs::checkpoint::MAX_CHECKPOINT_BYTES))
         .layer(middleware::from_fn_with_state(svc, internal_guard))
@@ -705,240 +711,6 @@ async fn rejoin(State(svc): State<Arc<PlayerService>>, meta: RequestMeta) -> Res
     )))
 }
 
-// ---- lobbies ---------------------------------------------------------------------------------
-
-fn lobby_err(e: String) -> ApiErr {
-    let status = if e.contains("not found") || e.contains("not a member") {
-        404
-    } else {
-        409
-    };
-    api_err(status, "lobby", &e)
-}
-
-async fn lobby_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
-    let req: CreateLobbyRequest = parse_json(&body)?;
-    if !valid_mode(&req.mode) {
-        return Err(api_err(400, "bad_request", "mode: 1-32 of [A-Za-z0-9_.-]"));
-    }
-    if req.game_id.len() > 64 {
-        return Err(api_err(400, "bad_request", "game_id too long"));
-    }
-    let account = account_of(&svc, who.player()).await?;
-    let code = super::lobbies::random_code();
-    let mut lobbies = svc.lobbies.lock();
-    // A host has one open lobby: this closes their previous one.
-    let state = lobbies.create(
-        account.id,
-        &account.display_name,
-        &req.mode,
-        req.max_players,
-        code,
-        svc.now_ms(),
-    );
-    lobbies.set_build(&state.lobby_id, Build::new(&req.game_id, req.schema_hash));
-    lobbies.set_rating(&state.lobby_id, account.id, account.rating);
-    drop(lobbies);
-    Ok(Json(state))
-}
-
-async fn lobby_join(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
-    let req: JoinLobbyRequest = parse_json(&body)?;
-    let account = account_of(&svc, who.player()).await?;
-    // Codes are not to be guessed: a join that fails costs a token of the account and of its address. Both are drawn
-    // before the code is looked at, so that guesses sent at once cannot all be looked at, and given back to one that
-    // gets in.
-    let address = rate_key(meta.ip);
-    let too_many = || limited(6_000, "too many joins that failed");
-    {
-        let (mut limits, now) = (svc.limits.lock(), svc.limiter_now());
-        if !limits.join_miss.check(&account.id, now) {
-            return Err(too_many());
-        }
-        if !limits.join_miss_ip.check(&address, now) {
-            limits.join_miss.refund(&account.id);
-            return Err(too_many());
-        }
-    }
-    let state = {
-        let mut lobbies = svc.lobbies.lock();
-        let state = lobbies
-            .join(&req.code, account.id, &account.display_name, svc.now_ms())
-            .map_err(lobby_err)?;
-        lobbies.set_rating(&state.lobby_id, account.id, account.rating);
-        state
-    };
-    let mut limits = svc.limits.lock();
-    limits.join_miss.refund(&account.id);
-    limits.join_miss_ip.refund(&address);
-    Ok(Json(state))
-}
-
-async fn lobby_get(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path(id): Path<String>,
-    Query(q): Query<WaitQuery>,
-) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(q.wait.unwrap_or(0).min(20));
-    let start_version = {
-        let mut lobbies = svc.lobbies.lock();
-        // Asking says that the member's program is still there: a lobby drops a member whom it does not hear.
-        lobbies.heard(&id, who.player(), svc.now_ms());
-        lobbies.view(&id, who.player()).map(|(version, _)| version)
-    };
-    let start_version = start_version.ok_or_else(|| api_err(404, "not_found", "no such lobby"))?;
-    loop {
-        let (version, state) = svc
-            .lobbies
-            .lock()
-            .view(&id, who.player())
-            .ok_or_else(|| api_err(404, "not_found", "no such lobby"))?;
-        if version != start_version || std::time::Instant::now() >= deadline {
-            return Ok(Json(with_live_ticket(&svc, who.player(), state)));
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-/// A member whose program was away when the lobby started (a hidden browser tab asks nothing) gets a new ticket for the
-/// same room while that room is there: the one made at the start is good for a short time only. One with half of its
-/// time or less to go is made anew. One who has been in the room gets no new one: somebody who was kicked out of it
-/// stays out.
-fn with_live_ticket(svc: &PlayerService, player: PlayerId, mut state: LobbyState) -> LobbyState {
-    let now = svc.now_ms();
-    let half = svc.config.player_service.join_ticket_ttl.as_millis() as i64 / 2;
-    let Some(old) = state.assignment.as_ref().filter(|old| old.expires_ms - now <= half) else {
-        return state;
-    };
-    let room = old.room_id;
-    let hosted = {
-        let fleet = svc.fleet.lock();
-        let here = fleet.room(room).filter(|entry| {
-            !entry.orphaned
-                && fleet.moving(room, now) == super::fleet::Moving::No
-                && !fleet.has_been_in_lobby_room(room, player)
-        });
-        here.and_then(|entry| Some((fleet.server(&entry.server)?.clone(), entry.spec.clone()?)))
-    };
-    let member = state.members.iter().find(|member| member.player_id == player);
-    if let (Some((server, spec)), Some(member)) = (hosted, member) {
-        state.assignment = Some(svc.lobby_ticket(&state.lobby_id, member, &server, &spec));
-    }
-    state
-}
-
-#[derive(serde::Deserialize, Default)]
-struct ReadyBody {
-    #[serde(default = "yes")]
-    ready: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
-async fn lobby_action(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path((id, action)): Path<(String, String)>,
-    body: Bytes,
-) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
-    let now = svc.now_ms();
-    let player = who.player();
-    // A start makes a room: it is of the account's budget of new rooms, which quick play draws on too, and of the
-    // address's, since accounts cost nothing to make. One that is refused costs nothing.
-    let start = action == "start";
-    let address = rate_key(meta.ip);
-    if start {
-        let (mut limits, at) = (svc.limits.lock(), svc.limiter_now());
-        if !limits.room_create.check(&player, at) {
-            return Err(limited(10_000, "too many new rooms"));
-        }
-        if !limits.lobby_rooms_ip.check(&address, at) {
-            limits.room_create.refund(&player);
-            return Err(limited(10_000, "too many new rooms from this address"));
-        }
-    }
-    let mut lobbies = svc.lobbies.lock();
-    let result = match action.as_str() {
-        "ready" => {
-            let ready = if body.is_empty() {
-                true
-            } else {
-                parse_json::<ReadyBody>(&body)?.ready
-            };
-            lobbies.ready(&id, player, ready, now)
-        }
-        "start" => lobbies
-            .start(&id, player, now)
-            .inspect(|_| lobbies.set_started_from(&id, address)),
-        "leave" => lobbies.leave(&id, player, now).and_then(|()| {
-            lobbies
-                .view(&id, player)
-                .map(|(_, s)| s)
-                // Left: the caller is no longer a member (answered as 404 below).
-                .ok_or_else(|| "left".to_owned())
-        }),
-        _ => return Err(api_err(404, "not_found", "unknown lobby action")),
-    };
-    // The answer is how the member sees the lobby now: one that has started says which room is theirs.
-    let result = result.map(|state| lobbies.view(&id, player).map_or(state, |(_, seen)| seen));
-    drop(lobbies);
-    match result {
-        Ok(state) => Ok(Json(with_live_ticket(&svc, player, state))),
-        Err(e) if e == "left" => Err(api_err(404, "not_found", "left the lobby")),
-        Err(e) => {
-            if start {
-                let mut limits = svc.limits.lock();
-                limits.room_create.refund(&player);
-                limits.lobby_rooms_ip.refund(&address);
-            }
-            Err(lobby_err(e))
-        }
-    }
-}
-
-// ---- leaderboards / status -----------------------------------------------------------------
-
-#[derive(serde::Deserialize)]
-struct TopQuery {
-    #[serde(default)]
-    top: Option<u32>,
-}
-
-fn valid_board(b: &str) -> bool {
-    valid_key(b)
-}
-
-async fn lb_top(
-    State(svc): State<Arc<PlayerService>>,
-    Path(board): Path<String>,
-    Query(q): Query<TopQuery>,
-) -> Res<Vec<LeaderboardRow>> {
-    if !valid_board(&board) {
-        return Err(api_err(400, "invalid_board", "bad board name"));
-    }
-    let n = q.top.unwrap_or(50).clamp(1, 100);
-    Ok(Json(wait(svc.store.leaderboard_top(board, n)).await?))
-}
-
-async fn lb_me(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path(board): Path<String>,
-) -> Res<Option<LeaderboardRow>> {
-    let who = require(&svc, &meta)?;
-    if !valid_board(&board) {
-        return Err(api_err(400, "invalid_board", "bad board name"));
-    }
-    Ok(Json(wait(svc.store.leaderboard_rank(board, who.player())).await?))
-}
-
 /// `ws://host/play` → `http://host/ping`.
 pub fn ping_url(public_url: &str) -> String {
     let http = public_url
@@ -971,86 +743,6 @@ async fn status(State(svc): State<Arc<PlayerService>>) -> Json<ServiceStatus> {
             .map(|(region, ping_url)| RegionInfo { region, ping_url })
             .collect(),
     })
-}
-
-// ---- internal: checkpoints -------------------------------------------------------------------
-
-async fn cp_put(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path(id): Path<String>,
-    body: space3d_net::server::axum::body::Body,
-) -> Result<StatusCode, ApiErr> {
-    fleet_auth(&svc, &meta)?;
-    let room: RoomId = id.parse().map_err(|_| api_err(400, "bad_request", "room id"))?;
-    let limit = crate::gs::checkpoint::MAX_CHECKPOINT_BYTES;
-    let body = tokio::time::timeout(
-        INTERNAL_BODY_TIMEOUT,
-        space3d_net::server::axum::body::to_bytes(body, limit),
-    )
-    .await
-    .map_err(|_| api_err(408, "timeout", "request body too slow"))?
-    .map_err(|_| api_err(413, "too_large", "checkpoint too large"))?;
-    // Ordered by the blob's own (epoch, capture time), never by arrival: a slow upload of an
-    // older capture, or one from a room's previous incarnation, never replaces newer state.
-    let (id, key) = crate::gs::checkpoint::Checkpoint::peek(&body)
-        .map_err(|e| api_err(400, "bad_checkpoint", &format!("invalid checkpoint: {e}")))?;
-    if id != room {
-        return Err(api_err(400, "bad_checkpoint", "checkpoint is for another room"));
-    }
-    if !wait(svc.store.put_checkpoint(room, body.to_vec(), key)).await? {
-        tracing::debug!(%room, epoch = key.epoch, saved_ms = key.saved_ms, "stale checkpoint upload ignored");
-    }
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn cp_get(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, Path(id): Path<String>) -> Response {
-    if let Err(e) = fleet_auth(&svc, &meta) {
-        return e.into_response();
-    }
-    let Ok(room) = id.parse::<RoomId>() else {
-        return api_err(400, "bad_request", "room id").into_response();
-    };
-    match wait(svc.store.get_checkpoint(room)).await {
-        Ok(Some((_, bytes))) => ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
-        Ok(None) => api_err(404, "not_found", "no checkpoint").into_response(),
-        Err(e) => e.into_response(),
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct DeleteQuery {
-    /// Delete only a checkpoint of this epoch or older (the deleting copy's); absent = any.
-    #[serde(default)]
-    through_epoch: Option<u32>,
-}
-
-async fn cp_delete(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Path(id): Path<String>,
-    Query(q): Query<DeleteQuery>,
-) -> Result<StatusCode, ApiErr> {
-    fleet_auth(&svc, &meta)?;
-    let room: RoomId = id.parse().map_err(|_| api_err(400, "bad_request", "room id"))?;
-    let through = q.through_epoch.unwrap_or(u32::MAX);
-    wait(svc.store.delete_checkpoint(room, through)).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(serde::Deserialize)]
-struct SinceQuery {
-    #[serde(default)]
-    since: i64,
-}
-
-async fn cp_recent(
-    State(svc): State<Arc<PlayerService>>,
-    meta: RequestMeta,
-    Query(q): Query<SinceQuery>,
-) -> Res<Vec<RoomId>> {
-    fleet_auth(&svc, &meta)?;
-    Ok(Json(wait(svc.store.recent_checkpoints(q.since)).await?))
 }
 
 #[cfg(test)]
