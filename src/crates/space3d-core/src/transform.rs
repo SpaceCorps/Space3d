@@ -59,22 +59,28 @@ pub struct Parent(pub hecs::Entity);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Name(pub String);
 
+type Roots = hecs::Without<(hecs::Entity, &'static Transform, Option<&'static mut GlobalTransform>), &'static Parent>;
+
+/// Only cache archetype matches. Matrices and parent links always come from this pass.
+#[derive(Default)]
+struct TransformQueries {
+    roots: hecs::PreparedQuery<Roots>,
+    children: hecs::PreparedQuery<(hecs::Entity, &'static Parent, &'static Transform)>,
+    globals: hecs::PreparedQuery<(&'static mut GlobalTransform, hecs::Satisfies<&'static Parent>)>,
+}
+
 thread_local! {
-    /// Prepared views are rebuilt only when the archetype set changes.
-    static GLOBALS: std::cell::Cell<Option<hecs::PreparedQuery<&'static mut GlobalTransform>>> =
-        const { std::cell::Cell::new(None) };
+    static QUERIES: std::cell::Cell<Option<TransformQueries>> = const { std::cell::Cell::new(None) };
 }
 
 /// Propagates `Transform` → `GlobalTransform` (supports one-level-deep and
-/// deeper hierarchies via iterative resolution). The prepared view is reused while the
+/// deeper hierarchies via iterative resolution). The prepared queries are reused while the
 /// world's archetypes stay the same.
 pub fn propagate_transforms(world: &mut hecs::World) {
     // Roots first.
     let mut missing = Vec::new();
-    for (e, t, g) in world
-        .query_mut::<(hecs::Entity, &Transform, Option<&mut GlobalTransform>)>()
-        .without::<&Parent>()
-    {
+    let mut queries = QUERIES.take().unwrap_or_default();
+    for (e, t, g) in queries.roots.query_mut(world) {
         match g {
             Some(g) => g.0 = t.matrix(),
             None => missing.push((e, GlobalTransform(t.matrix()))),
@@ -85,20 +91,24 @@ pub fn propagate_transforms(world: &mut hecs::World) {
     }
     // Read local transforms and update the disjoint global column in one pass.
     // Avoid staging a matrix per child. A second pass is only needed for nested parents.
-    let mut prepared = GLOBALS.take().unwrap_or_default();
     for depth in 0..32 {
         let mut changed = false;
         let mut any_nested = false;
         {
-            let mut query = prepared.query(world);
+            let mut query = queries.globals.query(world);
             let mut globals = query.view();
             let mut last: Option<(hecs::Entity, bool, Option<Mat4>)> = None;
-            for (e, p, t) in world.query::<(hecs::Entity, &Parent, &Transform)>().iter() {
+            for (e, p, t) in queries.children.query(world).iter() {
                 let (nested, pg) = match last {
                     Some((parent, nested, pg)) if parent == p.0 => (nested, pg),
                     _ => {
-                        let nested = world.get::<&Parent>(p.0).is_ok();
-                        let pg = globals.get_mut(p.0).map(|g| g.0);
+                        // The global view already knows the parent's archetype. Only a
+                        // missing global needs a separate check: a new nested parent
+                        // may receive its first matrix at the end of this pass.
+                        let (nested, pg) = match globals.get_mut(p.0) {
+                            Some((g, nested)) => (nested, Some(g.0)),
+                            None => (world.satisfies::<&Parent>(p.0), None),
+                        };
                         last = Some((p.0, nested, pg));
                         (nested, pg)
                     }
@@ -110,7 +120,7 @@ pub fn propagate_transforms(world: &mut hecs::World) {
                 let Some(pg) = pg else { continue };
                 let new = pg * t.matrix();
                 match globals.get_mut(e) {
-                    Some(g) => {
+                    Some((g, _)) => {
                         if g.0 != new {
                             g.0 = new;
                             changed = true;
@@ -128,7 +138,7 @@ pub fn propagate_transforms(world: &mut hecs::World) {
             break;
         }
     }
-    GLOBALS.set(Some(prepared));
+    QUERIES.set(Some(queries));
 }
 
 #[cfg(test)]
@@ -186,5 +196,45 @@ mod tests {
             "{}",
             at(&world, tip)
         );
+    }
+
+    #[test]
+    fn reparenting_and_recycled_slots_use_current_links_and_matrices() {
+        let mut world = hecs::World::new();
+        let base = Transform::from_xyz(3.0, -4.0, 7.0)
+            .with_rotation(Quat::from_rotation_z(0.7))
+            .with_scale(Vec3::new(1.0, 2.0, 0.5));
+        let root = world.spawn((base,));
+        let joint = Transform::from_xyz(-1.0, 3.0, 2.0);
+        let part = world.spawn((joint, Parent(root)));
+        let local = Transform::from_xyz(4.0, -2.0, 1.0);
+        let tip = world.spawn((local, Parent(part)));
+        let matrix = |w: &hecs::World| w.get::<&GlobalTransform>(tip).unwrap().0;
+        propagate_transforms(&mut world);
+        assert_eq!(matrix(&world), base.matrix() * joint.matrix() * local.matrix());
+
+        // Reuse the same archetypes. The new parent has a global but no local pose.
+        let external = world.spawn((GlobalTransform(Mat4::IDENTITY),));
+        world.get::<&mut Parent>(tip).unwrap().0 = external;
+        propagate_transforms(&mut world);
+        assert_eq!(matrix(&world), local.matrix());
+        world.get::<&mut GlobalTransform>(external).unwrap().0 = base.matrix();
+        propagate_transforms(&mut world);
+        let held = base.matrix() * local.matrix();
+        assert_eq!(matrix(&world), held);
+
+        world.despawn(external).unwrap();
+        let replacement = world.spawn((GlobalTransform(Mat4::IDENTITY),));
+        assert_eq!(external.id(), replacement.id());
+        propagate_transforms(&mut world);
+        assert_eq!(matrix(&world), held);
+
+        // A missing parent matrix is created after the child pass. The tip must
+        // see it within this call, even if its own global is missing too.
+        world.get::<&mut Parent>(tip).unwrap().0 = part;
+        world.remove_one::<GlobalTransform>(part).unwrap();
+        world.remove_one::<GlobalTransform>(tip).unwrap();
+        propagate_transforms(&mut world);
+        assert_eq!(matrix(&world), base.matrix() * joint.matrix() * local.matrix());
     }
 }
