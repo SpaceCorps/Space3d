@@ -52,6 +52,9 @@ internal sealed unsafe class Engine
                 $"The engine (layout {theirs:x16}) and Space3d.dll (layout {Wire.Hash:x16}) are not from the same build.");
     }
 
+    /// <summary><see cref="Wire.AppRuns"/> for a tick, else the news that the app left the screen or came back.</summary>
+    public uint AppState => Header->AppState;
+
     /// <summary>After the rules: tell the engine what is there for it.</summary>
     public void Finish()
     {
@@ -138,6 +141,17 @@ internal sealed unsafe class Engine
         words.Colour(colour);
         End(words);
     }
+
+    public void ScreenButton(int action, Corner corner, string label)
+    {
+        var words = Command(Op.ScreenButton, 8 + Room(label));
+        words.UInt((uint)action);
+        words.UInt((uint)corner);
+        words.Text(label);
+        End(words);
+    }
+
+    public void Quit() => End(Command(Op.Quit, 0));
 
     public void Bind(int action, int part, Key? key)
     {

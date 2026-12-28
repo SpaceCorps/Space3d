@@ -28,6 +28,17 @@ public static unsafe class Input
         foreach (var key in keys) Engine.Current.Bind(action, Wire.PartButton, key);
     }
 
+    /// <summary>
+    /// A button on the screen that a finger or the mouse presses, for the control <paramref name="name"/>: read it
+    /// with <see cref="Pressed"/>, <see cref="Held"/> and <see cref="Released"/>, together with any keys that
+    /// <see cref="Button"/> gave it. It stays until it is removed, and asking again changes it.
+    /// </summary>
+    public static void ScreenButton(string name, string label, Corner corner = Corner.BottomRight) =>
+        World.Current.ScreenButton(name, label, corner);
+
+    /// <summary>Take the button of <see cref="ScreenButton"/> off the screen.</summary>
+    public static void RemoveScreenButton(string name) => World.Current.ScreenButton(name, "", Corner.BottomRight);
+
     /// <summary>Where the stick is: right is +X, up is +Y, never longer than 1.</summary>
     public static Vector2 Stick(string name)
     {
@@ -154,6 +165,20 @@ public static class Ui
         World.Current.Text(name, text, corner, size, colour ?? Colour.White);
 
     public static void Remove(string name) => World.Current.Text(name, "", Corner.TopLeft, 24, Colour.White);
+}
+
+/// <summary>The program that the game runs in.</summary>
+public static class App
+{
+    /// <summary>
+    /// Close the game: the window of a desktop game, or an Android app. An iPhone app and a web page do not close
+    /// themselves, and stay. Called from <see cref="Game.Paused"/>, it closes the app when that is back.
+    /// </summary>
+    public static void Quit()
+    {
+        // Null on a server of a multiplayer game: there is nothing to close there.
+        if (Engine.Current is { }) World.Current.Quit();
+    }
 }
 
 /// <summary>Light from everywhere.</summary>

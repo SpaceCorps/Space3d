@@ -124,6 +124,9 @@ block! {
         width: f32,
         /// How high it is.
         height: f32,
+        /// [`APP_RUNS`] on a tick. With [`APP_PAUSED`] or [`APP_RESUMED`] the rules run for that news alone: no
+        /// tick.
+        app_state: u32,
     }
 }
 
@@ -301,6 +304,13 @@ numbers! {
         /// Where a text stands on the screen.
         CORNER_CENTRE = 4,
 
+        /// The rules run for a tick.
+        APP_RUNS = 0,
+        /// The app left the screen, as on a phone: no tick comes until it is back.
+        APP_PAUSED = 1,
+        /// The app is back.
+        APP_RESUMED = 2,
+
         /// The connection of a multiplayer game: not connected.
         NET_OFFLINE = 0,
         /// Connecting, or the things of the room are still coming.
@@ -446,6 +456,10 @@ ops! {
     NET_READY = 23, "ready u32";
     /// In a lobby that the player hosts: start it, so that everyone goes into one room. Elsewhere it does nothing.
     NET_START_LOBBY = 24, "";
+    /// Put a button on the screen for an action, or change it; an empty label takes it away.
+    SCREEN_BUTTON = 25, "action u32, corner u32, label text";
+    /// Close the window, or on Android the app. An iPhone app and a web page stay.
+    QUIT = 26, "";
     /// Delete the player's account and what the server keeps about them, signing in as NET_LOAD does; the device
     /// forgets the account's secret, and the room or lobby that a sign-in of that account joined is left. Calls for the
     /// account that are asked before the answer fail. The answer, DATA_DONE or DATA_FAILED, comes by NET_DATA.

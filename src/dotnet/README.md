@@ -104,6 +104,26 @@ From the repository, with Rust: `bash tools/build-engine.sh native && bash tools
 `node tools/player.mjs win-x64 samples/roll-and-collect` (or `linux-x64`, `osx-arm64`, on that system) makes
 `artifacts/desktop/roll-and-collect-win-x64/`.
 
+## On a phone
+
+The Android and iOS apps of a game add this. A desktop or web game that calls none of it is as before.
+
+- **Touch.** A finger is the mouse too (`Input.Mouse`, `Key.MouseLeft`), and it drags the stick of `Input.Drag`.
+- **Buttons on the screen** work on every platform, for a finger or the mouse. `Input.ScreenButton("jump", "Jump")` puts
+  one in the bottom right corner (`corner:` names another, and `Corner.Centre` is a row just below the middle), and
+  `Input.Pressed`, `Held` and `Released` of `"jump"` read it, together with the keys that `Input.Button` gave it. A finger
+  that comes down on a button is no mouse and no stick until it goes up. `Input.RemoveScreenButton("jump")` takes it away.
+- **Cutout and size.** Texts and buttons stay clear of the camera's cutout and the home bar. On a phone, text is about as
+  large as the phone's own, or a little smaller on a narrow one, so that the short side of the screen is never less than
+  420 points. A tablet keeps the size that its system asks for.
+- **Leaving the app.** `Game.Paused()` runs when the app leaves the screen and `Game.Resumed()` when it is back; no tick
+  runs in between. Gem Hunt pauses there and waits for its player. A message sent in `Paused`, or an `App.Quit()` there,
+  waits until the app is back.
+- **Closing.** `App.Quit()` closes a desktop game's window or an Android app. An iPhone app and a web page stay.
+
+A test calls `Pause()` and `Resume()` of its `TestGame`, puts fingers on `ButtonCentre("jump")` or elsewhere, sets
+`TouchAsMouse` to have them be the mouse too, as on a phone, and reads `QuitAsked`.
+
 ## On Android
 
 A game made from the template also becomes an app for Android 9 and newer, on phones and tablets (arm64) and on the
@@ -158,12 +178,12 @@ dotnet publish android -c Release -p:AndroidPackageFormats=aab -p:AndroidKeyStor
 ```
 
 `android/Game.Android.csproj` has the app's ID (change `com.example.gemhunt` before you hand it out), title and version,
-and `android/AndroidManifest.xml` its permissions; it plays in landscape, either way round. A finger drags the stick
-that the game gives it with `Input.Drag` (the template does), and does nothing else yet: there are no buttons on the
-screen, no room is kept free for a camera cutout, and multiplayer is untried on phones.
+`android/AndroidManifest.xml` its permissions and `android/Resources` its icon; it plays in landscape, either way round.
+Multiplayer is untried on phones.
 
-Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it
-does nothing yet (C# sees `Escape`). What the game throws is shown over the picture, and
+Back puts the game in the background when it was started from its icon, and ends it otherwise; on Android 9 to 12 it is
+`Escape` to the game, which may close with `App.Quit()` (the template pauses). What the game throws is shown over the
+picture, and
 `adb logcat -s space3d RustStdoutStderr` shows it, with the game's `Log.Info` and `Log.Warn` lines and the engine's
 warnings. A Release build can leave the game's own file and line out of that trace, for the JIT inlines code that runs
 often into the engine; a Debug build (`-c Debug`, its APK under `bin/Debug`) names them, and so does
@@ -171,10 +191,10 @@ often into the engine; a Debug build (`-c Debug`, its APK under `bin/Debug`) nam
 
 From the repository, with Rust: `ANDROID_NDK_HOME=<an NDK r28 or newer> bash tools/bundle.sh android` makes the zip in
 `artifacts/bundle`. `bash tools/check-apk.sh <apk>` checks an APK's signature, the processors of its libraries and its
-alignment for 16 KB pages, and prints its sizes. `ANDROID_HOME=<the SDK> node tools/try-android.mjs <apk>` plays the
-template's app on a running x86_64 emulator and checks the pictures; start that one with `-gpu lavapipe`, for with
-SwiftShader (emulator 37.2) only one of the first frames reaches the screen. CI does all of this from the zip alone
-(`dotnet-android.yml`).
+alignment for 16 KB pages and its icon, and prints its sizes. `ANDROID_HOME=<the SDK> node tools/try-android.mjs <apk>`
+plays the template's app on a running x86_64 emulator: a finger drags, taps the pause button and leaves the app, and the
+text must stay clear of an emulated camera cutout. Start that one with `-gpu lavapipe`, for with SwiftShader (emulator
+37.2) only one of the first frames reaches the screen. CI does all of this from the zip alone (`dotnet-android.yml`).
 
 ## On iOS (a first proof)
 
@@ -191,7 +211,8 @@ node tools/try-ios.mjs artifacts/dotnet/bin/Space3d.iOS/release_iossimulator-arm
 
 `try-ios.mjs` runs it on a new simulator, waits for C#'s ticks in the log and checks a picture of the screen. A build
 for iPhones (`-p:RuntimeIdentifier=ios-arm64`) needs a signature to run on one; `-p:EnableCodeSigning=false` builds it
-without. No iPhone has run it, and touch is untested.
+without. No iPhone has run it, and touch is untested there: `simctl` cannot tap a simulator. Its icon (`Icons/`) is
+plain files that `Info.plist` names; the App Store would want an asset catalog.
 
 ## Multiplayer
 
@@ -659,7 +680,7 @@ docker run --rm --network host -e SPACE3D__ENV=dev -e SPACE3D__GAME__ALLOW_DEV_A
 bash tools/build-engine.sh native                                          # the engine as a native library, once
 bash tools/build-engine.sh server                                          # the multiplayer server, once
 "${SPACE3D_DOTNET:-dotnet}" run --project tests/Space3d.Tests -c Release   # C# games on the real engine
-cargo test -p space3d-dotnet-bridge-tests                                  # layout, rows, scene files
+cargo test -p space3d-dotnet-bridge-tests                                  # layout, rows, scene files, phones
 cargo test -p space3d-dotnet-growth-tests                                  # what is left when things come and go
 cargo test -p space3d-dotnet-server-tests                                  # the multiplayer server
 cargo test -p space3d-dotnet-client-tests                                  # the client in the player
@@ -721,6 +742,7 @@ and the page in headless Chrome.
 | `../crates/space3d-dotnet-gen` | Makes `Wire.g.cs`, `wire.g.js` and `docs/wire.md` from it |
 | `../crates/space3d-dotnet-rows`, `-scenes`, `-host` | Slots and rows; scene files; the plugin with loop, commands and calls |
 | `../crates/space3d-dotnet-bounds`, `-files` | The box around a model file; the files of a game |
+| `../crates/space3d-dotnet-buttons` | The buttons on a game's screen: where they stand, what presses them, how they look |
 | `../crates/space3d-dotnet-web`, `-native` | The two shells of the engine: browser module, native library |
 | `../crates/space3d-dotnet-window` | The window around the bridge, for the player |
 | `../crates/space3d-dotnet-bridge-tests`, `-growth-tests` | The Rust tests of these |

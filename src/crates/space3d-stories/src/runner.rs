@@ -168,6 +168,20 @@ mod tests {
     use space3d_core::Stage;
 
     #[test]
+    fn a_standalone_definition_runs_in_the_story_host() {
+        let story = space3d_story_data::Story::new("Game/Wave", |app, knobs| {
+            app.insert_resource(knobs.i64("count"));
+        })
+        .knob_i64("count", 3, 1..=12);
+        let mut book = crate::Storybook::new();
+        book.add(story);
+        let wave = book.get("Game/Wave").unwrap();
+        let overrides = KnobValues::default().with("count", KnobValue::Int(5));
+        assert_eq!(*story_app(wave, &overrides, None).resource::<i64>(), 5);
+        assert_eq!(*story_app(wave, &KnobValues::default(), None).resource::<i64>(), 3);
+    }
+
+    #[test]
     fn story_app_applies_knobs_without_stepping() {
         let story = Story::new("T/Counter", |app, k| {
             app.insert_resource(k.i64("start"));

@@ -49,7 +49,8 @@ internal sealed class Session(Engine engine)
         try
         {
             Guard.Begin(5);
-            world.Step();
+            if (engine.AppState == Wire.AppRuns) world.Step();
+            else world.Away(engine.AppState == Wire.AppPaused);
             engine.Finish();
             return 0;
         }

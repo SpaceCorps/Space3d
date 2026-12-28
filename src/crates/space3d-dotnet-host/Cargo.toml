@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 space3d = { path = "../space3d", default-features = false, features = ["audio", "physics", "scene", "ui", "level-assets"] }
+space3d-dotnet-buttons.workspace = true
 space3d-dotnet-files.workspace = true
 space3d-dotnet-rows.workspace = true
 space3d-dotnet-scenes.workspace = true

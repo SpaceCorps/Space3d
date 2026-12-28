@@ -35,7 +35,7 @@ impl ApplicationHandler for WinitRunner {
         {
             crate::android::hide_system_bars(&android);
         }
-        space3d_core::BackgroundHooks::run(&mut self.app.resources, false);
+        space3d_core::BackgroundHooks::run_all(&mut self.app.world, &mut self.app.resources, false);
         // Avoid a huge dt after returning from background.
         self.last_frame = None;
         window.request_redraw();
@@ -55,8 +55,8 @@ impl ApplicationHandler for WinitRunner {
             self.keyboard_shown = false;
         }
         self.send(PlatformEvent::Suspended);
-        // No frame runs until the resume, so what must stop now (sound) hangs here.
-        space3d_core::BackgroundHooks::run(&mut self.app.resources, true);
+        // No frame runs until the resume, so what must happen now (sound stops, a game saves) hangs here.
+        space3d_core::BackgroundHooks::run_all(&mut self.app.world, &mut self.app.resources, true);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
