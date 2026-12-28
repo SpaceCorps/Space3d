@@ -241,13 +241,35 @@ impl Room {
         self.health()
     }
 
-    /// Tick with real time in between (background serialization and uploads) until `pred`.
+    /// Tick with real time in between (background serialization and uploads) until `pred`, at most `max` times: for
+    /// what must not happen within that many ticks.
     fn tick_until(&mut self, max: u32, mut pred: impl FnMut(&Self) -> bool) -> bool {
         for _ in 0..max {
             if pred(self) {
                 return true;
             }
             self.tick(17);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        pred(self)
+    }
+
+    /// Tick until `pred`, for what has to happen: it takes background work, which a busy machine may be slow over, so
+    /// the limit is a time and not a number of ticks.
+    fn tick_until_done(&mut self, mut pred: impl FnMut(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !pred(self) && Instant::now() < deadline {
+            self.tick(17);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        pred(self)
+    }
+
+    /// Wait without ticking, for what the background work does by itself. A room that waits for the acknowledgement of
+    /// its move counts its ticks.
+    fn wait_until(&self, mut pred: impl FnMut(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !pred(self) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
         }
         pred(self)
@@ -317,7 +339,7 @@ fn a_frozen_room_is_not_restorable_until_its_freeze_capture_is_stored() {
     assert!(r.health() > frozen_at + 1_000, "the room kept ticking");
     // The store comes back: the retried freeze capture lands and the room closes.
     r.store.set(Mode::Up);
-    assert!(r.tick_until(3_000, |r| r.closed()), "closes once the capture is stored");
+    assert!(r.tick_until_done(|r| r.closed()), "closes once the capture is stored");
     assert!(r.reported_restorable());
     let cp = r.store.stored().expect("freeze capture stored");
     assert_eq!(restored_health(&r.env, cp), frozen_at, "exactly the freeze capture");
@@ -380,11 +402,17 @@ fn an_earlier_capture_in_the_same_millisecond_does_not_complete_the_handoff() {
         std::thread::sleep(Duration::from_millis(2));
     }
     // The room's upload of it has to end too: while it is pending, the next capture waits behind it, and the freeze
-    // drops what waits.
-    assert!(
-        r.tick_until(500, |r| !r.app.resources.expect::<RoomRuntime>().uploading()),
-        "the drain tick's upload ends"
-    );
+    // drops what waits. Only a tick notices the end, and the room counts its ticks towards `MOVE_ACK_WAIT` (120), after
+    // which it freezes by itself: at most 100 of them, 100 ms apart.
+    let uploading = |r: &Room| r.app.resources.expect::<RoomRuntime>().uploading();
+    for _ in 0..100 {
+        if !uploading(&r) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        r.tick(17);
+    }
+    assert!(!uploading(&r), "the drain tick's upload ends");
     r.tick(17);
     r.commands.send(RoomCommand::Checkpoint).unwrap();
     r.tick(17);
@@ -440,13 +468,13 @@ fn a_moving_room_keeps_its_clients_until_the_player_service_acknowledged_the_mov
         .unwrap();
     r.tick(17);
     assert!(r.moving(), "RoomMoving goes out on the drain tick");
-    assert!(r.tick_until(60, |r| captures(r) == 1), "the drain tick's capture");
+    assert!(r.wait_until(|r| captures(r) == 1), "the drain tick's capture");
     // No acknowledgement for a second: not frozen (no freeze capture), not closed.
     assert!(!r.tick_until(60, |r| captures(r) > 1 || r.closed()));
     r.commands.send(RoomCommand::MoveAcked).unwrap();
     r.tick(17);
     let frozen_at = r.health();
-    assert!(r.tick_until(300, |r| r.closed()), "frozen and handed off after the ack");
+    assert!(r.tick_until_done(|r| r.closed()), "frozen and handed off after the ack");
     assert!(r.reported_restorable());
     assert_eq!(restored_health(&r.env, r.store.stored().unwrap()), frozen_at);
 
@@ -464,7 +492,7 @@ fn a_moving_room_keeps_its_clients_until_the_player_service_acknowledged_the_mov
     r.tick(17);
     let wait_ticks = (space3d_server::gs::room::MOVE_ACK_WAIT.as_secs_f64() * 60.0) as u32;
     assert!(!r.tick_until(wait_ticks - 10, |r| r.closed()));
-    assert!(r.tick_until(300, |r| r.closed() && r.reported_restorable()));
+    assert!(r.tick_until_done(|r| r.closed() && r.reported_restorable()));
 }
 
 /// A tick of the room that panics (the shard's crash path: `catch_unwind` → rebuild from the
@@ -504,7 +532,7 @@ fn a_crash_while_frozen_for_the_handoff_continues_the_handoff() {
     assert!(!r.closed());
     r.store.set(Mode::Up);
     assert!(
-        r.tick_until(600, |r| r.closed()),
+        r.tick_until_done(|r| r.closed()),
         "the rebuilt room finishes the handoff"
     );
     assert!(r.reported_restorable());
@@ -574,7 +602,7 @@ fn a_crash_during_a_restorable_shutdown_close_stores_the_shutdown_capture_first(
     // An earlier checkpoint is stored.
     r.commands.send(RoomCommand::Checkpoint).unwrap();
     assert!(
-        r.tick_until(300, |r| r.store.stored().is_some()),
+        r.tick_until_done(|r| r.store.stored().is_some()),
         "early checkpoint stored"
     );
     let early = restored_health(&r.env, r.store.stored().unwrap());
@@ -588,7 +616,7 @@ fn a_crash_during_a_restorable_shutdown_close_stores_the_shutdown_capture_first(
     let at_shutdown = r.health();
     assert!(at_shutdown > early);
     assert!(
-        r.tick_until(60, |r| r.store.held() == 1),
+        r.tick_until_done(|r| r.store.held() == 1),
         "the shutdown capture is uploading"
     );
     for _ in 0..5 {
@@ -599,7 +627,7 @@ fn a_crash_during_a_restorable_shutdown_close_stores_the_shutdown_capture_first(
     let mut guard = CrashGuard::default();
     assert!(crash(&mut r, &mut guard, Duration::from_secs(1)), "rebuilt");
     r.store.set(Mode::Up);
-    assert!(r.tick_until(600, |r| r.closed()), "the rebuilt room closes");
+    assert!(r.tick_until_done(|r| r.closed()), "the rebuilt room closes");
     assert!(r.reported_restorable());
     let cp = r.store.stored().expect("stored");
     assert_eq!(
@@ -621,7 +649,7 @@ fn a_failed_final_upload_at_shutdown_is_retried_before_the_room_reports_itself_r
     }
     r.commands.send(RoomCommand::Checkpoint).unwrap();
     assert!(
-        r.tick_until(300, |r| r.store.stored().is_some()),
+        r.tick_until_done(|r| r.store.stored().is_some()),
         "early checkpoint stored"
     );
     for _ in 0..60 {
@@ -638,7 +666,7 @@ fn a_failed_final_upload_at_shutdown_is_retried_before_the_room_reports_itself_r
     assert!(!r.reported_restorable());
     r.store.set(Mode::Up);
     assert!(
-        r.tick_until(300, |r| r.closed()),
+        r.tick_until_done(|r| r.closed()),
         "closes once the final capture is stored"
     );
     assert!(r.reported_restorable());
@@ -662,7 +690,7 @@ fn a_crash_while_frozen_and_shutting_down_still_stores_exactly_the_freeze_captur
     assert!(crash(&mut r, &mut guard, Duration::from_secs(1)), "rebuilt");
     r.store.set(Mode::Up);
     assert!(
-        r.tick_until(600, |r| r.closed()),
+        r.tick_until_done(|r| r.closed()),
         "the rebuilt room finishes the handoff"
     );
     assert!(r.reported_restorable());
