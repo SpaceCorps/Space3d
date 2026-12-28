@@ -60,8 +60,12 @@ def compile_engine(dlss):
         "--lib", "--crate-type=rlib", "--features", "dlss" if dlss else "sdk,tools" if MAC else "sdk",
         "--message-format=json-render-diagnostics",
     ], stdout=subprocess.PIPE, env=env)
-    paths, native = set(), set()
-    for line in result.stdout.splitlines():
+    return runtime_artifacts(result.stdout)
+
+
+def runtime_artifacts(messages):
+    paths, native, macros = set(), set(), set()
+    for line in messages.splitlines():
         item = json.loads(line)
         if item["reason"] == "build-script-executed":
             for value in item["linked_paths"]:
@@ -69,9 +73,19 @@ def compile_engine(dlss):
                 if p.is_dir():
                     native.add(p.resolve())
         if item["reason"] == "compiler-artifact":
-            paths.update(Path(f).resolve() for f in item["filenames"])
+            files = {Path(f).resolve() for f in item["filenames"]}
+            paths.update(files)
+            if "proc-macro" in item["target"]["kind"]:
+                macros.update(f.parent for f in files)
     engine, = [f for f in paths if f.name.startswith("libspace3d_dotnet_native") and f.suffix == ".rlib"]
-    return engine, paths, sorted(native)
+    # With an explicit target, Cargo puts procedural macros in the host
+    # directory even when the target triple matches the build machine.
+    dep, = {f.parent for f in paths if f.name.startswith("libspace3d_core-") and f.suffix == ".rlib"}
+    return engine, paths, sorted(native), [dep, *sorted(macros - {dep})]
+
+
+def dependency_flags(directories):
+    return [arg for path in directories for arg in ("-L", f"dependency={path}")]
 
 
 def metadata_only(src, dest):
@@ -115,7 +129,7 @@ def check_binary(folder):
         getattr(lib, name)
 
 
-def link_sdk(out, engine, paths, native):
+def link_sdk(out, engine, paths, native, search):
     binaries, deps, libs = (out / d for d in ("bin", "deps", "native"))
     for d in (binaries, deps, libs):
         d.mkdir(parents=True)
@@ -129,12 +143,11 @@ def link_sdk(out, engine, paths, native):
     loader = [] if WIN else ["-Clink-arg=-Wl,-rpath," + ("@loader_path" if MAC else "$ORIGIN")]
     if MAC:
         loader += ["-Clink-arg=-Wl,-install_name,@rpath/libspace3d.dylib"]
-    dep, = {f.parent for f in paths if f.name.startswith("libspace3d_core-") and f.suffix == ".rlib"}
     run(RUSTC + [
         "--crate-type=dylib", "--crate-name=space3d", "-Cmetadata=space3d040",
         "-Cprefer-dynamic", "-Copt-level=3", "--out-dir", binaries,
         "src/runtime/exports.rs", "--extern", f"native={engine}",
-        "-L", f"dependency={dep}", *loader,
+        *dependency_flags(search), *loader,
         *[arg for p in native for arg in ("-L", f"native={p}")],
     ])
     for extra in binaries.glob("*.pdb"):
@@ -153,7 +166,7 @@ def link_sdk(out, engine, paths, native):
                 child["RUSTC_LOG"] = "rustc_metadata::locator=info"
             try:
                 result = run(RUSTC + [
-                    "--extern", f"space3d={binaries / DLL}", "-L", f"dependency={metadata}",
+                    "--extern", f"space3d={binaries / DLL}", *dependency_flags(metadata),
                     "-L", f"native={libs}", "-o", exe, "src/runtime/probe.rs",
                 ], env=child, stderr=subprocess.PIPE)
             except subprocess.CalledProcessError as e:
@@ -162,14 +175,14 @@ def link_sdk(out, engine, paths, native):
             run([exe], env=env)
             return result.stderr.decode("utf-8")
         used = set()
-        for line in smoke(dep, True).splitlines():
+        for line in smoke(search, True).splitlines():
             _, sep, name = line.partition("reading metadata from: ")
             if sep:
                 path = Path(name.strip()).resolve()
                 # Cargo reports the top-level primary artifact, but rustc
                 # resolves its hashed hard link under deps.
                 primary = path.name.startswith("libspace3d_dotnet_native-") and sha256(path) == sha256(engine)
-                if (path in paths or primary) and path.parent == dep and path.suffix != ".rmeta":
+                if (path in paths or primary) and path.parent in search and path.suffix != ".rmeta":
                     used.add(path)
         for src in sorted(used):
             if src.suffix == ".rlib":
@@ -178,7 +191,7 @@ def link_sdk(out, engine, paths, native):
                 shutil.copyfile(src, deps / src.name)
             else:
                 raise ValueError(src)
-        smoke(deps, False)
+        smoke([deps], False)
 
 
 def main():
