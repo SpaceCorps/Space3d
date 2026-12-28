@@ -79,7 +79,9 @@ export function downloads({ tag, names }, device) {
       ]
         .map(([part, label]) => {
           const name = file(os, `space3d-dotnet-${part}${rid}.zip`);
-          return available.has(name) ? link(name, label, `Download .NET ${label} for ${rid}`) : "";
+          return available.has(name)
+            ? link(name, label, `Download .NET ${label} for ${rid}`, part === "starter-")
+            : "";
         })
         .join("");
       if (!apps) return "";
@@ -116,7 +118,7 @@ export function downloads({ tag, names }, device) {
     <div class="dl-platforms">${rust}</div>
   </section>
   <section id="dotnet"><h2>.NET wrapper <span class="tag">Preview</span></h2>
-    <p>Use the Rust engine from C# with .NET 11. ${available.has("space3d-dotnet-starter-win-x64-signed.zip") ? "The Windows starter kit includes a game, the desktop player and tests." : "Choose the source archive or a prebuilt bundle for your platform."} <a href="${docs}">C# setup ↗</a></p>
+    <p>Use the Rust engine from C# with .NET 11. ${available.has("space3d-dotnet-starter-win-x64-signed.zip") ? "The Windows starter kit includes a sample game, desktop player, multiplayer server and tests. Extract it and run <code>dotnet build -c Release</code> in the folder with <code>Game.csproj</code>." : "Choose the source archive or a prebuilt bundle for your platform."} <a href="${docs}">C# setup ↗</a></p>
     ${rows}
     ${other ? '<div class="dl-row"><h3>Web &amp; mobile</h3><div class="dl-actions">' + other + "</div></div>" : ""}
     <div class="dl-row"><h3>Source <span>All platforms</span></h3><a class="btn o sm" href="${repo}/archive/refs/tags/${tag}.zip">${arrow}Engine &amp; wrapper</a></div>
