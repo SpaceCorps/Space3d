@@ -112,6 +112,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-stories` | Engine stories, gallery and batch screenshots |
 | `space3d-render-lod` | Camera-driven mesh level selection and fallback while meshes upload |
 | `space3d-render-resources` | GPU assets, node contracts, device capabilities and ray tracing |
+| `space3d-pipeline-cache` | compiled pipelines kept on disk between runs: file format, one cache per device |
 | `space3d-render-extract` | ECS batching, material caching and instance uploads |
 | `space3d-render-post` | post-processing, screen effects and transient texture pool |
 | `space3d-render-lighting` | directional shadow fit, skybox and environment bindings |

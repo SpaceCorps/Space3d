@@ -8,7 +8,7 @@ through `[patch.crates-io]` in the root `Cargo.toml`. They are not workspace mem
 
 | crate | what Space3d changes | patch |
 |---|---|---|
-| [`epaint`](epaint) | kinsoku (禁則処理) line breaking for Chinese and Japanese, and three rules of Unicode line breaking (UAX #14) for every script: no break before a no-break space, none after an ASCII opening bracket, none on either side of a word joiner. Also reserves label mesh storage and speeds up single-color text shadows | [`epaint.kinsoku.patch`](epaint.kinsoku.patch) |
+| [`epaint`](epaint) | kinsoku (禁則処理) line breaking for Chinese and Japanese, and three rules of Unicode line breaking (UAX #14) for every script: no break before a no-break space, none after an ASCII opening bracket, none on either side of a word joiner. Also reserves label mesh storage and speeds up single-color text shadows. Applications authored for legacy fallback baselines can call `epaint::text::use_legacy_font_metrics()` before creating their first context. This also uses line boxes for decorations and limits glyph atlas width to 2048 pixels | [`epaint.kinsoku.patch`](epaint.kinsoku.patch) |
 
 ## epaint: kinsoku line breaking (and three UAX #14 rules)
 

@@ -98,6 +98,20 @@ index fcb6006..2048aa9 100644
              }
          }
  
+diff --git a/src/text/glyph_atlas.rs b/src/text/glyph_atlas.rs
+index 5303ea1..81a00b6 100644
+--- a/src/text/glyph_atlas.rs
++++ b/src/text/glyph_atlas.rs
+@@ -218,7 +218,8 @@ pub(crate) struct GlyphAtlas {
+ 
+ impl GlyphAtlas {
+     pub fn new(options: TextOptions) -> Self {
+-        let texture_width = options.max_texture_side.at_most(16 * 1024);
++        let limit = if super::legacy_metrics() { 2048 } else { 16 * 1024 };
++        let texture_width = options.max_texture_side.at_most(limit);
+         let initial_height = 32; // Keep initial font atlas small, so it is fast to upload to GPU. This will expand as needed anyways.
+         Self {
+             atlas: TextureAtlas::new([texture_width, initial_height], options),
 diff --git b/src/text/kinsoku.rs b/src/text/kinsoku.rs
 new file mode 100644
 index 0000000..939eb79
@@ -1656,7 +1670,7 @@ index 0000000..939eb79
 +    }
 +}
 diff --git a/src/text/mod.rs b/src/text/mod.rs
-index 5cc57f4..0b8bd5f 100644
+index 5cc57f4..499f3a6 100644
 --- a/src/text/mod.rs
 +++ b/src/text/mod.rs
 @@ -14,6 +14,7 @@ mod galley_cache;
@@ -1667,8 +1681,26 @@ index 5cc57f4..0b8bd5f 100644
  mod styled_metrics;
  mod text_layout;
  mod text_layout_types;
+@@ -80,3 +81,17 @@ impl Default for TextOptions {
+         }
+     }
+ }
++
++/// Opt in before creating any font or UI context. This compatibility mode
++/// centers fallback faces within the row and uses the line box for decorations.
++/// It also caps the glyph atlas width for applications with many UI contexts.
++/// The setting applies to the whole process and repeated calls are harmless.
++pub fn use_legacy_font_metrics() {
++    LEGACY_METRICS.store(true, std::sync::atomic::Ordering::Release);
++}
++
++static LEGACY_METRICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++fn legacy_metrics() -> bool {
++    LEGACY_METRICS.load(std::sync::atomic::Ordering::Acquire)
++}
 diff --git a/src/text/text_layout.rs b/src/text/text_layout.rs
-index 88157b4..754bcd0 100644
+index 88157b4..b046e90 100644
 --- a/src/text/text_layout.rs
 +++ b/src/text/text_layout.rs
 @@ -11,6 +11,7 @@ use crate::{
@@ -1713,7 +1745,78 @@ index 88157b4..754bcd0 100644
              {
                  let glyphs: Vec<Glyph> = paragraph.glyphs[row_start_idx..=last_kept_index]
                      .iter()
-@@ -1478,11 +1490,37 @@ struct RowBreakCandidates {
+@@ -1102,6 +1114,7 @@ fn galley_from_rows(
+     elided: bool,
+     intrinsic_size: Vec2,
+ ) -> Galley {
++    let legacy = super::legacy_metrics();
+     let mut first_row_min_height = job.first_row_min_height;
+     let mut cursor_y = 0.0;
+ 
+@@ -1119,17 +1132,13 @@ fn galley_from_rows(
+         for glyph in &mut row.glyphs {
+             let format = &job.sections[glyph.section_index as usize].format;
+ 
+-            // `font_ascent` is the ascent of the *primary* face, i.e. this row's
+-            // baseline. Every glyph goes on it, whichever fallback face it came from,
+-            // so that mixed scripts (latin and CJK, say) share one baseline.
+-            glyph.pos.y = glyph.font_ascent
+-                // Apply valign to the difference in height of the entire row,
+-                // and the line height of this glyph (which is the font height, unless explicitly set):
+-                + format.valign.to_factor() * (max_row_height - glyph.line_height)
+-                // If the line height was set explicitly (e.g. taller than the font),
+-                // we always center the text within that line height, like CSS does.
+-                // When `line_height` is not set, this is zero.
+-                + 0.5 * (glyph.line_height - glyph.font_height);
++            let valign = format.valign.to_factor() * (max_row_height - glyph.line_height);
++            glyph.pos.y = if legacy {
++                glyph.font_face_ascent + valign + 0.5 * (glyph.font_height - glyph.font_face_height)
++            } else {
++                // All faces share the primary baseline. Center an explicit line height.
++                glyph.font_ascent + valign + 0.5 * (glyph.line_height - glyph.font_height)
++            };
+ 
+             glyph.pos.y = point_scale.round_to_pixel(glyph.pos.y);
+         }
+@@ -1234,11 +1243,12 @@ fn tessellate_row(
+     tessellate_glyphs(point_scale, job, row, &mut mesh);
+     let glyph_vertex_end = mesh.vertices.len();
+ 
++    let legacy = super::legacy_metrics();
+     if format_summary.any_underline {
+         add_row_hline(point_scale, row, &mut mesh, |glyph| {
+             let format = &job.sections[glyph.section_index as usize].format;
+             let stroke = format.underline;
+-            let y = glyph.font_rect().bottom();
++            let y = if legacy { glyph.logical_rect() } else { glyph.font_rect() }.bottom();
+             (stroke, y)
+         });
+     }
+@@ -1247,7 +1257,7 @@ fn tessellate_row(
+         add_row_hline(point_scale, row, &mut mesh, |glyph| {
+             let format = &job.sections[glyph.section_index as usize].format;
+             let stroke = format.strikethrough;
+-            let y = glyph.font_rect().center().y;
++            let y = if legacy { glyph.logical_rect() } else { glyph.font_rect() }.center().y;
+             (stroke, y)
+         });
+     }
+@@ -1318,12 +1328,13 @@ fn add_row_backgrounds(
+         }
+     };
+ 
++    let legacy = super::legacy_metrics();
+     let mut run_start: Option<(&TextFormat, Rect)> = None;
+     let mut last_rect = Rect::NAN;
+ 
+     for glyph in &row.glyphs {
+         let format = &job.sections[glyph.section_index as usize].format;
+-        let rect = glyph.font_rect();
++        let rect = if legacy { glyph.logical_rect() } else { glyph.font_rect() };
+ 
+         if !has_background(format) {
+             end_run(run_start.take(), last_rect.right());
+@@ -1478,11 +1489,37 @@ struct RowBreakCandidates {
      /// Breaking after just random character is some
      /// times necessary.
      any: Option<usize>,
@@ -1751,7 +1854,7 @@ index 88157b4..754bcd0 100644
          if is_breaking_space(chr) {
              self.space = Some(index);
          } else if is_cjk(chr) && (glyphs.len() == 1 || is_cjk_break_allowed(glyphs[1].chr)) {
-@@ -1512,14 +1550,39 @@ impl RowBreakCandidates {
+@@ -1512,14 +1549,39 @@ impl RowBreakCandidates {
          }
      }
  
@@ -1795,7 +1898,7 @@ index 88157b4..754bcd0 100644
          }
      }
  
-@@ -1531,6 +1594,9 @@ impl RowBreakCandidates {
+@@ -1531,6 +1593,9 @@ impl RowBreakCandidates {
              dash,
              punctuation,
              any,
@@ -1805,7 +1908,7 @@ index 88157b4..754bcd0 100644
          } = self;
          if space.is_some_and(|s| s < index) {
              *space = None;
-@@ -1550,6 +1616,12 @@ impl RowBreakCandidates {
+@@ -1550,6 +1615,12 @@ impl RowBreakCandidates {
          if any.is_some_and(|s| s < index) {
              *any = None;
          }

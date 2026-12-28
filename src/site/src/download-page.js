@@ -1,4 +1,4 @@
-import { desktop, downloads, releaseData } from "./downloads.mjs";
+import { desktop, downloads, publishedRelease, releaseData } from "./downloads.mjs";
 
 const snapshot = JSON.parse(document.querySelector("#snapshot").textContent);
 const root = document.querySelector("#downloads");
@@ -15,14 +15,7 @@ async function latest() {
     signal: AbortSignal.timeout(4500),
   });
   if (!res.ok) return snapshot;
-  const release = releaseData(await res.json());
-  // Release workflows upload in stages. Keep the last complete set during a rollout.
-  if (
-    !release ||
-    !snapshot.names.every((n) => release.names.includes(n.replace(snapshot.tag, release.tag)))
-  )
-    return snapshot;
-  return release;
+  return publishedRelease(snapshot, releaseData(await res.json()));
 }
 const hints = navigator.userAgentData
   ?.getHighEntropyValues?.(["architecture", "bitness"])

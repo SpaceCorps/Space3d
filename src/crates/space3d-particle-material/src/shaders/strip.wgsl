@@ -118,7 +118,8 @@ fn vs_strip(in: S3dpStripIn) -> S3dpStripOut {
 
     // At least `S3DP_MIN_PX` pixels of half-width, dimmed by the width gained (far beams
     // neither vanish nor stair-step).
-    let w = max((view.view_proj * vec4<f32>(p, 1.0)).w, 1e-4);
+    let p_from_eye = p - view.camera_pos.xyz;
+    let w = max(s3d_clip_from_eye(p_from_eye).w, 1e-4);
     let ppu = 0.5 * view.viewport.w * view.proj[1][1] / w;
     var px = half * ppu;
     var dim = 1.0;
@@ -130,12 +131,12 @@ fn vs_strip(in: S3dpStripIn) -> S3dpStripOut {
     // Round ends: a capped first point moves back by half a width, a capped last one forward.
     let cap = select(0.0, 1.0, (flags & S3DP_STRIP_CAP) != 0u);
     let forward = select(-1.0, 1.0, end_b);
-    let world = p + across * (side * half) + tangent * (forward * cap * half);
+    let from_eye = p_from_eye + across * (side * half) + tangent * (forward * cap * half);
     var out: S3dpStripOut;
-    out.clip = view.view_proj * vec4<f32>(world, 1.0);
+    out.clip = s3d_clip_from_eye(from_eye);
     let len = length(seg) / max(half, 1e-6);
     out.uvl = vec4<f32>(select(ua, ub, end_b), side, select(-cap, len + cap, end_b), len);
-    out.view_depth = -(view.view * vec4<f32>(world, 1.0)).z;
+    out.view_depth = s3d_view_depth_from_eye(from_eye);
 
     let bright = curves.y * dim;
     let opacity = col.a * bright * tint.a;

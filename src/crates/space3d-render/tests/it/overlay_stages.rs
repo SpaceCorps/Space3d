@@ -478,7 +478,7 @@ fn hdr_scene_overlay_scene_depth() {
 /// An HdrScene overlay built on the frame's WGSL modules: `VIEW_WGSL`, then the group-1
 /// module `OverlayScene::scene_wgsl` names for its pass, `OUTPUT_WGSL` and `FULLSCREEN_WGSL`,
 /// drawn with the pass's view and scene bind groups. It paints `hit` where
-/// `s3d_scene_occluded(px, 1.0)` (scene geometry at that pixel) and `miss` elsewhere.
+/// `s3d_scene_occluded(px, 0.0)` (scene geometry at that pixel) and `miss` elsewhere.
 struct DepthOverlay {
     reads: SceneReads,
     access: Arc<Mutex<Vec<DepthAccess>>>,
@@ -521,7 +521,7 @@ impl RenderOverlay for DepthOverlay {
         let src = format!(
             "{VIEW_WGSL}\n{}\n{OUTPUT_WGSL}\n{FULLSCREEN_WGSL}\n
              @fragment fn fs(in: FullscreenOut) -> @location(0) vec4<f32> {{
-                 let hit = s3d_scene_occluded(vec2<i32>(in.pos.xy), 1.0);
+                 let hit = s3d_scene_occluded(vec2<i32>(in.pos.xy), 0.0);
                  let c = select(vec4<f32>(0.0, 0.0, 1.0, 1.0), vec4<f32>(1.0, 0.0, 0.0, 1.0), hit);
                  return s3d_output(c, {encoding}u, {exposure:?}, {op}u);
              }}",

@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+dlss-provider = ["space3d-render-backend/dlss-provider"]
 dlss = ["space3d-render-backend/dlss"]
 angle = ["space3d-render-backend/angle"]
 

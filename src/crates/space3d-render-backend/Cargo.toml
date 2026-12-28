@@ -9,6 +9,7 @@ publish.workspace = true
 
 [features]
 # Requires the NVIDIA DLSS and Vulkan SDKs at build time.
+dlss-provider = ["dep:uuid", "dep:libloading"]
 dlss = ["dep:dlss_wgpu", "dep:uuid"]
 ## wgpu's ANGLE support (GLES through ANGLE's libEGL/libGLESv2 on macOS/Windows): the WebGL2-class
 ## GL backend on a desktop, for tests (`WGPU_BACKEND=gl`, `tests/gl.rs`).
@@ -27,6 +28,7 @@ space3d-render-geometry.workspace = true
 space3d-render-data.workspace = true
 space3d-render-math.workspace = true
 space3d-gpu.workspace = true
+space3d-pipeline-cache.workspace = true
 space3d-metal-sim.workspace = true
 space3d-render-settings.workspace = true
 space3d-render-readback.workspace = true
@@ -52,6 +54,7 @@ tokio.workspace = true
 wgpu = { workspace = true, features = ["webgl", "fragile-send-sync-non-atomic-wasm"] }
 
 [target.'cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")))'.dependencies]
+libloading = { version = "0.9.1", optional = true }
 dlss_wgpu = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
@@ -61,3 +64,4 @@ space3d-render-lighting = { workspace = true, features = ["test-support"] }
 space3d-render-pipeline = { workspace = true, features = ["test-support"] }
 pollster.workspace = true
 image.workspace = true
+tempfile.workspace = true

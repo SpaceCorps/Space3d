@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { desktop, downloads, releaseData } from "../src/downloads.mjs";
+import { desktop, downloads, publishedRelease, releaseData } from "../src/downloads.mjs";
 
 const tag = "v0.3.0";
 const win = "space3d-v0.3.0-aarch64-pc-windows-msvc-signed.zip";
@@ -81,4 +81,61 @@ test("reject unsafe releases and ignore API URLs and incomplete uploads", () => 
   const html = downloads(releaseData(release));
   assert.doesNotMatch(html, /example.org|<script>|msvc|apple-darwin/);
   assert.ok(html.includes(sdk));
+});
+
+const runtime = "space3d-runtime-win-x64-signed.zip";
+const pair = [runtime, runtime + ".sha256", sdk, sdk + ".sha256"];
+test("the release switches atomically without waiting for old CLI names", () => {
+  const snapshot = { tag, names: [win, linux, sdk] };
+  const next = { tag: "v0.4.0", names: pair };
+  for (const missing of pair) {
+    const partial = { ...next, names: pair.filter((name) => name !== missing) };
+    assert.equal(publishedRelease(snapshot, partial), snapshot);
+  }
+  assert.equal(publishedRelease(snapshot, null), snapshot);
+  assert.equal(publishedRelease(snapshot, next), next);
+  const html = downloads(next);
+  assert.match(html, /Native Rust[\s\S]*Rust SDK[\s\S]*\.NET wrapper/);
+  assert.doesNotMatch(html, /v0\.3\.0|Unpack the CLI|apple-darwin/);
+  for (const name of pair) assert.ok(html.includes("download/v0.4.0/" + name + '"'));
+});
+
+test("matching runtime takes precedence over CLI, without guessing CPU or signing", () => {
+  const names = [
+    ...pair,
+    "space3d-runtime-win-arm64.zip",
+    "space3d-runtime-linux-x64.zip",
+    "space3d-runtime-osx-arm64.zip",
+    "space3d-v0.4.0-x86_64-pc-windows-msvc-signed.zip",
+  ];
+  for (const [ua, file] of [
+    ["Windows Win64 x64", runtime],
+    ["Linux x86_64", names[5]],
+    ["Macintosh arm64", names[6]],
+  ]) {
+    const html = downloads({ tag: "v0.4.0", names }, desktop(ua));
+    assert.ok(
+      html.includes(
+        `class="btn" href="https://github.com/SpaceCorps/Space3d/releases/download/v0.4.0/${file}"`,
+      ),
+    );
+    assert.ok(html.includes(names[7]));
+    assert.ok(!html.includes(names[4]));
+  }
+  const html = downloads({ tag: "v0.4.0", names }, desktop("Macintosh Intel"));
+  assert.match(html, /Choose your platform/);
+});
+
+test("the Windows catalog and checksum belong to the same runtime", () => {
+  const cat = "space3d-runtime-win-x64-signed.cat";
+  const sum = cat + ".sha256";
+  for (const names of [
+    [cat, sum],
+    [...pair, cat],
+    [...pair, sum],
+  ]) {
+    assert.ok(!downloads({ tag: "v0.4.0", names }).includes(cat));
+  }
+  const html = downloads({ tag: "v0.4.0", names: [...pair, cat, sum] });
+  for (const name of [cat, sum]) assert.ok(html.includes("download/v0.4.0/" + name + '"'));
 });

@@ -1,13 +1,18 @@
 //! Small Rust frontend for the native Space3d player. Built once per SDK version.
 use std::{ffi::c_void, ptr};
 #[allow(dead_code)]
-#[path = "out/wire.rs"]
+#[cfg_attr(not(unified_runtime), path = "out/wire.rs")]
+#[cfg_attr(unified_runtime, path = "../crates/space3d-dotnet-wire/src/lib.rs")]
 mod wire;
 
 type Callback = unsafe extern "C" fn(*mut c_void) -> i32;
 type FrameCallback = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32;
-#[link(name = "space3d_dotnet_native", kind = "raw-dylib")]
+#[cfg_attr(not(unified_runtime), link(name = "space3d_dotnet_native", kind = "raw-dylib"))]
+#[cfg_attr(all(unified_runtime, windows), link(name = "space3d", kind = "raw-dylib"))]
+#[cfg_attr(all(unified_runtime, not(windows)), link(name = "space3d"))]
 unsafe extern "C" {
+    #[cfg(unified_runtime)]
+    fn s3d_abi_version() -> u32;
     fn s3d_hash() -> u64;
     fn s3d_new(start: Callback, tick: Callback, who: *mut c_void) -> *mut c_void;
     fn s3d_window(
@@ -199,6 +204,10 @@ pub fn run(title: &str, scene: &str, count: u32, game: &mut dyn Game, mode: Mode
     // SAFETY: calls use a single app and thread. s3d_file copies its inputs.
     // The test branch frees the app, while s3d_run consumes the desktop app.
     unsafe {
+        #[cfg(unified_runtime)]
+        if s3d_abi_version() >> 16 != 1 {
+            return Err("Incompatible engine ABI".into());
+        }
         if s3d_hash() != wire::layout_hash() {
             return Err("Incompatible engine and SDK".into());
         }

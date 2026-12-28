@@ -108,7 +108,7 @@ impl Renderer {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: p.depth,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
+                        load: wgpu::LoadOp::Clear(crate::pipeline::FAR_DEPTH),
                         store: if store {
                             wgpu::StoreOp::Store
                         } else {
@@ -253,7 +253,7 @@ impl Renderer {
         depth_1x
     }
 
-    /// Resolve a multisampled depth (minimum of its samples) into `resolved`, within
+    /// Resolve a multisampled depth (the nearest of its samples) into `resolved`, within
     /// `scissor` (graphics spec §1.6).
     fn encode_depth_resolve(
         &mut self,
@@ -279,7 +279,7 @@ impl Renderer {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: resolved,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
+                    load: wgpu::LoadOp::Clear(crate::pipeline::FAR_DEPTH),
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,

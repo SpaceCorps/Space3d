@@ -452,7 +452,8 @@ impl InstanceBuffers {
 }
 
 /// Component: draw every instance of `instances` with `mesh` + `material` (bypasses the
-/// per-entity ECS path). Instance data is in world space.
+/// per-entity ECS path), or a part of them with an [`InstanceRange`]. Instance data is in world
+/// space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InstancedMesh {
     /// Mesh to instance.
@@ -463,10 +464,45 @@ pub struct InstancedMesh {
     pub instances: InstanceBufferHandle,
 }
 
+/// Component beside an [`InstancedMesh`]: it draws only these instances of its buffer. Many
+/// meshes can share one buffer that way, which is cheaper than a buffer for each: the GPU
+/// culls every buffer in two compute passes of its own, however little is in it.
+///
+/// Instances past the end of the buffer are not drawn. CPU culling (`DrawPath::CpuDirect`)
+/// tests blocks of [`CULL_BLOCK`] instances of the buffer, whatever the ranges are: put
+/// instances that are near each other next to each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceRange {
+    /// First instance.
+    pub first: u32,
+    /// Number of instances.
+    pub count: u32,
+}
+
+impl InstanceRange {
+    /// The instances of the range that a buffer of `len` instances has.
+    pub fn within(self, len: u32) -> Range<u32> {
+        let first = self.first.min(len);
+        first..first.saturating_add(self.count).min(len)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_ends_with_its_buffer() {
+        let range = |first, count, len| InstanceRange { first, count }.within(len);
+        assert_eq!(range(3, 4, 100), 3..7);
+        assert_eq!(range(3, 4, 7), 3..7);
+        assert_eq!(range(3, 4, 5), 3..5);
+        assert_eq!(range(3, u32::MAX, 5), 3..5);
+        for nothing in [range(3, 0, 5), range(5, 1, 5), range(6, 1, 5), range(u32::MAX, 1, 5)] {
+            assert!(nothing.is_empty() && nothing.end <= 5, "{nothing:?}");
+        }
+    }
 
     fn totals(b: &mut dyn ErasedInstanceBuffer) -> (Aabb, f32) {
         match b.cull_bounds() {

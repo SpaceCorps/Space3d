@@ -54,8 +54,9 @@ pub fn camera_view(place: Mat4, projection: Projection, aspect: f32, reach: f32)
         point.xyz() / point.w
     };
     let around = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    let near = around.map(|(x, y)| corner(x, y, 0.0));
-    let far = around.map(|(x, y)| corner(x, y, 1.0));
+    // Projection::matrix uses reversed depth. The up marker belongs on the far face.
+    let near = around.map(|(x, y)| corner(x, y, 1.0));
+    let far = around.map(|(x, y)| corner(x, y, 0.0));
     let mut lines = Vec::new();
     for i in 0..4 {
         let next = (i + 1) % 4;

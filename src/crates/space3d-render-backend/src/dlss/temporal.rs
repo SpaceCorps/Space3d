@@ -130,12 +130,16 @@ impl Temporal {
                     color,
                     depth,
                     motion_vectors: &ctx.motion,
+                    #[cfg(feature = "dlss")]
                     exposure: DlssSuperResolutionExposure::Automatic,
+                    #[cfg(feature = "dlss")]
                     bias: None,
                     dlss_output: &ctx.output,
                     reset: sample.reset,
                     jitter_offset: sample.jitter,
+                    #[cfg(feature = "dlss")]
                     partial_texture_size: Some(ctx.input_size()),
+                    #[cfg(feature = "dlss")]
                     motion_vector_scale: Some([1., 1.]),
                 },
                 encoder,
@@ -225,7 +229,7 @@ impl Motion {
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                cache: None,
+                cache: space3d_pipeline_cache::of(device).as_ref(),
                 multiview_mask: None,
             })
         };

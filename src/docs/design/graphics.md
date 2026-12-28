@@ -326,7 +326,8 @@ Conventions (all normative):
 * **Alpha is preserved.** Compact HDR (`Rg11b10Ufloat`) has no alpha, so it is used only for primary targets whose
   lead clear alpha is 1.
 * **Dither** is on by default (`PostProcess::dither`). Its seed is `pcg(0x9E3779B9 ^ frame)` with
-  `frame = FrameInfo::frame` (§4.3). The passthrough group never dithers.
+  `frame = FrameInfo::frame` (§4.3). The passthrough group never dithers. The LDR intermediate before FXAA has a
+  dither of its own with fixed seeds, so that FXAA decides the same in every frame of a still picture.
 * The **first write into `D` this frame** by a composite uses `LoadOp::Clear(black)`, drawing only its rect.
   Later composites and display views `Load`.
 
@@ -1837,7 +1838,7 @@ Test coverage on the dev Mac:
   * `render_to_image` twice gives identical images;
   * render-every-tick equals render-on-demand for particles.
 * **Noise:**
-  * dither: `pcg(0x9E3779B9 ^ FrameInfo::frame)`;
+  * dither: `pcg(0x9E3779B9 ^ FrameInfo::frame)`; before FXAA two fixed seeds;
   * grain: `animated ? pcg(seed ^ frame) : seed`;
   * particles: PCG keyed by (emitter seed, spawn index);
   * IBL: fixed Hammersley sets.

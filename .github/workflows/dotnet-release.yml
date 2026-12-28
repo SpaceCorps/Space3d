@@ -16,7 +16,7 @@ on:
         required: true
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
-    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/check-app.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/templates/basic/ios/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
+    paths: ["src/runtime/**", "src/rust-player/**", "src/scripts/test_runtime.py", ".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/desktop_runtime.py", "src/scripts/build-runtime.py", "src/dotnet/src/DesktopRuntime.cs", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/check-app.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/templates/basic/ios/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
 
 permissions:
   contents: read
@@ -69,6 +69,20 @@ jobs:
         with: { ref: "${{ needs.which.outputs.ref }}" }
       - uses: ./.github/actions/dotnet-tools
         with: { web: "${{ matrix.part == 'web' }}", cache: "false" }
+      - uses: actions/setup-python@v7
+        if: matrix.part == 'native' && !matrix.container
+        with: { python-version: '3.13' }
+      - name: Python for the desktop SDK in Debian
+        if: matrix.container
+        run: apt-get install -y python3
+      - name: Pin the desktop SDK compiler and test the metadata reader
+        if: matrix.part == 'native'
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+          python3 src/scripts/test_runtime.py
       - run: bash src/dotnet/tools/bundle.sh ${{ matrix.part }}
         shell: bash
       - uses: actions/upload-artifact@v7
@@ -96,9 +110,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, system: linux-x64, library: libspace3d_dotnet_native.so, server: libspace3d_dotnet_server.so }
-          - { os: windows-latest, system: win-x64, library: space3d_dotnet_native.dll, server: space3d_dotnet_server.dll }
-          - { os: macos-latest, system: osx-arm64, library: libspace3d_dotnet_native.dylib, server: libspace3d_dotnet_server.dylib }
+          - { os: ubuntu-latest, system: linux-x64, library: libspace3d.so, server: libspace3d_dotnet_server.so }
+          - { os: windows-latest, system: win-x64, library: space3d.dll, server: space3d_dotnet_server.dll }
+          - { os: macos-latest, system: osx-arm64, library: libspace3d.dylib, server: libspace3d_dotnet_server.dylib }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -122,11 +136,11 @@ jobs:
           # The Windows runners have no `unzip`; their own tar.exe reads zip files.
           zip="got/space3d-dotnet-${{ matrix.system }}.zip"
           if [ "$RUNNER_OS" = Windows ]; then
-            /c/Windows/System32/tar.exe -xf "$zip" -C got "native/${{ matrix.library }}"
+            /c/Windows/System32/tar.exe -xf "$zip" -C got "native/runtime/*"
           else
-            unzip -q "$zip" "native/${{ matrix.library }}" -d got
+            unzip -q "$zip" "native/runtime/*" -d got
           fi
-          export SPACE3D_NATIVE="got/native/${{ matrix.library }}"
+          export SPACE3D_NATIVE="got/native/runtime/${{ matrix.library }}"
           # The id that the games of this bundle carry is the web part's: each system would compute another one.
           # Node unpacks zstd, which not every tar here does.
           node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
@@ -273,13 +287,19 @@ jobs:
         with: { node-version: 24 }
       - uses: actions/download-artifact@v8
         with: { path: src/dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
+      - name: The Rust SDK, .NET SDK and desktop player carry identical engines
+        run: python3 src/dotnet/tools/desktop_runtime.py --verify win-x64 linux-x64 osx-arm64
+      - name: Checksums for individual desktop SDK downloads
+        working-directory: src/dotnet/artifacts/bundle
+        run: |
+          for file in space3d-runtime-*.zip; do sha256sum "$file" > "$file.sha256"; done
       - run: node src/dotnet/tools/pack.mjs sums
       - name: Add the files to the release
         if: needs.which.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.which.outputs.tag }}
-        run: gh release upload "$TAG" src/dotnet/artifacts/bundle/space3d-dotnet-* --clobber
+        run: gh release upload "$TAG" src/dotnet/artifacts/bundle/space3d-dotnet-* src/dotnet/artifacts/bundle/space3d-runtime-*.zip* --clobber
 
   # The part for iOS, added after the others, with its line in the sums. Its job needs a Mac and an Xcode that the
   # runner's image has as a release candidate only: when one of them is missing, the release has the other parts all

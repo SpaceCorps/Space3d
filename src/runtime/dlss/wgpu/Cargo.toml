@@ -1,0 +1,11 @@
+[package]
+name = "wgpu"
+version = "31.0.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+sdk = { path = "../sdk" }
+
+[features]
+vulkan = []

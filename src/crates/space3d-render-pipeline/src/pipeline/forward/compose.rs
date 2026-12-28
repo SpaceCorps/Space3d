@@ -124,6 +124,7 @@ pub fn forward_shader(layout: &InstanceLayout, kinds: u8, ext: bool, custom: Opt
     FORWARD_TEMPLATE
         .replace("//#CONSTS", &consts)
         .replace("//#VIEW", VIEW_STRUCTS)
+        .replace("//#CLIP", crate::pipeline::CLIP_WGSL)
         .replace("//#OUTPUT", OUTPUT_WGSL)
         .replace("//#TEXTURE", &texture_wgsl(color_layered, data_layered))
         .replace("//#EXT_VERTEX", &ext_vertex)

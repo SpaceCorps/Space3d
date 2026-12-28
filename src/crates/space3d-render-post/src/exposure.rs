@@ -436,7 +436,7 @@ impl Meters {
                     module: &module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    cache: None,
+                    cache: space3d_pipeline_cache::of(device).as_ref(),
                 })
             };
             let histogram = device.create_buffer(&wgpu::BufferDescriptor {
@@ -875,7 +875,7 @@ fn pass_pipeline(
             targets: &[Some(format.into())],
         }),
         multiview_mask: None,
-        cache: None,
+        cache: space3d_pipeline_cache::of(device).as_ref(),
     })
 }
 
