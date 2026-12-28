@@ -299,6 +299,7 @@ space3d::main!(build);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
@@ -332,18 +333,19 @@ mod tests {
         let url = start_server(&mut app, 0);
         add_bot(&mut app, &url, "a", &["one", "two"]);
         add_bot(&mut app, &url, "b", &["three"]);
-        app.add_system(Stage::Update, demo_referee);
-        for _ in 0..3000 {
+        let lines = |bot: &Bot| bot.received.iter().filter(|l| l.starts_with('[')).count();
+        // Without the referee for now: it gives up after 15 s of engine time, which these steps reach in about 2 s.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while app.resources.expect::<Bots>().0.iter().any(|bot| lines(bot) < 3) && Instant::now() < deadline {
             app.step_ticks(1);
-            if app.should_exit() {
-                break;
-            }
             std::thread::sleep(Duration::from_millis(2));
         }
-        let bots = app.resources.expect::<Bots>();
-        for bot in &bots.0 {
-            let chat: Vec<&String> = bot.received.iter().filter(|l| l.starts_with('[')).collect();
-            assert_eq!(chat.len(), 3, "{} saw {:?}", bot.name, bot.received);
+        for bot in &app.resources.expect::<Bots>().0 {
+            assert_eq!(lines(bot), 3, "{} saw {:?}", bot.name, bot.received);
         }
+        // With every line there, the referee ends the demo.
+        app.add_system(Stage::Update, demo_referee);
+        app.step_ticks(1);
+        assert!(app.should_exit());
     }
 }
