@@ -251,18 +251,31 @@ pub(crate) struct Runtime {
 /// of `Transform`s (exact per tick, unlike the `GlobalTransform` of the previous frame). The
 /// flag is set when a parent is missing.
 pub(crate) fn world_pose(world: &World, t: &Transform, parent: Option<&Parent>) -> (Vec3, Quat, bool) {
+    world_pose_with(t, parent, |entity| {
+        let local = *world.get::<&Transform>(entity).ok()?;
+        let next = world.get::<&Parent>(entity).ok().map(|p| p.0);
+        Some((local, next))
+    })
+}
+
+/// Shared hierarchy walk for direct tick reads and the renderer's prepared view.
+pub(crate) fn world_pose_with(
+    t: &Transform,
+    parent: Option<&Parent>,
+    mut read: impl FnMut(Entity) -> Option<(Transform, Option<Entity>)>,
+) -> (Vec3, Quat, bool) {
     let (mut pos, mut rot) = (t.translation, t.rotation);
     let mut next = parent.map(|p| p.0);
     for _ in 0..32 {
         let Some(e) = next else {
             return (pos, rot, false);
         };
-        let Ok(pt) = world.get::<&Transform>(e) else {
+        let Some((pt, above)) = read(e) else {
             return (pos, rot, true);
         };
         pos = pt.translation + pt.rotation * (pt.scale * pos);
         rot = pt.rotation * rot;
-        next = world.get::<&Parent>(e).ok().map(|p| p.0);
+        next = above;
     }
     (pos, rot, false)
 }
