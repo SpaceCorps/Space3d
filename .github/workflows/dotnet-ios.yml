@@ -10,17 +10,17 @@ on:
     branches: [main]
     paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
             "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**",
-            "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/**", "src/dotnet/tools/build-engine.sh",
-            "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/parts.mjs", "src/dotnet/tools/player.mjs",
-            "src/dotnet/tools/check-app.sh", "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props",
-            "src/dotnet/global.json"]
+            "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/ios.props", "src/dotnet/tools/bundle/Program.cs",
+            "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs",
+            "src/dotnet/tools/parts.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-app.sh",
+            "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   pull_request:
     paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
             "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**",
-            "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/**", "src/dotnet/tools/build-engine.sh",
-            "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/parts.mjs", "src/dotnet/tools/player.mjs",
-            "src/dotnet/tools/check-app.sh", "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props",
-            "src/dotnet/global.json"]
+            "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/ios.props", "src/dotnet/tools/bundle/Program.cs",
+            "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs",
+            "src/dotnet/tools/parts.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-app.sh",
+            "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
   workflow_dispatch:
 
 permissions:
@@ -34,8 +34,8 @@ env:
   CARGO_TERM_COLOR: always
   # The Xcode, and the iOS SDK that the apps name. .NET's iOS workload 11.0.101.2 (Microsoft.iOS 27.3) wants Xcode 27.3,
   # which the runner image has as a release candidate; its newest simulator runtime is iOS 27.2. Should 27.3 leave the
-  # image, take "27.2": here, as the default in src/dotnet/src/Space3d.Hosting.iOS, and as net11.0-ios27.2 in the
-  # template's ios/Game.iOS.csproj.
+  # image, take "27.2": here, as XCODE in dotnet-release.yml, as the default in src/dotnet/src/Space3d.Hosting.iOS, and
+  # as net11.0-ios27.2 in the template's ios/Game.iOS.csproj.
   XCODE: "27.3"
 
 jobs:
@@ -132,8 +132,16 @@ jobs:
         timeout-minutes: 45
         run: |
           node src/dotnet/tools/try-ios.mjs "$(find "$RUNNER_TEMP/my-game/ios/bin" -type d -name '*.app' -path '*iossimulator*' | sed -n 1p)"
-      # The last two steps run when the simulator's ones failed too, but not when there is no game to build: they would
+      # The steps below run when the simulator's ones failed too, but not when there is no game to build: they would
       # only bury the reason.
+      #
+      # The app for iPhones is built from a game with names of its own that Program.cs uses too, and with a Main, so
+      # that the app is seen to build all the same. The one on the simulator is the template's game as it is.
+      - name: A game with classes of those names, and a Main
+        if: ${{ !cancelled() && steps.game.outcome == 'success' }}
+        run: |
+          printf 'public class %s;\n' Foundation Path File Directory Environment Exception > "$RUNNER_TEMP/my-game/src/Names.cs"
+          echo 'public class Program { public static void Main() { } }' >> "$RUNNER_TEMP/my-game/src/Names.cs"
       - name: Its app for iPhones, unsigned
         if: ${{ !cancelled() && steps.game.outcome == 'success' }}
         run: cd "$RUNNER_TEMP/my-game" && dotnet build ios -c Release -p:RuntimeIdentifier=ios-arm64 -p:EnableCodeSigning=false
