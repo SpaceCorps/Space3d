@@ -6080,6 +6080,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-particle-material"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "naga",
+ "space3d-particle-data",
+ "space3d-particle-sim",
+ "space3d-render-pipeline",
+ "space3d-render-post",
+ "space3d-render-resources",
+ "wgpu",
+]
+
+[[package]]
 name = "space3d-particle-sim"
 version = "0.2.0"
 dependencies = [
@@ -6102,6 +6116,7 @@ dependencies = [
  "space3d-assets",
  "space3d-core",
  "space3d-particle-data",
+ "space3d-particle-material",
  "space3d-particle-sim",
  "space3d-render",
  "space3d-test",

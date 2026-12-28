@@ -20,22 +20,7 @@ use crate::runtime::{Instance, Runtime, Track};
 use space3d_core::glam::{Quat, Vec3, Vec4};
 use space3d_core::{GlobalTransform, World};
 
-/// A point of a strip (40 bytes, per-instance vertex attributes, read twice per segment).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct StripPoint {
-    /// `Float32x4`: world position, u.
-    pub pos_u: [f32; 4],
-    /// `Float16x4`: tangent, t (the LUT coordinate).
-    pub tan_t: [u16; 4],
-    /// `Float16x4`: linear tint (× fade, flicker), alpha.
-    pub tint: [u16; 4],
-    /// `Uint32x2`: x = flags | width multiplier (f16) << 16, y = random bits.
-    pub misc: [u32; 2],
-}
-
-/// Bytes per strip point.
-pub(crate) const POINT_SIZE: u64 = std::mem::size_of::<StripPoint>() as u64;
+pub(crate) use space3d_particle_material::{POINT_SIZE, StripPoint};
 
 /// The point begins a strip (the segment ending at it is not drawn).
 pub(crate) const START: u32 = 1;

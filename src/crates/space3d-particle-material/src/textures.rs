@@ -1,25 +1,31 @@
 //! Particle textures: the procedural built-ins (`BuiltinTexture`: generated deterministically on
 //! the CPU, with their mip chains, once per process when an effect using one is registered —
-//! usually at startup, never in a render frame) and the bind groups of every texture a render
-//! layer samples (group 3 of the sprite and strip pipelines).
+//! usually at startup, never in a render frame) and their GPU texture views.
 //!
 //! `Fireball16` and `Smoke16` are 16-frame flipbooks in a texture array (`D2Array`); `Sparkle`
 //! and `SoftDot` are single textures (`D2`): an array is only ever bound with 2 or more layers,
 //! the renderer's rule for WebGL2, where a texture's target is fixed at creation.
 
-use crate::effect::BuiltinTexture;
-use crate::rng::pcg;
-use space3d_render::wgpu;
+use space3d_particle_data::effect::BuiltinTexture;
+use space3d_particle_sim::rng::pcg;
+
+/// Texture layers of a built-in texture.
+pub fn builtin_layers(t: BuiltinTexture) -> u32 {
+    match t {
+        BuiltinTexture::Fireball16 | BuiltinTexture::Smoke16 => 16,
+        _ => 1,
+    }
+}
 
 /// Size of the built-in textures (mip 0).
-pub(crate) const BUILTIN_SIZE: u32 = 64;
+const BUILTIN_SIZE: u32 = 64;
 
 /// A generated texture: `layers` layers of `size`², every mip level (each holding all layers,
 /// layer after layer), sRGB RGBA8 with straight alpha.
-pub(crate) struct Generated {
-    pub size: u32,
-    pub layers: u32,
-    pub mips: Vec<Vec<u8>>,
+struct Generated {
+    size: u32,
+    layers: u32,
+    mips: Vec<Vec<u8>>,
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -168,7 +174,7 @@ fn texel(kind: BuiltinTexture, frame: u32, frames: u32, x: f32, y: f32) -> ([f32
 }
 
 /// The data of built-in `kind`, generated on first use and kept for the process.
-pub(crate) fn builtin_data(kind: BuiltinTexture) -> &'static Generated {
+fn builtin_data(kind: BuiltinTexture) -> &'static Generated {
     use std::sync::OnceLock;
     static CACHE: [OnceLock<Generated>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
     let i = match kind {
@@ -182,8 +188,8 @@ pub(crate) fn builtin_data(kind: BuiltinTexture) -> &'static Generated {
 
 /// Generate the built-in textures `effect` uses (called when it is registered, so a render frame
 /// never pays for it: about 4 ms for a 16-frame one on the Dev machine).
-pub(crate) fn prepare_effect(effect: &crate::effect::ParticleEffect) {
-    use crate::effect::{SpriteShape, SpriteTexture};
+pub fn prepare_effect(effect: &space3d_particle_data::effect::ParticleEffect) {
+    use space3d_particle_data::effect::{SpriteShape, SpriteTexture};
     let builtin = |t: Option<&SpriteTexture>| match t {
         Some(SpriteTexture::Builtin(b)) => Some(*b),
         _ => None,
@@ -200,9 +206,9 @@ pub(crate) fn prepare_effect(effect: &crate::effect::ParticleEffect) {
 }
 
 /// Generate built-in `kind` (deterministic for a given platform's `powf`).
-pub(crate) fn generate(kind: BuiltinTexture) -> Generated {
+fn generate(kind: BuiltinTexture) -> Generated {
     let size = BUILTIN_SIZE;
-    let layers = super::layers::builtin_layers(kind);
+    let layers = builtin_layers(kind);
     let mut mip0 = vec![0u8; (size * size * 4 * layers) as usize];
     for l in 0..layers {
         for py in 0..size {
@@ -255,14 +261,17 @@ pub(crate) fn generate(kind: BuiltinTexture) -> Generated {
 }
 
 /// A built-in texture on the GPU.
-pub(crate) struct GpuBuiltin {
+pub struct GpuBuiltin {
+    /// The built-in that supplied the texels.
     pub kind: BuiltinTexture,
+    /// The sampled view, with its complete mip chain.
     pub view: wgpu::TextureView,
+    /// True for array views of flipbooks.
     pub layered: bool,
 }
 
 /// Create built-in `kind` on the device (written through the queue once).
-pub(crate) fn create_builtin(device: &wgpu::Device, queue: &wgpu::Queue, kind: BuiltinTexture) -> GpuBuiltin {
+pub fn create_builtin(device: &wgpu::Device, queue: &wgpu::Queue, kind: BuiltinTexture) -> GpuBuiltin {
     let g = builtin_data(kind);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         texture_binding_view_dimension: None,

@@ -13,6 +13,7 @@ publish.workspace = true
 assets = ["dep:space3d-assets"]
 
 [dependencies]
+space3d-particle-material.workspace = true
 space3d-particle-sim.workspace = true
 space3d-core.workspace = true
 space3d-render.workspace = true
@@ -28,5 +29,5 @@ pollster.workspace = true
 proptest.workspace = true
 image.workspace = true
 space3d-test.workspace = true
-# WGSL → GLSL ES 3.00 (WebGL2) translation of the sprite shader in the unit tests.
+# WGSL validation and GLES translation of the compute and sorting kernels.
 naga = { workspace = true, features = ["wgsl-in", "glsl-out"] }

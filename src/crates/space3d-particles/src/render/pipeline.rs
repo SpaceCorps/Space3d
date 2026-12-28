@@ -1,10 +1,6 @@
 //! Renderer-specific layouts, samplers and lazily built pipelines.
 
-use super::{
-    DISTORTION_BLEND, DrawKind, Gpu, GpuDrawParams, GpuParticleView, INSTANCE_ATTRIBUTES, INSTANCE_SIZE,
-    PARTICLE_BLEND, POINT_SIZE, PipelineKey, STRIP_A_ATTRIBUTES, STRIP_B_ATTRIBUTES, TexBind, TexKey, TexVariant,
-    shader_for, uniform_stride, wgpu,
-};
+use super::{Gpu, GpuDrawParams, GpuParticleView, PipelineKey, TexBind, TexKey, uniform_stride, wgpu};
 
 impl Gpu {
     pub(super) fn new(
@@ -136,72 +132,7 @@ impl Gpu {
         if let Some(i) = self.pipelines.iter().position(|(k, _)| *k == key) {
             return i;
         }
-        let (target, kind, tex) = key;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("space3d particles"),
-            source: wgpu::ShaderSource::Wgsl(shader_for(target.output, target.depth_access, kind, tex).into()),
-        });
-        let layout = &self.pipeline_layouts[match tex {
-            TexVariant::None => 0,
-            TexVariant::D2 => 1,
-            TexVariant::Array => 2,
-        }];
-        let sprite = [Some(wgpu::VertexBufferLayout {
-            array_stride: INSTANCE_SIZE,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &INSTANCE_ATTRIBUTES,
-        })];
-        let strip = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: POINT_SIZE,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &STRIP_A_ATTRIBUTES,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: POINT_SIZE,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &STRIP_B_ATTRIBUTES,
-            }),
-        ];
-        let (vs, fs, buffers): (_, _, &[Option<wgpu::VertexBufferLayout<'_>>]) = match kind {
-            DrawKind::Sprite => ("vs_sprite", "fs_sprite", &sprite),
-            DrawKind::Strip => ("vs_strip", "fs_strip", &strip),
-            DrawKind::Distortion => ("vs_distortion", "fs_distortion", &sprite),
-        };
-        // Distortion sprites add their offsets (One/One) into the distortion buffer.
-        let blend = match kind {
-            DrawKind::Distortion => DISTORTION_BLEND,
-            _ => PARTICLE_BLEND,
-        };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(match kind {
-                DrawKind::Sprite => "space3d particles sprite",
-                DrawKind::Strip => "space3d particles strip",
-                DrawKind::Distortion => "space3d particles distortion",
-            }),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers,
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            // Blended: test against the scene depth, never write it.
-            depth_stencil: target.depth_stencil(wgpu::CompareFunction::LessEqual, false),
-            multisample: target.multisample(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some(fs),
-                compilation_options: Default::default(),
-                targets: &[Some(target.color_target(Some(blend)))],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = space3d_particle_material::create_pipeline(device, &self.pipeline_layouts, key);
         self.pipelines.push((key, pipeline));
         self.pipelines.len() - 1
     }
