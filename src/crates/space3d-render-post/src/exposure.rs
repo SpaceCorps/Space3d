@@ -210,6 +210,9 @@ struct ComputeMeter {
     /// 256 bins of weights and 256 of weighted positions, zero between groups (the average
     /// dispatch clears it).
     histogram: wgpu::Buffer,
+    /// Reused across cameras in encoder order. GL needs a copy destination between
+    /// the shader's storage write and the texture upload on Windows.
+    gl_transfer: Option<wgpu::Buffer>,
 }
 
 /// Pipelines and layouts of the render-pass path.
@@ -424,6 +427,14 @@ impl Meters {
                 mapped_at_creation: false,
             });
             ComputeMeter {
+                gl_transfer: (cfg!(windows) && device.adapter_info().backend == wgpu::Backend::Gl).then(|| {
+                    device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("space3d GL exposure transfer"),
+                        size: 4,
+                        usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    })
+                }),
                 histogram_pipeline: pipeline("cs_histogram"),
                 average_pipeline: pipeline("cs_average"),
                 bgl,
@@ -594,9 +605,18 @@ impl Meters {
                 cx.stats.compute_passes += 1;
                 cx.stats.compute_dispatches += 2;
                 let target = state.textures[0].as_ref()?;
+                // On Windows GL with NVIDIA, uploading directly from the storage buffer
+                // can sample the previous exposure for one frame after an instant change.
+                // Copy just the new EV (one f32) without a CPU readback or a second submit.
+                let upload = if let Some(transfer) = &meter.gl_transfer {
+                    cx.encoder.copy_buffer_to_buffer(state_buffer, 0, transfer, 0, 4);
+                    transfer
+                } else {
+                    state_buffer
+                };
                 cx.encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {
-                        buffer: state_buffer,
+                        buffer: upload,
                         layout: wgpu::TexelCopyBufferLayout {
                             offset: 0,
                             bytes_per_row: None,

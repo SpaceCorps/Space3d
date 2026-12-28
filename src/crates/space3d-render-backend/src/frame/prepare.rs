@@ -262,7 +262,7 @@ impl Renderer {
         f.plan
             .plan_frame(assets, primary, frame_settings, frame_graphics, max_msaa, plan_warnings);
         f.targets
-            .prepare_group_textures(&f.plan.groups, device, frame_index, msaa_depth_binding, stats);
+            .prepare_group_textures(&f.plan.groups, device, encoder, frame_index, msaa_depth_binding, stats);
         for g in &f.plan.groups {
             if g.intermediate() {
                 stats.intermediate_groups += 1;

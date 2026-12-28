@@ -156,6 +156,7 @@ impl TargetTextures {
         &mut self,
         groups: &[TargetGroup],
         device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
         frame_index: u64,
         msaa_depth_binding: bool,
         stats: &mut RenderStats,
@@ -180,6 +181,24 @@ impl TargetTextures {
             if entry.is_none_or(|t| t.key != key) {
                 f.texture_generation += 1;
                 let t = GroupTextures::new(device, key, msaa_depth_binding, f.texture_generation);
+                // Windows GL can return black on the first MSAA blit into a fresh scene
+                // texture. Initialize the destination once on allocation, before any view
+                // draws. Later views and frames keep their resolved color.
+                if cfg!(windows) && t.scene_msaa.is_some() && device.adapter_info().backend == wgpu::Backend::Gl {
+                    let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("space3d initialize GL scene resolve"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &t.scene_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        ..Default::default()
+                    });
+                }
                 stats.textures_created += 2 + (key.samples > 1) as u32 + key.display.is_some() as u32;
                 f.group_textures.insert(g.target, t);
             }
