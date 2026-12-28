@@ -219,9 +219,20 @@ to do this, none of which has been tried here:
 2. Change `com.example.gemhunt` to an ID of your own, and register it in your account.
 3. Make a certificate and a provisioning profile for that ID: a development one (with the phone's ID in it) for your own
    iPhone, an Apple Distribution one for TestFlight and the App Store.
-4. Give the app an icon, which the template has none of and the App Store wants: an asset catalog,
+4. To try the game on your own iPhone, connect it, switch on Developer Mode there (Settings, Privacy & Security; iOS 16
+   and newer), build with the development certificate and profile, and install the app with Xcode's `devicectl` (or in
+   its Devices and Simulators window):
+
+   ```bash
+   dotnet build ios -c Release -p:RuntimeIdentifier=ios-arm64 \
+     -p:CodesignKey="Apple Development: <your name> (<id>)" -p:CodesignProvision="<the development profile's name>"
+   xcrun devicectl list devices      # the iPhone's identifier
+   xcrun devicectl device install app --device <identifier> ios/bin/Release/net11.0-ios27.3/ios-arm64/Game.iOS.app
+   ```
+
+5. Give the app an icon, which the template has none of and the App Store wants: an asset catalog,
    `ios/Assets.xcassets/AppIcon.appiconset`, and `<AppIcon>AppIcon</AppIcon>` in `ios/Game.iOS.csproj`.
-5. Make the `.ipa` (it lands in `ios/bin/Release/net11.0-ios27.3/ios-arm64/publish/`), upload it to App Store Connect
+6. Make the `.ipa` (it lands in `ios/bin/Release/net11.0-ios27.3/ios-arm64/publish/`), upload it to App Store Connect
    with Apple's Transporter, and hand it out with TestFlight or send it to review:
 
    ```bash
@@ -229,7 +240,7 @@ to do this, none of which has been tried here:
      -p:CodesignKey="Apple Distribution: <your name> (<team>)" -p:CodesignProvision="<the profile's name>"
    ```
 
-6. Answer App Store Connect's questions on privacy and encryption (the engine brings its own TLS, for multiplayer).
+7. Answer App Store Connect's questions on privacy and encryption (the engine brings its own TLS, for multiplayer).
    `ios/PrivacyInfo.xcprivacy` gives the reasons that .NET needs; the engine's own use of Apple's APIs has not been
    checked against it. Add what your game and its packages use.
 

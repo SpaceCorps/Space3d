@@ -24,10 +24,17 @@ With the iOS part (`space3d-dotnet-ios.zip`) unpacked into `space3d` too, on a M
 once, `dotnet workload install ios --version 11.0.101.2`, `dotnet build ios -c Release
 -p:RuntimeIdentifier=iossimulator-arm64` makes an app for the Simulator,
 `ios/bin/Release/net11.0-ios27.3/iossimulator-arm64/Game.iOS.app`. An iPhone takes the app only signed with your Apple
-account: join the Apple Developer Program, make a distribution certificate and a provisioning profile for your app's ID,
-and then `dotnet publish ios -c Release -p:RuntimeIdentifier=ios-arm64 -p:ArchiveOnBuild=true
--p:CodesignKey="<certificate>" -p:CodesignProvision="<profile>"` makes the `.ipa` (not tried yet). The app's ID, title
-and version are in `ios/Game.iOS.csproj`. A first version: no iPhone has run it yet.
+account: join the Apple Developer Program, and make a certificate and a provisioning profile for your app's ID.
+
+- For your own iPhone make development ones, with the phone's ID in the profile. Build with `dotnet build ios -c Release
+  -p:RuntimeIdentifier=ios-arm64 -p:CodesignKey="<certificate>" -p:CodesignProvision="<profile>"`, switch on Developer
+  Mode on the phone, and install with `xcrun devicectl device install app --device <identifier>
+  ios/bin/Release/net11.0-ios27.3/ios-arm64/Game.iOS.app` (`xcrun devicectl list devices` shows the identifier).
+- For TestFlight and the App Store make distribution ones: `dotnet publish ios -c Release
+  -p:RuntimeIdentifier=ios-arm64 -p:ArchiveOnBuild=true`, with the same two `-p:Codesign...`, makes the `.ipa`.
+
+Neither has been tried yet. The app's ID, title and version are in `ios/Game.iOS.csproj`. A first version: no iPhone has
+run it yet.
 
 On Linux the tests need `libasound2`, `libudev1` and `libdbus-1-3` from the system; the page needs nothing.
 
