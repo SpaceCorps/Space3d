@@ -219,7 +219,8 @@ to do this, none of which has been tried here:
 2. Change `com.example.gemhunt` to an ID of your own, and register it in your account.
 3. Make a certificate and a provisioning profile for that ID: a development one (with the phone's ID in it) for your own
    iPhone, an Apple Distribution one for TestFlight and the App Store.
-4. Give the app an icon, an asset catalog with an `AppIcon`: the template has none, and the App Store wants one.
+4. Give the app an icon, which the template has none of and the App Store wants: an asset catalog,
+   `ios/Assets.xcassets/AppIcon.appiconset`, and `<AppIcon>AppIcon</AppIcon>` in `ios/Game.iOS.csproj`.
 5. Make the `.ipa` (it lands in `ios/bin/Release/net11.0-ios27.3/ios-arm64/publish/`), upload it to App Store Connect
    with Apple's Transporter, and hand it out with TestFlight or send it to review:
 
