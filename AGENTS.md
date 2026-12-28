@@ -83,6 +83,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-editor-scene` | Editor scene operations, component access and undo history without the editor host |
 | `space3d-editor-tools` | Texture and project panels, egui widgets and file jobs without the editor host |
 | `space3d-editor-viewport` | editor cameras, surface picking and transform gizmos |
+| `space3d-editor-viewer` | Storybook viewer plugin, offscreen apps and live views |
 | `space3d-editor-browser` | Asset folder scans, the thumbnail cache, tile selection and drag payloads |
 | `space3d-editor` | scene inspector, texture editor, model editor; host mode when a web page frames it (`src/host/`, tests in `space3d-editor-host-tests`), see src/docs/editor.md |
 | `space3d-editor-protocol` | the JSON messages between a framed editor and its page (Studio) |
@@ -101,7 +102,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-view-icons` | for editors: icons of lights, cameras and empty things |
 | `space3d-view-guides` | for editors: lines of a light's direction or range and a camera's view |
 | `space3d-story-data` | story definitions, knob values, filtering and setup without the gallery or renderer |
-| `space3d-stories` | storybook: registry + viewer + batch screenshotting |
+| `space3d-stories` | Engine stories, gallery and batch screenshots |
 | `space3d-render-lod` | Camera-driven mesh level selection and fallback while meshes upload |
 | `space3d-render-resources` | GPU assets, node contracts, device capabilities and ray tracing |
 | `space3d-render-extract` | ECS batching, material caching and instance uploads |

@@ -5634,7 +5634,6 @@ version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "egui",
- "pollster",
  "serde",
  "serde_json",
  "space3d-assets",
@@ -5648,6 +5647,7 @@ dependencies = [
  "space3d-editor-reports",
  "space3d-editor-scene",
  "space3d-editor-tools",
+ "space3d-editor-viewer",
  "space3d-editor-viewport",
  "space3d-graph",
  "space3d-graph-editor",
@@ -5664,6 +5664,7 @@ dependencies = [
  "space3d-scene-outline",
  "space3d-selection-outline",
  "space3d-stories",
+ "space3d-story-data",
  "space3d-tasks",
  "space3d-ui",
  "space3d-view-fit",
@@ -5671,9 +5672,7 @@ dependencies = [
  "space3d-view-icons",
  "tempfile",
  "tracing",
- "wasm-bindgen",
  "web-sys",
- "web-time",
 ]
 
 [[package]]
@@ -5788,6 +5787,26 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "space3d-editor-viewer"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "pollster",
+ "space3d-assets",
+ "space3d-core",
+ "space3d-editor-tools",
+ "space3d-platform",
+ "space3d-render",
+ "space3d-story-data",
+ "space3d-tasks",
+ "space3d-ui",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]

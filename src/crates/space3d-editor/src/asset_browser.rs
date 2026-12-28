@@ -285,9 +285,9 @@ pub(crate) fn poll_until(app: &mut App, what: &str, mut done: impl FnMut(&mut Ap
 
 /// Storybook story `Editor/Asset browser`: the browser over the folder in knob `root`
 /// (default: the working directory). Not screenshotted (the folder contents vary).
-pub fn asset_browser_story() -> space3d_stories::Story {
+pub fn asset_browser_story() -> space3d_story_data::Story {
     use space3d_ui::UiAppExt;
-    space3d_stories::Story::new("Editor/Asset browser", |app, k| {
+    space3d_story_data::Story::new("Editor/Asset browser", |app, k| {
         let mut browser = AssetBrowser::new(k.text("root").to_owned());
         let mut last: Option<String> = None;
         app.add_ui_system(move |ctx: &egui::Context, _sys: &mut SystemCtx| {
@@ -309,7 +309,7 @@ pub fn asset_browser_story() -> space3d_stories::Story {
     .knob_text("root", ".")
     .tag("ui")
     .tag("editor")
-    .tag(space3d_stories::NO_SCREENSHOT_TAG)
+    .tag(space3d_story_data::NO_SCREENSHOT_TAG)
     .size(640, 420)
 }
 
