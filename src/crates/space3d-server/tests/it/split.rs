@@ -15,8 +15,8 @@ use space3d_replication::services::{DeviceCredentials, PlayerServiceClient};
 use space3d_server::config::{Role, ServerConfig};
 use space3d_server::gs::GameServerHandle;
 use space3d_server::health::HealthState;
-use space3d_server::ps::PlayerServiceHandle;
 use space3d_server::ps::fleet::ServerState;
+use space3d_server::ps::{FleetHub, PlayerServiceHandle};
 use space3d_server::security::Secrets;
 use space3d_server::{AdminHandle, BuildOptions, ServerMain};
 use std::time::{Duration, Instant};
@@ -330,12 +330,13 @@ fn a_deregister_sent_right_before_the_fleet_link_closes_is_handled() {
     )
     .unwrap();
     link.close();
+    // Until the player service's end of the link has closed, so that both wait for its next tick. (The game server's end
+    // alone does not say so: it gives up waiting for the answer to its close after a second.)
     let end = Instant::now() + Duration::from_secs(10);
-    while !link.is_closed() {
+    while !link.is_closed() || ps.resources.expect::<FleetHub>().ws_links() > 0 {
         assert!(Instant::now() < end, "closed");
         std::thread::sleep(Duration::from_millis(5));
     }
-    std::thread::sleep(Duration::from_millis(200));
     ps.update(Duration::from_millis(100));
     // Deregistered: dead at once, and forgotten (it hosted no rooms) — long before its lease
     // (2 s) could have run out.
