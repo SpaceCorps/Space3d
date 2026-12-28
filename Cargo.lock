@@ -5638,6 +5638,7 @@ dependencies = [
  "space3d-editor-reports",
  "space3d-editor-scene",
  "space3d-editor-tools",
+ "space3d-editor-viewport",
  "space3d-graph",
  "space3d-graph-editor",
  "space3d-ground-grid",
@@ -5777,6 +5778,19 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "space3d-editor-viewport"
+version = "0.2.0"
+dependencies = [
+ "egui",
+ "space3d-core",
+ "space3d-editor-scene",
+ "space3d-level-assets",
+ "space3d-placement",
+ "space3d-render",
+ "space3d-scene",
 ]
 
 [[package]]

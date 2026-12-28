@@ -12,6 +12,7 @@ space3d-editor-browser.workspace = true
 space3d-editor-model.workspace = true
 space3d-editor-scene.workspace = true
 space3d-editor-tools.workspace = true
+space3d-editor-viewport.workspace = true
 space3d-core.workspace = true
 space3d-tasks.workspace = true
 space3d-render.workspace = true

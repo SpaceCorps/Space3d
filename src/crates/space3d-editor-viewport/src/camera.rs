@@ -5,11 +5,11 @@
 //! active primary-target camera is switched off, and `Stage::Last` switches them back on, so the
 //! scene data (inspector, save) never sees the change.
 
-use crate::components::EditorInternal;
 use crate::viewport::{ViewCamera, primary_camera};
 use space3d_core::glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use space3d_core::hecs::{Entity, World};
 use space3d_core::{App, GlobalTransform, Resources, Stage, SystemCtx, Transform};
+use space3d_editor_scene::components::EditorInternal;
 use space3d_placement::Place;
 use space3d_render::{Camera3d, Mesh3d, Projection, RenderAssets, RenderTarget, Renderer};
 use std::f32::consts::FRAC_PI_2;
@@ -161,12 +161,14 @@ impl EditorCamera {
     }
 
     /// Whether two fingers move the camera, or did and one of them is still down.
-    pub(crate) fn has_two_fingers(&self) -> bool {
+    #[doc(hidden)]
+    pub fn has_two_fingers(&self) -> bool {
         self.fingers == Fingers::Two
     }
 
     /// The finger that went down moves something else.
-    pub(crate) fn leave_the_finger(&mut self) {
+    #[doc(hidden)]
+    pub fn leave_the_finger(&mut self) {
         if !self.has_two_fingers() {
             self.fingers = Fingers::None;
         }
@@ -210,7 +212,8 @@ impl EditorCamera {
     }
 
     /// The camera is placed by someone else: enabling it does not take the game camera's view.
-    pub(crate) fn keep_view(&mut self) {
+    #[doc(hidden)]
+    pub fn keep_view(&mut self) {
         self.initialized = true;
     }
 
@@ -243,7 +246,8 @@ impl EditorCamera {
     }
 
     /// Look at the pivot from the side that `out` (an axis) points to.
-    pub(crate) fn look_from_side(&mut self, out: Vec3) {
+    #[doc(hidden)]
+    pub fn look_from_side(&mut self, out: Vec3) {
         (self.yaw, self.pitch) = if out.y.abs() > 0.5 {
             (0.0, -out.y.signum() * FRAC_PI_2)
         } else {
@@ -521,7 +525,8 @@ pub fn selection_bounds(world: &World, assets: Option<&RenderAssets>, selected: 
 }
 
 /// Width by height of what is drawn to.
-pub(crate) fn screen_aspect(resources: &Resources) -> f32 {
+#[doc(hidden)]
+pub fn screen_aspect(resources: &Resources) -> f32 {
     let size = resources.get::<Renderer>().map(Renderer::size);
     size.map_or(16.0 / 9.0, |(w, h)| w as f32 / h.max(1) as f32)
 }
@@ -603,7 +608,8 @@ fn editor_camera_last(sys: &mut SystemCtx) {
 }
 
 /// Camera input from the editor UI system (needs the world, render assets and the camera).
-pub(crate) fn editor_camera_input(ctx: &egui::Context, viewport: egui::Rect, sys: &mut SystemCtx, selected: &[Entity]) {
+#[doc(hidden)]
+pub fn editor_camera_input(ctx: &egui::Context, viewport: egui::Rect, sys: &mut SystemCtx, selected: &[Entity]) {
     let Some(mut cam) = sys.resources.remove::<EditorCamera>() else {
         return;
     };
