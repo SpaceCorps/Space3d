@@ -107,7 +107,13 @@ jobs:
             room_crash_is_contained a_crash_looping_room_is_closed a_room_crash_during_its_drain_handoff \
             a_stale_copy_rebuilt_after_a_crash
           cargo test --profile server -p space3d-server --test it -- handoff::a_crash
-          cargo test --profile server -p space3d-server --test it -- e2e::
+          cargo test --profile server -p space3d-server --test it -- e2e:: --skip e2e::load_test_smoke
+          # On its own, as nextest runs it (.config/nextest.toml): it holds a real server to a tick
+          # time and a snapshot rate, which the tests beside it would share.
+          cargo test --profile server -p space3d-server --test it -- e2e::load_test_smoke
+        env:
+          # As in the test jobs: shared runners are slower than the machine the gates come from.
+          SPACE3D_PERF_BUDGET_SCALE: "4"
 
   mobile:
     runs-on: macos-latest
