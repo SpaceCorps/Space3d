@@ -6,16 +6,16 @@
 // The engine library comes from artifacts/native (`tools/build-engine.sh native`, on that system) or from
 // SPACE3D_NATIVE; the bundle it is for from SPACE3D_BUNDLE_ID, or from artifacts/references (build-dotnet.sh).
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { about, artifacts, bundleId, compiler, dotnet, filesIn, root } from "./parts.mjs";
 
 /** What each system calls the engine libraries of the player and of the server, and the programs. */
 export const SYSTEMS = {
-  "win-x64": { node: "win32", library: "space3d_dotnet_native.dll", server: "space3d_dotnet_server.dll", exe: ".exe" },
-  "linux-x64": { node: "linux", library: "libspace3d_dotnet_native.so", server: "libspace3d_dotnet_server.so", exe: "" },
-  "osx-arm64": { node: "darwin", library: "libspace3d_dotnet_native.dylib", server: "libspace3d_dotnet_server.dylib", exe: "" },
+  "win-x64": { node: "win32", library: "space3d.dll", server: "space3d_dotnet_server.dll", exe: ".exe" },
+  "linux-x64": { node: "linux", library: "libspace3d.so", server: "libspace3d_dotnet_server.so", exe: "" },
+  "osx-arm64": { node: "darwin", library: "libspace3d.dylib", server: "libspace3d_dotnet_server.dylib", exe: "" },
 };
 
 /**
@@ -26,7 +26,8 @@ export const SYSTEMS = {
 export function program(project, system, { folder, library, from, variable }) {
   const { node, exe } = SYSTEMS[system] ?? fail(`no such system: ${system} (${Object.keys(SYSTEMS).join(", ")})`);
   const name = SYSTEMS[system][library];
-  const engine = process.env[variable] ?? path.join(artifacts, from, name);
+  const runtime = library === "library";
+  const engine = process.env[variable] ?? path.join(artifacts, from, runtime ? "runtime" : "", name);
   if (!process.env[variable] && (node !== process.platform || !existsSync(engine)))
     fail(`the engine library for ${system} is not there: build it on that system (tools/build-engine.sh ${from}), or name it in ${variable}`);
   const bundle = process.env.SPACE3D_BUNDLE_ID ?? (existsSync(path.join(artifacts, "references")) ? bundleId() : undefined);
@@ -36,7 +37,19 @@ export function program(project, system, { folder, library, from, variable }) {
   execFileSync(dotnet, ["publish", path.join(root, "src", project), "-c", "Release", "-r", system, "--self-contained",
     "-p:PublishSingleFile=true", "-p:PublishReadyToRun=true", "-p:DebugType=none", "-o", out, "--nologo"],
     { cwd: root, stdio: "inherit", windowsHide: true });
-  cpSync(engine, path.join(out, name));
+  if (runtime) {
+    // Prebuilt desktop runtimes may dynamically link the matching Rust standard library.
+    const dest = path.join(out, "runtime");
+    mkdirSync(dest);
+    cpSync(engine, path.join(dest, name));
+    const directory = path.dirname(engine);
+    const licenses = path.join(directory, "rust-licenses");
+    if (existsSync(licenses)) cpSync(licenses, path.join(dest, "rust-licenses"), { recursive: true });
+    for (const file of readdirSync(directory)) {
+      if (/^(std-[a-f0-9]+\.dll|libstd-[a-f0-9]+\.(so|dylib))$/.test(file))
+        cpSync(path.join(directory, file), path.join(dest, file));
+    }
+  } else cpSync(engine, path.join(out, name));
   writeFileSync(path.join(out, "bundle.json"), `${JSON.stringify({ id: bundle })}\n`);
   if (exe === "") chmodSync(path.join(out, project), 0o755);
   return out;
