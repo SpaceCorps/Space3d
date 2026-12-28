@@ -22,6 +22,15 @@ fn engine_ticks_while_slow_query_runs() {
     app.init_resource::<Ticks>();
     app.add_system(Stage::FixedUpdate, |ctx| ctx.resources.expect_mut::<Ticks>().0 += 1);
 
+    // A job that keeps the database's one worker busy until the test lets it go, so that the query waits behind it for
+    // as long as the frames below take, however fast the machine is. (It ends by itself after 30 s, so that a frame
+    // that waits for the database fails the test instead of hanging it.)
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let _busy = app
+        .resources
+        .expect::<Db>()
+        .with_connection(move |_| Ok(held.recv_timeout(Duration::from_secs(30)).is_ok()));
+
     // Issue the slow query from a system on the first frame, the way game code would.
     let mut issued = false;
     app.add_system(Stage::Update, move |ctx| {
@@ -38,19 +47,25 @@ fn engine_ticks_while_slow_query_runs() {
     let started = Instant::now();
     let mut frames = 0u64;
     let mut frames_waiting = 0u64;
-    let mut slowest_frame = Duration::ZERO;
-    while !app.resources.contains::<SlowResult>() {
-        let t = Instant::now();
+    let step = |app: &mut App, frames: &mut u64| {
         app.step_ticks(1);
-        slowest_frame = slowest_frame.max(t.elapsed());
-        frames += 1;
+        *frames += 1;
+        std::thread::sleep(Duration::from_millis(1));
+        assert!(started.elapsed() < Duration::from_secs(60), "query never finished");
+    };
+    while frames_waiting < 10 {
+        step(&mut app, &mut frames);
         if app.resources.expect::<DbStatus>().is_ready() {
             frames_waiting += 1;
         }
-        std::thread::sleep(Duration::from_millis(1));
-        assert!(started.elapsed() < Duration::from_secs(60), "query never finished");
     }
-    let query_time = started.elapsed();
+    // The engine ran those frames with the query unanswered, and none of them waited for the database: the worker was
+    // still held when the test let it go.
+    assert!(!app.resources.contains::<SlowResult>(), "a frame waited for the database");
+    assert!(release.send(()).is_ok(), "a frame waited for the database");
+    while !app.resources.contains::<SlowResult>() {
+        step(&mut app, &mut frames);
+    }
 
     assert_eq!(app.resources.expect::<SlowResult>().0, 500_000_500_000);
     assert!(
@@ -61,13 +76,4 @@ fn engine_ticks_while_slow_query_runs() {
     // The simulation advanced one fixed tick per frame the whole time.
     assert_eq!(app.resources.expect::<Ticks>().0, frames);
     assert_eq!(app.resources.expect::<Time>().tick, frames);
-    assert!(
-        frames_waiting >= 3,
-        "expected several frames while the query ran, got {frames_waiting} in {query_time:?}"
-    );
-    // No frame was stalled by the query.
-    assert!(
-        slowest_frame < query_time / 2,
-        "slowest frame {slowest_frame:?} vs query {query_time:?}"
-    );
 }
