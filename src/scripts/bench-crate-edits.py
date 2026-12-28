@@ -29,6 +29,16 @@ EDITOR_HOST = (
     'title: "Space3d Editor".into()', 'title: "Space3d Studio".into()', 'title: "Space3d Author".into()',
 )
 
+SERVER_SETTINGS = [
+    ("server", "config.rs", "server-security", "config.rs",
+     "max_wait: Duration::from_secs(60),", "max_wait: Duration::from_secs(61),", "max_wait: Duration::from_secs(62),"),
+]
+
+BUCKET_TEST = [
+    ("replication", "server/receive.rs", "server-admission", "lib.rs",
+     "TokenBucket::new(10.0, 2.0)", "TokenBucket::new(11.0, 2.0)", "TokenBucket::new(12.0, 2.0)"),
+]
+
 # The two action bridges are exercised by integration tests. Specify the feature
 # set and test binary after the three source values for each case.
 DIRECT_INPUT = [
@@ -163,6 +173,10 @@ if __name__ == "__main__":
                        help="measure workflow generation for game projects")
     group.add_argument("--editor-scene", action="store_const", const=EDITOR_SCENE, dest="cases",
                        help="measure a scene edit and a host edit")
+    group.add_argument("--server-settings", action="store_const", const=SERVER_SETTINGS, dest="cases",
+                       help="change the default queue wait in server settings")
+    group.add_argument("--bucket-test", action="store_const", const=BUCKET_TEST, dest="cases",
+                       help="edit a token bucket unit test")
     group.add_argument("--direct-input", action="store_const", const=DIRECT_INPUT, dest="cases",
                        help="measure graph action support and simulated XR")
     group.add_argument("--jungle-world", action="store_true", help="measure collision tests for a step height edit")
