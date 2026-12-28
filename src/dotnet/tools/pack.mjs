@@ -1,5 +1,5 @@
-// node tools/pack.mjs web|native|player <system>|server <system>|android [abi...]|sums: puts what tools/bundle.sh
-// built into artifacts/bundle. Run that one.
+// node tools/pack.mjs web|native|player <system>|server <system>|android [abi...]|ios|sums: puts what
+// tools/bundle.sh built into artifacts/bundle. Run that one.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -41,7 +41,7 @@ function write(name, bytes) {
   console.log(`${name}: ${bytes.length} bytes, ${Object.keys(files).length} files, sha256 ${sha256(bytes)}`);
 }
 
-/** `template/`: what a new game starts from, in the web part and in the Android part. */
+/** `template/`: what a new game starts from, in the web part and in the parts for phones. */
 function template() {
   const folder = path.join(root, "templates/basic");
   const own = filesIn(folder).filter((name) => !/(^|\/)(bin|obj|space3d)\//.test(name));
@@ -118,6 +118,24 @@ const parts = {
     files["android/bundle.json"] = describe({ ...(id && { id }), system: "android", built: made });
     write("space3d-dotnet-android.zip", zip(files));
   },
+  ios() {
+    // What an iOS app of a game is made from (tools/bundle/ios.props), and the template, so that it is enough alone. The
+    // engine is what `bash tools/build-engine.sh ios` made on a Mac, and it needs no Rust here.
+    const engine = path.join(artifacts, "ios"), framework = "space3d_dotnet_native.xcframework";
+    if (!existsSync(path.join(engine, framework, "Info.plist"))) throw new Error("there is no engine for iOS: run tools/build-engine.sh ios on a Mac");
+    add(`ios/${framework}/`, path.join(engine, framework));
+    const built = path.join(artifacts, "dotnet/bin/Space3d.Hosting.iOS/release");
+    add("ios/", built, ["Space3d.dll", "Space3d.xml", "Space3d.Hosting.dll"]);
+    add("ios/", path.join(root, "tools/bundle"), ["Program.cs"], text);
+    add("ios/", repo, ["LICENSE", "NOTICE"], text);
+    add("", path.join(root, "tools/bundle"), ["ios.props"], text);
+    template();
+    // As in the Android part.
+    const id = process.env.SPACE3D_BUNDLE_ID || (existsSync(references) ? bundleId() : undefined);
+    const made = { rustc: readFileSync(path.join(engine, "rustc.txt"), "utf8").trim(), node: process.version };
+    files["ios/bundle.json"] = describe({ ...(id && { id }), system: "ios", built: made });
+    write("space3d-dotnet-ios.zip", zip(files));
+  },
   server() {
     program("server", "gameserver", "Space3d.Server", (system) => {
       // The Docker image of a game's server is made from the files for Linux, with a folder for its data.
@@ -135,5 +153,5 @@ const parts = {
   },
 };
 const wanted = parts[process.argv[2]];
-if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|player <system>|server <system>|android [abi...]|sums, after tools/bundle.sh built the parts");
+if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|player <system>|server <system>|android [abi...]|ios|sums, after tools/bundle.sh built the parts");
 wanted();

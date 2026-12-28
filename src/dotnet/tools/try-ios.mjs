@@ -1,9 +1,10 @@
 // node tools/try-ios.mjs <app bundle>
-// Gem Hunt's iOS app (src/Space3d.iOS) on a new iPhone simulator of the newest iOS runtime, on a Mac with Xcode:
-// installed and started, until C# says in its log that it ticks, then says it again, and a picture of the screen shows
-// the game: the orange of the ball and the crates, and the red of the gate. The app's output, the system's log of the
-// app, the picture and any crash report go to artifacts/pictures. When the simulator does not come up or take the app,
-// one more is tried, which GitHub's runners need now and then (actions/runner-images#15374).
+// Gem Hunt's iOS app (of the template and the bundle's iOS part, or src/Space3d.iOS) on a new iPhone simulator of the
+// newest iOS runtime, on a Mac with Xcode: installed and started, until C# says in its log that it ticks, then says it
+// again, and a picture of the screen shows the game: the orange of the ball and the crates, and the red of the gate. The
+// app's output, the system's log of the app, the picture and any crash report go to artifacts/pictures. When the
+// simulator does not come up or take the app, one more is tried, which GitHub's runners need now and then
+// (actions/runner-images#15374).
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -17,7 +18,7 @@ if (!process.argv[2]) {
   process.exit(1);
 }
 const app = path.resolve(process.argv[2]);
-const id = "org.spacecorps.space3d.gemhunt";
+const id = execFileSync("plutil", ["-extract", "CFBundleIdentifier", "raw", path.join(app, "Info.plist")], { encoding: "utf8" }).trim();
 const program = path.basename(app, ".app");
 const pictures = path.join(artifacts, "pictures");
 const stdout = path.join(pictures, "ios-stdout.log"), stderr = path.join(pictures, "ios-stderr.log");
@@ -60,8 +61,9 @@ function start() {
   rmSync(stderr, { force: true });
   // .NET's Console goes to NSLog, which writes to stderr too when that is a file; CFLOG_FORCE_STDERR says so again.
   // The simulator opens both files itself and has a /tmp and a /var/folders of its own: the repository must be elsewhere.
+  // With SPACE3D_TICKS the app says about once a second that it ticks, and not only once (tools/bundle/Program.cs).
   const said = simctl(180, ["launch", `--stdout=${stdout}`, `--stderr=${stderr}`, device, id],
-    { SIMCTL_CHILD_CFLOG_FORCE_STDERR: "1" });
+    { SIMCTL_CHILD_CFLOG_FORCE_STDERR: "1", SIMCTL_CHILD_SPACE3D_TICKS: "1" });
   pid = Number(/:\s*(\d+)/.exec(said)?.[1]);
   if (!pid) throw new Error(`no process: ${said}`);
 }

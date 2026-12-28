@@ -1,20 +1,26 @@
 name: C# games on iOS
-# The engine (src/crates/space3d-dotnet-native) as a static library for iPhones and for the simulator, in one
-# XCFramework, and Gem Hunt's app (src/dotnet/src/Space3d.iOS), which links it into its program. The app runs on a
-# simulator, where C# has to say in the log that it ticks and a picture has to show the game. It is built for iPhones
-# too, without a signature, which shows only that it compiles and links: no Apple account and no certificate is used.
+# Games in C# as iOS apps (src/dotnet/tools/bundle/ios.props). The engine (src/crates/space3d-dotnet-native) is built as a
+# static library for iPhones and for the simulator, in one XCFramework, and looked into by
+# src/dotnet/tools/build-engine.sh. Then the iOS part of the bundle is packed, and from that zip alone, without Rust, the
+# game of its template is built as an author does it. The app runs on a simulator, where C# has to say in the log that it
+# ticks and a picture has to show the game. It is built for iPhones too, without a signature, which shows only that it
+# compiles and links: no Apple account and no certificate is used.
 on:
   push:
     branches: [main]
     paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
             "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**",
-            "src/dotnet/src/Space3d.iOS/**", "src/dotnet/templates/basic/**", "src/dotnet/tools/build-engine.sh",
-            "src/dotnet/tools/try-ios.mjs", "src/dotnet/tools/parts.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
+            "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/**", "src/dotnet/tools/build-engine.sh",
+            "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/parts.mjs", "src/dotnet/tools/player.mjs",
+            "src/dotnet/tools/check-app.sh", "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props",
+            "src/dotnet/global.json"]
   pull_request:
     paths: ["src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet-ios.yml",
             "src/dotnet/src/Space3d/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**",
-            "src/dotnet/src/Space3d.iOS/**", "src/dotnet/templates/basic/**", "src/dotnet/tools/build-engine.sh",
-            "src/dotnet/tools/try-ios.mjs", "src/dotnet/tools/parts.mjs", "src/dotnet/Directory.Build.props", "src/dotnet/global.json"]
+            "src/dotnet/templates/basic/**", "src/dotnet/tools/bundle/**", "src/dotnet/tools/build-engine.sh",
+            "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/parts.mjs", "src/dotnet/tools/player.mjs",
+            "src/dotnet/tools/check-app.sh", "src/dotnet/tools/try-ios.mjs", "src/dotnet/Directory.Build.props",
+            "src/dotnet/global.json"]
   workflow_dispatch:
 
 permissions:
@@ -26,9 +32,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The Xcode, and the iOS SDK that the app names. .NET's iOS workload 11.0.101.2 (Microsoft.iOS 27.3) wants Xcode
-  # 27.3, which the runner image has as a release candidate; its newest simulator runtime is iOS 27.2. Should 27.3
-  # leave the image, "27.2" here builds net11.0-ios27.2 with Xcode 27.2.
+  # The Xcode, and the iOS SDK that the apps name. .NET's iOS workload 11.0.101.2 (Microsoft.iOS 27.3) wants Xcode 27.3,
+  # which the runner image has as a release candidate; its newest simulator runtime is iOS 27.2. Should 27.3 leave the
+  # image, take "27.2": here, as the default in src/dotnet/src/Space3d.Hosting.iOS, and as net11.0-ios27.2 in the
+  # template's ios/Game.iOS.csproj.
   XCODE: "27.3"
 
 jobs:
@@ -49,46 +56,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Xcode
         run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" && xcodebuild -version
-      - name: Build the library
+      - name: Build the library, and check its functions and what it needs from the app
         run: bash src/dotnet/tools/build-engine.sh ios
-      - name: Its functions, and what it needs from the app
-        run: |
-          # Every function of the source but Android's, in both libraries.
-          functions=$(grep -rhoE --exclude=android.rs 'extern "C" fn s3d_[a-z0-9_]+' src/crates/space3d-dotnet-native/src | awk '{print $NF}')
-          grep -qx s3d_window <<< "$functions" || { echo "::error::the source was not searched rightly"; exit 1; }
-          missing=0
-          for library in src/dotnet/artifacts/ios/space3d_dotnet_native.xcframework/*/libspace3d_dotnet_native.a; do
-            defined=$(xcrun nm -gjU "$library" 2>/dev/null || true)
-            for name in $functions; do
-              grep -qx "_$name" <<< "$defined" || { echo "::error::$library lacks $name"; missing=1; }
-            done
-            ls -l "$library"
-          done
-
-          # What rustc says each library needs from iOS, the app must link: a missing framework of Objective-C
-          # classes would be missed by the linker, and end the app where it looks for a class.
-          project=src/dotnet/src/Space3d.iOS/Space3d.iOS.csproj
-          frameworks=" $(sed -n 's|.*<Frameworks>\(.*\)</Frameworks>.*|\1|p' "$project") "
-          flags=" $(sed -n 's|.*<LinkerFlags>\(.*\)</LinkerFlags>.*|\1|p' "$project") "
-          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-            needs=$(sed -n 's/.*native-static-libs: //p' "src/dotnet/artifacts/ios/$target.log" | tail -n 1)
-            [ -n "$needs" ] || { echo "::error::no native-static-libs for $target"; exit 1; }
-            echo "$target needs: $needs"
-            framework=
-            for word in $needs; do
-              if [ -n "$framework" ]; then
-                [[ "$frameworks" == *" $word "* ]] || { echo "::error::the app does not link $word.framework"; missing=1; }
-                framework=
-                continue
-              fi
-              case "$word" in
-              -framework) framework=1 ;;
-              -lSystem | -lc | -lm | -lc++ | -lobjc) ;; # clang++, which links the app, or .NET brings these.
-              *) [[ "$flags" == *" $word "* ]] || { echo "::error::the app does not link $word"; missing=1; } ;;
-              esac
-            done
-          done
-          [ "$missing" = 0 ]
       - uses: actions/upload-artifact@v7
         with:
           name: space3d-dotnet-native-ios
@@ -96,6 +65,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The iOS part as a release has it (space3d-dotnet-ios.zip), with the library of `library`; then what an author does,
+  # on a Mac without Rust: the zip, .NET with its iOS workload, and Xcode. One job, so that no third Mac is waited for.
   app:
     needs: library
     runs-on: xcode-27
@@ -107,6 +78,7 @@ jobs:
       run:
         shell: bash
     steps:
+      # For the zip and the scripts that check the app; the game is made from the zip, outside the checkout.
       - uses: actions/checkout@v7
       # The action gives up at the first time-out or reset of GitHub's API, which these Macs have now and then, and the
       # library takes a quarter of an hour to build: so a second try, a minute later.
@@ -130,51 +102,56 @@ jobs:
       - name: Xcode
         run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" && xcodebuild -version
       - name: The .NET workload for iOS
-        id: workload
         working-directory: src/dotnet
         run: dotnet workload install ios --version 11.0.101.2
-      - name: The app for the simulator
+      - name: Space3d.Hosting and the zip
         working-directory: src/dotnet
-        run: dotnet build src/Space3d.iOS -c Release -p:RuntimeIdentifier=iossimulator-arm64 -p:Space3dIosVersion="$XCODE"
+        run: dotnet build src/Space3d.Hosting.iOS -c Release -p:Space3dIosVersion="$XCODE" && node tools/pack.mjs ios
+      # The runner has Rust, which an author needs none of.
+      - name: No Rust from here on
+        run: |
+          PATH=$(tr ':' '\n' <<< "$PATH" | while read -r folder; do
+            [ -x "$folder/cargo" ] || [ -x "$folder/rustc" ] || [ -x "$folder/rustup" ] || echo "$folder"
+          done | paste -sd: -)
+          echo "PATH=$PATH" >> "$GITHUB_ENV"
+      - name: A new game, from the zip alone
+        id: game
+        run: |
+          for tool in cargo rustc rustup; do
+            if command -v "$tool"; then echo "::error::$tool is still on PATH"; exit 1; fi
+          done
+          ls -l src/dotnet/artifacts/bundle/space3d-dotnet-ios.zip
+          mkdir -p "$RUNNER_TEMP/my-game/space3d"
+          unzip -q src/dotnet/artifacts/bundle/space3d-dotnet-ios.zip -d "$RUNNER_TEMP/my-game/space3d"
+          # So that .NET takes the SDK of the workload above; the zip brings none of this.
+          cp src/dotnet/global.json "$RUNNER_TEMP/"
+          cp -r "$RUNNER_TEMP/my-game/space3d/template/." "$RUNNER_TEMP/my-game/"
+      - name: Its app for the simulator
+        run: cd "$RUNNER_TEMP/my-game" && dotnet build ios -c Release -p:RuntimeIdentifier=iossimulator-arm64
       - name: Play it on a simulator
         timeout-minutes: 45
         run: |
-          node src/dotnet/tools/try-ios.mjs "$(find src/dotnet/artifacts/dotnet/bin/Space3d.iOS -type d -name '*.app' -path '*iossimulator*' | sed -n 1p)"
-      # The last two steps run when the simulator's ones failed too, but not when there is nothing to build with: they
-      # would only bury the reason.
-      - name: The app for iPhones, unsigned
-        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
-        working-directory: src/dotnet
-        run: >-
-          dotnet build src/Space3d.iOS -c Release -p:RuntimeIdentifier=ios-arm64 -p:Space3dIosVersion="$XCODE"
-          -p:EnableCodeSigning=false
+          node src/dotnet/tools/try-ios.mjs "$(find "$RUNNER_TEMP/my-game/ios/bin" -type d -name '*.app' -path '*iossimulator*' | sed -n 1p)"
+      # The last two steps run when the simulator's ones failed too, but not when there is no game to build: they would
+      # only bury the reason.
+      - name: Its app for iPhones, unsigned
+        if: ${{ !cancelled() && steps.game.outcome == 'success' }}
+        run: cd "$RUNNER_TEMP/my-game" && dotnet build ios -c Release -p:RuntimeIdentifier=ios-arm64 -p:EnableCodeSigning=false
       - name: Both apps export what C# calls, and their sizes
-        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.game.outcome == 'success' }}
         run: |
-          # .NET looks these up by name in the running program ("__Internal"): the linker must keep them, and the
-          # build of an iPhone app, which strips its program, too.
-          imports=$(grep -oE ' s3d_[a-z0-9_]+\(' src/dotnet/src/Space3d.Hosting/Native.cs | tr -d ' (')
-          grep -qx s3d_window <<< "$imports" || { echo "::error::Native.cs was not searched rightly"; exit 1; }
-          built() { find src/dotnet/artifacts/dotnet/bin/Space3d.iOS -type d -name '*.app' -path "$1" | sed -n 1p; }
-          simulator=$(built '*iossimulator*')
-          iphone=$(built '*ios-arm64*')
-          missing=0
-          [ -n "$simulator" ] || { echo "::error::no app for the simulator"; missing=1; }
-          [ -n "$iphone" ] || { echo "::error::no app for iPhones"; missing=1; }
-          for app in $simulator $iphone; do
-            program=$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")
-            exports=$(xcrun dyld_info -exports "$program")
-            for name in $imports; do
-              grep -qw "_$name" <<< "$exports" || { echo "::error::$app does not export $name"; missing=1; }
-            done
-            du -sh "$app"
-            ls -l "$program"
-          done
-          [ "$missing" = 0 ]
+          built() { find "$RUNNER_TEMP/my-game/ios/bin" -type d -name '*.app' -path "$1" | sed -n 1p; }
+          bash src/dotnet/tools/check-app.sh "$(built '*iossimulator*')" "$(built '*ios-arm64*')"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: space3d-ios-pictures
           path: src/dotnet/artifacts/pictures
           if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.game.outcome == 'success' }}
+        with:
+          name: space3d-dotnet-ios
+          path: src/dotnet/artifacts/bundle/space3d-dotnet-ios.zip
           retention-days: 7
