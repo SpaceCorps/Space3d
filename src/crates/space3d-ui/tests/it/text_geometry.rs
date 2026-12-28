@@ -102,3 +102,80 @@ fn label_cpu() {
         );
     }
 }
+
+#[test]
+fn colored_glyphs_backgrounds_and_rotated_rows_keep_their_ink() {
+    use egui::epaint::text::{LayoutJob, TextFormat};
+    use std::sync::Arc;
+
+    let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+    let mut fonts = fonts.with_pixels_per_point(1.0);
+    for (emoji, background, angle) in [
+        (true, Color32::TRANSPARENT, 0.0),
+        (false, Color32::BLUE, 0.0),
+        (false, Color32::TRANSPARENT, 0.31),
+    ] {
+        let mut draw = |reference| {
+            let ink = Color32::from_rgba_unmultiplied(12, 72, 152, 166);
+            let mut format = TextFormat::simple(FontId::proportional(14.0), if reference { ink } else { Color32::RED });
+            format.background = background;
+            let mut galley = fonts.layout_job(LayoutJob::single_section("A B\nC".to_owned(), format));
+            if emoji {
+                // Mark a visible glyph after a space, without depending on an installed emoji font.
+                let first = &mut Arc::make_mut(&mut galley).rows[0];
+                Arc::make_mut(&mut first.row).glyphs[2].is_color = true;
+            }
+            let mut text = TextShape::new(pos2(32.25, 82.5), galley, Color32::WHITE).with_opacity_factor(0.7);
+            text.angle = angle;
+            if !reference {
+                text.override_text_color = Some(ink);
+            }
+            mesh(vec![ClippedShape::new(Rect::EVERYTHING, text)], 1.0)
+        };
+        let actual = draw(false);
+        if emoji {
+            assert!(
+                actual
+                    .vertices
+                    .iter()
+                    .any(|v| v.color == Color32::from_white_alpha(166).gamma_multiply(0.7))
+            );
+        }
+        check(actual, draw(true));
+    }
+}
+
+/// Compare batch reservation with one-at-a-time tessellation. Interleave
+/// different scissors, geometry, a layer transform and fully clipped labels.
+#[test]
+fn reserving_runs_never_changes_mesh_boundaries_or_draw_order() {
+    let mut shapes = labels(200, true, false, 1.25);
+    for (i, item) in shapes.iter_mut().enumerate() {
+        if i < 40 {
+            item.clip_rect = Rect::from_min_size(pos2(0.0, 1024.0), vec2(256.0, 24.0));
+        } else if i % 53 == 0 {
+            item.shape = egui::Shape::circle_filled(pos2(55.0, 12.0), 4.0, Color32::BLUE);
+        } else if i % 79 == 0 {
+            item.clip_rect = Rect::from_min_size(pos2(200.0, 0.0), vec2(800.0, 1080.0));
+        } else if i % 7 == 0 {
+            item.transform_after_tessellation = egui::emath::TSTransform::from_translation(vec2(1.25, 2.75));
+        }
+    }
+    let tess = || Tessellator::new(1.25, Default::default(), [2048, 1024], vec![]);
+    let mut slow = tess();
+    let mut expected = Vec::new();
+    for shape in shapes.iter().cloned() {
+        slow.tessellate_clipped_shape(shape, &mut expected);
+    }
+    expected.retain(|p| matches!(&p.primitive, Primitive::Mesh(m) if !m.is_empty()));
+    let actual = tess().tessellate_shapes(shapes);
+    assert_eq!(actual.len(), expected.len());
+    assert!(actual.len() > 1);
+    for (a, b) in actual.into_iter().zip(expected) {
+        assert_eq!(a.clip_rect, b.clip_rect);
+        let (Primitive::Mesh(a), Primitive::Mesh(b)) = (a.primitive, b.primitive) else {
+            panic!("expected meshes")
+        };
+        check(a, b);
+    }
+}

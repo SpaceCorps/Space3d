@@ -8,7 +8,7 @@ through `[patch.crates-io]` in the root `Cargo.toml`. They are not workspace mem
 
 | crate | what Space3d changes | patch |
 |---|---|---|
-| [`epaint`](epaint) | kinsoku (禁則処理) line breaking for Chinese and Japanese, and three rules of Unicode line breaking (UAX #14) for every script: no break before a no-break space, none after an ASCII opening bracket, none on either side of a word joiner | [`epaint.kinsoku.patch`](epaint.kinsoku.patch) |
+| [`epaint`](epaint) | kinsoku (禁則処理) line breaking for Chinese and Japanese, and three rules of Unicode line breaking (UAX #14) for every script: no break before a no-break space, none after an ASCII opening bracket, none on either side of a word joiner. Also reserves label mesh storage and speeds up single-color text shadows | [`epaint.kinsoku.patch`](epaint.kinsoku.patch) |
 
 ## epaint: kinsoku line breaking (and three UAX #14 rules)
 
@@ -78,6 +78,20 @@ that games don't maintain a copy. It was reviewed and rewritten as a self-contai
 `font.rs` (egui's `is_cjk_break_allowed` list) is untouched: kinsoku's list is a superset. The
 rules' revision is `kinsoku::VERSION` (5 with the word-joiner rule; 4 with the other two UAX #14
 rules; 3 before).
+
+### Label mesh storage and text colors
+
+The epaint patch also handles consecutive labels in `src/tessellator.rs`. A
+short look ahead reserves vertex and index storage for runs of single-line
+text on the same layer. The estimate is bounded to 100,000 vertices and
+150,000 indices. Each shape still gets its own clip and transform.
+
+For an unrotated row of monochrome glyphs with an override color and no
+underline, the tessellator can apply opacity once for the row. The positions,
+UVs, clipping, indices and draw order stay the same. Decorated rows and color
+glyphs still use the per-vertex path. Run the mesh comparisons with
+`cargo test -p space3d-ui --test it -- text_geometry::`. The ignored
+`text_geometry::label_cpu` benchmark measures plain and outlined labels.
 
 ### The rules
 
