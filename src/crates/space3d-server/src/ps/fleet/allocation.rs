@@ -141,7 +141,7 @@ impl FleetRegistry {
     }
 
     /// An open room of `mode` with `seats` free (backfill; quick play takes [`Self::open_drop_in_room`]): the fullest
-    /// one that still fits, on an allocatable server. Reserves the seats.
+    /// one that still fits, on an allocatable server. Reserves the seats. A lobby's room is its members' alone.
     pub fn open_room(
         &mut self,
         mode: &str,
@@ -161,7 +161,7 @@ impl FleetRegistry {
         now_ms: i64,
         reserve_ms: i64,
     ) -> Option<(ServerRecord, RoomSpec)> {
-        self.open_room_where(mode, build, seats, now_ms, reserve_ms, |_| true)
+        self.open_room_where(mode, build, seats, now_ms, reserve_ms, |spec| !spec.is_lobby())
     }
 
     /// [`Self::open_room_for`] among the rooms without teams, which are the ones quick play may join: a room with

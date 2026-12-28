@@ -39,6 +39,7 @@ public sealed class ArenaRoom : NetRoom
             at = new Vector3(TeamOf(player) == 0 ? -4 : 4, 0.5f, 0);
             Log.Info($"arena: {player.Name} is on team {TeamOf(player)} of a {Mode}");
         }
+        if (FromLobby) Log.Info($"arena: {player.Name} came by a lobby");
         var thing = Spawn("assets/player.ron", at, owner: player);
         Set(thing, new Score());
         things[player.Id] = thing;
