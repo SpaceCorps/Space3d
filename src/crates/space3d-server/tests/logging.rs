@@ -149,14 +149,20 @@ fn room_spans_on_shards_stay_one_tick_long_in_text_logs() {
                 None,
             )
             .expect("room created");
-        // About 30 ticks on the shard thread, then close the room (logged inside its span).
+        // Some ticks on the shard thread, then close the room (logged inside its span).
         let pump = |server: &mut space3d_core::App, until: Instant| {
             while Instant::now() < until {
                 server.update(Duration::from_millis(5));
                 std::thread::sleep(Duration::from_millis(5));
             }
         };
-        pump(&mut server, Instant::now() + Duration::from_millis(500));
+        // Wait for the ticks themselves: a loaded machine builds the room late and ticks it
+        // slowly, so no fixed pause is enough. (The deadline only catches a hang.)
+        let end = Instant::now() + Duration::from_secs(30);
+        while handle.status().tick < 10 {
+            assert!(Instant::now() < end, "the room ran on its shard: {:?}", handle.status());
+            pump(&mut server, Instant::now() + Duration::from_millis(20));
+        }
         handle
             .command(RoomCommand::Close {
                 reason: "test over".into(),

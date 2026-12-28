@@ -7,7 +7,7 @@
 //! [`crate::panics_are_isolated`].
 
 use crate::files::{IoJobs, sanitize_file_name, write_file_with};
-use crate::sub_app::{LiveView, panic_message, panics_are_isolated};
+use crate::sub_app::{DriverWork, LiveView, panic_message, panics_are_isolated};
 use crate::widgets::{fill_drag, fill_slider, panel_frame, panel_title, property, section, visible_scroll_bars};
 use space3d_core::{App, Plugin, Stage, SystemCtx, Time};
 use space3d_platform::InputPlugin;
@@ -122,6 +122,9 @@ pub struct StorybookViewer {
     /// Tick count of "Step N".
     pub step_count: u64,
     view: Option<LiveView>,
+    /// What closed views still have running (see [`DriverWork`]): browsing never waits for it;
+    /// dropping the viewer does.
+    retired: Vec<DriverWork>,
     dirty: bool,
     since_build: f64,
     pending_steps: u64,
@@ -153,6 +156,7 @@ impl StorybookViewer {
             playing: true,
             step_count: 10,
             view: None,
+            retired: Vec::new(),
             dirty: false,
             since_build: 0.0,
             pending_steps: 0,
@@ -184,9 +188,14 @@ impl StorybookViewer {
         self.knobs = story.default_knobs();
         self.selected = Some(id.to_owned());
         self.dirty = true;
-        self.view = None;
+        self.close_view();
         self.pending_steps = 0;
         true
+    }
+
+    fn close_view(&mut self) {
+        let work = self.view.take().map(LiveView::into_driver_work);
+        self.retired.extend(work);
     }
 
     /// Selected story.
@@ -224,8 +233,8 @@ impl StorybookViewer {
         self.dirty = false;
         self.since_build = 0.0;
         self.pending_steps = 0;
+        self.close_view();
         let Some(story) = self.selected().cloned() else {
-            self.view = None;
             return;
         };
         match build_story_app(&story, &self.knobs) {
@@ -233,10 +242,7 @@ impl StorybookViewer {
                 self.view = Some(LiveView::new(app, story.size.0, story.size.1));
                 self.status = format!("{} · {} warm-up ticks", story.id, story.ticks);
             }
-            Err(e) => {
-                self.view = None;
-                self.status = e;
-            }
+            Err(e) => self.status = e,
         }
     }
 
@@ -305,6 +311,7 @@ impl StorybookViewer {
         for (_, r) in self.writes.poll() {
             self.status = r.unwrap_or_else(|e| e);
         }
+        self.retired.retain_mut(DriverWork::is_pending);
         self.since_build += dt.as_secs_f64();
         if self.dirty && (!pointer_down || self.since_build > 0.35) {
             self.rebuild();
@@ -639,12 +646,26 @@ mod tests {
         v.set_knob("start", KnobValue::Int(1000));
         assert_eq!(v.knobs().i64("start"), 100, "clamped to the knob range");
         v.rebuild();
+        // Let the story's renderer arrive first, or be refused (a runner without a GPU): the
+        // steps must run either way, and the test must not depend on which of the two it meets
+        // halfway through them.
+        let ctx = egui::Context::default();
+        v.set_playing(false);
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while v
+            .view()
+            .is_some_and(|view| view.error().is_none() && !view.has_renderer())
+        {
+            assert!(std::time::Instant::now() < end, "no renderer and no refusal");
+            v.frame(&ctx, Duration::from_millis(16), false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        v.set_playing(true);
         // Steps run over the following frames (non-blocking), exactly `n` ticks in total.
         v.step(2);
         v.step(40);
         assert!(!v.playing);
         assert_eq!(v.story_tick(), Some(3), "nothing ran yet");
-        let ctx = egui::Context::default();
         for _ in 0..200 {
             if v.pending_steps() == 0 {
                 break;

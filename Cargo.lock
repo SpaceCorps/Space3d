@@ -6831,6 +6831,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "space3d-tasks-tests"
+version = "0.2.0"
+dependencies = [
+ "space3d-tasks",
+]
+
+[[package]]
 name = "space3d-test"
 version = "0.3.0"
 dependencies = [
