@@ -83,8 +83,21 @@ jobs:
           rustup toolchain install "$channel" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
           python3 src/scripts/test_runtime.py
-      - run: bash src/dotnet/tools/bundle.sh ${{ matrix.part }}
+      - name: Package the checked out release
+        env:
+          # Also applies to past tags whose manifest reader uses the Windows default encoding.
+          PYTHONUTF8: "1"
         shell: bash
+        run: |
+          set -eu
+          if [[ -n "${{ matrix.container }}" ]]; then
+            # The runner owns this bind mount. Git inside the container resolves its physical path.
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory
+            GIT_CONFIG_VALUE_0=$(pwd -P)
+            export GIT_CONFIG_VALUE_0
+          fi
+          git rev-parse --verify HEAD
+          bash src/dotnet/tools/bundle.sh "${{ matrix.part }}"
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-${{ matrix.part }}-${{ runner.os }}
