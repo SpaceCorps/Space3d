@@ -379,6 +379,12 @@ fn an_earlier_capture_in_the_same_millisecond_does_not_complete_the_handoff() {
     while r.store.stored().is_none() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
+    // The room's upload of it has to end too: while it is pending, the next capture waits behind it, and the freeze
+    // drops what waits.
+    assert!(
+        r.tick_until(500, |r| !r.app.resources.expect::<RoomRuntime>().uploading()),
+        "the drain tick's upload ends"
+    );
     r.tick(17);
     r.commands.send(RoomCommand::Checkpoint).unwrap();
     r.tick(17);
