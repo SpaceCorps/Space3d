@@ -123,6 +123,8 @@ pub mod pipeline_cache {
 
 use space3d_core::{App, ImageData, Plugin, Stage, SystemCtx};
 
+pub mod lightmap;
+
 /// Registers render resources and the `Stage::Render` system.
 ///
 /// The [`Renderer`] itself is inserted separately: by the platform runner once a window
