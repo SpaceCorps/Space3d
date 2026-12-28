@@ -23,11 +23,21 @@ if (parent !== window) setInterval(() => parent.postMessage({ space3d: "alive" }
 
 const asked = new URLSearchParams(location.search);
 const game = new URL(asked.get("game") ?? "game/", location.href);
-const bytes = async (path) => {
-  const answer = await fetch(new URL(path, game));
-  if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
-  return new Uint8Array(await answer.arrayBuffer());
+// The dll of a game runs with all that the page's origin keeps, a player's account among it. So neither a link nor a
+// game.json makes the page take a file of a game from another origin.
+const own = (url) => {
+  if (new URL(url).origin !== location.origin) throw new Error(`${url} is of another origin than this page, which plays only a game of its own.`);
+  return url;
 };
+/** The answer for a file of the game. */
+const get = async (path) => {
+  const answer = await fetch(own(new URL(path, game)));
+  // A redirect may have led away. (`mode: "same-origin"` would not do: a sandboxed frame has no origin of its own.)
+  if (answer.redirected) own(answer.url);
+  if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
+  return answer;
+};
+const bytes = async (path) => new Uint8Array(await (await get(path)).arrayBuffer());
 const have = new Map();
 
 /** Fetch what is new in this build, then start the game. */
