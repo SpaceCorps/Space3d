@@ -25,6 +25,7 @@ space3d-core.workspace = true
 space3d-server-load.workspace = true
 space3d-server-ops.workspace = true
 space3d-server-security.workspace = true
+space3d-server-transport.workspace = true
 space3d-tasks.workspace = true
 space3d-net.workspace = true
 space3d-db.workspace = true

@@ -107,6 +107,7 @@ space3d-server-load = { path = "src/crates/space3d-server-load" }
 space3d-server-ops = { path = "src/crates/space3d-server-ops" }
 space3d-server-admission = { path = "src/crates/space3d-server-admission" }
 space3d-server-security = { path = "src/crates/space3d-server-security", default-features = false }
+space3d-server-transport = { path = "src/crates/space3d-server-transport" }
 space3d-story-data = { path = "src/crates/space3d-story-data" }
 space3d-particle-data = { path = "src/crates/space3d-particle-data" }
 space3d-particle-sim = { path = "src/crates/space3d-particle-sim" }

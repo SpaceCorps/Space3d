@@ -7,6 +7,9 @@ send state. This guide covers how to run it, deploy it, configure it and scale i
 - **Design and internals:** [`src/docs/design/game-server.md`](design/game-server.md).
 - **Crates:**
   - `space3d-server` is native only: the process, the game server and the player service.
+  - `space3d-server-transport` owns the native WebSocket adapter, connection checks and game
+    callbacks. Existing imports through `space3d_server::game` and `space3d_server::gs` still work.
+    Run `cargo test --locked -p space3d-server-transport --lib` to test admission in isolation.
   - `space3d-replication` is shared by server and client, and compiles for `wasm32`: protocol,
     replication, prediction and interpolation.
 - **Example:** `src/examples/multiplayer_arena` is the smallest complete game.
