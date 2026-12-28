@@ -643,15 +643,16 @@ What it can offer depends on how your players sign in:
   password, then `DELETE /v1/me` with the access token. Put the page's origin in
   `player_service.cors_origins`.
 
-To delete an account on request (the admin address is private, see above):
+To delete an account on request (the admin address is private, see above), find its id and
+delete it:
 
 ```bash
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9090/admin/v1/players?q=Ann"   # name or username starts so
 curl -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9090/admin/v1/players/0123456789abcdef
 ```
 
-The id is 16 hex digits: `Net.Me.Id` in a room (a game can show it to its player, as
-`$"{Net.Me?.Id:x16}"`), the `player_id` of a leaderboard row, or the account in `db_path`
-(`SELECT printf('%016x', id), display_name, username FROM accounts`).
+The id is 16 hex digits. A player may also give it to you: it is `Net.Me.Id` in a room (a game
+can show it, as `$"{Net.Me?.Id:x16}"`) and the `player_id` of their leaderboard rows.
 
 ---
 
