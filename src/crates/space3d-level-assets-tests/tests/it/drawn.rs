@@ -1,7 +1,7 @@
 //! What a camera sees. Without a GPU this test skips itself, as the engine's other pictures do.
 
 use crate::files::{GREEN, obj, png};
-use crate::game::{Folder, file, picture};
+use crate::game::{Folder, Gate, file, picture};
 use space3d_assets::AssetServer;
 use space3d_core::ImageData;
 use space3d_core::Transform;
@@ -30,11 +30,12 @@ fn a_camera_sees_nothing_and_then_the_model() {
         eprintln!("skipped: no GPU");
         return;
     }
+    let gate = Gate::default();
     let folder = Folder::default()
         .with("house.obj", obj(Some("house.mtl")))
         .with("house.mtl", GREEN)
         .with("wood.png", png(2))
-        .slow(std::time::Duration::from_millis(100));
+        .held(gate.clone());
     app.app_mut().insert_resource(AssetServer::new(folder));
     app.app_mut().add_plugin(LevelAssetsPlugin::default());
     app.app_mut().insert_resource(AmbientLight {
@@ -53,6 +54,7 @@ fn a_camera_sees_nothing_and_then_the_model() {
         .spawn((Transform::IDENTITY, file("assets/house.obj")));
     app.step();
     assert!(app.screenshot().unwrap() == empty, "nothing until it is there");
+    gate.open();
     let settle = |app: &mut TestApp| {
         while app.resource::<LevelAssets>().is_loading() {
             std::thread::sleep(std::time::Duration::from_millis(5));

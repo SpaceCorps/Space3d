@@ -7,15 +7,34 @@ use space3d_core::{App, Parent, Transform};
 use space3d_level::MeshSource;
 use space3d_level_assets::{LevelAssets, LevelAssetsPlugin, ModelPart};
 use space3d_render::{Material, Mesh3d, RenderAssets};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Files in memory that take a while, and which of them were read.
+/// Keeps the reads of a [`Folder`] waiting until it is opened.
+#[derive(Clone, Default)]
+pub struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    pub fn open(&self) {
+        *self.0.0.lock().unwrap() = true;
+        self.0.1.notify_all();
+    }
+
+    /// Ends after 30 s without the gate too: a test that never opens it fails instead of hanging.
+    fn wait(&self) {
+        let (open, opened) = &*self.0;
+        let _ = opened
+            .wait_timeout_while(open.lock().unwrap(), Duration::from_secs(30), |open| !*open)
+            .unwrap();
+    }
+}
+
+/// Files in memory, and which of them were read.
 #[derive(Clone, Default)]
 pub struct Folder {
     files: MemorySource,
     pub read: Arc<Mutex<Vec<String>>>,
-    delay: Duration,
+    gate: Option<Gate>,
 }
 
 impl Folder {
@@ -24,8 +43,9 @@ impl Folder {
         self
     }
 
-    pub fn slow(mut self, delay: Duration) -> Self {
-        self.delay = delay;
+    /// No file is read until `gate` is opened.
+    pub fn held(mut self, gate: Gate) -> Self {
+        self.gate = Some(gate);
         self
     }
 
@@ -41,9 +61,11 @@ impl Folder {
 impl AssetSource for Folder {
     fn read(&self, path: &AssetPath) -> BoxedFuture<Result<Vec<u8>, AssetError>> {
         self.read.lock().unwrap().push(path.path().to_owned());
-        let (read, delay) = (self.files.read(path), self.delay);
+        let (read, gate) = (self.files.read(path), self.gate.clone());
         Box::pin(async move {
-            std::thread::sleep(delay);
+            if let Some(gate) = gate {
+                gate.wait();
+            }
             read.await
         })
     }
