@@ -3,6 +3,9 @@
 //! The engine runs its own loop on the thread that calls [`run`]: macOS wants the program's first thread, and
 //! Windows wants it too, as a single-threaded apartment. At the start of every frame it asks the [`Shell`] what
 //! it wants. With `SPACE3D_HEADLESS` there is no window and the same loop draws offscreen.
+//!
+//! On a phone a finger is the mouse too, and the UI stays clear of the camera's cutout, at the size the phone
+//! gives text.
 #![cfg(not(target_arch = "wasm32"))]
 
 use space3d::core::{AppExit, SystemCtx};
@@ -14,6 +17,11 @@ use space3d_dotnet_host::{Bridge, BridgePlugin, Rules, press};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+/// An app on a phone or a tablet.
+const PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+/// The shorter side of a phone's screen in the points of the UI: about what Android and iOS call it.
+const PHONE_POINTS: f32 = 420.0;
 
 /// The program around the game.
 pub trait Shell: Send + 'static {
@@ -50,8 +58,15 @@ struct Message(String);
 pub fn new(title: &str, rules: impl Rules, before: impl FnOnce(&mut App)) -> App {
     let mut plugins = DefaultPlugins::new().window(WindowPlugin {
         title: title.into(),
+        touch_as_mouse: PHONE,
         ..WindowPlugin::default()
     });
+    if let Some(ui) = plugins.ui.as_mut().filter(|_| PHONE) {
+        ui.inside_safe_area = true;
+        ui.short_side_points = Some(PHONE_POINTS);
+        // A tablet has the room: the size its system asks for, not a phone's made large.
+        ui.short_side_only_shrinks = true;
+    }
     if let Some(assets) = &mut plugins.assets {
         // The files come from the shell, never from a folder that happens to be there.
         assets.hot_reload = false;
@@ -94,7 +109,9 @@ fn ask(ctx: &mut SystemCtx, shell: &mut impl Shell, mail: &mut Mail) {
     let bridge = ctx.resources.expect_mut::<Bridge>();
     mail.ticks = bridge.ticks();
     mail.problems.extend(bridge.problems.drain(..));
-    if !shell.frame(mail) {
+    // An iPhone app does not close itself: iOS ignores the request and the picture would stand still.
+    let quit = std::mem::take(&mut bridge.quit) && !cfg!(target_os = "ios");
+    if !shell.frame(mail) || quit {
         ctx.send(AppExit);
     }
     let bridge = ctx.resources.expect_mut::<Bridge>();

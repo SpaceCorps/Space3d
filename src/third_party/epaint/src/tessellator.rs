@@ -1435,6 +1435,34 @@ pub struct Tessellator {
     scratchpad_path: Path,
 }
 
+// Space3d: outlined labels arrive in long runs on one layer. Estimate storage
+// once per run instead of repeatedly reallocating and copying the growing mesh.
+// Only capacity changes. Each shape still gets its own transform and clip test.
+fn reserve_label_run(mesh: &mut Mesh, clip: Rect, pending: &[ClippedShape]) -> usize {
+    let (mut count, mut vertices, mut indices) = (0, 0, 0);
+    for next in pending {
+        let Shape::Text(label) = &next.shape else {
+            break;
+        };
+        // Bound speculative space to about 2.5 MiB even for clipped labels.
+        if next.clip_rect != clip
+            || label.galley.rows.len() != 1
+            || label.galley.num_vertices > 100_000 - vertices
+            || label.galley.num_indices > 150_000 - indices
+        {
+            break;
+        }
+        vertices += label.galley.num_vertices;
+        indices += label.galley.num_indices;
+        count += 1;
+    }
+    if count >= 16 {
+        mesh.vertices.reserve(vertices);
+        mesh.indices.reserve(indices);
+    }
+    count
+}
+
 impl Tessellator {
     /// Create a new [`Tessellator`].
     ///
@@ -2330,6 +2358,27 @@ impl Tessellator {
                     .map(|index| index + index_offset),
             );
 
+            // Space3d: a plain text shadow has one ink for the whole row.
+            // Keep the general path for color emoji, decorations and rotation.
+            if let Some(mut color) = *override_text_color
+                && *angle == 0.0
+                && *underline == Stroke::NONE
+                && !row_has_color_glyphs
+                && row.visuals.glyph_vertex_range == (0..row.visuals.mesh.vertices.len())
+            {
+                if *opacity_factor < 1.0 {
+                    color = color.gamma_multiply(*opacity_factor);
+                }
+                debug_assert!(color != Color32::PLACEHOLDER);
+                out.vertices
+                    .extend(row.visuals.mesh.vertices.iter().map(|v| Vertex {
+                        pos: final_row_pos + v.pos.to_vec2(),
+                        uv: (v.uv.to_vec2() * uv_normalizer).to_pos2(),
+                        color,
+                    }));
+                continue;
+            }
+
             out.vertices.extend(
                 row.visuals
                     .mesh
@@ -2501,8 +2550,24 @@ impl Tessellator {
 
         {
             profiling::scope!("tessellate");
-            for clipped_shape in shapes {
+            let mut shapes = shapes.into_iter();
+            let mut reserved = 0;
+            while let Some(clipped_shape) = shapes.next() {
+                let text = matches!(clipped_shape.shape, Shape::Text(_));
                 self.tessellate_clipped_shape(clipped_shape, &mut clipped_primitives);
+                if reserved > 0 {
+                    reserved -= 1;
+                } else if text
+                    && shapes.len() >= 16
+                    && let Some(ClippedPrimitive {
+                        clip_rect,
+                        primitive: Primitive::Mesh(mesh),
+                    }) = clipped_primitives.last_mut()
+                    && !mesh.is_empty()
+                    && mesh.texture_id == TextureId::default()
+                {
+                    reserved = reserve_label_run(mesh, *clip_rect, shapes.as_slice());
+                }
             }
         }
 

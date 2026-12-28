@@ -340,13 +340,19 @@ fn screen_info(sys: &SystemCtx, settings: &UiPlugin) -> ([u32; 2], f32, bool, us
         (None, Some(w)) => [w.physical_size.x, w.physical_size.y],
         (None, None) => [settings.fallback_size.0, settings.fallback_size.1],
     };
+    let own = window.map_or(1.0, |w| w.scale_factor as f32);
     let native_ppp = settings
         .pixels_per_point
         .or_else(|| {
             let points = settings.short_side_points.filter(|p| *p > 0.0)?;
-            Some((size[0].min(size[1]) as f32 / points).max(1.0))
+            let by_side = (size[0].min(size[1]) as f32 / points).max(1.0);
+            Some(if settings.short_side_only_shrinks {
+                by_side.min(own.max(1.0))
+            } else {
+                by_side
+            })
         })
-        .unwrap_or_else(|| window.map_or(1.0, |w| w.scale_factor as f32))
+        .unwrap_or(own)
         .max(0.1);
     let focused = window.is_none_or(|w| w.focused);
     let max_texture_side = renderer.map_or(2048, |r| r.device().limits().max_texture_dimension_2d as usize);
@@ -566,7 +572,14 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
         pixels_per_point: ppp,
     };
     let natives = crate::textures::resolve_native_views(sys.resources);
-    crate::overlay::lock(overlay).set_frame(primitives, ppp, output.textures_delta, natives);
+    {
+        let mut ui = crate::overlay::lock(overlay);
+        ui.base_vertex = sys
+            .resources
+            .get::<Renderer>()
+            .is_some_and(|r| r.capabilities().base_vertex);
+        ui.set_frame(primitives, ppp, output.textures_delta, natives);
+    }
     if cursor_changed && let Some(window_cursor) = sys.resources.get_mut::<space3d_platform::WindowCursor>() {
         window_cursor.icon = winit_cursor(new_cursor);
         if let Some(e) = sys.resources.get_mut::<EguiContext>() {

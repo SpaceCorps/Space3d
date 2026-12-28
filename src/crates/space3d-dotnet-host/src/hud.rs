@@ -1,8 +1,9 @@
-//! Texts that stay on the screen until C# changes them.
+//! Texts that stay on the screen until C# changes them, and the buttons of C#, drawn over them.
 
 use crate::Bridge;
 use space3d::core::SystemCtx;
 use space3d::ui::egui;
+use space3d_dotnet_buttons::{GAP, SIZE};
 use space3d_dotnet_wire as wire;
 
 /// One text.
@@ -31,7 +32,11 @@ pub fn draw(egui: &egui::Context, ctx: &mut SystemCtx) {
         if texts.peek().is_none() {
             continue;
         }
-        let away = anchor.to_sign() * -16.0;
+        let mut away = anchor.to_sign() * -16.0;
+        // Buttons stand at the edge of their corner, and its texts past them.
+        if corner != wire::CORNER_CENTRE && bridge.buttons.in_corner(corner) {
+            away.y -= anchor.to_sign().y * (SIZE + GAP);
+        }
         egui::Area::new(egui::Id::unique(("csharp", corner)))
             .anchor(anchor, away)
             .interactable(false)
@@ -44,4 +49,5 @@ pub fn draw(egui: &egui::Context, ctx: &mut SystemCtx) {
                 }
             });
     }
+    bridge.buttons.draw(egui);
 }

@@ -4,7 +4,7 @@
 //! emitter frames and the per-tick and per-frame uniforms.
 
 use crate::effect::{EmitDirection, EmitShape, Facing, Falloff, Force, ParticleBlend};
-use crate::runtime::{Entry, WorldAttractor, XformRow};
+use crate::runtime::{Entry, Runtime, WorldAttractor, XformRow};
 use space3d_core::glam::{Quat, Vec3, Vec4};
 
 /// `vec4<u32>` words per entry.
@@ -32,6 +32,36 @@ fn f(v: [f32; 4]) -> Word {
 
 fn v3(v: Vec3, w: f32) -> Word {
     f([v.x, v.y, v.z, w])
+}
+
+/// Refresh the static prefix and return the range of words that may need uploading.
+/// Jobs are rebuilt separately every frame, including on frames between simulation ticks.
+pub(crate) fn sync_entries(rt: &Runtime, previous: Option<u64>, words: &mut [Word]) -> std::ops::Range<usize> {
+    debug_assert_eq!(rt.entries.len(), rt.entry_versions.len());
+    debug_assert!(rt.entries.len() * ENTRY_WORDS <= words.len());
+    if previous == Some(rt.entries_version) {
+        return words.len()..words.len();
+    }
+    // A cold table, rollover or wholesale effect reload is faster as a linear rebuild.
+    let Some(previous) =
+        previous.filter(|&v| v <= rt.entries_version && rt.entries_version - v < rt.entries.len() as u64)
+    else {
+        for (e, dst) in rt.entries.iter().zip(words.as_chunks_mut::<ENTRY_WORDS>().0) {
+            entry_words(e, dst);
+        }
+        return 0..words.len();
+    };
+    let mut first = words.len();
+    let mut end = 0;
+    for (i, &version) in rt.entry_versions.iter().enumerate() {
+        if version > previous {
+            let start = i * ENTRY_WORDS;
+            first = first.min(start);
+            end = start + ENTRY_WORDS;
+            entry_words(&rt.entries[i], &mut words[start..end]);
+        }
+    }
+    first..end.max(first)
 }
 
 /// The 24 words of entry `e` (`s3dp_word(e, k)` in WGSL).

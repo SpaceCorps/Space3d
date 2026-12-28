@@ -32,6 +32,28 @@
       </array>
     </dict>
   </dict>
+  <!-- The icon: files by name (Icons/), so that no asset catalog is compiled. The App Store asks for one. -->
+  <key>CFBundleIcons</key>
+  <dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+      <key>CFBundleIconFiles</key>
+      <array>
+        <string>Icon60x60</string>
+      </array>
+    </dict>
+  </dict>
+  <key>CFBundleIcons~ipad</key>
+  <dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+      <key>CFBundleIconFiles</key>
+      <array>
+        <string>Icon60x60</string>
+        <string>Icon76x76</string>
+      </array>
+    </dict>
+  </dict>
   <key>UIRequiresFullScreen</key>
   <true/>
   <key>UIStatusBarHidden</key>

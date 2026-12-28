@@ -55,6 +55,37 @@ fn changed(new: &[Word], old: &[Word]) -> Range<usize> {
     lo..hi
 }
 
+/// A small patch to the static prefix and a moving job stream are often separated
+/// by a megabyte of unchanged parameters. Skip that gap without scanning it.
+/// An empty mirror means the GPU buffer was replaced and needs the entire table.
+pub(super) fn table_ranges(
+    new: &[Word],
+    old: &[Word],
+    dirty: Range<usize>,
+    jobs_at: usize,
+) -> [Option<Range<usize>>; 2] {
+    const GAP: usize = 1024; // 16 KiB
+    if old.len() < jobs_at || dirty.len() > GAP || jobs_at - dirty.end < GAP {
+        return ranges(new, old, dirty.start);
+    }
+    let patch = changed(&new[dirty.clone()], &old[dirty.clone()]);
+    if patch.is_empty() {
+        return ranges(new, old, jobs_at);
+    }
+    let common = new.len().min(old.len());
+    let jobs = changed(&new[jobs_at..common], &old[jobs_at..common]);
+    let start = jobs_at + jobs.start;
+    let end = if common < new.len() {
+        new.len()
+    } else {
+        jobs_at + jobs.end
+    };
+    [
+        Some(dirty.start + patch.start..dirty.start + patch.end),
+        (start < end).then_some(start..end),
+    ]
+}
+
 /// At most two staging copies. Split only if at least 16 KiB in the
 /// middle is unchanged. Dense motion still uses a single upload.
 pub(super) fn ranges(new: &[Word], old: &[Word], from: usize) -> [Option<Range<usize>>; 2] {
@@ -79,6 +110,30 @@ pub(super) fn ranges(new: &[Word], old: &[Word], from: usize) -> [Option<Range<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_entry_and_moving_jobs_reconstruct_the_table() {
+        let jobs = 4096;
+        for n in [0, 32, 500] {
+            for old_len in [0, jobs, jobs + 16, jobs + 1024] {
+                for patch in [0..24, 1104..1200, 4080..jobs, 0..jobs, jobs..jobs] {
+                    let mut new = vec![[0; 4]; jobs + n];
+                    new[patch.clone()].fill([2; 4]);
+                    if n > 0 {
+                        new[jobs + 2][1] = 4;
+                    }
+                    let mut gpu = vec![[0; 4]; old_len];
+                    let updates = table_ranges(&new, &gpu, patch, jobs);
+                    gpu.resize(new.len(), [u32::MAX; 4]);
+                    for r in updates.into_iter().flatten() {
+                        assert!(!r.is_empty());
+                        gpu[r.clone()].copy_from_slice(&new[r]);
+                    }
+                    assert!(gpu == new);
+                }
+            }
+        }
+    }
 
     #[test]
     fn order_tracks_replacement_growth_shrink_and_reappearance() {

@@ -107,6 +107,16 @@ fn one(ctx: &mut SystemCtx, op: u32, mut words: Reader) -> Option<()> {
                 intensity: words.f32()?,
             });
         }
+        wire::SCREEN_BUTTON => {
+            let (action, corner, label) = (words.u32()?, words.u32()?, words.text()?);
+            if action >= wire::MAX_ACTIONS {
+                return None;
+            }
+            let bridge = ctx.resources.expect_mut::<Bridge>();
+            bridge.bound = bridge.bound.max(action + 1);
+            bridge.buttons.set(action, label, corner);
+        }
+        wire::QUIT => ctx.resources.expect_mut::<Bridge>().quit = true,
         wire::LOG => match (words.u32()?, words.text()?) {
             (0, line) => tracing::info!("{line}"),
             (1, line) => tracing::warn!("{line}"),

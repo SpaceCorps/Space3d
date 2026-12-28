@@ -89,6 +89,9 @@ pub struct Source {
 pub struct GpuInstances {
     pub generation: u32,
     pub buf: GrowBuffer,
+    /// Byte offset in this frame's ECS upload for a small streamed buffer.
+    /// The logical slot remains distinct for sorting and CPU culling bounds.
+    pub stream_offset: Option<u32>,
     synced: u64,
     len: u32,
     /// The buffer exceeds the device's `max_buffer_size` (logged once, not drawn).
@@ -575,6 +578,12 @@ impl ExtractState {
             });
         }
 
+        // Batch small, fully rewritten streams behind the ECS matrices. The
+        // shader already reads word offsets and strides per job. Limit the extra
+        // shadow copy and leave large streams on the direct staging path.
+        let stream_end = (f.ecs.len() as u64 + 256 * 1024)
+            .min(f.max_storage_binding)
+            .min(f.max_buffer_size);
         // ---- explicit instance buffers -----------------------------------------------
         for (im, vis) in world.query::<(&InstancedMesh, Option<&Visibility>)>().iter() {
             if vis == Some(&Visibility::Hidden) {
@@ -600,6 +609,7 @@ impl ExtractState {
                 f.explicit[slot] = Some(GpuInstances {
                     generation: im.instances.generation(),
                     buf: GrowBuffer::new("space3d instance buffer", U::VERTEX | U::COPY_DST | s),
+                    stream_offset: None,
                     synced: 0,
                     len: 0,
                     too_large: false,
@@ -622,7 +632,20 @@ impl ExtractState {
             }
             g.too_large = false;
             if g.synced != frame_index {
-                sync_instances(device, encoder, up, g, ib);
+                g.stream_offset = None;
+                if stats.gpu_culling
+                    && ib.usage() == BufferUsage::Stream
+                    && (1..=16 * 1024).contains(&bytes)
+                    && f.ecs.len() as u64 + bytes <= stream_end
+                {
+                    g.stream_offset = Some(f.ecs.push_stream(ib.bytes(), &mut cpu_reallocs) as u32);
+                    g.len = ib.len() as u32;
+                    ib.clear_dirty();
+                } else {
+                    // Stream uploads always copy the entire buffer, including
+                    // when switching draw paths or growing past the limit.
+                    sync_instances(device, encoder, up, g, ib);
+                }
                 g.synced = frame_index;
             }
             if g.len == 0 {

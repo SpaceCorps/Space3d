@@ -565,6 +565,18 @@ impl Renderer {
         paint_jobs: &[epaint::ClippedPrimitive],
         screen_descriptor: &ScreenDescriptor,
     ) {
+        self.render_with_base_vertex(render_pass, paint_jobs, screen_descriptor, false);
+    }
+
+    /// Like [`Self::render`], with shared vertex binding on adapters that support it.
+    /// Only pass true with [`wgpu::DownlevelFlags::BASE_VERTEX`].
+    pub fn render_with_base_vertex(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'static>,
+        paint_jobs: &[epaint::ClippedPrimitive],
+        screen_descriptor: &ScreenDescriptor,
+        base_vertex: bool,
+    ) {
         profiling::function_scope!();
 
         let pixels_per_point = screen_descriptor.pixels_per_point;
@@ -573,6 +585,16 @@ impl Renderer {
         // Whether or not we need to reset the render pass because a paint callback has just
         // run.
         let mut needs_reset = true;
+        let mut bound_texture = None;
+        let mut scissor = None;
+
+        // update_buffers packs meshes consecutively. Bind only the written prefix
+        // and address each mesh with draw offsets, keeping local indices unchanged.
+        let index_end = self.index_buffer.slices.last().map_or(0, |s| s.end);
+        let vertex_end = self.vertex_buffer.slices.last().map_or(0, |s| s.end);
+        let shared_indices = u32::try_from(index_end / size_of::<u32>()).is_ok();
+        let shared_vertices =
+            base_vertex && i32::try_from(vertex_end / size_of::<Vertex>()).is_ok();
 
         let mut index_buffer_slices = self.index_buffer.slices.iter();
         let mut vertex_buffer_slices = self.vertex_buffer.slices.iter();
@@ -593,6 +615,8 @@ impl Renderer {
                 );
                 render_pass.set_pipeline(&self.pipeline);
                 render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                bound_texture = None;
+                scissor = None;
                 needs_reset = false;
             }
 
@@ -613,7 +637,10 @@ impl Renderer {
                     continue;
                 }
 
-                render_pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
+                if scissor != Some(rect) {
+                    render_pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
+                    scissor = Some(rect);
+                }
             }
 
             match primitive {
@@ -625,24 +652,55 @@ impl Renderer {
                         .next()
                         .expect("You must call .update_buffers() before .render()");
 
-                    if let Some(Texture { bind_group, .. }) = self.textures.get(&mesh.texture_id) {
-                        render_pass.set_bind_group(1, bind_group, &[]);
+                    if mesh.indices.is_empty() || mesh.vertices.is_empty() {
+                        continue;
+                    }
+                    if bound_texture != Some(mesh.texture_id) {
+                        let Some(texture) = self.textures.get(&mesh.texture_id) else {
+                            log::warn!("Missing texture: {:?}", mesh.texture_id);
+                            continue;
+                        };
+                        if bound_texture.is_none() {
+                            if shared_indices {
+                                render_pass.set_index_buffer(
+                                    self.index_buffer.buffer.slice(..index_end as u64),
+                                    wgpu::IndexFormat::Uint32,
+                                );
+                            }
+                            if shared_vertices {
+                                render_pass.set_vertex_buffer(
+                                    0,
+                                    self.vertex_buffer.buffer.slice(..vertex_end as u64),
+                                );
+                            }
+                        }
+                        render_pass.set_bind_group(1, &texture.bind_group, &[]);
+                        bound_texture = Some(mesh.texture_id);
+                    }
+
+                    let first = if shared_indices {
+                        (index_buffer_slice.start / size_of::<u32>()) as u32
+                    } else {
                         render_pass.set_index_buffer(
                             self.index_buffer.buffer.slice(
                                 index_buffer_slice.start as u64..index_buffer_slice.end as u64,
                             ),
                             wgpu::IndexFormat::Uint32,
                         );
+                        0
+                    };
+                    let base = if shared_vertices {
+                        (vertex_buffer_slice.start / size_of::<Vertex>()) as i32
+                    } else {
                         render_pass.set_vertex_buffer(
                             0,
                             self.vertex_buffer.buffer.slice(
                                 vertex_buffer_slice.start as u64..vertex_buffer_slice.end as u64,
                             ),
                         );
-                        render_pass.draw_indexed(0..mesh.indices.len() as u32, 0, 0..1);
-                    } else {
-                        log::warn!("Missing texture: {:?}", mesh.texture_id);
-                    }
+                        0
+                    };
+                    render_pass.draw_indexed(first..first + mesh.indices.len() as u32, base, 0..1);
                 }
                 Primitive::Callback(callback) => {
                     let Some(cbfn) = callback.callback.downcast_ref::<Callback>() else {
@@ -1285,6 +1343,7 @@ fn create_index_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 }
 
 /// A Rect in physical pixel space, used for setting clipping rectangles.
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct ScissorRect {
     x: u32,
     y: u32,

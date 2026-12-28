@@ -76,7 +76,7 @@ fn csharp() -> String {
         counts.join(",\n    ")
     )
     .unwrap();
-    out += "\n/// <summary>Where a text stands on the screen.</summary>\npublic enum Corner\n{\n";
+    out += "\n/// <summary>Where a text or a button stands on the screen.</summary>\npublic enum Corner\n{\n";
     for (name, value) in NUMBERS {
         if let Some(corner) = name.strip_prefix("CORNER_") {
             writeln!(out, "    {} = {value},", pascal(corner)).unwrap();

@@ -1,5 +1,5 @@
-//! The GL backend — wgpu's WebGL2 / GLES 3.0 path, where particles run on the CPU backend and
-//! scene depth is sampled without a depth attachment — renders particles like the default
+//! The GL backend — including WebGL2 / GLES 3.0 without compute and desktop GL with
+//! compute — samples scene depth without an attachment and renders particles like the default
 //! backend: exact blend modes, the manual depth test and soft fade, every built-in effect, and
 //! distortion layers and per-particle sorting through post, within a perceptual tolerance.
 //!
@@ -52,7 +52,20 @@ fn gl_app(settings: ParticleSettings) -> Option<App> {
 
 #[test]
 fn gl_blend_modes_composite_exactly() {
-    let Some(mut app) = gl_app(settings()) else { return };
+    let Some(app) = gl_app(settings()) else { return };
+    if app.resources.expect::<Renderer>().graphics_caps().compute {
+        // Desktop GL can run the GPU simulation. Exercise its native path as
+        // well as the no-compute fallback used on WebGL2 and GLES 3.0.
+        check_blends(app, ParticleBackend::Gpu);
+        let mut fallback = gl_app(settings()).expect("GL adapter available above");
+        fallback.resources.expect_mut::<FrameSettings>().downlevel.no_compute = true;
+        check_blends(fallback, ParticleBackend::Cpu);
+    } else {
+        check_blends(app, ParticleBackend::Cpu);
+    }
+}
+
+fn check_blends(mut app: App, backend: ParticleBackend) {
     ortho_camera(&mut app, 10.0, Vec4::new(0.2, 0.2, 0.2, 1.0));
     let expected = blend_scene(&mut app);
     app.step_ticks(2);
@@ -61,7 +74,7 @@ fn gl_blend_modes_composite_exactly() {
     for ((x, linear), what) in expected.into_iter().zip(["additive", "alpha", "premultiplied"]) {
         assert_rgb(at(&img, 0.5 + x * 18.0 / W as f32, 0.5), linear, 2, what);
     }
-    assert_eq!(stats(&app).backend, Some(ParticleBackend::Cpu));
+    assert_eq!(stats(&app).backend, Some(backend));
     assert_eq!(gpu_errors(&app), 0);
 }
 
