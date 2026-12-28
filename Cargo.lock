@@ -6614,6 +6614,7 @@ dependencies = [
  "space3d-replication",
  "space3d-server",
  "space3d-tasks",
+ "tempfile",
 ]
 
 [[package]]
