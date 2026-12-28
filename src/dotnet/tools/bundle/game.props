@@ -45,6 +45,17 @@
     <Compile Include="src/**/*.cs" />
   </ItemGroup>
 
+  <!-- The release archives give all files the same timestamp. A different set of
+       references must recompile the game even if no gameplay source changed. -->
+  <Target Name="Space3dGameReferences" AfterTargets="PrepareForBuild">
+    <WriteLinesToFile File="$(IntermediateOutputPath)space3d.id" Lines="$(Space3dBundleId)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <PropertyGroup>
+      <ResolveAssemblyReferencesStateFile>$(IntermediateOutputPath)space3d-$(Space3dBundleId).cache</ResolveAssemblyReferencesStateFile>
+      <MSBuildAllProjects>$(MSBuildAllProjects);$(IntermediateOutputPath)space3d.id</MSBuildAllProjects>
+    </PropertyGroup>
+  </Target>
+
   <Target Name="Space3dPage" AfterTargets="Build">
     <ItemGroup>
       <Space3dPart Include="$(MSBuildThisFileDirectory)page/**" />
