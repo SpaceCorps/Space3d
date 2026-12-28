@@ -1199,6 +1199,44 @@
     "src/examples/jungle_shooter/src/world.rs"
    ],
    "capture": "jungle_shooter JUNGLE_SHOTS=above,stream,bank"
+  },
+  {
+     "id": "enemy-ai",
+     "example": "jungle_shooter",
+     "frame": 900,
+     "size": "1920x1080",
+     "title": "Enemy AI in Rust: a state machine for FPS guards",
+     "tags": [
+        "game-ai",
+        "shooter",
+        "examples"
+     ],
+     "blurb": "jungle_shooter/src/enemies.rs: two soldier types, a small state machine on the fixed tick, sight and hearing, cover and rolls, simple steering with stuck detection.",
+     "sources": [
+        "src/examples/jungle_shooter/src/enemies.rs",
+        "src/examples/jungle_shooter/README.md"
+     ],
+     "capture": "jungle_shooter JUNGLE_SHOTS views with soldiers in frame"
+  },
+  {
+     "id": "procedural-textures",
+     "example": "city_demo",
+     "frame": 900,
+     "size": "1920x1080",
+     "title": "Procedural textures in Rust: PBR maps from code",
+     "tags": [
+        "procedural",
+        "textures",
+        "pbr",
+        "examples"
+     ],
+     "blurb": "city_demo/src/procgen.rs: every texture generated at start as PBR map sets; link the materials and city generation posts instead of repeating them.",
+     "sources": [
+        "src/examples/city_demo/src/procgen.rs",
+        "src/examples/city_demo/src/assembly.rs",
+        "src/examples/city_demo/ASSETS.md"
+     ],
+     "capture": "city_demo CITY_CAM street-level views"
   }
  ]
 }
