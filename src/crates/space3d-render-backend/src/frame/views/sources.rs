@@ -10,6 +10,36 @@ use crate::instance::{CULL_BLOCK, CullBounds, CullSource, InstanceBuffers};
 use crate::pipeline::{GpuCullJob, GpuFrustum};
 use crate::stats::DrawPath;
 
+/// Multi-draw supports nonzero first_instance. Bind the entire output stream
+/// when every record in the run has a whole-instance address from byte zero.
+/// A 256-byte run boundary need not be a multiple of a custom layout's stride.
+/// In that case (or if the absolute index could exceed u32) keep the run base.
+fn instance_binding(start: u64, stride: u32, storage_limit: u64) -> u64 {
+    let stride = u64::from(stride);
+    if storage_limit <= stride * u64::from(u32::MAX) && start.is_multiple_of(stride) {
+        0
+    } else {
+        start
+    }
+}
+
+#[test]
+fn binding_preserves_addresses_across_strides_and_runs() {
+    for stride in [32, 64, 80, 96, 128, 256, 320] {
+        for start in (0..8192).step_by(256) {
+            let base = instance_binding(start, stride, 1 << 20);
+            let stride = u64::from(stride);
+            assert_eq!(base, if start.is_multiple_of(stride) { 0 } else { start });
+            for n in [0, 1, 17, 128] {
+                let region = start + n * stride;
+                let first = u32::try_from((region - base) / stride).unwrap();
+                assert_eq!(base + u64::from(first) * stride, region);
+            }
+        }
+    }
+    assert_eq!(instance_binding(256, 64, 1 << 40), 256);
+}
+
 /// Instance counts of one view's sources (see [`FrameState::record_sources`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::frame) struct SourceCounts {
@@ -55,7 +85,7 @@ impl FrameState {
         let multi = matches!(path, DrawPath::GpuMultiDraw | DrawPath::GpuMultiDrawCount);
         let mut opaque_end = None;
         let jobs_start = f.jobs.len();
-        // Current multi-draw run: (layout, class, bound material, run_base, draw cmd index, first args).
+        // Current multi-draw run: (layout, class, bound material, binding base, draw cmd index, first args).
         let mut run: Option<(u16, u8, u32, u64, usize, u32)> = None;
 
         for si in 0..f.scene.sources.len() {
@@ -126,6 +156,7 @@ impl FrameState {
                 // GPU culling: reserve an output region, emit a job and an indirect draw.
                 if multi && !same_run {
                     *out_cursor = region_start;
+                    let binding = instance_binding(region_start, s.stride, f.scene.max_storage_binding);
                     let cmd_index = f.draws.len();
                     let kind = if path == DrawPath::GpuMultiDrawCount {
                         DrawKind::MultiCount {
@@ -141,11 +172,11 @@ impl FrameState {
                     };
                     f.draws.push(DrawCmd {
                         vb: VertexSource::CullOut,
-                        vb_offset: *out_cursor,
+                        vb_offset: binding,
                         kind,
                         ..base_cmd
                     });
-                    run = Some((s.layout, s.class, bound_material, *out_cursor, cmd_index, f.args_count));
+                    run = Some((s.layout, s.class, bound_material, binding, cmd_index, f.args_count));
                     f.run_count += 1;
                 }
                 let region = *out_cursor;

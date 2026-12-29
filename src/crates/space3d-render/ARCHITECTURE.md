@@ -252,9 +252,11 @@ GPU culling (`shaders/cull.wgsl`):
 * `DrawIndexedIndirectArgs` are reset each frame by a GPU copy from a template buffer (the
   templates themselves are diffed on the CPU, so a static scene uploads nothing).
 * **Runs**: consecutive batches sharing pipeline, material and layout are one run; their output
-  regions are contiguous (run base aligned to 256 B) and `first_instance` is relative to the run
-  base, so a run is a single multi-draw. Meshes differ only in `first_index/base_vertex` thanks to
-  the mesh arena — no rebinding inside a run.
+  regions are contiguous (run base aligned to 256 B). Each run is a single multi-draw. When
+  the run starts on a whole instance and the indices fit in 32 bits, `first_instance` addresses
+  records from byte zero of `cull_out`. Adjacent material runs can then share one vertex binding.
+  Otherwise the binding starts at the run base and the indices are relative to that base. Meshes
+  differ only in `first_index/base_vertex` thanks to the mesh arena.
 * `GpuMultiDrawCount` adds `compact.wgsl`: one workgroup per run (one dispatch for the runs of
   every view) moves the run's non-empty args to its front **in their original order** (block
   counts + prefix sum) and stores the count, so `multi_draw_indexed_indirect_count` skips

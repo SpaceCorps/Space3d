@@ -19,6 +19,7 @@ use glam::{Mat4, Vec3, Vec4};
 
 mod buffer_limits;
 mod culling;
+mod instance_bindings;
 mod lighting;
 mod meshes;
 mod replay;
