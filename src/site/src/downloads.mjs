@@ -131,7 +131,12 @@ export function downloads({ tag, names }, device) {
         })
         .join("");
       if (!apps) return "";
-      return `<div class="dl-row"><h3>${os} <span>${rid.endsWith("arm64") ? "ARM64" : "x64"}${os === "Windows" ? " · Signed" : ""}</span></h3><div class="dl-actions">${apps}</div></div>`;
+      const cpu = cpuLabel(os, rid.endsWith("arm64") ? "ARM64" : "x64");
+      const preview =
+        tag === "v0.4.0" && rid === "osx-arm64" && starters.includes(os)
+          ? "<p><strong>Apple silicon development preview.</strong> We cross-compiled the player and server against native libraries built on a Mac. We haven’t tested this starter on macOS yet.</p>"
+          : "";
+      return `<div class="dl-row"><h3>${os} <span>${cpu}${os === "Windows" ? " · Signed" : ""}</span></h3><div class="dl-actions">${apps}</div></div>${preview}`;
     })
     .join("");
   const other = [
@@ -161,6 +166,7 @@ export function downloads({ tag, names }, device) {
           n,
         ) ||
         /^space3d-runtime-(win-(x64|arm64)-signed|(osx|linux)-(x64|arm64))\.zip\.sha256$/.test(n) ||
+        /^space3d-dotnet-(web\.tar\.zst|android\.zip|ios\.zip)\.sha256$/.test(n) ||
         /^space3d-dotnet-(starter-|player-|server-)?(win-x64-signed|linux-x64|osx-arm64)\.zip\.sha256$/.test(
           n,
         )),
