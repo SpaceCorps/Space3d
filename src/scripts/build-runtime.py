@@ -231,7 +231,7 @@ def main():
     shutil.copyfile(ROOT / "src/runtime/README.md", out / "README.md")
     shutil.copyfile(ROOT / "src/runtime/probe.rs", out / "probe.rs")
     # Never include local build output, generated bindings or vendor SDK files.
-    if not MAC and not args.dlss:
+    if not MAC and not args.dlss and "host: x86_64-" in read(["rustc", "-vV"]):
         plugin = ROOT / "src/runtime/dlss"
         for name in (
             "Cargo.toml", "Cargo.lock", "README.md", "enable.py", "probe.rs", "src/lib.rs",

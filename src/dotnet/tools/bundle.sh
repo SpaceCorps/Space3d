@@ -41,12 +41,7 @@ if [ "$what" = ios ]; then
   node tools/pack.mjs ios
 fi
 if [ "$what" = all ] || [ "$what" = player ] || [ "$what" = server ]; then
-  case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64) system=linux-x64 ;;
-    Darwin-arm64) system=osx-arm64 ;;
-    MINGW*-x86_64 | MSYS*-x86_64) system=win-x64 ;;
-    *) echo "there is no desktop player or server for $(uname -s) $(uname -m)" >&2; system= ;;
-  esac
+  system=$(node --input-type=module -e 'import { hostSystem } from "./tools/player.mjs"; console.log(hostSystem() ?? "")')
   if [ -z "$system" ] && [ "$what" != all ]; then exit 1; fi
   if [ -n "$system" ] && [ "$what" != server ]; then
     node tools/player.mjs "$system"
