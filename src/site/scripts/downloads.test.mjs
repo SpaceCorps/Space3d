@@ -160,3 +160,53 @@ test("Linux SDK and Unix CLI checksums are linked only for uploaded archives", (
     ),
   );
 });
+
+test("desktop starter kits need matching checksums and only Windows is signed", () => {
+  const winKit = "space3d-dotnet-starter-win-x64-signed.zip";
+  const linuxKit = "space3d-dotnet-starter-linux-x64.zip";
+  const kits = [winKit, linuxKit];
+  const html = downloads({
+    tag: "v0.4.0",
+    names: kits.flatMap((name) => [name, name + ".sha256"]),
+  });
+  for (const name of kits) {
+    assert.ok(html.includes("/" + name + '"'));
+    assert.ok(html.includes("/" + name + '.sha256"'));
+  }
+  assert.match(html, /Windows <span>x64 · Signed<\/span>/);
+  assert.match(html, /Linux <span>x64<\/span>/);
+  assert.match(html, /unzip/);
+  assert.match(html, /dotnet run --project tests/);
+  const partial = downloads({ tag: "v0.4.0", names: [...kits, winKit + ".sha256"] });
+  assert.doesNotMatch(partial, /starter-linux|unzip/);
+  assert.match(partial, /Gem Hunt/);
+});
+
+test("offer the ARM64 CLI without implying Intel Mac support", () => {
+  const names = [win, mac, linux.replace("x86_64", "aarch64")];
+  for (const [ua, name] of [
+    ["Windows arm64", win],
+    ["Macintosh arm64", mac],
+    ["Linux aarch64", names[2]],
+  ]) {
+    const html = downloads({ tag, names }, desktop(ua));
+    assert.ok(
+      html.includes(
+        `class="btn" href="https://github.com/SpaceCorps/Space3d/releases/download/${tag}/${name}"`,
+      ),
+    );
+    assert.match(html, /CLI for (Windows|macOS|Linux) · ARM64/);
+    assert.match(html, />Apple silicon<\/a>/);
+    assert.doesNotMatch(html, /x86_64-apple-darwin/);
+  }
+  const intel = mac.replace("aarch64", "x86_64");
+  const ready = downloads(
+    { tag, names: [...names, intel] },
+    desktop("Macintosh Intel", { architecture: "x86" }),
+  );
+  assert.ok(
+    ready.includes(
+      `class="btn" href="https://github.com/SpaceCorps/Space3d/releases/download/${tag}/${intel}"`,
+    ),
+  );
+});
