@@ -1,16 +1,20 @@
 //! A player who deletes their account while in a room: their seat goes, and what the room still reports for them is
-//! not stored.
+//! not stored. A rejoin or quick play of theirs that waited for the room to move gets no ticket.
 
 use crate::harness::{call, stored};
+use crate::under_way::{answered, assert_refused, hold, send};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use space3d_core::prelude::*;
 use space3d_net::{Http, Method};
 use space3d_replication::client::{ConnectionState, FailReason, NetClient};
 use space3d_replication::prelude::*;
 use space3d_replication::protocol::handshake::DisconnectCode;
+use space3d_server::config::QueueConfig;
 use space3d_server::game::{GameDefinition, RoomSpec};
 use space3d_server::gs::room::{MatchResult, PlayerResult, RoomContext, RoomControl};
-use space3d_server::testing::{TestCluster, TestClusterConfig};
+use space3d_server::testing::{TEST_ADMIN_TOKEN, TestCluster, TestClusterConfig};
+use space3d_tasks::TaskState;
 use std::time::Duration;
 
 /// Client → server: the room saves data for this player, submits their score and reports a match with them.
@@ -81,6 +85,66 @@ impl GameDefinition for Game {
 
     fn build_room(&self, app: &mut App, _spec: &RoomSpec) {
         app.add_plugin(Rules);
+    }
+}
+
+/// Both are let in while the account is there, and wait for a persistent room that is handed off. The account is
+/// deleted meanwhile: neither gets a ticket once the room can be joined again.
+#[test]
+fn a_rejoin_or_quick_play_that_waited_across_a_deletion_gets_no_ticket() {
+    let mut config = TestClusterConfig {
+        game_servers: 2,
+        ..Default::default()
+    };
+    config.server.matchmaking.queues.push(QueueConfig {
+        name: "world".into(),
+        mode: "world".into(),
+        teams: 1,
+        team_size: 8,
+        params: [("persistent".to_owned(), "true".to_owned())].into(),
+        ..Default::default()
+    });
+    let mut c = TestCluster::new(Game, config);
+    let alice = c.guest("alice");
+    let first = c.quick_play(&alice, "world").expect("quick play");
+    let (room, host) = (first.room_id, first.server_id.clone());
+    let ca = c.connect(&first, |app| {
+        app.add_plugin(Protocol);
+    });
+    assert!(c.run_until(600, |c| c.client_net(ca).is_connected()));
+
+    // The room's last checkpoint is held back, so the room is on the move until the test lets it go.
+    c.hold_checkpoint_uploads();
+    let drain = format!("{}/admin/v1/drain", c.admin_url(&host));
+    let (status, body) = call(&Http::new(), Method::POST, drain, Some(TEST_ADMIN_TOKEN), None);
+    assert_eq!(status, 202, "{body}");
+    assert!(c.run_until(600, |c| {
+        c.player_service().fleet.lock().room(room).is_some_and(|e| e.moving)
+    }));
+
+    // Both pass the token check and have their account read before the deletion is asked.
+    let (http, url) = (Http::new(), c.player_service_url());
+    let db = c.player_service().db.clone();
+    assert!(c.settle(Duration::from_secs(10), |c| c.player_service().db.queue_depth() == 0));
+    let (release, busy) = hold(&db, "");
+    let waiting = [
+        ("/v1/sessions/rejoin", None),
+        ("/v1/play/quick", Some(json!({ "mode": "world" }))),
+    ]
+    .map(|(path, body)| {
+        let url = format!("{url}{path}");
+        (path, send(&http, &db, &alice.access_token, Method::POST, url, body))
+    });
+    release.send(()).unwrap();
+    busy.block().expect("task").expect("the database");
+
+    let delete = format!("{url}/v1/me");
+    let (status, body) = call(&http, Method::DELETE, delete, Some(&alice.access_token), None);
+    assert_eq!(status, 204, "{body}");
+    c.release_checkpoint_uploads();
+    for (path, mut answer) in waiting {
+        assert!(c.run_until_done(|_| answer.state() != TaskState::Pending), "{path}");
+        assert_refused(path, answered(answer));
     }
 }
 

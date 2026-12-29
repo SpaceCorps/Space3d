@@ -11,7 +11,7 @@ mod leaderboards;
 mod lobby;
 
 use super::PlayerService;
-use super::auth::{profile, require, sanitize_name};
+use super::auth::{not_deleted, profile, refusal, require, sanitize_name};
 use super::fleet::Build;
 use super::matchmaker::{MatchmakingError, QueueEntry, TicketState};
 use super::store::StoreError;
@@ -424,6 +424,7 @@ async fn mm_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bod
         build,
     };
     let mut matchmaker = svc.matchmaker.lock();
+    not_deleted(&svc, account.id).map_err(refusal)?;
     // A match is a room of its own, so an account has a budget of searches, as of the rooms that quick play opens.
     if queue.is_some()
         && !matchmaker.is_waiting(account.id, now)
@@ -557,6 +558,8 @@ async fn quick_play(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bo
     // it can be restored, then join it there — never open a second copy of it meanwhile.
     let started = std::time::Instant::now();
     let placed = loop {
+        // Asked again each time, for this may have waited: the account may be deleted, or banned, by now.
+        require(&svc, &meta)?;
         match svc.quick_play_room(&region, &req.mode, &build, account.id) {
             Err(super::QuickPlayRefusal::RoomMoving) if started.elapsed() < HANDOFF_REJOIN_WAIT => {
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -631,6 +634,8 @@ async fn rejoin(State(svc): State<Arc<PlayerService>>, meta: RequestMeta) -> Res
     let who = require(&svc, &meta)?;
     let account = account_of(&svc, who.player()).await?;
     wait_for_handoff(&svc, account.id).await?;
+    // Asked again, for this may have waited: the account may be deleted, or banned, by now.
+    require(&svc, &meta)?;
     let now = svc.now_ms();
     let mut abandoned: Option<(RoomId, Option<space3d_replication::MatchId>)> = None;
     let placed = {

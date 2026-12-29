@@ -130,10 +130,17 @@ pub(super) fn bearer_claims(svc: &PlayerService, authorization: Option<&str>) ->
 /// Verify a bearer header value.
 pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<AuthedPlayer, ApiError> {
     let claims = bearer_claims(svc, authorization)?;
-    if svc.is_deleted(claims.player) {
+    not_deleted(svc, claims.player)?;
+    admit(svc, claims)
+}
+
+/// Refuses an account that is deleted, or being deleted. A request that takes its player into a queue or a lobby asks
+/// while that is locked: a deletion marks the account, and then takes the player out under the same lock.
+pub(super) fn not_deleted(svc: &PlayerService, player: space3d_replication::PlayerId) -> Result<(), ApiError> {
+    if svc.is_deleted(player) {
         return Err(unauthorized("account deleted"));
     }
-    admit(svc, claims)
+    Ok(())
 }
 
 /// The rest of [`authenticate`], which asks nothing about deletion: the session is not revoked, the player not banned.
