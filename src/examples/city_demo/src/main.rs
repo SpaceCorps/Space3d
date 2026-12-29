@@ -16,9 +16,9 @@
 //! ```
 //!
 //! Keys: `F` free-fly (WASD move, right mouse drag looks, `Shift` fast, `Space`/`Ctrl` up/down),
-//! `P` pause the flythrough, `Q` next quality tier, `H` hide the panel, `Esc` quit. Everything
-//! is generated off the frame (`spawn_compute`) once the tier is known; the city appears when it
-//! is done.
+//! `P` pause the flythrough, `Q` next quality tier, `H` show/hide the panel, `Esc` quit.
+//! The panel starts with motion blur on and depth of field off. Generation runs off the
+//! frame (`spawn_compute`) once the tier is known. The city appears when it is done.
 
 #[macro_use]
 mod files;
@@ -385,9 +385,7 @@ fn setup(ctx: &mut SystemCtx) {
         lift: Vec3::new(0.0, 0.004, 0.009),
         ..ColorGrading::default()
     };
-    let post = PostProcess::default()
-        .with_motion_blur(knob("CITY_SHUTTER", 0.0))
-        .with_depth_of_field(knob("CITY_FOCUS", 20.0), knob("CITY_DEFOCUS", 0.0))
+    let post = city_lens()
         .with_tonemapper(Tonemapper::AgX)
         .with_exposure(knob("CITY_EXPOSURE", -0.86))
         .with_bloom(
@@ -911,6 +909,40 @@ fn screenshots(ctx: &mut SystemCtx) {
     }
 }
 
+const SHUTTER: f32 = 0.5;
+const FOCUS: f32 = 20.0;
+
+fn city_lens() -> PostProcess {
+    PostProcess::default()
+        .with_motion_blur(knob("CITY_SHUTTER", SHUTTER))
+        .with_depth_of_field(knob("CITY_FOCUS", FOCUS), knob("CITY_DEFOCUS", 0.0))
+}
+
+fn lens_controls(ui: &mut egui::Ui, post: &mut PostProcess) -> [egui::Response; 2] {
+    // Restore a capture override when switching back on, even after cycling quality.
+    let mut toggle = |label: &str, value: &mut f32, key: &str, fallback: f32| {
+        let mut on = *value > 0.0;
+        let response = ui.checkbox(&mut on, label);
+        if response.changed() {
+            let configured = knob(key, fallback);
+            *value = if !on {
+                0.0
+            } else if configured > 0.0 {
+                configured
+            } else {
+                fallback
+            };
+        }
+        response
+    };
+    let motion = toggle("Motion blur", &mut post.motion_blur, "CITY_SHUTTER", SHUTTER);
+    let focus = toggle("Depth of field", &mut post.defocus_radius, "CITY_DEFOCUS", 4.0);
+    if focus.changed() && post.focus_distance <= 0.0 {
+        post.focus_distance = FOCUS;
+    }
+    [motion, focus]
+}
+
 fn hud(ui: &egui::Context, ctx: &mut SystemCtx) {
     let d = ctx.resources.expect::<Demo>();
     // until the city is up: what it is waiting for (shown even with the panel hidden)
@@ -979,6 +1011,12 @@ fn hud(ui: &egui::Context, ctx: &mut SystemCtx) {
                 );
                 row("particles", format!("{}", particles.alive));
             });
+            if let Some(camera) = d.camera
+                && let Ok(post) = ctx.world.query_one_mut::<&mut PostProcess>(camera)
+            {
+                ui.separator();
+                ui.horizontal(|ui| lens_controls(ui, post));
+            }
             ui.small("F free-fly · WASD + right-drag · P pause · Q quality · G timings · H hide");
         });
 }
@@ -988,6 +1026,40 @@ space3d::main!(build);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lens_switches_are_independent() {
+        let mut post = city_lens();
+        assert_eq!((post.motion_blur, post.defocus_radius), (SHUTTER, 0.0));
+        let ctx = egui::Context::default();
+        let mut frame = |events| {
+            let mut centers = [egui::Pos2::ZERO; 2];
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    centers = lens_controls(ui, &mut post).map(|r| r.rect.center());
+                },
+            );
+            output.textures_delta.clear();
+            (centers, post.motion_blur, post.defocus_radius)
+        };
+        let (points, ..) = frame(vec![]);
+        for (index, shutter, radius) in [(1, SHUTTER, 4.0), (0, 0.0, 4.0), (1, 0.0, 0.0), (0, SHUTTER, 0.0)] {
+            let pos = points[index];
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+            let (_, motion, defocus) = frame(vec![button(false)]);
+            assert_eq!((motion, defocus), (shutter, radius));
+        }
+    }
 
     /// Headless: the tier is chosen, the city arrives off the frame and renders without GPU
     /// errors, with lit pixels.
