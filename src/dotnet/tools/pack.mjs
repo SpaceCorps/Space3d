@@ -1,11 +1,11 @@
-// node tools/pack.mjs web|native|player <system>|server <system>|android [abi...]|ios|sums: puts what
+// node tools/pack.mjs web|native|player <system>|server <system>|starter <system> <folder>|android [abi...]|ios|sums: puts what
 // tools/bundle.sh built into artifacts/bundle. Run that one.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tarZst, zip } from "./archive.mjs";
-import { SYSTEMS } from "./player.mjs";
+import { hostSystem, SYSTEMS } from "./player.mjs";
 import { HASH } from "../web/wire.g.js";
 import { artifacts, bundleId, dotnet, filesIn, references, root } from "./parts.mjs";
 
@@ -89,7 +89,8 @@ const parts = {
     write("space3d-dotnet-web.tar.zst", tarZst(files));
   },
   native() {
-    const system = `${{ win32: "win", darwin: "osx" }[process.platform] ?? process.platform}-${process.arch}`;
+    const system = hostSystem();
+    if (!system) throw new Error("Unsupported desktop platform");
     add("native/", path.join(artifacts, "native"));
     add("native/", path.join(artifacts, "dotnet/bin/Space3d.Testing/release"), ["Space3d.dll", "Space3d.xml", "Space3d.Testing.dll", "Space3d.Testing.xml"]);
     add("native/", path.join(root, "tools/bundle"), ["test.props"], text);
@@ -139,10 +140,27 @@ const parts = {
   server() {
     program("server", "gameserver", "Space3d.Server", (system) => {
       // The Docker image of a game's server is made from the files for Linux, with a folder for its data.
-      if (system !== "linux-x64") return;
-      files["server/Dockerfile"] = text(path.join(root, "tools/bundle/server.Dockerfile"));
+      if (!system.startsWith("linux-")) return;
+      const template = text(path.join(root, "tools/bundle/server.Dockerfile")).toString();
+      files["server/Dockerfile"] = Buffer.from(template.replaceAll("linux-x64", system)
+        .replace("linux/amd64", system === "linux-arm64" ? "linux/arm64" : "linux/amd64"));
       files["server/data/.keep"] = Buffer.alloc(0);
     });
+  },
+  // The folder contains the matching web, test, player and server archives unpacked together.
+  starter() {
+    const [system, folder] = process.argv.slice(3);
+    if (!SYSTEMS[system] || !folder) throw new Error("expected a desktop system and unpacked bundle");
+    const manifest = (name) => JSON.parse(readFileSync(path.join(folder, name, "bundle.json"), "utf8"));
+    const { id } = manifest("page");
+    if (!id || manifest("native").system !== system ||
+        ["player", "server"].some((part) => manifest(`${part}/${system}`).id !== id))
+      throw new Error("mismatched desktop bundles");
+    add("", path.join(folder, "template"));
+    add("space3d/", folder, filesIn(folder).filter((file) => !file.startsWith("template/")));
+    write(`space3d-dotnet-starter-${system}.zip`, zip(files, new Set([
+      `space3d/player/${system}/Space3d.Player`, `space3d/server/${system}/Space3d.Server`,
+    ])));
   },
   sums() {
     const packed = readdirSync(out).filter((name) => /\.(zip|zst)$/.test(name)).sort();
@@ -153,5 +171,5 @@ const parts = {
   },
 };
 const wanted = parts[process.argv[2]];
-if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|player <system>|server <system>|android [abi...]|ios|sums, after tools/bundle.sh built the parts");
+if (!wanted || !existsSync(artifacts)) throw new Error("usage: node tools/pack.mjs web|native|player <system>|server <system>|starter <system> <folder>|android [abi...]|ios|sums, after tools/bundle.sh built the parts");
 wanted();

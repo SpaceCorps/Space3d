@@ -25,10 +25,10 @@ import net from "node:net";
 import path from "node:path";
 import { open, sleep } from "./chrome.mjs";
 import { artifacts, dotnet, freePort, root, site } from "./parts.mjs";
-import { desktop, player, SYSTEMS } from "./player.mjs";
+import { desktop, hostSystem, player, SYSTEMS } from "./player.mjs";
 import { serve } from "./serve.mjs";
 
-const system = { "win32-x64": "win-x64", "linux-x64": "linux-x64", "darwin-arm64": "osx-arm64" }[`${process.platform}-${process.arch}`];
+const system = hostSystem();
 if (!system) throw new Error(`there is no desktop player for ${process.platform} ${process.arch}`);
 const web = process.argv.includes("--web");
 const image = process.argv.includes("--image") ? process.argv[process.argv.indexOf("--image") + 1] : undefined;

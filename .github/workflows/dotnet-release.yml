@@ -14,6 +14,10 @@ on:
       tag:
         description: Tag of a published release (e.g. v0.3.0)
         required: true
+      backfill:
+        description: Build missing desktop SDKs using the published web bundle, without publishing
+        type: boolean
+        default: false
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
     paths: ["src/runtime/**", "src/rust-player/**", "src/scripts/test_runtime.py", ".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/desktop_runtime.py", "src/scripts/build-runtime.py", "src/dotnet/src/DesktopRuntime.cs", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/check-app.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/templates/basic/ios/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
@@ -38,6 +42,8 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
       ref: ${{ steps.tag.outputs.ref }}
       runtimes: ${{ steps.tag.outputs.runtimes }}
+      builds: ${{ steps.matrix.outputs.builds }}
+      players: ${{ steps.matrix.outputs.players }}
     steps:
       - id: tag
         env:
@@ -51,17 +57,41 @@ jobs:
           echo "runtimes=$runtimes" >> "$GITHUB_OUTPUT"
           { echo "tag=$TAG"; echo "ref=refs/tags/$TAG"; } >> "$GITHUB_OUTPUT"
 
+      - id: matrix
+        env:
+          RUNTIMES: ${{ steps.tag.outputs.runtimes || '{}' }}
+          BACKFILL: ${{ inputs.backfill }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          targets = [
+              {"os": "ubuntu-latest", "system": "linux-x64"},
+              {"os": "ubuntu-24.04-arm", "system": "linux-arm64"},
+              {"os": "windows-latest", "system": "win-x64"},
+              {"os": "windows-11-arm", "system": "win-arm64"},
+              {"os": "macos-latest", "system": "osx-arm64"},
+              {"os": "macos-26-intel", "system": "osx-x64"},
+          ]
+          if os.environ["BACKFILL"] == "true":
+              assets = json.loads(os.environ["RUNTIMES"])
+              targets = [t for t in targets if not any(
+                  f"space3d-runtime-{t['system']}{suffix}.zip" in assets for suffix in ("", "-signed"))]
+              if not targets:
+                  raise SystemExit("All desktop SDKs are already published")
+          print("players=" + json.dumps({"include": targets}))
+          for target in targets:
+              target["part"] = "native"
+              if target["system"].startswith("linux-"):
+                  target["container"] = "rust:1-bookworm"
+          targets.append({"os": "ubuntu-latest", "part": "web", "system": "web"})
+          print("builds=" + json.dumps({"include": targets}))
+          PY
+
   build:
     needs: which
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, part: web }
-          # In Debian 12, so that the library also loads on systems with an older glibc than the runner's.
-          - { os: ubuntu-latest, part: native, container: "rust:1-bookworm" }
-          - { os: windows-latest, part: native }
-          - { os: macos-latest, part: native }
+      matrix: ${{ fromJSON(needs.which.outputs.builds) }}
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     timeout-minutes: 60
@@ -70,7 +100,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { ref: "${{ needs.which.outputs.ref }}" }
+      # v0.4.0 predates six-target packaging. Keep engine and game sources at the tag.
+      - uses: actions/checkout@v7
+        if: needs.which.outputs.tag == 'v0.4.0'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: packaging
+          sparse-checkout: src/dotnet/tools
+      - if: needs.which.outputs.tag == 'v0.4.0'
+        shell: bash
+        run: cp packaging/src/dotnet/tools/{desktop_runtime.py,player.mjs,pack.mjs} src/dotnet/tools/
+      - name: Reuse the published web bundle for a desktop backfill
+        if: inputs.backfill && matrix.part == 'web'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.which.outputs.tag }}
+        run: |
+          mkdir -p src/dotnet/artifacts/bundle
+          cd src/dotnet/artifacts/bundle
+          gh release download "$TAG" -p space3d-dotnet-web.tar.zst -p space3d-dotnet-web.tar.zst.sha256
+          sha256sum -c space3d-dotnet-web.tar.zst.sha256
       - uses: ./.github/actions/dotnet-tools
+        if: "!inputs.backfill || matrix.part != 'web'"
         with: { web: "${{ matrix.part == 'web' }}", cache: "false" }
       - uses: actions/setup-python@v7
         if: matrix.part == 'native' && !matrix.container
@@ -78,6 +129,10 @@ jobs:
       - name: Python for the desktop SDK in Debian
         if: matrix.container
         run: apt-get install -y python3
+      - name: clang for ARM64 assembly on Windows
+        if: matrix.system == 'win-arm64'
+        shell: bash
+        run: command -v clang >/dev/null || choco install llvm -y --no-progress
       - name: Pin the desktop SDK compiler and test the metadata reader
         if: matrix.part == 'native'
         shell: bash
@@ -87,7 +142,9 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
           python3 src/scripts/test_runtime.py
       - name: Package the checked out release
+        if: "!inputs.backfill || matrix.part != 'web'"
         env:
+          RID: ${{ matrix.system }}
           # Also applies to past tags whose manifest reader uses the Windows default encoding.
           PYTHONUTF8: "1"
           TAG: ${{ needs.which.outputs.tag }}
@@ -102,6 +159,9 @@ jobs:
             export GIT_CONFIG_VALUE_0
           fi
           git rev-parse --verify HEAD
+          if [[ "${{ matrix.part }}" == native ]]; then
+            node --input-type=module -e 'import { hostSystem } from "./src/dotnet/tools/player.mjs"; if (hostSystem() !== process.env.RID) throw Error("wrong runner architecture")'
+          fi
           # A tagged checkout may predate this workflow. Use its staging API without
           # --archive so existing Rust SDKs keep their exact bytes and filenames.
           if [[ -n "$TAG" && "${{ matrix.part }}" == native ]]; then
@@ -111,10 +171,10 @@ jobs:
           from urllib.parse import quote
 
           assets = json.loads(os.environ["RUNTIMES"])
-          rid = {"Windows": "win-x64", "Linux": "linux-x64", "macOS": "osx-arm64"}[os.environ["RUNNER_OS"]]
+          rid = os.environ["RID"]
           name = f"space3d-runtime-{rid}.zip"
-          if rid == "win-x64" and "space3d-runtime-win-x64-signed.zip" in assets:
-              name = "space3d-runtime-win-x64-signed.zip"
+          if rid.startswith("win-") and f"space3d-runtime-{rid}-signed.zip" in assets:
+              name = f"space3d-runtime-{rid}-signed.zip"
           if name not in assets:
               raise SystemExit(0)
 
@@ -151,7 +211,7 @@ jobs:
           bash src/dotnet/tools/bundle.sh "${{ matrix.part }}"
       - uses: actions/upload-artifact@v7
         with:
-          name: bundle-${{ matrix.part }}-${{ runner.os }}
+          name: bundle-${{ matrix.system }}
           path: |
             src/dotnet/artifacts/bundle/*.zst
             src/dotnet/artifacts/bundle/*.zip
@@ -163,7 +223,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: matrix.part == 'native'
         with:
-          name: server-library-${{ runner.os }}
+          name: server-library-${{ matrix.system }}
           path: src/dotnet/artifacts/server
 
   # The desktop player and the server of each system, with the engine libraries of `build`, for the bundle of
@@ -172,11 +232,7 @@ jobs:
     needs: [which, build]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, system: linux-x64, library: libspace3d.so, server: libspace3d_dotnet_server.so }
-          - { os: windows-latest, system: win-x64, library: space3d.dll, server: space3d_dotnet_server.dll }
-          - { os: macos-latest, system: osx-arm64, library: libspace3d.dylib, server: libspace3d_dotnet_server.dylib }
+      matrix: ${{ fromJSON(needs.which.outputs.players) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -184,27 +240,45 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { ref: "${{ needs.which.outputs.ref }}" }
+      # v0.4.0 predates six-target packaging. Keep engine and game sources at the tag.
+      - uses: actions/checkout@v7
+        if: needs.which.outputs.tag == 'v0.4.0'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: packaging
+          sparse-checkout: src/dotnet/tools
+      - if: needs.which.outputs.tag == 'v0.4.0'
+        shell: bash
+        run: cp packaging/src/dotnet/tools/{desktop_runtime.py,player.mjs,pack.mjs} src/dotnet/tools/
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/setup-dotnet@v6
         with: { global-json-file: src/dotnet/global.json }
       - uses: actions/download-artifact@v8
-        with: { name: bundle-web-Linux, path: got }
+        with: { name: bundle-web, path: got }
       - uses: actions/download-artifact@v8
-        with: { name: "bundle-native-${{ runner.os }}", path: got }
+        with: { name: "bundle-${{ matrix.system }}", path: got }
       - uses: actions/download-artifact@v8
-        with: { name: "server-library-${{ runner.os }}", path: got/server }
+        with: { name: "server-library-${{ matrix.system }}", path: got/server }
       - name: The player and the server, and their zips
         shell: bash
         run: |
-          # The Windows runners have no `unzip`; their own tar.exe reads zip files.
-          zip="got/space3d-dotnet-${{ matrix.system }}.zip"
-          if [ "$RUNNER_OS" = Windows ]; then
-            /c/Windows/System32/tar.exe -xf "$zip" -C got "native/runtime/*"
-          else
-            unzip -q "$zip" "native/runtime/*" -d got
-          fi
-          export SPACE3D_NATIVE="got/native/runtime/${{ matrix.library }}"
+          system="${{ matrix.system }}"
+          unpack() {
+            if [ "$RUNNER_OS" = Windows ]; then
+              /c/Windows/System32/tar.exe -xf "$1" -C "$2"
+            else
+              unzip -q "$1" -d "$2"
+            fi
+          }
+          mkdir got/sdk
+          unpack "got/space3d-dotnet-$system.zip" got/sdk
+          case "$RUNNER_OS" in
+            Windows) library=space3d.dll; server=space3d_dotnet_server.dll ;;
+            macOS) library=libspace3d.dylib; server=libspace3d_dotnet_server.dylib ;;
+            Linux) library=libspace3d.so; server=libspace3d_dotnet_server.so ;;
+          esac
+          export SPACE3D_NATIVE="got/sdk/native/runtime/$library"
           # The id that the games of this bundle carry is the web part's: each system would compute another one.
           # Node unpacks zstd, which not every tar here does.
           node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
@@ -212,17 +286,30 @@ jobs:
           export SPACE3D_BUNDLE_ID
           node src/dotnet/tools/player.mjs ${{ matrix.system }}
           node src/dotnet/tools/pack.mjs player ${{ matrix.system }}
-          SPACE3D_SERVER_NATIVE="got/server/${{ matrix.server }}" node src/dotnet/tools/gameserver.mjs ${{ matrix.system }}
+          SPACE3D_SERVER_NATIVE="got/server/$server" node src/dotnet/tools/gameserver.mjs ${{ matrix.system }}
           node src/dotnet/tools/pack.mjs server ${{ matrix.system }}
+          tar -xf got/web.tar -C got/sdk
+          for part in player server; do
+            unpack "src/dotnet/artifacts/bundle/space3d-dotnet-$part-$system.zip" got/sdk
+          done
+          node src/dotnet/tools/pack.mjs starter "$system" got/sdk
+          mkdir got/game
+          unpack "src/dotnet/artifacts/bundle/space3d-dotnet-starter-$system.zip" got/game
+          cp src/dotnet/global.json got/
+          cd got/game
+          dotnet build -c Release
+          test -d "bin/desktop/$system"
+          dotnet run --project tests -c Release
       - uses: actions/upload-artifact@v7
         with:
-          name: bundle-player-${{ runner.os }}
+          name: bundle-player-${{ matrix.system }}
           path: src/dotnet/artifacts/bundle/*.zip
 
   # What Android apps of games are built from: the engine's libraries for phones and emulators, built with the NDK of
   # the runner (r28 or newer, for 16 KB pages) and checked by build-engine.sh, the dlls and android.props, with the id
   # of the web part's bundle. An app is made from it before it is added.
   android:
+    if: "!inputs.backfill"
     needs: [which, build]
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -239,7 +326,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with: { global-json-file: src/dotnet/global.json }
       - uses: actions/download-artifact@v8
-        with: { name: bundle-web-Linux, path: got }
+        with: { name: bundle-web, path: got }
       - name: The Android libraries and their zip
         run: |
           node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
@@ -276,6 +363,7 @@ jobs:
   # build-engine.sh, the dlls and ios.props, with the id of the web part's bundle. An app is made from it before
   # `upload-ios` adds it to the release.
   ios:
+    if: "!inputs.backfill"
     needs: [which, build]
     runs-on: xcode-27
     timeout-minutes: 90
@@ -301,12 +389,12 @@ jobs:
       - uses: actions/download-artifact@v8
         id: web
         continue-on-error: true
-        with: { name: bundle-web-Linux, path: got }
+        with: { name: bundle-web, path: got }
       - if: steps.web.outcome == 'failure'
         run: sleep 60
       - uses: actions/download-artifact@v8
         if: steps.web.outcome == 'failure'
-        with: { name: bundle-web-Linux, path: got }
+        with: { name: bundle-web, path: got }
       # A step of its own, in one line: so it fails when that Xcode is not there.
       - name: Xcode
         run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" && xcodebuild -version
@@ -341,12 +429,23 @@ jobs:
   # Everything or nothing: a half bundle would be found by somebody. The part for iOS comes after it (`upload-ios`).
   upload:
     needs: [which, build, player, android]
+    if: always() && needs.build.result == 'success' && needs.player.result == 'success' && (inputs.backfill || needs.android.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with: { ref: "${{ needs.which.outputs.ref }}" }
+      # v0.4.0 predates six-target packaging. Keep engine and game sources at the tag.
+      - uses: actions/checkout@v7
+        if: needs.which.outputs.tag == 'v0.4.0'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: packaging
+          sparse-checkout: src/dotnet/tools
+      - if: needs.which.outputs.tag == 'v0.4.0'
+        shell: bash
+        run: cp packaging/src/dotnet/tools/{desktop_runtime.py,player.mjs,pack.mjs} src/dotnet/tools/
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/download-artifact@v8
@@ -354,19 +453,14 @@ jobs:
       - name: The Rust SDK, .NET SDK and desktop player carry identical engines
         run: |
           cd src/dotnet/artifacts/bundle
-          # The tagged verifier expects the original Windows filename.
-          if [[ -f space3d-runtime-win-x64-signed.zip ]]; then
-            ln space3d-runtime-win-x64-signed.zip space3d-runtime-win-x64.zip
-            trap 'rm space3d-runtime-win-x64.zip' EXIT
-          fi
-          python3 ../../tools/desktop_runtime.py --verify win-x64 linux-x64 osx-arm64
+          python3 ../../tools/desktop_runtime.py --verify ${{ join(fromJSON(needs.which.outputs.players).include.*.system, ' ') }}
       - name: Checksums for individual desktop SDK downloads
         working-directory: src/dotnet/artifacts/bundle
         run: |
-          for file in space3d-runtime-*.zip; do sha256sum "$file" > "$file.sha256"; done
+          for file in space3d-runtime-*.zip space3d-dotnet-starter-*.zip; do sha256sum "$file" > "$file.sha256"; done
       - run: node src/dotnet/tools/pack.mjs sums
       - name: Add the files to the release
-        if: needs.which.outputs.tag != ''
+        if: needs.which.outputs.tag != '' && !inputs.backfill
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.which.outputs.tag }}
@@ -384,7 +478,7 @@ jobs:
           missing = []
           for sdk in Path.cwd().glob("space3d-runtime-*.zip"):
               name = sdk.name
-              if name == "space3d-runtime-win-x64.zip" and "space3d-runtime-win-x64-signed.zip" in assets:
+              if name.startswith("space3d-runtime-win-") and name.removesuffix(".zip") + "-signed.zip" in assets:
                   raise SystemExit("Signed Windows runtime appeared during this run. Start a new run.")
               checksum = name + ".sha256"
               if name in assets:

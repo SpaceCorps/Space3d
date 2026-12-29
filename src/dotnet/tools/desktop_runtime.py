@@ -16,14 +16,24 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[3]
 ARTIFACTS = ROOT / "src/dotnet/artifacts"
 PLATFORMS = {
-    ("win32", "x86_64"): ("win-x64", "space3d.dll", "std-*.dll"),
-    ("linux", "x86_64"): ("linux-x64", "libspace3d.so", "libstd-*.so"),
-    ("darwin", "arm64"): ("osx-arm64", "libspace3d.dylib", "libstd-*.dylib"),
+    "win32": ("win", "space3d.dll", "std-*.dll"),
+    "linux": ("linux", "libspace3d.so", "libstd-*.so"),
+    "darwin": ("osx", "libspace3d.dylib", "libstd-*.dylib"),
+}
+ARCHES = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}
+TARGETS = {
+    f"{os_name}-{arch}": (library, dependency)
+    for os_name, library, dependency in PLATFORMS.values()
+    for arch in ("x64", "arm64")
 }
 
 
-def stage(sdk, artifacts, system, *, archive):
-    rid, library, dependency = PLATFORMS[system]
+def desktop_rid(system, machine):
+    return f"{PLATFORMS[system][0]}-{ARCHES[machine.lower()]}"
+
+
+def stage(sdk, artifacts, rid, *, archive):
+    library, dependency = TARGETS[rid]
     binary = sdk / "bin" / library
     if not binary.is_file() or not (sdk / "manifest.json").is_file():
         raise FileNotFoundError(f"Expected bin/{library} and manifest.json under {sdk}")
@@ -70,9 +80,13 @@ def stage(sdk, artifacts, system, *, archive):
 
 def verify(bundle, rid):
     """Check all three archives together after the independent CI jobs finish."""
-    _, library, dependency = next(target for target in PLATFORMS.values() if target[0] == rid)
+    library, dependency = TARGETS[rid]
+    sdk_path = bundle / f"space3d-runtime-{rid}.zip"
+    signed = bundle / f"space3d-runtime-{rid}-signed.zip"
+    if rid.startswith("win-") and signed.exists():
+        sdk_path = signed
     with (
-        ZipFile(bundle / f"space3d-runtime-{rid}.zip") as sdk,
+        ZipFile(sdk_path) as sdk,
         ZipFile(bundle / f"space3d-dotnet-{rid}.zip") as testing,
         ZipFile(bundle / f"space3d-dotnet-player-{rid}.zip") as player,
     ):
@@ -95,18 +109,18 @@ def verify(bundle, rid):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", action="store_true", help="also package the Rust SDK")
-    parser.add_argument("--verify", nargs="+", choices=[target[0] for target in PLATFORMS.values()])
+    parser.add_argument("--verify", nargs="+", choices=TARGETS)
     args = parser.parse_args()
     if args.verify:
         for rid in args.verify:
             verify(ARTIFACTS / "bundle", rid)
         return
-    arch = platform.machine().lower().replace("amd64", "x86_64")
-    system = sys.platform, arch
-    if system not in PLATFORMS:
-        parser.error(f"unsupported desktop target {system}")
+    try:
+        rid = desktop_rid(sys.platform, platform.machine())
+    except KeyError:
+        parser.error(f"unsupported desktop target {sys.platform} {platform.machine()}")
     if given := os.environ.get("SPACE3D_RUNTIME_SDK"):
-        stage(Path(given).resolve(), ARTIFACTS, system, archive=args.archive)
+        stage(Path(given).resolve(), ARTIFACTS, rid, archive=args.archive)
         return
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="rust-sdk-", dir=ARTIFACTS) as scratch:
@@ -115,7 +129,7 @@ def main():
             [sys.executable, "src/scripts/build-runtime.py", "--out", str(sdk)],
             cwd=ROOT, check=True,
         )
-        stage(sdk, ARTIFACTS, system, archive=args.archive)
+        stage(sdk, ARTIFACTS, rid, archive=args.archive)
 
 
 if __name__ == "__main__":

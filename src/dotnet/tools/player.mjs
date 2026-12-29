@@ -1,5 +1,5 @@
 // node tools/player.mjs <system> [game folder]
-// The desktop player for <system> (win-x64, linux-x64, osx-arm64), self-contained, in artifacts/player/<system>.
+// The desktop player for <system>, self-contained, in artifacts/player/<system>.
 // With a game folder also the game as a program of its own, in artifacts/desktop/<name>-<system>: a built game
 // (game.json in it, or in its bin/page/game), or one of sources (src and assets, as in samples/).
 //
@@ -12,11 +12,17 @@ import { pathToFileURL } from "node:url";
 import { about, artifacts, bundleId, compiler, dotnet, filesIn, root } from "./parts.mjs";
 
 /** What each system calls the engine libraries of the player and of the server, and the programs. */
-export const SYSTEMS = {
-  "win-x64": { node: "win32", library: "space3d.dll", server: "space3d_dotnet_server.dll", exe: ".exe" },
-  "linux-x64": { node: "linux", library: "libspace3d.so", server: "libspace3d_dotnet_server.so", exe: "" },
-  "osx-arm64": { node: "darwin", library: "libspace3d.dylib", server: "libspace3d_dotnet_server.dylib", exe: "" },
+const platforms = {
+  win: { node: "win32", library: "space3d.dll", server: "space3d_dotnet_server.dll", exe: ".exe" },
+  linux: { node: "linux", library: "libspace3d.so", server: "libspace3d_dotnet_server.so", exe: "" },
+  osx: { node: "darwin", library: "libspace3d.dylib", server: "libspace3d_dotnet_server.dylib", exe: "" },
 };
+export const SYSTEMS = Object.fromEntries(Object.entries(platforms).flatMap(([os, info]) =>
+  ["x64", "arm64"].map((arch) => [`${os}-${arch}`, { ...info, arch }])));
+
+export function hostSystem(platform = process.platform, arch = process.arch) {
+  return Object.keys(SYSTEMS).find((rid) => SYSTEMS[rid].node === platform && SYSTEMS[rid].arch === arch);
+}
 
 /**
  * src/<project> for <system>, self-contained, in artifacts/<folder>/<system>, with its engine library and the
@@ -24,11 +30,11 @@ export const SYSTEMS = {
  * from the environment variable named `variable`.
  */
 export function program(project, system, { folder, library, from, variable }) {
-  const { node, exe } = SYSTEMS[system] ?? fail(`no such system: ${system} (${Object.keys(SYSTEMS).join(", ")})`);
+  const { exe } = SYSTEMS[system] ?? fail(`no such system: ${system} (${Object.keys(SYSTEMS).join(", ")})`);
   const name = SYSTEMS[system][library];
   const runtime = library === "library";
   const engine = process.env[variable] ?? path.join(artifacts, from, runtime ? "runtime" : "", name);
-  if (!process.env[variable] && (node !== process.platform || !existsSync(engine)))
+  if (!process.env[variable] && (system !== hostSystem() || !existsSync(engine)))
     fail(`the engine library for ${system} is not there: build it on that system (tools/build-engine.sh ${from}), or name it in ${variable}`);
   const bundle = process.env.SPACE3D_BUNDLE_ID ?? (existsSync(path.join(artifacts, "references")) ? bundleId() : undefined);
   if (!bundle) fail("which bundle the program is for: set SPACE3D_BUNDLE_ID, or run tools/build-dotnet.sh first");
@@ -100,7 +106,7 @@ function fail(why) {
   throw new Error(why);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [system, game] = process.argv.slice(2);
   if (!system) fail("usage: node tools/player.mjs <system> [game folder]");
   const out = player(system);

@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { artifacts, dotnet, freePort, root } from "./parts.mjs";
-import { built, desktop, player, SYSTEMS } from "./player.mjs";
+import { built, desktop, hostSystem, player, SYSTEMS } from "./player.mjs";
 import { pixels, white } from "./screen.mjs";
 
 const apk = process.argv[2];
@@ -27,7 +27,7 @@ const app = path.basename(apk).replace(/(-Signed)?\.apk$/, "");
 const activity = `${app}/org.spacecorps.space3d.MainActivity`;
 const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
 const adb = sdk ? path.join(sdk, "platform-tools", "adb") : "adb";
-const system = { "win32-x64": "win-x64", "linux-x64": "linux-x64", "darwin-arm64": "osx-arm64" }[`${process.platform}-${process.arch}`];
+const system = hostSystem();
 const out = path.join(artifacts, "multiplayer-android"), pictures = path.join(artifacts, "pictures");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
