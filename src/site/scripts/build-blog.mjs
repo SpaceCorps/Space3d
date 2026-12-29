@@ -3,6 +3,7 @@
 //   site/blog/<slug>/index.html, site/blog/tag/<tag>/index.html   (vite inputs)
 //   public/blog/**/index.md (Markdown twins), public/feed.xml, public/api/posts.json     (served as they are)
 // Every generated path is git-ignored (site/.gitignore).
+// `author:` and `author_url:` name the person who wrote a post; without them it is by SpaceCorps.
 // A post with `video:` shows the video at the top (a "watch page") instead of its picture, with VideoObject
 // markup and a video sitemap entry (postbuild.mjs); it then needs the other video_* keys below.
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -25,6 +26,7 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith(".md")).sort()) {
   for (const k of ["title", "description", "date", "slug"]) if (!data[k]) throw new Error(`${f}: frontmatter needs ${k}`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date)) throw new Error(`${f}: date must be YYYY-MM-DD`);
   if (!Array.isArray(data.tags) || !data.tags.length) throw new Error(`${f}: tags must be a list, e.g. tags: [rust, webgpu]`);
+  if (data.author_url && (!data.author || !/^https:\/\//.test(data.author_url))) throw new Error(`${f}: author_url needs an author and must start with https://`);
   if (data.image) for (const k of ["alt", "image_width", "image_height"]) if (!data[k]) throw new Error(`${f}: an image needs ${k}`);
   if (data.video) for (const k of ["video_name", "video_description", "video_poster", "video_width", "video_height", "video_duration"]) if (!data[k]) throw new Error(`${f}: a video needs ${k}`);
   if (/^#\s/m.test(body)) throw new Error(`${f}: the title comes from the frontmatter; start the body at ## headings`);
@@ -59,6 +61,8 @@ const feedLink = `<link rel="alternate" type="application/rss+xml" title="Space3
 const ld = (o) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, "\\u003c")}</script>`;
 const crumb = (items) => ({ "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: items.map(([name, u], i) => ({ "@type": "ListItem", position: i + 1, name, item: ORIGIN + u })) });
 const org = { "@type": "Organization", name: "SpaceCorps", url: "https://spacecorps.tech" };
+const authorLd = (p) => (p.author ? { "@type": "Person", name: p.author, url: p.author_url } : org);
+const authorHtml = (p) => (!p.author ? '<a href="/about/">SpaceCorps</a>' : p.author_url ? `<a href="${esc(p.author_url)}">${esc(p.author)}</a>` : esc(p.author));
 
 rmSync(join(site, "blog"), { recursive: true, force: true });
 rmSync(join(pub, "blog"), { recursive: true, force: true });
@@ -82,7 +86,7 @@ posts.forEach((p, i) => {
   const inner = `<article class="doc page post">
 <p class="crumb"><a href="/blog/">Blog</a></p>
 <h1>${esc(p.title)}</h1>
-${p.video ? videoHtml(p) : ""}<p class="post-meta"><time datetime="${p.date}">${dateFmt(p.date)}</time> · ${Math.max(1, Math.round(p.words / 220))} min read · by <a href="/about/">SpaceCorps</a></p>
+${p.video ? videoHtml(p) : ""}<p class="post-meta"><time datetime="${p.date}">${dateFmt(p.date)}</time> · ${Math.max(1, Math.round(p.words / 220))} min read · by ${authorHtml(p)}</p>
 ${tagHtml(p.tags)}
 ${p.video ? "" : hero(p)}${html}
 ${related.length ? `<aside class="related"><h2>Related posts</h2><ul>${related.map((q) => `<li><a href="${url(q)}">${esc(q.title)}</a></li>`).join("")}</ul></aside>` : ""}
@@ -103,7 +107,7 @@ ${related.length ? `<aside class="related"><h2>Related posts</h2><ul>${related.m
       keywords: p.tags.join(", "),
       inLanguage: "en",
       wordCount: p.words,
-      author: org,
+      author: authorLd(p),
       publisher: { ...org, logo: { "@type": "ImageObject", url: `${ORIGIN}/favicon.svg` } },
     }) +
     (p.video
@@ -113,7 +117,7 @@ ${related.length ? `<aside class="related"><h2>Related posts</h2><ul>${related.m
   const related_md = related.map((q) => `- [${q.title}](${ORIGIN}${url(q)})`).join("\n");
   md2(
     join(pub, "blog", p.slug, "index.md"),
-    `# ${p.title}\n\n*${dateFmt(p.date)} · tags: ${p.tags.join(", ")} · ${ORIGIN}${url(p)}*\n\n${p.video ? `Video: [${p.video_name}](${ORIGIN}${p.video})\n\n` : ""}${p.body.trim().replace(/\]\((\/[^)\s]*)\)/g, (_, x) => `](${ORIGIN}${x})`)}\n${related.length ? `\n## Related posts\n\n${related_md}\n` : ""}`,
+    `# ${p.title}\n\n*${dateFmt(p.date)}${p.author ? ` · by ${p.author_url ? `[${p.author}](${p.author_url})` : p.author}` : ""} · tags: ${p.tags.join(", ")} · ${ORIGIN}${url(p)}*\n\n${p.video ? `Video: [${p.video_name}](${ORIGIN}${p.video})\n\n` : ""}${p.body.trim().replace(/\]\((\/[^)\s]*)\)/g, (_, x) => `](${ORIGIN}${x})`)}\n${related.length ? `\n## Related posts\n\n${related_md}\n` : ""}`,
   );
 });
 
