@@ -4,6 +4,8 @@ const platforms = [
   ["macOS", "apple-darwin", "osx-arm64"],
   ["Linux", "unknown-linux-gnu", "linux-x64"],
 ];
+const cpuLabel = (os, cpu) =>
+  os === "macOS" ? (cpu === "ARM64" ? "Apple silicon" : "Intel") : cpu;
 const arrow =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>';
 
@@ -80,8 +82,7 @@ export function downloads({ tag, names }, device) {
           const title = `Download Space3d CLI for ${os} ${cpu}`;
           if (device?.os === os && device.cpu === cpu)
             recommended = link(name, `CLI for ${os} · ${cpu}`, title, true);
-          const label = os === "macOS" ? (cpu === "ARM64" ? "Apple silicon" : "Intel") : cpu;
-          return link(name, label, title);
+          return link(name, cpuLabel(os, cpu), title);
         })
         .join("");
       const detail = os === "Windows" ? "Signed CLI" : os === "macOS" ? "tar.gz" : "GNU · tar.gz";
@@ -101,7 +102,7 @@ export function downloads({ tag, names }, device) {
           const title = `Download the runtime and Rust SDK for ${os} ${cpu}`;
           if (device?.os === os && device.cpu === cpu)
             recommended = link(name, `Rust SDK for ${os} · ${cpu}`, title, true);
-          return link(name, cpu, title);
+          return link(name, cpuLabel(os, cpu), title);
         })
         .join("");
       if (!choices) return "";

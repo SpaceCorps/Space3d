@@ -210,3 +210,28 @@ test("offer the ARM64 CLI without implying Intel Mac support", () => {
     ),
   );
 });
+
+test("Apple silicon Rust SDK is independent of the .NET starter upload", () => {
+  const zip = "space3d-runtime-osx-arm64.zip";
+  const kit = "space3d-dotnet-starter-osx-arm64.zip";
+  const release = { tag: "v0.4.0", names: [...pair, zip, zip + ".sha256"] };
+  const chooser = downloads(release, desktop("Macintosh Intel"));
+  assert.match(chooser, /Choose your platform/);
+  assert.ok(
+    chooser.includes(
+      "/" + zip + '" aria-label="Download the runtime and Rust SDK for macOS ARM64"',
+    ),
+  );
+  assert.ok(chooser.includes("/" + zip + '.sha256"'));
+  assert.match(chooser, />Apple silicon</);
+  assert.ok(!chooser.includes(kit));
+  assert.doesNotMatch(chooser, /runtime-osx-x64/);
+  const ready = publishedRelease(release, {
+    ...release,
+    names: [...release.names, kit, kit + ".sha256"],
+  });
+  const html = downloads(ready, desktop("Macintosh Intel", { architecture: "arm", bitness: "64" }));
+  assert.match(html, /Rust SDK for macOS · ARM64/);
+  assert.ok(html.includes("/" + kit + '"'));
+  assert.ok(html.includes("/" + kit + '.sha256"'));
+});
