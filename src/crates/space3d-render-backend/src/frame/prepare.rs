@@ -58,10 +58,11 @@ impl Renderer {
         &mut self,
         request: &crate::renderer::PrewarmRequest,
         instance_assets: Option<&RenderAssets>,
+        requested: bool,
     ) {
         let primary = self.primary_display();
         // Keep GL contexts and the single-threaded web renderer on their owning thread.
-        let background = instance_assets.is_some()
+        let background = (requested || instance_assets.is_some())
             && cfg!(not(target_arch = "wasm32"))
             && self.caps.adapter.backend != wgpu::Backend::Gl;
         let Renderer {
@@ -133,11 +134,19 @@ impl Renderer {
                 }
             }
         }
+        let mut warm_post = |format, manual_srgb| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if requested && background {
+                post.prewarm_background(device, format, manual_srgb);
+                return;
+            }
+            post.prewarm(device, format, manual_srgb);
+        };
         for g in f.plan.groups.iter().filter(|g| g.intermediate()) {
-            post.prewarm(device, g.display_format, g.manual_srgb);
+            warm_post(g.display_format, g.manual_srgb);
             if g.target == GroupTarget::Primary {
                 for &format in &request.formats {
-                    post.prewarm(device, format, false);
+                    warm_post(format, false);
                 }
             }
         }

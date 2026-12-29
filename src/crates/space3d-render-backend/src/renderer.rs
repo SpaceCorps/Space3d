@@ -823,7 +823,7 @@ impl Renderer {
     /// pipelines compile at the same time; with [`crate::PipelineBuilds::background`] this does
     /// not wait for them ([`crate::RenderStats::pending_pipelines`] counts what is missing).
     pub fn prewarm(&mut self, request: &PrewarmRequest) {
-        self.prewarm_pipelines(request, None);
+        self.prewarm_pipelines(request, None, false);
     }
 
     /// Build pipelines for explicitly instanced materials before the first visible batch.
@@ -833,7 +833,22 @@ impl Renderer {
     /// that needs a pipeline sooner can still build it on demand. As with
     /// [`Self::prewarm`], unseen textures are assumed single-layer.
     pub fn prewarm_instances(&mut self, request: &PrewarmRequest, assets: &crate::RenderAssets) {
-        self.prewarm_pipelines(request, Some(assets));
+        self.prewarm_pipelines(request, Some(assets), false);
+    }
+
+    /// Number of speculative forward builds still awaiting collection. A caller
+    /// feeding materials in batches can use this to limit work on the compute pool.
+    pub fn pending_forward_pipelines(&self) -> usize {
+        self.pipelines.warming_count()
+    }
+
+    /// Request the variants of [Self::prewarm] (None) or [Self::prewarm_instances] (Some).
+    /// On native non-GL devices, return without waiting for mesh and post builds.
+    /// Render nodes still prepare on the calling thread. Normal draws keep the
+    /// configured [crate::PipelineBuilds] policy. The default waits for mesh builds.
+    /// Web and GL use synchronous preparation on the owning thread.
+    pub fn prewarm_background(&mut self, request: &PrewarmRequest, instances: Option<&crate::RenderAssets>) {
+        self.prewarm_pipelines(request, instances, true);
     }
 
     /// Where a cubemap is on its way to being usable as an environment, as of the last rendered

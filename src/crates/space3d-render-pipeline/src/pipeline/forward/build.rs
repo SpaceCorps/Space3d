@@ -12,7 +12,6 @@ use crate::pipeline::build::{Built, Job, Outcome};
 impl Pipelines {
     /// Active forward variants, excluding superseded shader generations
     /// that a worker may still be finishing.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn warming_count(&self) -> usize {
         self.forward
             .values()

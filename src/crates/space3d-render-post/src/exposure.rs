@@ -366,6 +366,25 @@ impl Meters {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn has_pipelines(&self, path: MeterPath, format: wgpu::TextureFormat) -> bool {
+        match path {
+            MeterPath::Compute => self.compute.is_some(),
+            MeterPath::RenderPasses => self.passes.as_ref().is_some_and(|p| p.adapt.contains_key(&format)),
+        }
+    }
+
+    /// Keep a meter built by an intervening draw, including all of its bind groups and history.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn publish_pipelines(&mut self, ready: Self) {
+        if self.compute.is_none() {
+            self.compute = ready.compute;
+        }
+        if self.passes.is_none() {
+            self.passes = ready.passes;
+        }
+    }
+
     fn compute_meter(&mut self, device: &wgpu::Device) -> &ComputeMeter {
         self.compute.get_or_insert_with(|| {
             let storage = |binding| wgpu::BindGroupLayoutEntry {
