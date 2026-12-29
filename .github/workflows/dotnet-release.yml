@@ -94,7 +94,7 @@ jobs:
       matrix: ${{ fromJSON(needs.which.outputs.builds) }}
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.system == 'osx-x64' && 90 || 60 }}
     env:
       DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
     steps:
@@ -272,13 +272,12 @@ jobs:
             macOS) library=libspace3d.dylib; server=libspace3d_dotnet_server.dylib ;;
             Linux) library=libspace3d.so; server=libspace3d_dotnet_server.so ;;
           esac
-          export SPACE3D_NATIVE="got/sdk/native/runtime/$library"
           # The id that the games of this bundle carry is the web part's: each system would compute another one.
           # Node unpacks zstd, which not every tar here does.
           node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
           SPACE3D_BUNDLE_ID=$(tar -xOf got/web.tar page/bundle.json | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
           export SPACE3D_BUNDLE_ID
-          node src/dotnet/tools/player.mjs ${{ matrix.system }}
+          SPACE3D_NATIVE="got/sdk/native/runtime/$library" node src/dotnet/tools/player.mjs "$system"
           node src/dotnet/tools/pack.mjs player ${{ matrix.system }}
           SPACE3D_SERVER_NATIVE="got/server/$server" node src/dotnet/tools/gameserver.mjs ${{ matrix.system }}
           node src/dotnet/tools/pack.mjs server ${{ matrix.system }}
