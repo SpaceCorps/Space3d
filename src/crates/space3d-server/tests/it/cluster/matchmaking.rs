@@ -13,7 +13,7 @@ fn matchmaking_play_and_results_flow_to_the_player_service() {
     // alice wins: the room reports the result through the outbox → fleet link → store.
     send(&mut c, ca, &Finish);
     let board = c.api(&alice);
-    let applied = c.run_until(600, |_| {
+    let applied = c.run_until_done(|_| {
         board
             .leaderboard("wins", 10)
             .block()

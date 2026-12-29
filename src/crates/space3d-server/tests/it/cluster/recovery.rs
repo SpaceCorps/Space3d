@@ -66,7 +66,7 @@ fn server_loss_scenario() {
     // by the blob's own capture time: an older capture that was still uploading may land
     // later (regression: the store used to stamp arrival time, so a stale blob passed this
     // wait and the room was restored with health 100).
-    let stored = c.run_until(600, |c| {
+    let stored = c.run_until_done(|c| {
         c.player_service()
             .store
             .get_checkpoint(room)
@@ -254,7 +254,7 @@ fn a_room_crash_during_its_drain_handoff_still_hands_it_off() {
     let api = c.api(&alice);
     let rejoin = std::thread::spawn(move || api.rejoin().block());
     assert!(
-        run_until_bg(&mut c, 1500, |_| rejoin.is_finished()),
+        c.run_until_done(|_| rejoin.is_finished()),
         "the rejoin is answered once the rebuilt room finished the handoff"
     );
     let target = rejoin

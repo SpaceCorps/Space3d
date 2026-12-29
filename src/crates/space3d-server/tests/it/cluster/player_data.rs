@@ -25,8 +25,17 @@ fn rooms_load_player_data_and_submit_scores() {
         .unwrap();
     let loaded = |c: &TestCluster| c.room(room).unwrap().resources.expect::<Loaded>().0.clone();
     send(&mut c, ca, &LoadData(vec!["settings".into(), "missing".into()]));
-    assert!(run_until_bg(&mut c, 500, |c| !loaded(c).is_empty()), "answer arrived");
+    // The player service's answer takes real time, and the game server gives up on it after `FETCH_TIMEOUT` of
+    // cluster time: tick slowly, for half that time.
+    for _ in 0..300 {
+        if !loaded(&c).is_empty() {
+            break;
+        }
+        c.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let got = loaded(&c);
+    assert!(!got.is_empty(), "answer arrived");
     assert_eq!(got[0].player, player(&alice));
     assert_eq!(got[0].entries.len(), 1, "missing keys are absent");
     assert_eq!(got[0].entries[0].key, "settings");
@@ -35,10 +44,7 @@ fn rooms_load_player_data_and_submit_scores() {
     // Player service unreachable: the game still gets an (empty) answer.
     c.set_fleet_outage(&server, true);
     send(&mut c, ca, &LoadData(vec!["settings".into()]));
-    assert!(
-        run_until_bg(&mut c, 300, |c| loaded(c).len() == 2),
-        "answered during the outage"
-    );
+    assert!(c.run_until(300, |c| loaded(c).len() == 2), "answered during the outage");
     assert!(loaded(&c)[1].entries.is_empty());
 
     // Score submitted during the outage: buffered, replayed, on the board once.
@@ -46,7 +52,7 @@ fn rooms_load_player_data_and_submit_scores() {
     c.step_ticks(30);
     c.set_fleet_outage(&server, false);
     let board = c.api(&alice);
-    let on_board = c.run_until(600, |_| {
+    let on_board = c.run_until_done(|_| {
         board
             .leaderboard("kills", 10)
             .block()

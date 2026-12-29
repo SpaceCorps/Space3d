@@ -34,6 +34,14 @@ pub fn free_port() -> u16 {
     panic!("no free loopback port in {BASE}..{}", BASE + SPAN);
 }
 
+/// One thing a `--watched` bot said it sees ([`Proc::sightings`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sighting {
+    pub connected: bool,
+    pub cubes: usize,
+    pub connects: u32,
+}
+
 /// A child process with stdout and stderr captured by reader threads (a chatty child never
 /// blocks on a full pipe). Killed on drop (a failing assertion must not leak a process).
 pub struct Proc {
@@ -114,17 +122,19 @@ impl Proc {
         drop(self.child.as_mut().and_then(|c| c.stdin.take()));
     }
 
-    /// What a `--watched` bot last said: whether it is connected, how many cubes it sees and how often it has
-    /// connected.
-    pub fn sees(&self) -> Option<(bool, usize, u32)> {
-        let output = self.output();
-        let line = output.lines().rev().find_map(|l| l.split_once("client: sees "))?.1;
-        let mut values = line.split(' ').filter_map(|part| Some(part.split_once('=')?.1));
-        Some((
-            values.next()?.parse().ok()?,
-            values.next()?.parse().ok()?,
-            values.next()?.parse().ok()?,
-        ))
+    /// What a `--watched` bot has said so far, oldest first: whether it is connected, how many cubes it sees and how
+    /// often it has connected. It says so each time one of them changes.
+    pub fn sightings(&self) -> Vec<Sighting> {
+        let parse = |line: &str| {
+            let said = line.split_once("client: sees ")?.1;
+            let mut values = said.split(' ').filter_map(|part| Some(part.split_once('=')?.1));
+            Some(Sighting {
+                connected: values.next()?.parse().ok()?,
+                cubes: values.next()?.parse().ok()?,
+                connects: values.next()?.parse().ok()?,
+            })
+        };
+        self.output().lines().filter_map(parse).collect()
     }
 
     /// Everything printed so far (stdout and stderr, ANSI colours removed).

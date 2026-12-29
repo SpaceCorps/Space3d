@@ -95,20 +95,6 @@ impl UnixMs for TestCluster {
     }
 }
 
-/// [`TestCluster::run_until`] that also gives background work real time (≥ 2 ms per tick):
-/// checkpoint uploads, database writes and the player service's async answers finish in real
-/// time, while cluster time can race ahead of them.
-fn run_until_bg(c: &mut TestCluster, max_ticks: u64, mut pred: impl FnMut(&TestCluster) -> bool) -> bool {
-    for _ in 0..max_ticks {
-        if pred(c) {
-            return true;
-        }
-        c.step();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    pred(c)
-}
-
 fn persistent_cluster(game_servers: usize) -> TestCluster {
     use space3d_server::config::QueueConfig;
     let mut config = TestClusterConfig {

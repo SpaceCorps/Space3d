@@ -89,8 +89,10 @@ jobs:
       - name: Two players with accounts on the server of the image, set for production
         working-directory: src/dotnet
         run: node tools/try-multiplayer.mjs --image arena-server --accounts --player-there
+      # For looking at afterwards, and no job takes it: a failed upload is not to fail a job whose checks passed.
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: space3d-dotnet
           path: |
@@ -141,6 +143,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: space3d-dotnet-player-${{ runner.os }}
           path: src/dotnet/artifacts/pictures

@@ -16,7 +16,7 @@ fn a_partitioned_server_closes_its_stale_copy_of_a_restored_room() {
     send(&mut c, cb, &SetHealth(7));
     assert!(c.run_until(120, |c| pawn_health(c.room(room).unwrap(), player(&bob)) == Some(7)));
     let set_at = c.unix_clock_ms();
-    let stored = c.run_until(600, |c| {
+    let stored = c.run_until_done(|c| {
         c.player_service()
             .store
             .get_checkpoint(room)
@@ -91,7 +91,7 @@ fn a_stale_copy_s_results_are_dropped_when_the_partition_heals() {
     let bob = c.guest("bob");
     let (ca, cb, room) = connected_pair(&mut c, &alice, &bob);
     let stale = c.room_server(room).unwrap().to_owned();
-    let stored = c.run_until(600, |c| {
+    let stored = c.run_until_done(|c| {
         c.player_service()
             .store
             .get_checkpoint(room)
@@ -133,7 +133,7 @@ fn a_stale_copy_s_results_are_dropped_when_the_partition_heals() {
         rows.sort();
         rows
     };
-    let bob_won = run_until_bg(&mut c, 600, |c| board(c) == vec![(player(&bob), 1)]);
+    let bob_won = c.run_until_done(|c| board(c) == vec![(player(&bob), 1)]);
     assert!(bob_won, "{:?}", board(&c));
     let rating = |c: &TestCluster, t: &SessionTokens| c.api(t).me().block().unwrap().unwrap().rating;
     let before = (rating(&c, &alice), rating(&c, &bob));
@@ -152,7 +152,7 @@ fn a_stale_copy_s_results_are_dropped_when_the_partition_heals() {
         .metrics
         .outbox_pending
         .clone();
-    let flushed = run_until_bg(&mut c, 1_800, |_| pending.get() == 0.0);
+    let flushed = c.run_until_done(|_| pending.get() == 0.0);
     assert!(
         flushed,
         "the stale copy's ops were answered ({} pending)",
@@ -190,7 +190,7 @@ fn a_stale_copy_closing_during_a_partition_keeps_the_live_copy_s_checkpoint() {
     let (_ca, cb, room) = connected_pair(&mut c, &alice, &bob);
     let stale = c.room_server(room).unwrap().to_owned();
     assert!(
-        c.run_until(600, |c| stored_epoch(c, room).is_some()),
+        c.run_until_done(|c| stored_epoch(c, room).is_some()),
         "checkpoint stored"
     );
     let stale_epoch = stored_epoch(&c, room).unwrap();
@@ -209,7 +209,7 @@ fn a_stale_copy_closing_during_a_partition_keeps_the_live_copy_s_checkpoint() {
     assert_ne!(moved.server_id, stale);
     c.reconnect(cb, &moved);
     assert!(c.run_until(600, |c| c.client_net(cb).is_connected()));
-    let live = run_until_bg(&mut c, 900, |c| stored_epoch(c, room).is_some_and(|e| e > stale_epoch));
+    let live = c.run_until_done(|c| stored_epoch(c, room).is_some_and(|e| e > stale_epoch));
     assert!(live, "the live copy stored its own checkpoint");
     let live_epoch = stored_epoch(&c, room).unwrap();
 
@@ -266,7 +266,7 @@ fn a_stale_copy_rebuilt_after_a_crash_never_takes_the_live_copy_s_epoch() {
     let (ca, cb, room) = connected_pair(&mut c, &alice, &bob);
     let stale = c.room_server(room).unwrap().to_owned();
     assert!(
-        c.run_until(600, |c| stored_epoch(c, room).is_some()),
+        c.run_until_done(|c| stored_epoch(c, room).is_some()),
         "checkpoint stored"
     );
     let stale_epoch = stored_epoch(&c, room).unwrap();
@@ -285,7 +285,7 @@ fn a_stale_copy_rebuilt_after_a_crash_never_takes_the_live_copy_s_epoch() {
     assert_ne!(moved.server_id, stale);
     c.reconnect(cb, &moved);
     assert!(c.run_until(600, |c| c.client_net(cb).is_connected()));
-    let live = run_until_bg(&mut c, 900, |c| stored_epoch(c, room).is_some_and(|e| e > stale_epoch));
+    let live = c.run_until_done(|c| stored_epoch(c, room).is_some_and(|e| e > stale_epoch));
     assert!(live, "the live copy stored its own checkpoint");
     let live_epoch = stored_epoch(&c, room).unwrap();
 

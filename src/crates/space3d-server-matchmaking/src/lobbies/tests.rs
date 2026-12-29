@@ -90,13 +90,8 @@ fn one_open_lobby_per_host_idle_expiry_and_indexed_codes() {
     for (i, code) in codes.iter().enumerate().step_by(97) {
         l.join(code, PlayerId(1_000_000 + i as u64), "j", 1).unwrap();
     }
-    // Slower machines relax the gate, as the other performance budgets do (CI sets 4).
-    let scale: f64 = std::env::var("SPACE3D_PERF_BUDGET_SCALE")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(1.0);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(5).mul_f64(scale),
+        started.elapsed() < std::time::Duration::from_secs(5),
         "{:?}",
         started.elapsed()
     );
