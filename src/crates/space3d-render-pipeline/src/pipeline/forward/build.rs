@@ -3,175 +3,99 @@
 use super::compose::ext_location;
 use super::{SUN_FORMAT, forward_shader, validate_custom_wgsl};
 use crate::arena::{EXT_VERTEX_SIZE, VERTEX_ATTRIBUTES, VERTEX_SIZE, ext_attributes};
-use crate::instance::InstanceLayout;
 use crate::material::BlendMode;
 use crate::pipeline::instance::instance_attributes;
-use crate::pipeline::{
-    CLASS_BLEND, CLASS_DOUBLE_SIDED, DEPTH_FORMAT, KIND_COLOR_LAYERED, KIND_DATA_LAYERED, ModuleKey, PassKind,
-    PipelineKey, Pipelines,
-};
-use crate::shader::CustomShader;
+use crate::pipeline::{CLASS_BLEND, CLASS_DOUBLE_SIDED, DEPTH_FORMAT, PassKind, PipelineKey, Pipelines};
 use std::borrow::Cow;
-use std::sync::Arc;
 
+use crate::pipeline::build::{Built, Job, Outcome};
 impl Pipelines {
+    /// Active forward variants, excluding superseded shader generations
+    /// that a worker may still be finishing.
+    pub fn warming_count(&self) -> usize {
+        self.forward
+            .values()
+            .filter(|v| matches!(v, crate::pipeline::Forward::Building))
+            .count()
+    }
+
     /// Forward and depth pipelines built so far (tests).
     #[cfg(any(test, feature = "test-support"))]
     pub fn pipeline_counts(&self) -> (usize, usize) {
-        (self.forward.len(), self.depth.len())
-    }
-    fn forward_build(&self, key: PipelineKey) -> ForwardBuild {
-        let kinds = key.module_key().1;
-        ForwardBuild {
-            layout: self.layouts[key.layout as usize],
-            pipeline_layout: self.layouts_by_texture[(kinds & (KIND_COLOR_LAYERED | KIND_DATA_LAYERED)) as usize]
-                .clone(),
-            glsl_es_300: self.glsl_es_300,
-            module: self.shaders.get(&key.module_key()).cloned(),
-            warning: None,
-        }
-    }
-
-    fn remember_module(&mut self, key: PipelineKey, build: ForwardBuild) {
-        if let Some(warning) = build.warning {
-            self.custom_warned(key, warning);
-        }
-        if let Some(module) = build.module {
-            self.shaders.entry(key.module_key()).or_insert(module);
-        }
-    }
-
-    pub(in crate::pipeline) fn build_forward(
-        &mut self,
-        device: &wgpu::Device,
-        key: PipelineKey,
-        custom: Option<&Arc<CustomShader>>,
-    ) -> BuildResult {
-        let mut build = self.forward_build(key);
-        let result = build.compile(device, key, custom);
-        if result.is_err() {
-            self.shaders.remove(&key.module_key());
-        }
-        self.remember_module(key, build);
-        result
-    }
-
-    /// Queue a speculative custom pipeline. A draw that wins the race still uses
-    /// the ordinary synchronous path. Never wait for a worker or show a substitute.
-    pub fn warm_forward(&mut self, device: &wgpu::Device, key: PipelineKey) {
-        if self.forward.contains_key(&key) || self.warming.iter().any(|w| w.key == key) {
-            return;
-        }
-        let Some((handle, version)) = key.shader else {
-            self.forward(device, key);
-            return;
-        };
-        let Some((_, source)) = self.custom.get(&handle).filter(|(v, _)| *v == version) else {
-            return;
-        };
-        let source = source.clone();
-        let device = device.clone();
-        let mut build = self.forward_build(key);
-        let task = space3d_tasks::spawn_compute(move || {
-            let result = build.compile(&device, key, Some(&source));
-            (build, result)
-        });
-        self.warming.push(Warming { key, task });
-    }
-
-    pub(in crate::pipeline) fn poll_warming(&mut self) {
-        let mut i = 0;
-        while i < self.warming.len() {
-            let task = &mut self.warming[i].task;
-            if task.state() == space3d_tasks::TaskState::Pending {
-                i += 1;
-                continue;
-            }
-            let mut work = self.warming.swap_remove(i);
-            // Only publish fully validated results. An error is handled by the
-            // normal draw path with its diagnostics and fallback on first use.
-            if let Some((build, Ok((pipeline, None)))) = work.task.poll()
-                && !self.forward.contains_key(&work.key)
-                && work.key.shader.is_some_and(|(h, v)| self.custom_version(h) == Some(v))
-            {
-                self.remember_module(work.key, build);
-                self.forward.insert(work.key, pipeline);
-            }
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn warming_count(&self) -> usize {
-        self.warming.len()
+        (
+            self.forward
+                .values()
+                .filter(|v| !matches!(v, crate::pipeline::Forward::Building))
+                .count(),
+            self.depth.len(),
+        )
     }
 }
 
-type BuildResult = Result<
-    (
-        wgpu::RenderPipeline,
-        Option<(ModuleKey, space3d_tasks::Task<Option<String>>)>,
-    ),
-    String,
->;
+/// What error scopes will say, where they do not answer at once.
+#[cfg(not(target_arch = "wasm32"))]
+type Later = futures::future::BoxFuture<'static, Option<String>>;
+#[cfg(target_arch = "wasm32")]
+type Later = futures::future::LocalBoxFuture<'static, Option<String>>;
 
-pub(in crate::pipeline) struct Warming {
-    pub(in crate::pipeline) key: PipelineKey,
-    task: space3d_tasks::Task<(ForwardBuild, BuildResult)>,
+/// Run `make`; with `catch`, inside validation and internal error scopes (a backend's shader
+/// translation failure is an internal error), so that its errors come back from here and never
+/// reach the uncaptured-error handler. Native backends answer at once, the browser later: then
+/// what was made comes with the answer to wait for.
+fn caught<T>(device: &wgpu::Device, catch: bool, make: impl FnOnce() -> T) -> Result<(T, Option<Later>), String> {
+    let scopes = catch.then(|| {
+        (
+            device.push_error_scope(wgpu::ErrorFilter::Validation),
+            device.push_error_scope(wgpu::ErrorFilter::Internal),
+        )
+    });
+    let made = make();
+    let Some((validation, internal)) = scopes else {
+        return Ok((made, None));
+    };
+    // Scopes pop innermost first.
+    let (internal, validation) = (internal.pop(), validation.pop());
+    let mut error: Later = Box::pin(async move {
+        match internal.await {
+            Some(e) => Some(e.to_string()),
+            None => validation.await.map(|e| e.to_string()),
+        }
+    });
+    match futures::FutureExt::now_or_never(&mut error) {
+        Some(Some(e)) => Err(e),
+        Some(None) => Ok((made, None)),
+        None => Ok((made, Some(error))),
+    }
 }
 
-// The worker owns just this variant's immutable layout and handles. Only
-// the renderer modifies the live pipeline cache.
-struct ForwardBuild {
-    layout: &'static InstanceLayout,
-    pipeline_layout: wgpu::PipelineLayout,
-    glsl_es_300: bool,
-    module: Option<wgpu::ShaderModule>,
-    warning: Option<String>,
-}
-
-impl ForwardBuild {
-    /// Validate custom WGSL with naga before opening wgpu error scopes.
-    /// Browser WebGPU can return a pending validation result.
-    fn compile(&mut self, device: &wgpu::Device, key: PipelineKey, custom: Option<&Arc<CustomShader>>) -> BuildResult {
-        let layout = self.layout;
-        let module_key = key.module_key();
-        let cached = self.module.clone();
-        let source = match cached {
-            Some(_) => None,
-            None => {
-                let (_, kinds, ext, _, _) = module_key;
-                let source = forward_shader(layout, kinds, ext, custom.map(|c| &**c));
-                if custom.is_some()
-                    && let Some(warning) = validate_custom_wgsl(&source, self.glsl_es_300)?
-                {
-                    self.warning = Some(warning);
-                }
-                Some(source)
+impl Job {
+    /// Compile the forward (or G-buffer) pipeline `key`. Custom shaders are validated with naga
+    /// first (including that they declare no resources the layout lacks; see
+    /// [`validate_custom_wgsl`] for what is rejected and what only warned about) and built
+    /// inside error scopes. Where those do not answer immediately (browser WebGPU), the pipeline
+    /// comes with its pending result (for [`Pipelines::poll_pending`]).
+    pub(in crate::pipeline) fn compile_forward(&self, key: PipelineKey) -> Outcome {
+        let (device, layout) = (&self.device, self.layout);
+        let custom = self.custom.as_deref();
+        let (_, kinds, ext, _, _) = key.module_key();
+        let mut warning = None;
+        let mut module_error = None;
+        let module = self.module.get_or_init(|| {
+            let source = forward_shader(layout, kinds, ext, custom);
+            if custom.is_some() {
+                warning = validate_custom_wgsl(&source, self.glsl_es_300)?;
             }
-        };
-        // Backend shader translation failures are internal errors, not validation errors.
-        // (Pushed after every early return: the scopes must be popped in reverse order.)
-        let scopes = custom.map(|_| {
-            (
-                device.push_error_scope(wgpu::ErrorFilter::Validation),
-                device.push_error_scope(wgpu::ErrorFilter::Internal),
-            )
-        });
-        let module = match cached {
-            Some(m) => m,
-            None => {
-                let source = source.expect("generated when not cached");
-                let label = custom.map_or(layout.name, |c| c.name.as_str());
-                let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some(label),
+            let (module, error) = caught(device, custom.is_some(), || {
+                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(custom.map_or(layout.name, |c| c.name.as_str())),
                     source: wgpu::ShaderSource::Wgsl(Cow::Owned(source)),
-                });
-                self.module = Some(m.clone());
-                m
-            }
-        };
+                })
+            })?;
+            module_error = error;
+            Ok(module)
+        });
+        let module = module.as_ref().map_err(String::clone)?;
         let inst_attrs = instance_attributes(layout);
-        let (_, _, ext, _, _) = module_key;
         let ext_attrs = ext_attributes(ext_location(layout));
         let mode = BlendMode::from_class(key.class);
         let sun = key.pass == PassKind::GBufferSun;
@@ -200,11 +124,12 @@ impl ForwardBuild {
                 attributes: &ext_attrs,
             }),
         ];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let cache = space3d_pipeline_cache::of(device);
+        let descriptor = wgpu::RenderPipelineDescriptor {
             label: Some(layout.name),
             layout: Some(&self.pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &vertex_buffers[..if ext { 3 } else { 2 }],
@@ -222,10 +147,11 @@ impl ForwardBuild {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(blend.is_none() && !gbuffer),
+                // The depth of a camera is reversed: nearer is more.
                 depth_compare: Some(if gbuffer {
-                    wgpu::CompareFunction::LessEqual
+                    wgpu::CompareFunction::GreaterEqual
                 } else {
-                    wgpu::CompareFunction::Less
+                    wgpu::CompareFunction::Greater
                 }),
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -236,7 +162,7 @@ impl ForwardBuild {
                 ..Default::default()
             },
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module,
                 entry_point: Some(match (gbuffer, sun) {
                     (_, true) => "fs_gbuffer_sun",
                     (true, false) => "fs_gbuffer",
@@ -260,28 +186,24 @@ impl ForwardBuild {
                 ][..if sun { 2 } else { 1 }],
             }),
             multiview_mask: None,
-            cache: None,
-        });
-        let Some((validation, internal)) = scopes else {
-            return Ok((pipeline, None));
+            cache: cache.as_ref(),
         };
-        // Scopes pop innermost first.
-        let (internal, validation) = (internal.pop(), validation.pop());
-        let mut error = Box::pin(async move {
-            match internal.await {
-                Some(e) => Some(e.to_string()),
-                None => validation.await.map(|e| e.to_string()),
-            }
+        let (pipeline, pipeline_error) =
+            caught(device, custom.is_some(), || device.create_render_pipeline(&descriptor))?;
+        let error = (module_error.is_some() || pipeline_error.is_some()).then(|| {
+            space3d_tasks::spawn(async move {
+                for error in [module_error, pipeline_error].into_iter().flatten() {
+                    if let Some(e) = error.await {
+                        return Some(e);
+                    }
+                }
+                None
+            })
         });
-        // Native backends resolve the scopes immediately; in the browser the result arrives
-        // later: the pipeline is used meanwhile and replaced if it turns out to be invalid.
-        match futures::FutureExt::now_or_never(&mut error) {
-            Some(Some(e)) => {
-                self.module = None;
-                Err(e)
-            }
-            Some(None) => Ok((pipeline, None)),
-            None => Ok((pipeline, Some((module_key, space3d_tasks::spawn(error))))),
-        }
+        Ok(Built {
+            pipeline,
+            warning,
+            error,
+        })
     }
 }

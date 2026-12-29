@@ -34,7 +34,7 @@
 
 mod display;
 #[cfg(all(
-    feature = "dlss",
+    any(feature = "dlss", feature = "dlss-provider"),
     target_arch = "x86_64",
     any(target_os = "windows", target_os = "linux")
 ))]
@@ -74,7 +74,7 @@ pub use frame::RenderSettings;
 pub use handles::{InstanceBufferHandle, MeshHandle, ShaderHandle, TextureHandle};
 pub use instance::{
     BufferUsage, CullFloat, CullSource, InstanceAttribute, InstanceBuffer, InstanceBuffers, InstanceCompact,
-    InstanceData, InstanceHalf, InstanceLayout, InstancePacked, InstanceSemantic, InstanceTransform,
+    InstanceData, InstanceHalf, InstanceLayout, InstancePacked, InstanceRange, InstanceSemantic, InstanceTransform,
     InstanceTransformColor, InstancedMesh, MAX_INSTANCE_LOCATIONS, ScaleKind, f16_to_f32, f32_to_f16,
 };
 pub use overlay::{
@@ -82,7 +82,8 @@ pub use overlay::{
     SharedOverlay, lock_overlay,
 };
 pub use renderer::{
-    DisplayHandle, PrewarmRequest, RenderCapabilities, RenderError, Renderer, RendererConfig, RendererDevice,
+    DisplayHandle, PipelineCacheFolder, PrewarmRequest, RenderCapabilities, RenderError, Renderer, RendererConfig,
+    RendererDevice,
 };
 pub use shader::CustomShader;
 pub use stats::{DrawPath, RenderStats};
@@ -112,7 +113,17 @@ pub use unproject::{inverse_proj_rot, unproject_ray};
 pub use glam;
 pub use wgpu;
 
+pub mod pipeline_cache {
+    //! The pipeline cache of a device, for render nodes and overlays that create pipelines of
+    //! their own: `cache: pipeline_cache::of(device).as_ref()` in the descriptor keeps them on
+    //! disk together with the renderer's ([`crate::PipelineCacheFolder`]).
+
+    pub use space3d_pipeline_cache::of;
+}
+
 use space3d_core::{App, ImageData, Plugin, Stage, SystemCtx};
+
+pub mod lightmap;
 
 /// Registers render resources and the `Stage::Render` system.
 ///
@@ -145,6 +156,7 @@ impl Plugin for RenderPlugin {
             .init_resource::<RenderOverlays>()
             .init_resource::<FrameSettings>()
             .init_resource::<UploadBudget>()
+            .init_resource::<PipelineBuilds>()
             .init_resource::<LightingSettings>()
             .init_resource::<RenderNodes>()
             .init_resource::<GpuTimings>()
@@ -195,6 +207,16 @@ pub struct DlssRequest(pub u128);
 pub struct DlssView(pub space3d_core::Entity);
 
 impl Renderer {
+    /// Conventional rendering has no DLSS input resolution.
+    #[cfg(not(all(
+        any(feature = "dlss", feature = "dlss-provider"),
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    )))]
+    pub fn dlss_input(&self) -> Option<[u32; 2]> {
+        None
+    }
+
     /// Attempt accelerated initialization. The platform retries normally if this returns None.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn try_dlss(
@@ -203,7 +225,7 @@ impl Renderer {
         target: Option<wgpu::SurfaceTarget<'static>>,
     ) -> Option<Self> {
         #[cfg(all(
-            feature = "dlss",
+            any(feature = "dlss", feature = "dlss-provider"),
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         ))]
@@ -212,7 +234,7 @@ impl Renderer {
             Err(err) => tracing::warn!("DLSS initialization failed, using standard rendering: {err}"),
         }
         #[cfg(not(all(
-            feature = "dlss",
+            any(feature = "dlss", feature = "dlss-provider"),
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         )))]

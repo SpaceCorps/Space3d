@@ -10,6 +10,7 @@
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../DesktopRuntime.cs" />
     <ProjectReference Include="../Space3d.Hosting/Space3d.Hosting.csproj" />
   </ItemGroup>
 </Project>

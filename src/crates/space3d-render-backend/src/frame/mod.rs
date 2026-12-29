@@ -105,7 +105,7 @@ type MeshScratch = Vec<(
 /// All persistent per-frame GPU buffers, caches and reusable scratch memory.
 pub(crate) struct FrameState {
     #[cfg(all(
-        feature = "dlss",
+        any(feature = "dlss", feature = "dlss-provider"),
         target_arch = "x86_64",
         any(target_os = "windows", target_os = "linux")
     ))]
@@ -217,6 +217,8 @@ pub(crate) struct FrameState {
     /// Every view renders with this output encoding, linear exposure and tonemapper.
     #[cfg(test)]
     pub(crate) force_output: Option<(crate::output::OutputEncoding, f32, crate::output::Tonemapper)>,
+    /// Draws wait for the pipelines they miss (`PipelineBuilds`); otherwise they are left out.
+    pub(crate) wait_for_pipelines: bool,
     /// Depth-view passes recorded so far (tests: capture replays record none).
     #[cfg(test)]
     pub(crate) depth_passes_encoded: u64,
@@ -275,7 +277,7 @@ impl FrameState {
             light_order: Vec::new(),
             post_depths: Vec::new(),
             #[cfg(all(
-                feature = "dlss",
+                any(feature = "dlss", feature = "dlss-provider"),
                 target_arch = "x86_64",
                 any(target_os = "windows", target_os = "linux")
             ))]
@@ -327,6 +329,7 @@ impl FrameState {
             simulate_occluded: false,
             #[cfg(test)]
             force_output: None,
+            wait_for_pipelines: true,
             #[cfg(test)]
             depth_passes_encoded: 0,
         }
@@ -455,6 +458,9 @@ impl Renderer {
     pub fn render_frame(&mut self, world: &World, resources: &mut Resources) {
         use crate::timing::part;
         self.frame_index += 1;
+        if let Some(folder) = resources.get::<crate::PipelineCacheFolder>() {
+            self.open_pipeline_cache(&folder.0);
+        }
         let output = resources.get::<crate::HdrOutput>().copied().unwrap_or_default();
         self.update_display(output, resources.get_mut::<crate::HdrCalibration>());
         self.ensure_offscreen();
@@ -521,6 +527,11 @@ impl Renderer {
             .filter(|b| b.headless || !headless)
             .and_then(|b| b.bytes);
         self.upload_assets_into(&mut encoder, &mut assets, upload_budget);
+        let builds = resources
+            .get::<crate::settings::PipelineBuilds>()
+            .copied()
+            .unwrap_or_default();
+        self.frame.wait_for_pipelines = !builds.background || (headless && !builds.headless);
         // Cubemap conversion and image-based-lighting bakes (spec §1.4 step 4).
         let lighting_settings = resources
             .get::<crate::lighting::api::LightingSettings>()
@@ -672,7 +683,7 @@ impl Renderer {
         drop(span);
         let span = part("render.submit.queue");
         #[cfg(all(
-            feature = "dlss",
+            any(feature = "dlss", feature = "dlss-provider"),
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         ))]
@@ -682,7 +693,7 @@ impl Renderer {
             self.queue.submit([commands])
         };
         #[cfg(not(all(
-            feature = "dlss",
+            any(feature = "dlss", feature = "dlss-provider"),
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
         )))]
@@ -704,6 +715,9 @@ impl Renderer {
             }
         }
 
+        if let Some(cache) = &mut self.pipeline_cache {
+            cache.tick(self.stats.pending_pipelines > 0);
+        }
         self.post.end_frame(&mut self.stats);
         self.scene_inputs.evict();
         self.frame.pool.release_all();

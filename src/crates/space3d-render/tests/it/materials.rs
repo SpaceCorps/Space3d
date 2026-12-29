@@ -826,3 +826,131 @@ fn static_scene_with_maps_uploads_nothing() {
         );
     }
 }
+
+#[test]
+fn finish_clear_coat_changes_highlights_only_when_enabled() {
+    let finish = |weight, roughness| {
+        lit_sphere(
+            |_, m| m.with_metallic_roughness(0.1, 0.8).with_clear_coat(weight, roughness),
+            0.1,
+            true,
+        )
+    };
+    let Some(base) = finish(0.0, 0.0) else { return };
+    let diff = crate::post_common::max_diff;
+    assert_eq!(diff(&base, &finish(0.0, 0.8).unwrap()), 0);
+    let coat = finish(1.0, 0.22).unwrap();
+    assert!(diff(&base, &coat) > 15);
+    assert!(diff(&coat, &finish(1.0, 0.8).unwrap()) > 15);
+}
+
+#[test]
+fn finish_lightmap_uses_uv1_and_replaces_ambient() {
+    let Some(mut app) = app_with(64, 64, 1) else { return };
+    ortho_camera(&mut app, 2.0, Vec4::ZERO);
+    let tex = red_blue(&mut app);
+    let extras = MeshExtras::new().with_uvs1(vec![[0.75, 0.5]; 4]);
+    let mesh = app
+        .resources
+        .expect_mut::<RenderAssets>()
+        .add_mesh_with(quad(0.9, Vec3::Z), extras);
+    let surface = Material::color(Vec4::new(1.0, 1.0, 0.5, 1.0))
+        .with_uv_transform(TextureTransform {
+            scale: Vec2::splat(2.0),
+            ..Default::default()
+        })
+        .with_lightmap(tex, 0.5);
+    app.world.spawn((Transform::IDENTITY, Mesh3d(mesh), surface));
+    app.insert_resource(AmbientLight {
+        color: Vec3::X,
+        intensity: 1.0,
+    });
+    let before = render(&mut app);
+    assert_close(before.get(16, 32), [0., 0., to_u8(0.25), 255.], 2., "blue indirect");
+    app.insert_resource(AmbientLight {
+        color: Vec3::Y,
+        intensity: 1.0,
+    });
+    assert_eq!(crate::post_common::max_diff(&before, &render(&mut app)), 0);
+    app.world.spawn((
+        Transform::IDENTITY,
+        DirectionalLight {
+            color: Vec3::X,
+            intensity: 0.5,
+        },
+    ));
+    assert!(render(&mut app).get(16, 32)[0] > 80, "direct sun retained");
+}
+
+#[test]
+fn finish_parallax_tracks_height_at_oblique_angles() {
+    let Some(mut app) = app_with(160, 160, 1) else { return };
+    app.world.spawn((
+        Transform::from_xyz(2., 0., 3.).looking_at(Vec3::ZERO, Vec3::Y),
+        Camera3d::default(),
+    ));
+    app.insert_resource(AmbientLight {
+        color: Vec3::ONE,
+        intensity: 1.0,
+    });
+    let tex = red_blue(&mut app);
+    let mesh = app.resources.expect_mut::<RenderAssets>().add_mesh(quad(1.4, Vec3::Z));
+    let low = linear_image(&mut app, [128, 128, 255, 0]);
+    let high = linear_image(&mut app, [128, 128, 255, 255]);
+    let mat = |map, height| {
+        Material::color(Vec4::ONE)
+            .with_texture(tex)
+            .with_normal_map(map, 1.0)
+            .with_parallax(height)
+    };
+    let entity = app.world.spawn((Transform::IDENTITY, Mesh3d(mesh), mat(low, 0.)));
+    let base = render(&mut app);
+    app.world.insert_one(entity, mat(high, 0.08)).unwrap();
+    let diff = crate::post_common::max_diff;
+    assert_eq!(diff(&base, &render(&mut app)), 0, "white is the reference surface");
+    app.world.insert_one(entity, mat(low, 0.08)).unwrap();
+    assert!(diff(&base, &render(&mut app)) > 60, "recesses must shift");
+}
+
+#[test]
+fn finish_opaque_vertex_mask_keeps_unpainted_parts_unchanged() {
+    let Some(mut app) = app_with(96, 48, 1) else { return };
+    ortho_camera(&mut app, 2.0, Vec4::ZERO);
+    app.world.spawn((
+        Transform::IDENTITY,
+        DirectionalLight {
+            color: Vec3::ONE,
+            intensity: 0.6,
+        },
+    ));
+    let surface = Material::srgb(0.25, 0.32, 0.45)
+        .with_metallic_roughness(0.0, 0.85)
+        .with_vertex_coat_mask();
+    let mut entities = Vec::new();
+    for x in [-1.0, 1.0] {
+        let mut panel = quad(0.9, Vec3::Z);
+        let coverage = if x < 0.0 { 0.0 } else { 1.0 };
+        panel.colors = vec![[1., 1., 1., coverage]; 4];
+        let mesh = app.resources.expect_mut::<RenderAssets>().add_mesh(panel);
+        entities.push(
+            app.world
+                .spawn((Transform::from_xyz(x, 0., 0.), Mesh3d(mesh), surface.clone())),
+        );
+    }
+    let base = render(&mut app);
+    for e in entities {
+        app.world
+            .insert_one(e, surface.clone().with_clear_coat(1., 0.27))
+            .unwrap();
+    }
+    let coat = render(&mut app);
+    let mut gain = 0;
+    for y in 5..43 {
+        for x in 5..43 {
+            assert_eq!(base.get(x, y), coat.get(x, y));
+            assert_eq!(coat.get(x, y)[3], 255, "zero coat must remain opaque");
+            gain = gain.max(coat.get(x + 48, y)[0].saturating_sub(base.get(x + 48, y)[0]));
+        }
+    }
+    assert!(gain > 20, "painted panel must show a highlight");
+}

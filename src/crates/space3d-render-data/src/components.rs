@@ -52,6 +52,16 @@ pub struct Material {
     pub metallic: f32,
     /// 0 = mirror, 1 = fully rough.
     pub roughness: f32,
+    /// Dielectric clear coat weight (0..1). Zero keeps the original shading.
+    pub clear_coat: f32,
+    /// On opaque surfaces, use vertex colour alpha as coat coverage instead of opacity.
+    pub vertex_coat_mask: bool,
+    /// Perceptual roughness of the clear coat, independent of the substrate.
+    pub coat_roughness: f32,
+    /// Height in texture coordinates, from normal-map alpha (white at the top).
+    pub parallax_depth: f32,
+    /// Positive values use the emissive texture as baked diffuse lighting on UV1.
+    pub lightmap_gain: f32,
     /// Linear emitted radiance added after lighting.
     pub emissive: Vec3,
     /// Skip lighting: output `base_color * texture + emissive`.
@@ -99,6 +109,11 @@ impl Default for Material {
             base_color: Vec4::ONE,
             base_color_texture: None,
             metallic: 0.0,
+            clear_coat: 0.0,
+            vertex_coat_mask: false,
+            coat_roughness: 0.0,
+            parallax_depth: 0.0,
+            lightmap_gain: 0.0,
             roughness: 0.5,
             emissive: Vec3::ZERO,
             unlit: false,
@@ -152,6 +167,31 @@ impl Material {
         self.roughness = roughness;
         self
     }
+    /// Add a dielectric finish over the base, e.g. painted bodywork.
+    pub fn with_clear_coat(mut self, weight: f32, roughness: f32) -> Self {
+        self.clear_coat = weight;
+        self.coat_roughness = roughness;
+        self
+    }
+    /// On opaque surfaces multiply the coat weight by interpolated vertex alpha
+    /// (including instance alpha). Masked and blended materials keep normal opacity.
+    pub fn with_vertex_coat_mask(mut self) -> Self {
+        self.vertex_coat_mask = true;
+        self
+    }
+    /// Trace the alpha channel of the normal map. Use e.g. 0.04 for four percent of a tile.
+    pub fn with_parallax(mut self, depth: f32) -> Self {
+        self.parallax_depth = depth;
+        self
+    }
+    /// Replace the emissive map with baked diffuse light (irradiance / pi, sRGB encoded).
+    /// Uses untransformed UV1, or the material UV0 when the mesh has no second set.
+    /// Positive gain replaces ambient and diffuse IBL. Constant emission is independent.
+    pub fn with_lightmap(mut self, map: TextureHandle, gain: f32) -> Self {
+        self.emissive_texture = Some(map);
+        self.lightmap_gain = gain;
+        self
+    }
     /// Set emissive radiance (linear).
     pub fn with_emissive(mut self, emissive: Vec3) -> Self {
         self.emissive = emissive;
@@ -188,6 +228,7 @@ impl Material {
     }
     /// Set the emissive map and the emissive factor it is multiplied by.
     pub fn with_emissive_map(mut self, t: TextureHandle, factor: Vec3) -> Self {
+        self.lightmap_gain = 0.0;
         self.emissive_texture = Some(t);
         self.emissive = factor;
         self
@@ -315,16 +356,19 @@ impl Default for Projection {
 }
 
 impl Projection {
-    /// Right-handed projection matrix with wgpu's 0..1 depth range.
+    /// Right-handed projection matrix with wgpu's 0..1 depth range, reversed: clip depth is 1 at
+    /// the near plane and 0 at the far one. Most of the steps of a float lie close to 0, and most
+    /// of a perspective's depth range lies close to its far end: this way round the two cancel out,
+    /// and surfaces keep their order down to a ten-millionth of their distance.
     pub fn matrix(&self, aspect: f32) -> Mat4 {
         match *self {
             Projection::Perspective { fov_y, near, far } => {
-                glam::camera::rh::proj::directx::perspective(fov_y, aspect, near, far)
+                glam::camera::rh::proj::directx::perspective(fov_y, aspect, far, near)
             }
             Projection::Orthographic { height, near, far } => {
                 let h = height * 0.5;
                 let w = h * aspect;
-                glam::camera::rh::proj::directx::orthographic(-w, w, -h, h, near, far)
+                glam::camera::rh::proj::directx::orthographic(-w, w, -h, h, far, near)
             }
             Projection::Asymmetric {
                 left,
@@ -336,12 +380,12 @@ impl Projection {
             } => {
                 let (l, r, u, d) = (left.tan(), right.tan(), up.tan(), down.tan());
                 let (w, h) = ((r - l).max(1e-6), (u - d).max(1e-6));
-                let z = far / (near - far);
+                let z = near / (far - near);
                 Mat4::from_cols(
                     Vec4::new(2.0 / w, 0.0, 0.0, 0.0),
                     Vec4::new(0.0, 2.0 / h, 0.0, 0.0),
                     Vec4::new((r + l) / w, (u + d) / h, z, -1.0),
-                    Vec4::new(0.0, 0.0, z * near, 0.0),
+                    Vec4::new(0.0, 0.0, z * far, 0.0),
                 )
             }
         }
@@ -562,8 +606,8 @@ mod tests {
         assert!((at(-0.9, 0.0).x + 1.0).abs() < 1e-5);
         assert!((at(0.0, 0.8).y - 1.0).abs() < 1e-5);
         assert!((at(0.0, -0.85).y + 1.0).abs() < 1e-5);
-        assert!(ndc(Vec3::new(0.0, 0.0, -0.1)).z.abs() < 1e-5);
-        assert!((ndc(Vec3::new(0.0, 0.0, -100.0)).z - 1.0).abs() < 1e-4);
+        assert!((ndc(Vec3::new(0.0, 0.0, -0.1)).z - 1.0).abs() < 1e-5);
+        assert!(ndc(Vec3::new(0.0, 0.0, -100.0)).z.abs() < 1e-6);
         // A symmetric one equals the plain perspective of the same field of view.
         let half = 0.6f32;
         let sym = Projection::Asymmetric {
@@ -582,6 +626,30 @@ mod tests {
         assert!(sym.matrix(1.0).abs_diff_eq(plain.matrix(1.0), 1e-5));
         assert_eq!(sym.fov_y(), Some(2.0 * half));
         assert_eq!(sym.near_far(), (0.1, 100.0));
+    }
+
+    #[test]
+    fn clip_depth_is_one_at_the_near_plane_and_zero_at_the_far_one() {
+        for p in [
+            Projection::Perspective {
+                fov_y: 1.0,
+                near: 0.1,
+                far: 100.0,
+            },
+            Projection::Orthographic {
+                height: 4.0,
+                near: 0.1,
+                far: 100.0,
+            },
+        ] {
+            let depth = |d: f32| {
+                let c = p.matrix(1.5) * Vec4::new(0.0, 0.0, -d, 1.0);
+                c.z / c.w
+            };
+            assert!((depth(0.1) - 1.0).abs() < 1e-5, "{p:?}: {}", depth(0.1));
+            assert!(depth(100.0).abs() < 1e-6, "{p:?}: {}", depth(100.0));
+            assert!(depth(1.0) > depth(2.0), "{p:?}: nearer is more");
+        }
     }
 
     #[test]

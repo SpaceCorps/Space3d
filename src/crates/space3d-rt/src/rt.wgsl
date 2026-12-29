@@ -238,7 +238,7 @@ fn rt_pixel(frag: vec2<f32>) -> RtPixel {
     var px: RtPixel;
     let suv = frag / fx_scene_size();
     let d = fx_depth(suv);
-    px.valid = d < 1.0;
+    px.valid = !fx_is_sky(d);
     if (!px.valid) {
         return px;
     }

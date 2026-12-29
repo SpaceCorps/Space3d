@@ -42,7 +42,9 @@ canvas{position:fixed;inset:0;display:block;width:100vw!important;height:100vh!i
 #bar{z-index:10;position:fixed;right:12px;bottom:max(12px,env(safe-area-inset-bottom));display:flex;padding:4px;border-radius:99px;background:rgb(4 7 10 / .72);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgb(255 255 255 / .16);pointer-events:none;font-weight:600}
 #bar a{pointer-events:auto;display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border-radius:99px;background:#00cc92;color:#000;text-decoration:none;font-weight:600}
 #bar a:hover{box-shadow:0 0 0 3px rgb(0 204 146 / .3)}
-#bar a:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#bar a:focus-visible,#by:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#by{z-index:10;position:fixed;right:12px;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 50px);padding:5px 12px;border-radius:99px;background:rgb(4 7 10 / .72);border:1px solid rgb(255 255 255 / .16);color:#cfcfd6;font-size:12px;text-decoration:none}
+#by:hover{color:#fff;text-decoration:underline}
 #status{z-index:10;position:fixed;left:12px;bottom:max(12px,env(safe-area-inset-bottom));max-width:calc(100vw - 175px);transition:opacity .6s;padding:8px 14px;border-radius:12px;background:rgb(4 7 10 / .72);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgb(255 255 255 / .16);color:#cfcfd6;font:12px/1.5 "Geist Mono Variable",ui-monospace,monospace;pointer-events:none}
 #status.gone{opacity:0}
 /* Over the canvas until the example has something to show. Only transforms move, so the bar
@@ -69,7 +71,8 @@ canvas{position:fixed;inset:0;display:block;width:100vw!important;height:100vh!i
 <p>Controls: ${esc(e.controls)}.</p>
 <p>Read how it works in the <a href="/docs/">Space3d docs</a>, see all <a href="/examples.html">playable examples</a>, or browse the <a href="https://github.com/SpaceCorps/Space3d/tree/main/src/examples">source on GitHub</a>.</p>
 <noscript><p>This example is a real-time 3D program and cannot run without JavaScript. Enable JavaScript to play it.</p></noscript></main>
-<div id="bar"><a href="/examples.html" aria-label="Back to examples">← Examples</a></div>
+<div id="bar"><a href="/examples.html" aria-label="Back to examples">← Examples</a></div>${e.author ? `
+<a id="by" rel="author" href="${esc(e.author.url)}">By ${esc(e.author.name)}</a>` : ""}
 <div id="load" role="status"><p class="name">${esc(e.title)}</p><div class="bar"><i></i></div><p class="step">Loading…</p></div>
 <div id="status" class="gone"></div>
 <div id="lost" role="alert" hidden><p>The graphics card stopped responding, so the example can't go on.</p>

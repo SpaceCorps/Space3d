@@ -164,6 +164,10 @@ impl Layers {
     /// The maps; `strength` scales the height gradient of the normal map (texels of height per
     /// texel). Wraps around at the edges (the textures tile).
     pub fn finish(self, strength: f32) -> TextureSet {
+        self.finish_with_height(strength, |_| 255)
+    }
+
+    fn finish_with_height(self, strength: f32, alpha: impl Fn(f32) -> u8) -> TextureSet {
         let (w, h) = (self.w as i32, self.h as i32);
         let at = |x: i32, y: i32| self.height[(y.rem_euclid(h) * w + x.rem_euclid(w)) as usize];
         let mut base = ImageData::new(self.w, self.h);
@@ -187,7 +191,7 @@ impl Layers {
                         to_unorm8(n.x * 0.5 + 0.5),
                         to_unorm8(n.y * 0.5 + 0.5),
                         to_unorm8(n.z * 0.5 + 0.5),
-                        255,
+                        alpha(self.height[i]),
                     ],
                 );
                 orm.set(
@@ -783,7 +787,8 @@ pub fn paving_textures(seed: u32) -> TextureSet {
         t.base *= mix(1.0, 0.8, wet);
         t
     });
-    layers.finish(1.0)
+    // The full height range of the joints and slabs is -3.5 to 1 texels.
+    layers.finish_with_height(1.0, |h| to_unorm8((h + 3.5) / 4.5))
 }
 
 /// Rooftop tar and gravel (8 m tile).

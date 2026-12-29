@@ -88,6 +88,9 @@ pub struct NewArgs {
     /// Where to create the project (default: `./<name>`).
     #[arg(long, value_name = "DIR")]
     pub dir: Option<PathBuf>,
+    /// Create a desktop Rust game that links the precompiled 0.4 runtime.
+    #[arg(long, conflicts_with_all = ["space3d_path", "git", "rev", "branch", "force", "template", "targets"])]
+    pub runtime: bool,
     /// Depend on a local Space3d checkout instead of git (path to the repository root).
     #[arg(long, value_name = "PATH", conflicts_with = "git")]
     pub space3d_path: Option<PathBuf>,

@@ -16,7 +16,7 @@ on:
         required: true
   # Rehearsal: edits to these files build everything on a PR and upload nothing.
   pull_request:
-    paths: [".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/check-app.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/templates/basic/ios/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
+    paths: ["src/runtime/**", "src/rust-player/**", "src/scripts/test_runtime.py", ".github/workflows/dotnet-release.yml", ".github/actions/dotnet-tools/**", "src/dotnet/tools/bundle.sh", "src/dotnet/tools/build-engine.sh", "src/dotnet/tools/desktop_runtime.py", "src/scripts/build-runtime.py", "src/dotnet/src/DesktopRuntime.cs", "src/dotnet/tools/pack.mjs", "src/dotnet/tools/archive.mjs", "src/dotnet/tools/player.mjs", "src/dotnet/tools/check-apk.sh", "src/dotnet/tools/check-app.sh", "src/dotnet/tools/gameserver.mjs", "src/dotnet/tools/bundle/**", "src/dotnet/templates/basic/android/**", "src/dotnet/templates/basic/ios/**", "src/dotnet/src/Space3d.Hosting/**", "src/dotnet/src/Space3d.Hosting.iOS/**", "src/dotnet/src/Space3d.Player/**", "src/dotnet/src/Space3d.Server/**", "src/crates/space3d-dotnet-server/**"]
 
 permissions:
   contents: read
@@ -37,6 +37,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       ref: ${{ steps.tag.outputs.ref }}
+      runtimes: ${{ steps.tag.outputs.runtimes }}
     steps:
       - id: tag
         env:
@@ -45,7 +46,9 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"; exit 0; fi
           # Release can fail before it publishes: then there is nothing to add to, and this fails too.
-          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName
+          runtimes=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq \
+            '[.assets[] | select(.name | startswith("space3d-runtime-")) | {key: .name, value: .digest}] | from_entries | @json')
+          echo "runtimes=$runtimes" >> "$GITHUB_OUTPUT"
           { echo "tag=$TAG"; echo "ref=refs/tags/$TAG"; } >> "$GITHUB_OUTPUT"
 
   build:
@@ -69,8 +72,83 @@ jobs:
         with: { ref: "${{ needs.which.outputs.ref }}" }
       - uses: ./.github/actions/dotnet-tools
         with: { web: "${{ matrix.part == 'web' }}", cache: "false" }
-      - run: bash src/dotnet/tools/bundle.sh ${{ matrix.part }}
+      - uses: actions/setup-python@v7
+        if: matrix.part == 'native' && !matrix.container
+        with: { python-version: '3.13' }
+      - name: Python for the desktop SDK in Debian
+        if: matrix.container
+        run: apt-get install -y python3
+      - name: Pin the desktop SDK compiler and test the metadata reader
+        if: matrix.part == 'native'
         shell: bash
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+          python3 src/scripts/test_runtime.py
+      - name: Package the checked out release
+        env:
+          # Also applies to past tags whose manifest reader uses the Windows default encoding.
+          PYTHONUTF8: "1"
+          TAG: ${{ needs.which.outputs.tag }}
+          RUNTIMES: ${{ needs.which.outputs.runtimes }}
+        shell: bash
+        run: |
+          set -eu
+          if [[ -n "${{ matrix.container }}" ]]; then
+            # The runner owns this bind mount. Git inside the container resolves its physical path.
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory
+            GIT_CONFIG_VALUE_0=$(pwd -P)
+            export GIT_CONFIG_VALUE_0
+          fi
+          git rev-parse --verify HEAD
+          # A tagged checkout may predate this workflow. Use its staging API without
+          # --archive so existing Rust SDKs keep their exact bytes and filenames.
+          if [[ -n "$TAG" && "${{ matrix.part }}" == native ]]; then
+            sdk=$(python3 - <<'PY'
+          import hashlib, json, os, shutil, subprocess, tempfile, urllib.request, zipfile
+          from pathlib import Path
+          from urllib.parse import quote
+
+          assets = json.loads(os.environ["RUNTIMES"])
+          rid = {"Windows": "win-x64", "Linux": "linux-x64", "macOS": "osx-arm64"}[os.environ["RUNNER_OS"]]
+          name = f"space3d-runtime-{rid}.zip"
+          if rid == "win-x64" and "space3d-runtime-win-x64-signed.zip" in assets:
+              name = "space3d-runtime-win-x64-signed.zip"
+          if name not in assets:
+              raise SystemExit(0)
+
+          tag = os.environ["TAG"]
+          url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/{quote(tag, safe="")}/{name}'
+          archive = Path("src/dotnet/artifacts/bundle") / name
+          archive.parent.mkdir(parents=True, exist_ok=True)
+          with urllib.request.urlopen(url, timeout=120) as src, archive.open("xb") as dest:
+              shutil.copyfileobj(src, dest)
+          with archive.open("rb") as src:
+              if "sha256:" + hashlib.file_digest(src, "sha256").hexdigest() != assets[name]:
+                  raise SystemExit(f"Release digest mismatch for {name}")
+          sdk = tempfile.mkdtemp(prefix="published-sdk-", dir=os.environ["RUNNER_TEMP"])
+          with zipfile.ZipFile(archive) as package:
+              manifest = json.loads(package.read("manifest.json"))
+              if manifest["commit"] != subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip():
+                  raise SystemExit(f"{name} was not built from {tag}")
+              if manifest["rustc"] != subprocess.check_output(["rustc", "-vV"], text=True).strip():
+                  raise SystemExit(f"{name} requires a different Rust compiler")
+              package.extractall(sdk)
+          print(sdk)
+          PY
+            )
+            if [[ -n "$sdk" ]]; then
+              # desktop_runtime.py checks every extracted file against the manifest.
+              export SPACE3D_RUNTIME_SDK="$sdk"
+              cd src/dotnet
+              bash tools/build-engine.sh native
+              "${SPACE3D_DOTNET:-dotnet}" build src/Space3d.Testing -c Release --nologo
+              node tools/pack.mjs native
+              exit 0
+            fi
+          fi
+          bash src/dotnet/tools/bundle.sh "${{ matrix.part }}"
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-${{ matrix.part }}-${{ runner.os }}
@@ -96,9 +174,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, system: linux-x64, library: libspace3d_dotnet_native.so, server: libspace3d_dotnet_server.so }
-          - { os: windows-latest, system: win-x64, library: space3d_dotnet_native.dll, server: space3d_dotnet_server.dll }
-          - { os: macos-latest, system: osx-arm64, library: libspace3d_dotnet_native.dylib, server: libspace3d_dotnet_server.dylib }
+          - { os: ubuntu-latest, system: linux-x64, library: libspace3d.so, server: libspace3d_dotnet_server.so }
+          - { os: windows-latest, system: win-x64, library: space3d.dll, server: space3d_dotnet_server.dll }
+          - { os: macos-latest, system: osx-arm64, library: libspace3d.dylib, server: libspace3d_dotnet_server.dylib }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -122,11 +200,11 @@ jobs:
           # The Windows runners have no `unzip`; their own tar.exe reads zip files.
           zip="got/space3d-dotnet-${{ matrix.system }}.zip"
           if [ "$RUNNER_OS" = Windows ]; then
-            /c/Windows/System32/tar.exe -xf "$zip" -C got "native/${{ matrix.library }}"
+            /c/Windows/System32/tar.exe -xf "$zip" -C got "native/runtime/*"
           else
-            unzip -q "$zip" "native/${{ matrix.library }}" -d got
+            unzip -q "$zip" "native/runtime/*" -d got
           fi
-          export SPACE3D_NATIVE="got/native/${{ matrix.library }}"
+          export SPACE3D_NATIVE="got/native/runtime/${{ matrix.library }}"
           # The id that the games of this bundle carry is the web part's: each system would compute another one.
           # Node unpacks zstd, which not every tar here does.
           node -e 'const fs = require("fs"); fs.writeFileSync("got/web.tar", require("zlib").zstdDecompressSync(fs.readFileSync("got/space3d-dotnet-web.tar.zst")))'
@@ -273,13 +351,55 @@ jobs:
         with: { node-version: 24 }
       - uses: actions/download-artifact@v8
         with: { path: src/dotnet/artifacts/bundle, pattern: "bundle-*", merge-multiple: true }
+      - name: The Rust SDK, .NET SDK and desktop player carry identical engines
+        run: |
+          cd src/dotnet/artifacts/bundle
+          # The tagged verifier expects the original Windows filename.
+          if [[ -f space3d-runtime-win-x64-signed.zip ]]; then
+            ln space3d-runtime-win-x64-signed.zip space3d-runtime-win-x64.zip
+            trap 'rm space3d-runtime-win-x64.zip' EXIT
+          fi
+          python3 ../../tools/desktop_runtime.py --verify win-x64 linux-x64 osx-arm64
+      - name: Checksums for individual desktop SDK downloads
+        working-directory: src/dotnet/artifacts/bundle
+        run: |
+          for file in space3d-runtime-*.zip; do sha256sum "$file" > "$file.sha256"; done
       - run: node src/dotnet/tools/pack.mjs sums
       - name: Add the files to the release
         if: needs.which.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.which.outputs.tag }}
-        run: gh release upload "$TAG" src/dotnet/artifacts/bundle/space3d-dotnet-* --clobber
+        working-directory: src/dotnet/artifacts/bundle
+        run: |
+          # A local publication may have finished while the matrix was running.
+          # Recheck before writing, and never clobber any runtime or its checksum.
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          release = json.loads(subprocess.check_output(["gh", "release", "view", tag, "--json", "assets"]))
+          assets = {asset["name"]: asset["digest"] for asset in release["assets"]}
+          missing = []
+          for sdk in Path.cwd().glob("space3d-runtime-*.zip"):
+              name = sdk.name
+              if name == "space3d-runtime-win-x64.zip" and "space3d-runtime-win-x64-signed.zip" in assets:
+                  raise SystemExit("Signed Windows runtime appeared during this run. Start a new run.")
+              checksum = name + ".sha256"
+              if name in assets:
+                  if assets[name] != "sha256:" + Path(checksum).read_text().split()[0]:
+                      raise SystemExit(f"Published {name} differs. Start a new run.")
+              elif checksum in assets:
+                  raise SystemExit(f"Orphaned {checksum}. Check the release before uploading.")
+              else:
+                  missing.append(name)
+              if checksum not in assets:
+                  missing.append(checksum)
+          if missing:
+              subprocess.run(["gh", "release", "upload", tag, *missing], check=True)
+          PY
+          gh release upload "$TAG" space3d-dotnet-* --clobber
 
   # The part for iOS, added after the others, with its line in the sums. Its job needs a Mac and an Xcode that the
   # runner's image has as a release candidate only: when one of them is missing, the release has the other parts all

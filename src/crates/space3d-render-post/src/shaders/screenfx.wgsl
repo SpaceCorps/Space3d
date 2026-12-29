@@ -38,6 +38,8 @@ struct Fx {
     rt_shadow2: vec4<f32>,      // shadow range, minimum light kept
     rt_prev_vp: mat4x4<f32>,    // the previous frame's view-projection
     rt_hist: vec4<f32>,         // history valid, blend of the current frame, camera moved
+    lens: vec4<f32>, // shutter, focus distance, defocus radius, unused
+    lens_prev_vp: mat4x4<f32>,
 }
 
 @group(0) @binding(1) var fx_env_specular: texture_cube<f32>;
@@ -85,6 +87,11 @@ fn fx_ao_suv(texel: vec2<f32>) -> vec2<f32> {
 
 fn fx_depth(suv: vec2<f32>) -> f32 {
     return textureSampleLevel(s3d_scene_depth_tex, s3d_scene_sampler, fx_snap(suv), 0.0).x;
+}
+
+// Whether nothing was drawn where the device depth is `d`.
+fn fx_is_sky(d: f32) -> bool {
+    return d <= S3D_FAR_DEPTH;
 }
 
 // View-space position (camera looks down -z) of the scene at `suv` with device depth `d`.
@@ -138,7 +145,7 @@ fn fx_normal(suv: vec2<f32>, p: vec3<f32>) -> vec3<f32> {
 fn fs_ao(in: FullscreenOut) -> @location(0) vec4<f32> {
     let suv = fx_ao_suv(in.pos.xy);
     let d = fx_depth(suv);
-    if (d >= 1.0) {
+    if (fx_is_sky(d)) {
         return vec4<f32>(1.0);
     }
     let p = fx_view_pos(suv, d);
@@ -201,9 +208,9 @@ fn fs_ao(in: FullscreenOut) -> @location(0) vec4<f32> {
             let t1 = clamp((dot(h1v, n) - tol) / tol, 0.0, 1.0);
             let w0 = clamp(l0 * falloff_mul + falloff_add, 0.0, 1.0) * t0;
             let w1 = clamp(l1 * falloff_mul + falloff_add, 0.0, 1.0) * t1;
-            // Sky (depth 1) and out-of-view samples do not occlude.
-            let in0 = all(uv0 > vec2<f32>(0.0)) && all(uv0 < vec2<f32>(1.0)) && d0 < 1.0;
-            let in1 = all(uv1 > vec2<f32>(0.0)) && all(uv1 < vec2<f32>(1.0)) && d1 < 1.0;
+            // Sky and out-of-view samples do not occlude.
+            let in0 = all(uv0 > vec2<f32>(0.0)) && all(uv0 < vec2<f32>(1.0)) && !fx_is_sky(d0);
+            let in1 = all(uv1 > vec2<f32>(0.0)) && all(uv1 < vec2<f32>(1.0)) && !fx_is_sky(d1);
             s0 = mix(low0, s0, select(0.0, w0, in0));
             s1 = mix(low1, s1, select(0.0, w1, in1));
             hc0 = max(hc0, s0);
@@ -314,7 +321,7 @@ fn fx_trace(p: vec3<f32>, dir: vec3<f32>, jitter: f32) -> vec4<f32> {
         }
         let ds = fx_depth(suv);
         let ray_z = 1.0 / mix(k0, k1, t);
-        if (ds < 1.0) {
+        if (!fx_is_sky(ds)) {
             let scene_z = fx_lin(ds);
             let delta = ray_z - scene_z;
             if (delta > 0.004 * ray_z && delta < thick + 0.03 * ray_z) {
@@ -346,7 +353,7 @@ fn fx_trace(p: vec3<f32>, dir: vec3<f32>, jitter: f32) -> vec4<f32> {
         let suv = mix(a.xy, b.xy, m);
         let ds = fx_depth(suv);
         let ray_z = 1.0 / mix(k0, k1, m);
-        if (ds < 1.0 && ray_z > fx_lin(ds)) {
+        if (!fx_is_sky(ds) && ray_z > fx_lin(ds)) {
             t_hi = m;
         } else {
             t_lo = m;
@@ -405,7 +412,7 @@ fn fx_ssr_contribution(frag: vec2<f32>) -> vec3<f32> {
     let size = fx_scene_size();
     let suv = frag / size;
     let d = fx_depth(suv);
-    if (d >= 1.0) {
+    if (fx_is_sky(d)) {
         return vec3<f32>(0.0);
     }
     let g = textureLoad(fx_gbuf, px, 0);
@@ -475,7 +482,7 @@ fn fx_refl_blur(in: FullscreenOut, axis: vec2<f32>) -> vec4<f32> {
     let pc = fx_view_pos(suv, fx_depth(suv));
     let radius = i32(fx.ssr_b.w);
     let center = textureLoad(fx_ao, px, 0).rgb;
-    if (radius <= 0 || fx_depth(suv) >= 1.0) {
+    if (radius <= 0 || fx_is_sky(fx_depth(suv))) {
         return vec4<f32>(center, 1.0);
     }
     var sum = center;
@@ -487,7 +494,7 @@ fn fx_refl_blur(in: FullscreenOut, axis: vec2<f32>) -> vec4<f32> {
             let quv = (vec2<f32>(q) + 0.5) / size;
             let dq = fx_depth(quv);
             let pq = fx_view_pos(quv, dq);
-            let w = exp(-f32(i * i) / (f32(radius * radius) + 1.0)) * exp(-abs(pq.z - pc.z) / (0.02 * -pc.z + 0.05)) * select(1.0, 0.0, dq >= 1.0);
+            let w = exp(-f32(i * i) / (f32(radius * radius) + 1.0)) * exp(-abs(pq.z - pc.z) / (0.02 * -pc.z + 0.05)) * select(1.0, 0.0, fx_is_sky(dq));
             sum += textureLoad(fx_ao, q, 0).rgb * w;
             wsum += w;
         }
@@ -506,6 +513,44 @@ fn fs_refl_blur_v(in: FullscreenOut) -> @location(0) vec4<f32> {
 }
 
 
+// One bounded gather for both effects. Reproject opaque geometry, rejecting
+// large jumps and samples across depth discontinuities or viewport boundaries.
+fn fx_lens(col: vec4<f32>, suv: vec2<f32>, z: f32, world: vec3<f32>) -> vec4<f32> {
+    var trail = vec2<f32>(0.0);
+    if (fx.lens.x > 0.0) {
+        let prev = fx.lens_prev_vp * vec4<f32>(world, 1.0);
+        if (prev.w > 1e-5) {
+            let delta = prev.xy / prev.w * vec2<f32>(0.5, -0.5) + 0.5 - fx_view_uv(suv);
+            if (length(delta) < 0.2) {
+                trail = delta * view.viewport.zw * fx.lens.x;
+                trail *= min(1.0, 24.0 / max(length(trail), 1e-5));
+            }
+        }
+    }
+    let radius = min(12.0, fx.lens.z * abs(1.0 - fx.lens.y / max(z, 1e-5)));
+    if (radius + length(trail) < 0.5) { return col; }
+    let lo = max(fx.rect.xy, view.viewport.xy) + 0.5;
+    let hi = min(fx.rect.xy + fx.rect.zw, view.viewport.xy + view.viewport.zw) - 0.5;
+    var sum = col.rgb;
+    var weight = 1.0;
+    var spoke = vec2<f32>(1.0, 0.0);
+    for (var i = 1; i <= 12; i++) {
+        let t = f32(i) / 12.0;
+        let offset = trail * t + spoke * radius * sqrt(t);
+        spoke = mat2x2<f32>(vec2<f32>(-0.73737, 0.67549), vec2<f32>(-0.67549, -0.73737)) * spoke;
+        let uv = clamp(suv * fx_scene_size() + offset, lo, hi) / fx_scene_size();
+        let d = fx_depth(uv);
+        if (!fx_is_sky(d)) {
+            let w = 1.0 - smoothstep(0.02, 0.15, abs(fx_lin(d) - z) / max(z, 1e-5));
+            // Match the exact pixel whose depth passed. Bilinear colour could
+            // pull a rejected foreground neighbour into the background.
+            sum += textureLoad(fx_scene, vec2<i32>(uv * fx_scene_size()), 0).rgb * w;
+            weight += w;
+        }
+    }
+    return vec4<f32>(sum / weight, col.a);
+}
+
 @fragment
 fn fs_apply(in: FullscreenOut) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.pos.xy);
@@ -513,14 +558,12 @@ fn fs_apply(in: FullscreenOut) -> @location(0) vec4<f32> {
     var col = textureLoad(fx_scene, px, 0);
     let d = fx_depth(suv);
     let rot = fx_view_rot();
-    if (d >= 1.0) {
+    if (fx_is_sky(d)) {
         // Sky: fog by elevation.
         if (fx_has(FX_FOG)) {
             let vuv = fx_view_uv(suv);
             let ndc = vec2<f32>(vuv.x * 2.0 - 1.0, 1.0 - vuv.y * 2.0);
-            let near = view.inv_proj_rot * vec4<f32>(ndc, 0.0, 1.0);
-            let far = view.inv_proj_rot * vec4<f32>(ndc, 1.0, 1.0);
-            let dir = normalize(far.xyz / far.w - near.xyz / near.w);
+            let dir = normalize(s3d_ray(ndc));
             let amount = clamp(fx.fog_sky.x, 0.0, 1.0) * exp(-fx.fog_sky.y * max(dir.y, 0.0)) * clamp(fx.fog_shape.w, 0.0, 1.0);
             col = vec4<f32>(mix(col.rgb, fx_fog_color(dir), amount), col.a);
         }
@@ -531,6 +574,9 @@ fn fs_apply(in: FullscreenOut) -> @location(0) vec4<f32> {
     let world_off = transpose(rot) * p;
     let dir_w = world_off / max(dist, 1e-6);
 
+    if (fx.lens.x > 0.0 || fx.lens.z > 0.0) {
+        col = fx_lens(col, suv, -p.z, view.camera_pos.xyz + world_off);
+    }
     if (fx_has(FX_RT_SHADOW)) {
         // The sun's lit radiance times (traced visibility - the shadow map's visibility).
         // The traced visibility only ever adds shadow to the shadow map's (min): foliage cards and

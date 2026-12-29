@@ -15,6 +15,9 @@ pub fn run(ctx: &Ctx, args: &NewArgs) -> Result<()> {
         Some(d) => ctx.cwd.join(d),
         None => ctx.cwd.join(&args.name),
     };
+    if args.runtime {
+        return runtime_project(&dest, ctx.exec.dry_run);
+    }
     let source = match &args.space3d_path {
         Some(p) => Space3dSource::from_checkout(&if p.is_absolute() { p.clone() } else { ctx.cwd.join(p) })?,
         None => Space3dSource::Git {
@@ -74,4 +77,54 @@ pub fn run(ctx: &Ctx, args: &NewArgs) -> Result<()> {
         shown.display()
     );
     Ok(())
+}
+
+/// A desktop starter for the released runtime. No source dependency or engine checkout.
+fn runtime_project(dest: &std::path::Path, dry_run: bool) -> Result<()> {
+    use std::fs;
+    let files = [
+        ("game.rs", include_str!("../../../../rust-player/game.rs")),
+        ("scene.ron", include_str!("../../../../rust-player/scene.ron")),
+        ("build.py", include_str!("../../../../runtime/build.py")),
+        (
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"1.98.1\"\nprofile = \"minimal\"\n",
+        ),
+        (".gitignore", "/out/\n"),
+    ];
+    anyhow::ensure!(!dest.exists(), "Use a new directory for the runtime starter");
+    if dry_run {
+        eprintln!("[dry-run] would create a desktop runtime project in {}", dest.display());
+        return Ok(());
+    }
+    fs::create_dir_all(dest).with_context(|| format!("create {}", dest.display()))?;
+    for (name, contents) in files {
+        use std::io::Write;
+        fs::File::create_new(dest.join(name))?.write_all(contents.as_bytes())?;
+    }
+    eprintln!(
+        "Created {}. Set SPACE3D_SDK to the extracted SDK directory.",
+        dest.display()
+    );
+    eprintln!("From the game directory run `python build.py --test` or `python build.py --run`.");
+    Ok(())
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    use super::*;
+
+    #[test]
+    fn prebuilt_template_is_standalone_and_never_replaces_a_game() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("pilot");
+        runtime_project(&root, true).unwrap();
+        assert!(!root.exists());
+        runtime_project(&root, false).unwrap();
+        for file in ["scene.ron", "game.rs", "build.py", ".gitignore"] {
+            assert!(root.join(file).is_file());
+        }
+        assert!(!root.join("Cargo.toml").exists());
+        assert!(runtime_project(&root, false).is_err());
+    }
 }

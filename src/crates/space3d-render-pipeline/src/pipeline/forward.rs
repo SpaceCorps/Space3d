@@ -8,7 +8,6 @@ mod compose;
 mod tests;
 mod validation;
 
-pub(super) use build::Warming;
 pub use compose::forward_shader;
 pub(super) use compose::texture_wgsl;
 #[cfg(test)]
@@ -32,13 +31,13 @@ pub struct GpuMaterial {
     pub base_color: [f32; 4],
     /// rgb: emissive factor; w: unlit flag.
     pub emissive: [f32; 4],
-    /// x: metallic, y: roughness, z: has a base color texture.
+    /// x: metallic, y: roughness, z: has a base color texture, w: coat weight.
     pub params: [f32; 4],
-    /// x: normal scale, y: occlusion strength, z: alpha cutoff.
+    /// x: normal scale, y: occlusion strength, z: alpha cutoff, w: coat roughness.
     pub maps: [f32; 4],
-    /// x: `FLAG_*` bits, y: maps sampled with the second UV set (`MapMask` bits).
+    /// x: `FLAG_*` bits, y: maps sampled with the second UV set (`MapMask` bits), z: vertex coat mask.
     pub flags: [u32; 4],
-    /// Rows of the UV transform (`TextureTransform::matrix`).
+    /// XYZ rows of the UV transform (`TextureTransform::matrix`). W holds relief depth and lightmap gain.
     pub uv_row0: [f32; 4],
     pub uv_row1: [f32; 4],
 }

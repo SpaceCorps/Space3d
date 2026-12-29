@@ -81,3 +81,17 @@ impl Default for TextOptions {
         }
     }
 }
+
+/// Opt in before creating any font or UI context. This compatibility mode
+/// centers fallback faces within the row and uses the line box for decorations.
+/// It also caps the glyph atlas width for applications with many UI contexts.
+/// The setting applies to the whole process and repeated calls are harmless.
+pub fn use_legacy_font_metrics() {
+    LEGACY_METRICS.store(true, std::sync::atomic::Ordering::Release);
+}
+
+static LEGACY_METRICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn legacy_metrics() -> bool {
+    LEGACY_METRICS.load(std::sync::atomic::Ordering::Acquire)
+}

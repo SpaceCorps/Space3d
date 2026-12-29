@@ -326,7 +326,8 @@ Conventions (all normative):
 * **Alpha is preserved.** Compact HDR (`Rg11b10Ufloat`) has no alpha, so it is used only for primary targets whose
   lead clear alpha is 1.
 * **Dither** is on by default (`PostProcess::dither`). Its seed is `pcg(0x9E3779B9 ^ frame)` with
-  `frame = FrameInfo::frame` (§4.3). The passthrough group never dithers.
+  `frame = FrameInfo::frame` (§4.3). The passthrough group never dithers. The LDR intermediate before FXAA has a
+  dither of its own with fixed seeds, so that FXAA decides the same in every frame of a still picture.
 * The **first write into `D` this frame** by a composite uses `LoadOp::Clear(black)`, drawing only its rect.
   Later composites and display views `Load`.
 
@@ -1837,7 +1838,7 @@ Test coverage on the dev Mac:
   * `render_to_image` twice gives identical images;
   * render-every-tick equals render-on-demand for particles.
 * **Noise:**
-  * dither: `pcg(0x9E3779B9 ^ FrameInfo::frame)`;
+  * dither: `pcg(0x9E3779B9 ^ FrameInfo::frame)`; before FXAA two fixed seeds;
   * grain: `animated ? pcg(seed ^ frame) : seed`;
   * particles: PCG keyed by (emitter seed, spawn index);
   * IBL: fixed Hammersley sets.
@@ -2603,7 +2604,7 @@ lands during PM3/PM4 → PM5; PA4 after PO5 → I.
 * **HDR display output** (scRGB/PQ; the composite is the single place to add it); reverse-Z.
 * **Materials and IBL:** compute IBL-bake accelerator; `MaterialHandle` fast path; per-map texture transforms;
   KTX2/Basis.
-* **Post:** local exposure, depth of field, motion blur, SSAO/SSR.
+* **Post:** local exposure. Depth of field, camera motion blur and SSAO/SSR shipped after v1 (see [post.md](../graphics/post.md)).
 * **Upstream:** a wgpu-hal patch recognising the unprefixed `EXT_color_buffer_half_float`.
 * *(Added at the M2 review.)*
   * **Auto exposure sky weight:** metering ignores only black; a skybox is metered like the scene (a nebula

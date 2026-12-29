@@ -7,9 +7,9 @@ name: C# games
 on:
   push:
     branches: [main]
-    paths: ["src/dotnet/**", "src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet.yml", ".github/actions/dotnet-tools/**"]
+    paths: ["src/runtime/**", "src/rust-player/**", "src/scripts/test_runtime.py", "src/scripts/build-runtime.py", "src/dotnet/**", "src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet.yml", ".github/actions/dotnet-tools/**"]
   pull_request:
-    paths: ["src/dotnet/**", "src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet.yml", ".github/actions/dotnet-tools/**"]
+    paths: ["src/runtime/**", "src/rust-player/**", "src/scripts/test_runtime.py", "src/scripts/build-runtime.py", "src/dotnet/**", "src/crates/**", "src/third_party/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/dotnet.yml", ".github/actions/dotnet-tools/**"]
   workflow_dispatch:
 
 permissions:
@@ -49,6 +49,8 @@ jobs:
       CHROME_FLAGS: "--no-sandbox --use-webgpu-adapter=swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader"
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: '3.13' }
       - uses: ./.github/actions/dotnet-tools
       # For the desktop player: a graphics card in software, and a screen for its window.
       - name: A software graphics card and a screen
@@ -113,6 +115,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: '3.13' }
       - uses: ./.github/actions/dotnet-tools
         with: { web: "false" }
       - name: The engine library, the C# library and the compile service

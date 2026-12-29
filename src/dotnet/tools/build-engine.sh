@@ -2,7 +2,7 @@
 # The prebuilt engine: `web` (artifacts/engine) or `native` (artifacts/native), once for all C# games; `server`
 # (artifacts/server) for multiplayer ones; `android` (artifacts/android/<abi>) for their Android apps; `ios`
 # (artifacts/ios), on a Mac, for their iOS apps.
-# In release mode and in a cargo folder of its own (artifacts/cargo). The settings for the browser are
+# Use an existing shared Cargo target when configured. The settings for the browser are
 # those of the engine's `space3d build --target web --release`; they stand here and not in a new
 # profile, which would cost everybody who builds the workspace gigabytes.
 set -euo pipefail
@@ -11,7 +11,15 @@ here="$(pwd -W 2>/dev/null || pwd)"
 out=dotnet/artifacts
 home="${CARGO_HOME:-$HOME/.cargo}"
 if command -v cygpath > /dev/null; then home="$(cygpath -w "$home")"; fi
-export CARGO_TARGET_DIR="$here/$out/cargo"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$here/$out/cargo}"
+# The desktop build must use exactly the same flags and artifacts as Rust games.
+if [ "${1:-}" = native ]; then
+  shift
+  if command -v python >/dev/null; then
+    exec python dotnet/tools/desktop_runtime.py "$@"
+  fi
+  exec python3 dotnet/tools/desktop_runtime.py "$@"
+fi
 # No path of this computer in the result, so the same sources give the same bytes elsewhere.
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$home/registry/src="$'\x1f'"--remap-path-prefix=$here=space3d"
 case "${1:-}" in
@@ -36,20 +44,6 @@ web)
     --enable-reference-types --enable-multivalue --strip-debug --strip-producers \
     "$out/engine/engine_bg.wasm" -o "$out/engine/engine_bg.wasm"
   ls -l "$out/engine"
-  ;;
-native)
-  # On Windows the C runtime is part of the library. Otherwise a game's program only starts on a PC that has the
-  # Visual C++ Redistributable, which not every PC has.
-  case "$(rustc -vV)" in
-  *-pc-windows-msvc*) export CARGO_ENCODED_RUSTFLAGS="$CARGO_ENCODED_RUSTFLAGS"$'\x1f'"-Ctarget-feature=+crt-static" ;;
-  esac
-  cargo build --locked --release -p space3d-dotnet-native --config 'profile.release.strip=true'
-  rm -rf "$out/native"
-  mkdir -p "$out/native"
-  for file in space3d_dotnet_native.dll libspace3d_dotnet_native.so libspace3d_dotnet_native.dylib; do
-    if [ -f "$CARGO_TARGET_DIR/release/$file" ]; then cp "$CARGO_TARGET_DIR/release/$file" "$out/native/"; fi
-  done
-  ls -l "$out/native"
   ;;
 server)
   # What dotnet/src/Space3d.Server loads. `--profile server` unwinds: a room that fails is rebuilt and the others

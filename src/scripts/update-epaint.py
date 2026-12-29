@@ -171,7 +171,7 @@ def tree_diff(pristine, patched):
 
 
 def apply_patch(tree, reject=False):
-    cmd = ["git", "apply", "-p1", "--whitespace=nowarn"]
+    cmd = ["git", "-c", "core.autocrlf=false", "apply", "-p1", "--whitespace=nowarn"]
     if reject:
         cmd.append("--reject")
     return run(cmd + [PATCH], cwd=tree, check=False).returncode == 0

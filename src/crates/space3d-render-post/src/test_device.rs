@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) struct TestDevice {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub backend: wgpu::Backend,
     pub graphics: GraphicsCaps,
     error_count: Arc<AtomicU64>,
 }
@@ -50,6 +52,8 @@ pub(crate) async fn request() -> Result<TestDevice, String> {
     Ok(TestDevice {
         device,
         queue,
+        #[cfg(not(target_arch = "wasm32"))]
+        backend: caps.adapter.backend,
         graphics,
         error_count,
     })

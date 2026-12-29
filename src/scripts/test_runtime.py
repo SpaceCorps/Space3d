@@ -1,0 +1,55 @@
+"""Verify Cargo dependency paths and Rust metadata archives for desktop SDKs."""
+import json
+import runpy
+import tempfile
+import unittest
+from pathlib import Path
+
+driver = runpy.run_path(str(Path(__file__).with_name("build-runtime.py")))
+metadata_only = driver["metadata_only"]
+
+
+def member(name, data):
+    return f"{name:<16}{0:<12}{0:<6}{0:<6}{644:<8}{len(data):<10}".encode() + b"\x60\n" + data + b"\n" * (len(data) % 2)
+
+
+class MetadataTests(unittest.TestCase):
+    def test_target_and_host_metadata(self):
+        def artifact(kind, path):
+            return json.dumps({"reason": "compiler-artifact", "target": {"kind": [kind]}, "filenames": [str(path)]})
+
+        target = Path("build/target/runtime/deps").resolve()
+        host = Path("build/runtime/deps").resolve()
+        for directory in (target, host):
+            with self.subTest(directory=directory):
+                lines = [
+                    artifact("lib", target / "libspace3d_core-123.rlib"),
+                    artifact("lib", target.parent / "libspace3d_dotnet_native.rlib"),
+                    artifact("proc-macro", directory / "libderive-456.so"),
+                    artifact("proc-macro", directory / "libderive-789.so"),
+                    artifact("custom-build", host.parent / "build" / "build-script"),
+                ]
+                _, _, _, search = driver["runtime_artifacts"]("\n".join(lines))
+                expected = [target] if directory == target else [target, host]
+                self.assertEqual(search, expected)
+                flags = ["-L", f"dependency={target}"]
+                if directory == host:
+                    flags.extend(["-L", f"dependency={host}"])
+                self.assertEqual(driver["dependency_flags"](search), flags)
+
+    def test_isolated_metadata(self):
+        for name, prefix in [("lib.rmeta/", b""), ("#1/12", b"lib.rmeta\0\0\0")]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                src, dst = Path(tmp) / "in.rlib", Path(tmp) / "out.rlib"
+                magic = b"!<arch>\n"
+                metadata = member(name, prefix + b"rustc")
+                src.write_bytes(magic + member("#1/4", b"foo\0body") + metadata + member("obj.o/", b"object"))
+                metadata_only(src, dst)
+                self.assertEqual(dst.read_bytes(), magic + metadata)
+                src.write_bytes(magic + metadata[:-3])
+                with self.assertRaises(ValueError):
+                    metadata_only(src, dst)
+
+
+if __name__ == "__main__":
+    unittest.main()

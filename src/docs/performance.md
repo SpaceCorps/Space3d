@@ -46,6 +46,11 @@ ctx.world.spawn((InstancedMesh { mesh, material, instances: buffer },));
 
 Any `Pod` struct with an `InstanceLayout` works; the shader is generated for its layout.
 
+Many meshes can share one buffer: with an `InstanceRange { first, count }` beside it an
+`InstancedMesh` draws only that part. Prefer this to a small buffer for each mesh, because GPU
+culling takes two compute passes and two barriers for every buffer it reads, however little is in
+it (around 20 µs a frame for each on an RTX 4090).
+
 **GPU-driven culling.** On adapters with compute + indirect draws, a compute pass frustum-culls
 instances (64 per workgroup, compacted inside the workgroup) and writes indirect draw arguments;
 batches become one `multi_draw_indexed_indirect(_count)` per pipeline run. The chosen path is in
@@ -65,7 +70,11 @@ so multi-draws cover many meshes without rebinding.
 
 * **Staging belt.** All buffer uploads are copied straight into mapped staging memory (4 MiB
   chunks) that is recycled once the GPU is done — no staging allocations in the steady state.
-  Copies of 1 MiB or more are split across worker threads.
+  Only uploads of 32 MiB or more are split across worker threads: handing work to the pool costs
+  more than the copy when its threads are busy or asleep. 4 MiB into a mapped buffer (RTX 4090,
+  Vulkan, 32 hardware threads, all of them busy with other programs), 400 times each: the calling
+  thread takes 0.25 ms (median; 99 % under 1.0, longest 1.6), the pool 0.63 ms (99 % under 32,
+  longest 129), and at its best 0.25 ms.
 * **Dirty ranges for user buffers.** Every mutating `InstanceBuffer` accessor (`set`,
   `get_mut`, `range_mut`, `push`, …) records a range; adjacent ranges within 16 instances merge,
   at most 64 ranges are kept, and more than 50 % dirty becomes one full copy. `Static` buffers

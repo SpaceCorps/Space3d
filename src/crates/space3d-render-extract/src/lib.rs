@@ -21,7 +21,7 @@ use crate::components::{Material, Mesh3d, Visibility};
 use crate::gpu::{GrowBuffer, TrackedBuffer, Uploader};
 use crate::handles::FastMap;
 use crate::handles::{MeshHandle, ShaderHandle, TextureHandle};
-use crate::instance::{BufferUsage, CullSource, ErasedInstanceBuffer, InstanceBuffers, InstancedMesh};
+use crate::instance::{BufferUsage, CullSource, ErasedInstanceBuffer, InstanceBuffers, InstanceRange, InstancedMesh};
 use crate::material::{
     BlendMode, CLASS_EXT, FLAG_EMISSIVE, FLAG_FIXUP_SHIFT, FLAG_MAPS, FLAG_METALLIC_ROUGHNESS, FLAG_NO_SHADOW,
     FLAG_NORMAL, FLAG_OCCLUSION, FLAG_ORM_PACKED, FLAG_UV_TRANSFORM, MapMask, ShadowMode,
@@ -247,7 +247,7 @@ pub fn material_class(m: &Material) -> u8 {
     if blend.is_transparent() {
         class |= CLASS_BLEND;
     }
-    if m.normal_texture.is_some() || m.uv1_maps != MapMask::NONE {
+    if m.normal_texture.is_some() || m.uv1_maps != MapMask::NONE || m.lightmap_gain > 0.0 {
         class |= CLASS_EXT;
     }
     class
@@ -585,7 +585,8 @@ impl ExtractState {
             .min(f.max_storage_binding)
             .min(f.max_buffer_size);
         // ---- explicit instance buffers -----------------------------------------------
-        for (im, vis) in world.query::<(&InstancedMesh, Option<&Visibility>)>().iter() {
+        let mut query = world.query::<(&InstancedMesh, Option<&InstanceRange>, Option<&Visibility>)>();
+        for (im, range, vis) in query.iter() {
             if vis == Some(&Visibility::Hidden) {
                 continue;
             }
@@ -648,7 +649,8 @@ impl ExtractState {
                 }
                 g.synced = frame_index;
             }
-            if g.len == 0 {
+            let part = range.map_or(0..g.len, |r| r.within(g.len));
+            if part.is_empty() {
                 continue;
             }
             let layout = ib.layout();
@@ -674,8 +676,8 @@ impl ExtractState {
                 mesh,
                 triangles,
                 buffer: SourceBuffer::Explicit(slot as u32),
-                first: 0,
-                count: g.len,
+                first: part.start,
+                count: part.end - part.start,
                 stride: layout.stride,
                 cull,
             });

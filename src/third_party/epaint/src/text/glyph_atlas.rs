@@ -218,7 +218,8 @@ pub(crate) struct GlyphAtlas {
 
 impl GlyphAtlas {
     pub fn new(options: TextOptions) -> Self {
-        let texture_width = options.max_texture_side.at_most(16 * 1024);
+        let limit = if super::legacy_metrics() { 2048 } else { 16 * 1024 };
+        let texture_width = options.max_texture_side.at_most(limit);
         let initial_height = 32; // Keep initial font atlas small, so it is fast to upload to GPU. This will expand as needed anyways.
         Self {
             atlas: TextureAtlas::new([texture_width, initial_height], options),

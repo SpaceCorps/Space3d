@@ -13,6 +13,71 @@ A material without maps, with `BlendMode::Opaque` (or the legacy `alpha_blend`),
 bit for bit — as before the upgrade: every map sits behind a uniform flag, and new settings default
 to their neutral values.
 
+## Clear coat, height and indirect light
+
+These controls are off by default. Moel Saka (moelsaka), a Space3d contributor,
+suggested these effects and the [camera controls](post.md#camera-motion-and-focus).
+
+- `with_clear_coat(0.8, 0.2)` adds a dielectric GGX layer to a lit material.
+  The arguments are weight and perceptual roughness from 0 to 1. The underlying
+  finish retains its own roughness. The coat reflects directional and point
+  lights and a sharper mip of the environment when the coat is smoother than the base.
+  For mixed finishes on one opaque mesh, add `with_vertex_coat_mask()`.
+  Vertex alpha controls coverage and is multiplied by instance alpha. A wheel
+  with zero coverage keeps the original response even when the body is coated.
+  Blended and alpha-tested materials retain their usual vertex opacity.
+  The coating attenuates the base reflection. Screen-space reflections use the base G-buffer.
+- `with_normal_map(normal, 1.0).with_parallax(0.025)` reads height from the
+  linear normal texture's alpha. White is the top, black the bottom. Depth is
+  a fraction of a tile, capped at 0.15. Use repeating textures with mipmaps.
+  UVs sharing the normal map's UV set follow the first intersection. The trace
+  uses 8–24 steps plus an initial sample and interpolates the last interval.
+  It fades at grazing angles and with distance. Silhouettes and shadow geometry
+  stay unchanged. Disabling normal maps also disables the trace. Unlit and
+  alpha-tested surfaces skip it. Avoid atlases without gutters.
+- `with_lightmap(handle, 1.0)` uses a precomputed diffuse texture instead of
+  ambient and diffuse environment light. Direct light and specular reflections
+  remain live. A positive gain scales irradiance divided by pi, in linear space.
+  Include occlusion in the bake. The map shares the emissive slot, so the last
+  of `with_emissive_map` and `with_lightmap` wins. A constant emissive factor
+  still adds light. The shader needs no new texture bindings.
+
+### Bake and check a room
+
+Use `space3d::render::lightmap::bake` offline or in a compute task. Define the
+receiver and static surfaces as rectangular world-space patches with full
+U and V edges. U cross V points into the room. Supply each source's diffuse
+radiance from direct lighting, or zero for a blocker. The baker integrates one
+diffuse bounce with visibility. It produces an sRGB image clamped to 0–1.
+For HDR inputs scale the source radiances down and compensate with gain.
+The cost grows quadratically with patch count. This small-scene baker assumes
+constant radiance per patch. It does not unwrap meshes or update moving lights.
+
+Save the image as PNG. Load it as an sRGB texture with clamp addressing.
+Use `MeshExtras::new().with_uvs1(...)` and `add_mesh_with` for a non-overlapping
+chart matching the patch. UV1 ignores material tiling for this lookup. Without
+a second set the lookup uses transformed UV0. Leave moving objects unlightmapped.
+Rebake when static geometry or lighting changes.
+
+Run the headless comparison from the repository root with a writable output directory.
+
+```sh
+cargo run --locked -p space3d-render --example surface_study -- out/surfaces 960 540
+```
+
+The example saves and reloads a 96 × 96 lightmap (36 KiB RGBA8 before mips),
+then repeats a 31-frame path with a moving sphere. Compare `base.png` against
+`coat.png`, `relief.png`, `bounce.png`, `focus.png`, `motion.png` and `all.png`.
+The last 21 frames report the median sum of GPU pass timestamps when supported.
+Passes can overlap. These timings exclude the bake and are not wall-clock frame times.
+
+For the native city demo, set `CITY_COAT=0.8` for the vehicle finish.
+Set `CITY_PROCEDURAL_PAVING=1` for both runs and compare `CITY_PARALLAX=0`
+with `CITY_PARALLAX=0.008`. For a shallow view along the joints use
+`CITY_CAM=9.2,0.48,20,9.2,0.17,16.9`. Higher settings can make narrow seams
+look ridged at ground level. The procedural slabs pack the same relief used to
+generate their normals into alpha. The scanned texture has no authored height.
+
 ## Maps
 
 ```rust
@@ -418,7 +483,9 @@ and `tests/environment.rs` with `WGPU_BACKEND=gl`, `tests/gl_materials.rs` (GL v
 
 ## Prewarm
 
-Pipelines are built on first use; on WebGL2 each program link takes 50–150 ms. Call
+Pipelines are built on first use ([frame.md](frame.md#compiling-pipelines): those a frame misses
+at the same time, on worker threads where the platform has them); on WebGL2 each program link
+takes 50–150 ms. Call
 `Renderer::prewarm` on a loading screen, after one frame of the scene (so the frame's pass
 signatures, texture kinds and frame-wide settings are known), with the materials the game will
 spawn:
@@ -433,7 +500,9 @@ instance layout (blend mode, double-sided, the extension stream where the layout
 maps' texture kinds as the last frame resolved them (single-layer for maps no frame has drawn)
 and the last frame's frame-wide settings (shading model, normal maps, the casting light's
 filter); casters also get their depth pipeline when the last frame drew a shadow. A frame after
-the prewarm builds no pipeline for them (`prewarm_builds_what_materials_draw_with`). Changing
+the prewarm builds no pipeline for them (`prewarm_builds_what_materials_draw_with`). With
+`PipelineBuilds::background` the call only asks for them, and
+`RenderStats::pending_pipelines` says when they are there. Changing
 `ShadingModel`, `normal_maps` or the shadow filter re-specializes every lit pipeline once.
 
 ## Performance

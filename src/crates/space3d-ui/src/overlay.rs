@@ -23,6 +23,45 @@ struct MirrorTexture {
     version: u64,
 }
 
+/// One frame's dirty rectangle. The full mirror remains authoritative for
+/// new renderers, skipped frames and native texture replacements.
+struct TexturePatch {
+    base: u64,
+    delta: egui::epaint::ImageDelta,
+}
+
+impl MirrorTexture {
+    fn patch(&self, delta: &egui::epaint::ImageDelta) -> Option<TexturePatch> {
+        let [x, y] = delta.pos?;
+        let [width, height] = self.image.resolution();
+        let [w, h] = delta.image.resolution();
+        // apply_delta clips patches at the mirror edge. Never send an
+        // unclipped write to the GPU if the mirror had to clip it.
+        if w == 0 || h == 0 || w > width.saturating_sub(x) || h > height.saturating_sub(y) {
+            return None;
+        }
+        Some(TexturePatch {
+            base: self.version,
+            delta: delta.clone(),
+        })
+    }
+
+    fn upload(
+        &self,
+        patch: Option<&TexturePatch>,
+        synced: Option<u64>,
+        native_bound: bool,
+    ) -> egui::epaint::ImageDelta {
+        if let Some(patch) = patch
+            && synced == Some(patch.base)
+            && !native_bound
+        {
+            return patch.delta.clone();
+        }
+        egui::epaint::ImageDelta::full(egui::ImageData::Color(self.image.clone()), self.options)
+    }
+}
+
 struct NativeTexture {
     source: wgpu::TextureView,
     present: bool,
@@ -75,6 +114,7 @@ pub(crate) struct EguiOverlay {
     primitives: Vec<egui::ClippedPrimitive>,
     pixels_per_point: f32,
     textures: HashMap<egui::TextureId, MirrorTexture>,
+    patches: HashMap<egui::TextureId, TexturePatch>,
     pending_free: Vec<egui::TextureId>,
     natives: HashMap<egui::TextureId, NativeTexture>,
     renderers: Vec<FormatRenderer>,
@@ -89,6 +129,7 @@ impl EguiOverlay {
             primitives: Vec::new(),
             pixels_per_point: 1.0,
             textures: HashMap::new(),
+            patches: HashMap::new(),
             pending_free: Vec::new(),
             natives: HashMap::new(),
             renderers: Vec::new(),
@@ -114,7 +155,16 @@ impl EguiOverlay {
         for id in self.pending_free.drain(..) {
             self.textures.remove(&id);
         }
+        self.patches.clear();
         for (id, deltas) in std::mem::take(&mut delta.set) {
+            // New glyphs usually change one small region. Multiple edits to
+            // the same texture still use the final, fully composed image.
+            if let [change] = deltas.as_slice()
+                && change.pos.is_some()
+                && let Some(patch) = self.textures.get(&id).and_then(|t| t.patch(change))
+            {
+                self.patches.insert(id, patch);
+            }
             for d in deltas {
                 self.apply_delta(id, d);
             }
@@ -270,8 +320,9 @@ impl RenderOverlay for EguiOverlay {
             false
         });
         for (id, t) in &self.textures {
-            if r.synced.get(id) != Some(&t.version) {
-                let delta = egui::epaint::ImageDelta::full(egui::ImageData::Color(t.image.clone()), t.options);
+            let synced = r.synced.get(id).copied();
+            if synced != Some(t.version) {
+                let delta = t.upload(self.patches.get(id), synced, r.bound.contains_key(id));
                 r.renderer.update_texture(device, queue, *id, &delta);
                 r.synced.insert(*id, t.version);
                 r.bound.remove(id);
@@ -385,9 +436,18 @@ mod tests {
         assert_eq!(t.image.pixels()[2 * 4 + 1], egui::Color32::WHITE);
         assert_eq!(t.image.pixels()[2 * 4 + 3], egui::Color32::BLACK);
         assert_eq!(t.image.pixels()[4 + 1], egui::Color32::BLACK);
+        let patch = o.patches.get(&id);
+        assert_eq!(t.upload(patch, Some(v1), false).pos, Some([1, 2]));
+        for (version, native) in [(None, false), (Some(v1 - 1), false), (Some(v1), true)] {
+            let full = t.upload(patch, version, native);
+            assert_eq!(full.pos, None);
+            assert_eq!(full.image.resolution(), [4, 4]);
+        }
+        assert!(t.patch(&delta([2, 1], egui::Color32::WHITE, Some([3, 0]))).is_none());
         // Freed only after the next frame.
         o.set_frame(Vec::new(), 1.0, Default::default(), Vec::new());
         assert!(o.textures.is_empty());
+        assert!(o.patches.is_empty());
     }
 }
 

@@ -4,12 +4,27 @@
 //! The returned linear HDR texture is for a custom compositor or capture.
 
 use crate::{RenderError, Renderer, RendererConfig};
+#[cfg(feature = "dlss")]
 pub use dlss_wgpu::DlssPerfQualityMode as Quality;
+#[cfg(feature = "dlss")]
 use dlss_wgpu::super_resolution::{
     DlssSuperResolution, DlssSuperResolutionExposure, DlssSuperResolutionRenderParameters,
 };
+#[cfg(feature = "dlss")]
 use dlss_wgpu::{DlssFeatureFlags as Flags, DlssSdk, FeatureSupport};
 pub use uuid::Uuid;
+
+#[cfg(not(feature = "dlss"))]
+pub mod provider;
+#[cfg(not(feature = "dlss"))]
+use provider::{Frame as DlssSuperResolutionRenderParameters, Resolution as DlssSuperResolution, Sdk};
+
+/// Quality is the mode offered by the optional game provider.
+#[cfg(not(feature = "dlss"))]
+pub enum Quality {
+    /// Prioritize image quality.
+    Quality,
+}
 
 /// Device-bound DLSS history and full-resolution output.
 pub struct Dlss {
@@ -50,7 +65,13 @@ impl Dlss {
         if crate::gpu_disabled_by_env() || size.contains(&0) {
             return Err(error("GPU disabled or empty target"));
         }
+        #[cfg(not(feature = "dlss"))]
+        let mut provider = provider::create().map_err(error)?;
+        #[cfg(not(feature = "dlss"))]
+        let instance = provider.open(project.as_u128()).map_err(error)?;
+        #[cfg(feature = "dlss")]
         let mut support = FeatureSupport::default();
+        #[cfg(feature = "dlss")]
         let instance = dlss_wgpu::create_instance(
             project,
             &wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
@@ -79,13 +100,19 @@ impl Dlss {
             // SAFETY: same opt-in and validated scene structures as Renderer::from_instance.
             desc.experimental_features = unsafe { wgpu::ExperimentalFeatures::enabled() };
         }
-        let (device, queue) = dlss_wgpu::request_device(project, &adapter, &desc, &mut support, None)
-            .map_err(|e| error(format!("device: {e}")))?;
-        if !support.super_resolution_supported {
-            return Err(error("Super Resolution unavailable"));
-        }
-        let sdk = DlssSdk::new(project, device.clone()).map_err(|e| error(format!("SDK: {e}")))?;
+        #[cfg(not(feature = "dlss"))]
+        let (device, queue, sdk) = provider.device(&adapter, &desc).map_err(error)?;
+        #[cfg(feature = "dlss")]
+        let (device, queue, sdk) = {
+            let (device, queue) = dlss_wgpu::request_device(project, &adapter, &desc, &mut support, None)
+                .map_err(|e| error(format!("device: {e}")))?;
+            if !support.super_resolution_supported {
+                return Err(error("Super Resolution unavailable"));
+            }
+            let sdk = DlssSdk::new(project, device.clone()).map_err(|e| error(format!("SDK: {e}")))?;
 
+            (device, queue, sdk)
+        };
         let renderer = Renderer::from_parts(instance, adapter, device, queue, surface, config)?;
         let dlss = Self::context(
             &sdk,
@@ -106,10 +133,15 @@ impl Dlss {
         size: [u32; 2],
         quality: Quality,
     ) -> Result<Self, RenderError> {
+        #[cfg(not(feature = "dlss"))]
+        let sr = match quality {
+            Quality::Quality => sdk.context(device, queue, size).map_err(error)?,
+        };
+        #[cfg(feature = "dlss")]
         let sr = DlssSuperResolution::new(
             size,
             quality,
-            Flags::HighDynamicRange | Flags::LowResolutionMotionVectors | Flags::AutoExposure,
+            Flags::HighDynamicRange | Flags::LowResolutionMotionVectors | Flags::AutoExposure | Flags::InvertedDepth,
             sdk.clone(),
             device,
             queue,
@@ -209,12 +241,16 @@ impl Dlss {
                     color: &t.scene.create_view(&Default::default()),
                     depth: &t.depth,
                     motion_vectors: &self.motion,
+                    #[cfg(feature = "dlss")]
                     exposure: DlssSuperResolutionExposure::Automatic,
+                    #[cfg(feature = "dlss")]
                     bias: None,
                     dlss_output: &self.output,
                     reset: cut || self.previous.and_then(|n| n.checked_add(1)) != Some(frame),
                     jitter_offset: jitter,
+                    #[cfg(feature = "dlss")]
                     partial_texture_size: Some(self.input_size()),
+                    #[cfg(feature = "dlss")]
                     motion_vector_scale: Some([1., 1.]),
                 },
                 &mut encoder,
@@ -230,6 +266,7 @@ impl Dlss {
     }
 }
 
+#[cfg(feature = "dlss")]
 type Sdk = std::sync::Arc<std::sync::Mutex<DlssSdk>>;
 mod temporal;
 pub(crate) use temporal::{Sample, Temporal};

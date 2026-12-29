@@ -69,6 +69,17 @@ a mistake shows as a message with file and line, and the old game goes on.
 
 ## On the desktop
 
+The desktop player and tests load the engine from `runtime/` beside the program. Keep the whole directory together,
+including any Rust standard library it ships with. On Windows the native `runtime/space3d.dll` and the managed
+`Space3d.dll` would overwrite each other in one folder. For a game build, use the .NET bundles for the same
+release. You only need the separate Rust SDK archive when developing in Rust.
+
+When building the bundles from source, `bash tools/bundle.sh native` needs Python 3.11 or newer. It builds the Rust
+SDK once and packages its engine in both archives. To reuse an already verified SDK, set `SPACE3D_RUNTIME_SDK`
+to its absolute directory containing `manifest.json` and `bin/`. The `SPACE3D_NATIVE` override still takes a path to
+the native library itself. After packing all three archives, run
+`python tools/desktop_runtime.py --verify win-x64` (or `linux-x64`, `osx-arm64`) to compare their engine bytes.
+
 The same game, with the same dll, runs as a program of its own: a window, sound, keyboard and mouse. The **player**
 (`src/Space3d.Player`) is that program, published with .NET inside, with the engine library beside it and the game in
 `game/`. A release has one for Windows, Linux (x64) and macOS (Apple silicon), `space3d-dotnet-player-<system>.zip`.
@@ -803,7 +814,8 @@ A game is tested without a window, tick by tick, and the same input gives the sa
 | File | What is in it |
 | --- | --- |
 | `space3d-dotnet-web.tar.zst` | `page/` (loader, engine, trimmed .NET), `references/` (what a game is compiled against), `game.props` (how), `template/`, licences, `bundle.json` |
-| `space3d-dotnet-<system>.zip` | `native/`: the engine as a library, `Space3d.Testing.dll`, `test.props`, `bundle.json` |
+| `space3d-runtime-<system>.zip` | Rust SDK and the desktop runtime under `bin/` |
+| `space3d-dotnet-<system>.zip` | `native/`: the same engine under `runtime/`, `Space3d.Testing.dll`, `test.props`, `bundle.json` |
 | `space3d-dotnet-player-<system>.zip` | `player/<system>/`: the desktop player with .NET and the engine library, licences, `bundle.json` |
 | `space3d-dotnet-server-<system>.zip` | `server/<system>/`: the server of multiplayer games, as the player; for Linux also `server/Dockerfile` |
 | `space3d-dotnet-android.zip` | `android/`: the engine's libraries, the dlls, `MainActivity.cs`; `android.props` (how), `template/`. Made by `bash tools/bundle.sh android` |

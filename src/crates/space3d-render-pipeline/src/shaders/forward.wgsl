@@ -59,8 +59,8 @@ const S3D_PI: f32 = 3.141592653589793;
 struct MaterialParams {
     base_color: vec4<f32>,
     emissive: vec4<f32>,    // w: unlit flag
-    params: vec4<f32>,      // x: metallic, y: roughness, z: has texture
-    maps: vec4<f32>,        // x: normal scale, y: occlusion strength, z: alpha cutoff
+    params: vec4<f32>,      // x: metallic, y: roughness, z: has texture, w: coat weight
+    maps: vec4<f32>,        // x: normal scale, y: occlusion strength, z: alpha cutoff, w: coat roughness
     flags: vec4<u32>,       // x: S3D_MAP_* | S3D_ORM_PACKED | S3D_UV_TRANSFORM | S3D_FIXUP_*,
                             // y: maps sampled with the second UV set (S3D_MAP_* bits)
     uv_row0: vec4<f32>,     // KHR_texture_transform: uv' = (dot(row0, uv1), dot(row1, uv1))
@@ -120,6 +120,8 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 }
 
 //#OUTPUT
+
+//#CLIP
 
 fn quat_to_mat3(q_in: vec4<f32>) -> mat3x3<f32> {
     let q = normalize(q_in);
@@ -183,7 +185,9 @@ fn vs_main(v: VertexInput, inst: InstanceInput) -> VsOut {
     let n = cof * v.normal * select(1.0, -1.0, det < 0.0);
 
     var out: VsOut;
-    out.clip = view.view_proj * world;
+    // The instance first: its translation and the camera are both far from the origin, what is
+    // left of them and the mesh is not.
+    out.clip = s3d_clip_from_eye(mat3x3<f32>(a, b, c) * v.position + (model[3].xyz - view.camera_pos.xyz));
     out.world_pos = world.xyz;
     out.normal = n;
     let rect = instance_uv_rect(inst);
@@ -202,6 +206,19 @@ fn s3d_env_brdf(ndv: f32, roughness: f32) -> vec2<f32> {
 // Energy the single-scattering GGX lobe loses to multiple scattering, per color (Standard
 // shading; set per fragment before the light loops, 1 otherwise).
 var<private> s3d_ms_energy: vec3<f32> = vec3<f32>(1.0);
+
+// Shared by the forward and traced-sun passes. Only an opaque material
+// can repurpose vertex alpha. Base texture and material alpha stay intact.
+var<private> s3d_coat: f32;
+
+fn s3d_surface_color(vertex: vec4<f32>, texel: vec4<f32>) -> vec4<f32> {
+    s3d_coat = material.params.w;
+    if (material.flags.z != 0u) {
+        s3d_coat *= saturate(vertex.a);
+        return material.base_color * vec4<f32>(vertex.rgb, 1.0) * texel;
+    }
+    return material.base_color * vertex * texel;
+}
 
 fn fresnel_schlick(f0: vec3<f32>, cos_theta: f32) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cos_theta, 5.0);
@@ -227,7 +244,7 @@ fn brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f3
 // `ShadingModel::Standard`: GGX distribution, height-correlated Smith visibility, Schlick
 // Fresnel, Lambert diffuse. Scaled by π like `brdf`, whose lights are "a white Lambert surface
 // facing the light reflects the light's color".
-fn s3d_brdf_standard(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
+fn s3d_ggx(energy: vec3<f32>, base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
     let ndl = max(dot(n, l), 0.0);
     if (ndl <= 0.0) {
         return vec3<f32>(0.0);
@@ -244,14 +261,26 @@ fn s3d_brdf_standard(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32
     let f0 = mix(vec3<f32>(0.04), base, metallic);
     let f = fresnel_schlick(f0, vdh);
     let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
-    return (kd * base + S3D_PI * d * vis * f * s3d_ms_energy) * ndl;
+    return (kd * base + S3D_PI * d * vis * f * energy) * ndl;
 }
 
 fn s3d_brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
+    var substrate: vec3<f32>;
     if (S3D_SHADING_STANDARD) {
-        return s3d_brdf_standard(base, metallic, roughness, n, v, l);
+        substrate = s3d_ggx(s3d_ms_energy, base, metallic, roughness, n, v, l);
+    } else {
+        substrate = brdf(base, metallic, roughness, n, v, l);
     }
-    return brdf(base, metallic, roughness, n, v, l);
+    let coat = s3d_coat;
+    if (coat <= 0.0 || dot(n, l) <= 0.0) {
+        return substrate;
+    }
+    // A black dielectric has just the specular lobe. Attenuate the substrate
+    // by the fraction reflected at the air/coating interface (IOR 1.5).
+    let h = normalize(l + v);
+    let f = fresnel_schlick(vec3<f32>(0.04), saturate(dot(h, v))).x;
+    let gloss = s3d_ggx(vec3<f32>(1.0), vec3<f32>(0.0), 0.0, material.maps.w, n, v, l);
+    return substrate * (1.0 - coat * f) + coat * gloss;
 }
 
 // Image-based lighting of a lit fragment (split sum with multiple scattering, Fdez-Agüera 2019):
@@ -260,7 +289,7 @@ fn s3d_brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec
 // white or metallic surface in a uniform white environment reflects exactly its radiance.
 // `ao` darkens both (specular with Lagarde's specular occlusion). Rotated by `env_rotation`,
 // scaled by the `EnvironmentLight` intensities.
-fn s3d_ibl(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, ao: f32) -> vec3<f32> {
+fn s3d_ibl(baked: bool, base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, ao: f32) -> vec3<f32> {
     let ndv = clamp(dot(n, v), 1e-4, 1.0);
     let r = clamp(roughness, 0.0, 1.0);
     let ab = s3d_env_brdf(ndv, r);
@@ -282,7 +311,16 @@ fn s3d_ibl(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3
     let spec_ao = clamp(pow(ndv + ao, exp2(-16.0 * r - 1.0)) - 1.0 + ao, 0.0, 1.0);
     let specular = (fss_ess * radiance + fms_ems * irradiance) * view.env_params.y * spec_ao;
     let diffuse = kd * irradiance * view.env_params.x * ao;
-    return specular + diffuse;
+    let substrate = specular + select(diffuse, vec3<f32>(0.0), baked);
+    if (s3d_coat <= 0.0) {
+        return substrate;
+    }
+    let cr = max(material.maps.w, 0.045);
+    let cab = s3d_env_brdf(ndv, cr);
+    let weight = s3d_coat * saturate(0.04 * cab.x + cab.y);
+    let gloss = textureSampleLevel(s3d_env_specular, s3d_env_sampler,
+        view.env_rotation * reflect(-v, n), cr * view.env_params.z).rgb;
+    return mix(substrate, gloss * view.env_params.y * ao, weight);
 }
 
 // Percentage-closer filtering of the shadow map at `uv` for light depth `z` (1 = lit):
@@ -430,21 +468,84 @@ fn s3d_normal_ts(texel: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(xy * material.maps.x, z);
 }
 
+// Height occupies normal alpha. Trace in the UV set of that map and move only
+// maps sharing its parameterization. Fade as the relief becomes subpixel.
+fn s3d_relief(in: VsOut, uv: vec2<f32>) -> vec2<f32> {
+    let depth = material.uv_row0.w;
+    if (!S3D_NORMAL_MAPS || depth <= 0.0 || (material.flags.x & S3D_MAP_NORMAL) == 0u ||
+        S3D_ALPHA_MASK || S3D_ALPHA_TO_COVERAGE || material.emissive.w > 0.5) {
+        return uv;
+    }
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
+    let n = normalize(in.normal);
+    let frame = s3d_tangent_frame(n, s3d_frag_tangent(in), dpdx(in.world_pos), dpdy(in.world_pos), dx, dy);
+    let eye = transpose(frame) * normalize(view.camera_pos.xyz - in.world_pos);
+    let facing = abs(eye.z);
+    let fade = smoothstep(0.08, 0.35, facing) * (1.0 - smoothstep(0.35, 1.0, max(length(dx), length(dy)) / depth));
+    if (fade <= 0.0) { return uv; }
+    let steps = i32(mix(24.0, 8.0, saturate(facing)));
+    // The bitangent points toward -V (green up), texture coordinates run down.
+    // Bound the walk at low elevation. Crossing several narrow joints per
+    // step aliases the first intersection into a row of false ridges.
+    let stride = depth * fade * vec2<f32>(eye.x, -eye.y) / max(facing, 0.35);
+    var above = 1.0 - s3d_height(uv, in.layer, dx, dy);
+    for (var i = 1; i <= steps; i++) {
+        let t = f32(i) / f32(steps);
+        let gap = 1.0 - s3d_height(uv - stride * t, in.layer, dx, dy) - t;
+        if (gap <= 0.0) {
+            let frac = above / max(above - gap, 1e-6);
+            return uv - stride * ((f32(i - 1) + frac) / f32(steps));
+        }
+        above = gap;
+    }
+    return uv - stride;
+}
+
+// Shifted surface UVs, the undisplaced lightmap chart and original normal UV.
+// Derive the frame before displacement so seams never flip its orientation.
+fn s3d_surface_uvs(in: VsOut, ext_tangent: vec4<f32>) -> mat4x2<f32> {
+    let second = abs(ext_tangent.w) > 0.5;
+    let light_uv = select(in.uv, s3d_frag_uv1(in), second);
+    var uv1 = light_uv;
+    if (material.uv_row1.w > 0.0 && second) {
+        uv1 = s3d_uv_transform(light_uv);
+    }
+    var uv0 = in.uv;
+    let height_uv = s3d_map_uv(S3D_MAP_NORMAL, uv0, uv1);
+    let shifted = s3d_relief(in, height_uv);
+    if (!second) {
+        uv0 = shifted;
+        uv1 = shifted;
+    } else if ((material.flags.y & S3D_MAP_NORMAL) != 0u) {
+        uv1 = shifted;
+    } else {
+        uv0 = shifted;
+    }
+    return mat4x2<f32>(uv0, uv1, light_uv, height_uv);
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let flags = material.flags.x;
     // The second UV set (UV0 on meshes without one) and the vertex tangent (zero without one).
     let ext_tangent = s3d_frag_tangent(in);
-    let uv1 = select(in.uv, s3d_frag_uv1(in), abs(ext_tangent.w) > 0.5);
+    let uvs = s3d_surface_uvs(in, ext_tangent);
+    let uv0 = uvs[0];
+    let uv1 = uvs[1];
     // Sample unconditionally (uniform control flow); `params.z` blends it in.
-    let tex = sample_base(s3d_map_uv(S3D_MAP_BASE, in.uv, uv1), in.layer);
+    let tex = sample_base(s3d_map_uv(S3D_MAP_BASE, uv0, uv1), in.layer);
     let texel = mix(vec4<f32>(1.0), tex, material.params.z);
-    let base = material.base_color * in.color * texel;
+    let base = s3d_surface_color(in.color, texel);
     // Maps are sampled behind their flags: material uniforms are uniform values, so the
     // branches keep implicit-derivative sampling in uniform control flow.
     var emissive = material.emissive.rgb;
-    if ((flags & S3D_MAP_EMISSIVE) != 0u) {
-        emissive = emissive * s3d_sample_emissive(s3d_map_uv(S3D_MAP_EMISSIVE, in.uv, uv1), in.layer).rgb;
+    let baked = material.uv_row1.w > 0.0 && (flags & S3D_MAP_EMISSIVE) != 0u;
+    var bounce = vec3<f32>(0.0);
+    if (baked) {
+        bounce = s3d_sample_emissive(uvs[2], in.layer).rgb * material.uv_row1.w;
+    } else if ((flags & S3D_MAP_EMISSIVE) != 0u) {
+        emissive = emissive * s3d_sample_emissive(s3d_map_uv(S3D_MAP_EMISSIVE, uv0, uv1), in.layer).rgb;
     }
 
     var rgb: vec3<f32>;
@@ -453,15 +554,15 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     } else {
         var n = normalize(in.normal);
         if (S3D_NORMAL_MAPS && (flags & S3D_MAP_NORMAL) != 0u) {
-            let uvn = s3d_map_uv(S3D_MAP_NORMAL, in.uv, uv1);
+            let uvn = s3d_map_uv(S3D_MAP_NORMAL, uv0, uv1);
             let nt = s3d_sample_normal(uvn, in.layer);
             let frame = s3d_tangent_frame(
                 n,
                 ext_tangent,
                 dpdx(in.world_pos),
                 dpdy(in.world_pos),
-                dpdx(uvn),
-                dpdy(uvn),
+                dpdx(uvs[3]),
+                dpdy(uvs[3]),
             );
             n = normalize(frame * s3d_normal_ts(nt));
         }
@@ -474,7 +575,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         var roughness = material.params.y;
         var occlusion = 1.0;
         if ((flags & S3D_MAP_MR) != 0u) {
-            var mr = s3d_sample_mr(s3d_map_uv(S3D_MAP_MR, in.uv, uv1), in.layer).rgb;
+            var mr = s3d_sample_mr(s3d_map_uv(S3D_MAP_MR, uv0, uv1), in.layer).rgb;
             if ((flags & S3D_FIXUP_MR) != 0u) {
                 mr = linear_to_srgb(mr);
             }
@@ -483,7 +584,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             occlusion = mr.r;
         }
         if ((flags & (S3D_MAP_OCCLUSION | S3D_ORM_PACKED)) == S3D_MAP_OCCLUSION) {
-            var o = s3d_sample_occlusion(s3d_map_uv(S3D_MAP_OCCLUSION, in.uv, uv1), in.layer).rgb;
+            var o = s3d_sample_occlusion(s3d_map_uv(S3D_MAP_OCCLUSION, uv0, uv1), in.layer).rgb;
             if ((flags & S3D_FIXUP_OCCLUSION) != 0u) {
                 o = linear_to_srgb(o);
             }
@@ -495,6 +596,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             // glTF: occlusion darkens indirect (ambient, image-based) light only.
             ao = 1.0 + material.maps.y * (occlusion - 1.0);
             acc = acc * ao;
+        }
+        if (baked) {
+            acc = base.rgb * (1.0 - metallic) * bounce;
+        }
+        if (s3d_coat > 0.0) {
+            acc *= 1.0 - s3d_coat * fresnel_schlick(vec3<f32>(0.04), saturate(dot(n, v))).x;
         }
         if (S3D_SHADING_STANDARD) {
             let ab = s3d_env_brdf(clamp(dot(n, v), 1e-4, 1.0), clamp(roughness, 0.045, 1.0));
@@ -526,7 +633,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             acc += s3d_brdf(base.rgb, metallic, roughness, n, v, to_light / max(d, 1e-4)) * light.color.rgb * atten;
         }
         if (view.env_params.w > 0.5) {
-            acc += s3d_ibl(base.rgb, metallic, roughness, n, v, ao);
+            acc += s3d_ibl(baked, base.rgb, metallic, roughness, n, v, ao);
         }
         rgb = acc + emissive;
     }
@@ -573,10 +680,12 @@ fn s3d_gbuffer_surface(in: VsOut, front: bool) -> GSurface {
     out.valid = false;
     let flags = material.flags.x;
     let ext_tangent = s3d_frag_tangent(in);
-    let uv1 = select(in.uv, s3d_frag_uv1(in), abs(ext_tangent.w) > 0.5);
-    let tex = sample_base(s3d_map_uv(S3D_MAP_BASE, in.uv, uv1), in.layer);
+    let uvs = s3d_surface_uvs(in, ext_tangent);
+    let uv0 = uvs[0];
+    let uv1 = uvs[1];
+    let tex = sample_base(s3d_map_uv(S3D_MAP_BASE, uv0, uv1), in.layer);
     let texel = mix(vec4<f32>(1.0), tex, material.params.z);
-    let base = material.base_color * in.color * texel;
+    let base = s3d_surface_color(in.color, texel);
     if (S3D_ALPHA_MASK && base.a < material.maps.z) {
         discard;
     }
@@ -585,15 +694,15 @@ fn s3d_gbuffer_surface(in: VsOut, front: bool) -> GSurface {
     }
     var n = normalize(in.normal);
     if (S3D_NORMAL_MAPS && (flags & S3D_MAP_NORMAL) != 0u) {
-        let uvn = s3d_map_uv(S3D_MAP_NORMAL, in.uv, uv1);
+        let uvn = s3d_map_uv(S3D_MAP_NORMAL, uv0, uv1);
         let nt = s3d_sample_normal(uvn, in.layer);
         let frame = s3d_tangent_frame(
             n,
             ext_tangent,
             dpdx(in.world_pos),
             dpdy(in.world_pos),
-            dpdx(uvn),
-            dpdy(uvn),
+            dpdx(uvs[3]),
+            dpdy(uvs[3]),
         );
         n = normalize(frame * s3d_normal_ts(nt));
     }
@@ -605,7 +714,7 @@ fn s3d_gbuffer_surface(in: VsOut, front: bool) -> GSurface {
     var metallic = material.params.x;
     var roughness = material.params.y;
     if ((flags & S3D_MAP_MR) != 0u) {
-        var mr = s3d_sample_mr(s3d_map_uv(S3D_MAP_MR, in.uv, uv1), in.layer).rgb;
+        var mr = s3d_sample_mr(s3d_map_uv(S3D_MAP_MR, uv0, uv1), in.layer).rgb;
         if ((flags & S3D_FIXUP_MR) != 0u) {
             mr = linear_to_srgb(mr);
         }

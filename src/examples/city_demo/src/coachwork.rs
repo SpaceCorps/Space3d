@@ -170,7 +170,9 @@ impl Shell {
                     part.normals
                         .push(Vec3::from(self.mesh.normals[i]).normalize_or(Vec3::Y).to_array());
                     part.uvs.push(self.mesh.uvs[i]);
-                    part.colors.push(color.extend(1.).to_array());
+                    // Preserve the paint selection for the opaque finish at every LOD.
+                    let coat = if wheel { 0.0 } else { self.mesh.colors[i][0] };
+                    part.colors.push(color.extend(coat).to_array());
                 }
                 part.indices.push(*dst);
             }
@@ -278,6 +280,14 @@ mod tests {
                 );
             }
             let mesh = &model.body;
+            assert!(mesh.colors.iter().any(|c| c[3] > 0.9));
+            assert!(mesh.colors.iter().any(|c| c[3] == 0.0));
+            assert!(
+                model
+                    .wheels
+                    .iter()
+                    .all(|wheel| wheel.colors.iter().all(|c| c[3] == 0.0))
+            );
             assert_eq!(
                 mesh.triangle_count() + model.wheels.iter().map(MeshData::triangle_count).sum::<usize>(),
                 car.mesh.triangle_count()
