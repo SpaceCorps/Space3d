@@ -1034,7 +1034,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut frame = |events| {
             let mut centers = [egui::Pos2::ZERO; 2];
-            let _ = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     events,
                     ..Default::default()
@@ -1043,6 +1043,7 @@ mod tests {
                     centers = lens_controls(ui, &mut post).map(|r| r.rect.center());
                 },
             );
+            output.textures_delta.clear();
             (centers, post.motion_blur, post.defocus_radius)
         };
         let (points, ..) = frame(vec![]);
