@@ -81,6 +81,7 @@ impl ParticlesNode {
                         carry,
                     },
                     &mut self.items,
+                    |id| layers.info[id as usize].sorted,
                 );
                 let s = gpu.stats;
                 (out.ticks, out.dispatches, out.bytes, out.reallocs) = (s.ticks, s.dispatches, s.bytes, s.created);
