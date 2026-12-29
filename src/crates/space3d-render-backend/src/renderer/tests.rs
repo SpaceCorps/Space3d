@@ -112,6 +112,33 @@ fn rejected_srgb_view_formats_fall_back_to_shader_encoding() {
 /// Without `DownlevelFlags::BASE_VERTEX` (WebGL2, GLES < 3.2) only `CpuDirect` is offered:
 /// it is the path whose direct draws emulate `base_vertex`.
 #[test]
+fn opengl_is_for_computers_without_a_better_graphics_driver() {
+    use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu};
+    let works = |kinds: &[_], software| works_without_gl(kinds.iter().copied(), software);
+    assert!(works(&[IntegratedGpu, Cpu], false));
+    assert!(works(&[Cpu, DiscreteGpu], false));
+    // Only Windows' software adapter: an old card may have OpenGL.
+    assert!(!works(&[Cpu], false));
+    assert!(!works(&[], false));
+    // Somebody asked for a software adapter.
+    assert!(works(&[Cpu], true));
+    assert!(!works(&[IntegratedGpu], true));
+}
+
+/// Its driver can crash when the program ends.
+#[cfg(windows)]
+#[test]
+fn opengl_stays_closed_when_it_is_not_needed() {
+    let Some(r) = renderer() else { return };
+    if wgpu::Backends::from_env().is_some() || r.caps.adapter.device_type == wgpu::DeviceType::Cpu {
+        return;
+    }
+    assert_ne!(r.caps.adapter.backend, wgpu::Backend::Gl);
+    let gl = pollster::block_on(r.instance.enumerate_adapters(wgpu::Backends::GL));
+    assert!(gl.is_empty(), "{} OpenGL adapters", gl.len());
+}
+
+#[test]
 fn detects_the_device() {
     let Ok(r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
         eprintln!("skipping GPU test: no adapter available");

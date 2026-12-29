@@ -44,7 +44,9 @@ pub struct RendererConfig {
     pub vsync: bool,
     /// Adapter preference.
     pub power_preference: wgpu::PowerPreference,
-    /// Restrict backends (`None` = platform default, overridable with `WGPU_BACKEND`).
+    /// Restrict backends (`None` = platform default, overridable with `WGPU_BACKEND`). The
+    /// default on Windows is DirectX 12 and Vulkan, and OpenGL only when no graphics card has
+    /// either.
     pub backends: Option<wgpu::Backends>,
     /// Use a software adapter (e.g. lavapipe/WARP) if available.
     pub force_fallback_adapter: bool,
@@ -421,7 +423,35 @@ pub(crate) fn target_size(width: u32, height: u32, max_dimension: u32) -> (u32, 
 /// Display connection handed to wgpu (needed by GLES on Wayland/X11; unused elsewhere).
 pub type DisplayHandle = Box<dyn wgpu::wgt::WgpuHasDisplayHandle>;
 
-async fn create_instance(backends: Option<wgpu::Backends>, display: Option<DisplayHandle>) -> wgpu::Instance {
+async fn create_instance(config: &RendererConfig, display: Option<DisplayHandle>) -> wgpu::Instance {
+    // Opening OpenGL loads the graphics card's OpenGL driver, even when nothing is drawn with it.
+    // Intel's (igxelpicd64.dll) can crash while Windows unloads it, after `main` has returned.
+    #[cfg(windows)]
+    let display = {
+        // Shared, because a second instance may need it too.
+        let display = display.map(std::sync::Arc::<dyn wgpu::wgt::WgpuHasDisplayHandle>::from);
+        let handle = || display.clone().map(|d| Box::new(d) as DisplayHandle);
+        if config.backends.is_none() && wgpu::Backends::from_env().is_none() {
+            let instance = open_instance(Some(wgpu::Backends::PRIMARY), handle()).await;
+            let adapters = instance.enumerate_adapters(wgpu::Backends::PRIMARY).await;
+            let kinds = adapters.iter().map(|a| a.get_info().device_type);
+            if works_without_gl(kinds, config.force_fallback_adapter) {
+                return instance;
+            }
+        }
+        handle()
+    };
+    open_instance(config.backends, display).await
+}
+
+/// Whether adapters of these kinds, all of DirectX 12 and Vulkan, leave no need for OpenGL.
+/// Windows always has a software one, and an old graphics card on OpenGL is better than that.
+#[cfg(any(windows, test))]
+fn works_without_gl(mut kinds: impl Iterator<Item = wgpu::DeviceType>, software: bool) -> bool {
+    kinds.any(|kind| (kind == wgpu::DeviceType::Cpu) == software)
+}
+
+async fn open_instance(backends: Option<wgpu::Backends>, display: Option<DisplayHandle>) -> wgpu::Instance {
     // Apple's Simulator ends the process when wgpu 31 asks it for an indirect command buffer, which it
     // does while a device is opened. Nothing anywhere else.
     space3d_metal_sim::refuse_indirect_command_buffers();
@@ -463,7 +493,7 @@ impl Renderer {
 
     /// Headless renderer with explicit configuration.
     pub async fn new_headless_with(config: RendererConfig) -> Result<Self, RenderError> {
-        let instance = create_instance(config.backends, None).await;
+        let instance = create_instance(&config, None).await;
         Self::from_instance(instance, None, config).await
     }
 
@@ -483,7 +513,7 @@ impl Renderer {
         display: Option<DisplayHandle>,
         config: RendererConfig,
     ) -> Result<Self, RenderError> {
-        let instance = create_instance(config.backends, display).await;
+        let instance = create_instance(&config, display).await;
         let surface = instance
             .create_surface(target)
             .map_err(|e| RenderError::Surface(e.to_string()))?;
