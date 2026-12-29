@@ -216,7 +216,15 @@ shell("input", "keyevent", "KEYCODE_HOME");
 await sleep(2000);
 shell("am", "freeze", "--sticky", app);
 await until(`word to bob that ${me} left`, 90, () => count(bob.said(), `arena: ${me} left`) > gone);
-shell("am", "unfreeze", "--sticky", app);
+// Android may end a frozen app of its own accord (for memory, or for a call made into it meanwhile). There is nothing to
+// thaw then, and bringing the app back starts it anew, as on a phone. An app that crashed is another matter.
+try {
+  shell("am", "unfreeze", "--sticky", app);
+} catch (error) {
+  if (pid()) throw error;
+  if (/FATAL EXCEPTION|F\/DEBUG|the game stopped/.test(phone())) fail("the app crashed while it was away");
+  console.log(`Android ended the frozen app:\n${shell("dumpsys", "activity", "exit-info", app)}`);
+}
 const mark = phone().length;
 shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", activity);
 await until(`${me} back in the game`, 120, () => {
