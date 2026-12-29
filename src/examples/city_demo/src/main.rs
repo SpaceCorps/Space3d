@@ -386,6 +386,8 @@ fn setup(ctx: &mut SystemCtx) {
         ..ColorGrading::default()
     };
     let post = PostProcess::default()
+        .with_motion_blur(knob("CITY_SHUTTER", 0.0))
+        .with_depth_of_field(knob("CITY_FOCUS", 20.0), knob("CITY_DEFOCUS", 0.0))
         .with_tonemapper(Tonemapper::AgX)
         .with_exposure(knob("CITY_EXPOSURE", -0.86))
         .with_bloom(
@@ -576,7 +578,11 @@ fn start_generation(ctx: &mut SystemCtx, low: bool, face: u32) {
             shop: procgen::shop_textures(5),
             paint: procgen::lane_paint(),
             asphalt: road::weather(real::asphalt(low).unwrap_or_else(|| procgen::asphalt_textures(21))),
-            paving: real::paving(low).unwrap_or_else(|| procgen::paving_textures(33)),
+            paving: if knob("CITY_PROCEDURAL_PAVING", 0.) > 0. {
+                procgen::paving_textures(33)
+            } else {
+                real::paving(low).unwrap_or_else(|| procgen::paving_textures(33))
+            },
             roof: real::roof(low).unwrap_or_else(|| procgen::roof_textures(44)),
             palette: procgen::palette(),
             walls: [

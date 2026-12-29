@@ -38,6 +38,8 @@ struct Fx {
     rt_shadow2: vec4<f32>,      // shadow range, minimum light kept
     rt_prev_vp: mat4x4<f32>,    // the previous frame's view-projection
     rt_hist: vec4<f32>,         // history valid, blend of the current frame, camera moved
+    lens: vec4<f32>, // shutter, focus distance, defocus radius, unused
+    lens_prev_vp: mat4x4<f32>,
 }
 
 @group(0) @binding(1) var fx_env_specular: texture_cube<f32>;
@@ -511,6 +513,44 @@ fn fs_refl_blur_v(in: FullscreenOut) -> @location(0) vec4<f32> {
 }
 
 
+// One bounded gather for both effects. Reproject opaque geometry, rejecting
+// large jumps and samples across depth discontinuities or viewport boundaries.
+fn fx_lens(col: vec4<f32>, suv: vec2<f32>, z: f32, world: vec3<f32>) -> vec4<f32> {
+    var trail = vec2<f32>(0.0);
+    if (fx.lens.x > 0.0) {
+        let prev = fx.lens_prev_vp * vec4<f32>(world, 1.0);
+        if (prev.w > 1e-5) {
+            let delta = prev.xy / prev.w * vec2<f32>(0.5, -0.5) + 0.5 - fx_view_uv(suv);
+            if (length(delta) < 0.2) {
+                trail = delta * view.viewport.zw * fx.lens.x;
+                trail *= min(1.0, 24.0 / max(length(trail), 1e-5));
+            }
+        }
+    }
+    let radius = min(12.0, fx.lens.z * abs(1.0 - fx.lens.y / max(z, 1e-5)));
+    if (radius + length(trail) < 0.5) { return col; }
+    let lo = max(fx.rect.xy, view.viewport.xy) + 0.5;
+    let hi = min(fx.rect.xy + fx.rect.zw, view.viewport.xy + view.viewport.zw) - 0.5;
+    var sum = col.rgb;
+    var weight = 1.0;
+    var spoke = vec2<f32>(1.0, 0.0);
+    for (var i = 1; i <= 12; i++) {
+        let t = f32(i) / 12.0;
+        let offset = trail * t + spoke * radius * sqrt(t);
+        spoke = mat2x2<f32>(vec2<f32>(-0.73737, 0.67549), vec2<f32>(-0.67549, -0.73737)) * spoke;
+        let uv = clamp(suv * fx_scene_size() + offset, lo, hi) / fx_scene_size();
+        let d = fx_depth(uv);
+        if (!fx_is_sky(d)) {
+            let w = 1.0 - smoothstep(0.02, 0.15, abs(fx_lin(d) - z) / max(z, 1e-5));
+            // Match the exact pixel whose depth passed. Bilinear colour could
+            // pull a rejected foreground neighbour into the background.
+            sum += textureLoad(fx_scene, vec2<i32>(uv * fx_scene_size()), 0).rgb * w;
+            weight += w;
+        }
+    }
+    return vec4<f32>(sum / weight, col.a);
+}
+
 @fragment
 fn fs_apply(in: FullscreenOut) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.pos.xy);
@@ -534,6 +574,9 @@ fn fs_apply(in: FullscreenOut) -> @location(0) vec4<f32> {
     let world_off = transpose(rot) * p;
     let dir_w = world_off / max(dist, 1e-6);
 
+    if (fx.lens.x > 0.0 || fx.lens.z > 0.0) {
+        col = fx_lens(col, suv, -p.z, view.camera_pos.xyz + world_off);
+    }
     if (fx_has(FX_RT_SHADOW)) {
         // The sun's lit radiance times (traced visibility - the shadow map's visibility).
         // The traced visibility only ever adds shadow to the shadow map's (min): foliage cards and

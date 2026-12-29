@@ -60,6 +60,12 @@ pub struct PostProcess {
     /// Height/distance fog on the HDR scene, before bloom (needs scene depth; Hdr mode only).
     /// Default off.
     pub fog: Fog,
+    /// Fraction of a frame of camera motion to expose (0..1). Set to zero on cuts.
+    pub motion_blur: f32,
+    /// Positive axial focus depth in world units. Requires a nonzero defocus radius.
+    pub focus_distance: f32,
+    /// Blur radius in scene pixels at infinity (0..12). Zero disables depth of field.
+    pub defocus_radius: f32,
     /// Screen-space ambient occlusion on the HDR scene (needs scene depth; Hdr mode only).
     /// Default off.
     pub ssao: Ssao,
@@ -98,6 +104,9 @@ impl Default for PostProcess {
             dither: true,
             display_gamma: 1.0,
             fog: Fog::default(),
+            motion_blur: 0.0,
+            focus_distance: 0.0,
+            defocus_radius: 0.0,
             ssao: Ssao::default(),
             ssr: Ssr::default(),
             rt: RayTracing::default(),
@@ -258,9 +267,34 @@ impl PostProcess {
         self.ssr.enabled = false;
         self
     }
-    /// Whether fog, SSAO, SSR or ray tracing is enabled (the camera then needs the scene depth).
+    /// Camera motion blur, in fractions of a frame. Requires HDR and depth.
+    pub fn with_motion_blur(mut self, shutter: f32) -> Self {
+        self.motion_blur = shutter;
+        self
+    }
+    /// Focus at a view-space distance, with blur measured in scene pixels at infinity.
+    pub fn with_depth_of_field(mut self, distance: f32, radius: f32) -> Self {
+        self.focus_distance = distance;
+        self.defocus_radius = radius;
+        self
+    }
+    pub(crate) fn lens(&self) -> [f32; 4] {
+        let positive = |x: f32| if x.is_finite() { x.max(0.0) } else { 0.0 };
+        let focus = positive(self.focus_distance);
+        let radius = if focus > 0.0 {
+            positive(self.defocus_radius).min(12.0)
+        } else {
+            0.0
+        };
+        [positive(self.motion_blur).min(1.0), focus, radius, 0.0]
+    }
+    pub(crate) fn lens_enabled(&self) -> bool {
+        let [shutter, _, radius, _] = self.lens();
+        shutter > 0.0 || radius > 0.0
+    }
+    /// Whether the camera needs scene depth for a screen effect.
     pub fn screen_effects(&self) -> bool {
-        self.fog.enabled || self.ssao.enabled || self.ssr.enabled || self.rt.any()
+        self.fog.enabled || self.ssao.enabled || self.ssr.enabled || self.rt.any() || self.lens_enabled()
     }
     /// Grade through a 3D LUT.
     pub fn with_lut(mut self, lut: ColorLut) -> Self {

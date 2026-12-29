@@ -247,7 +247,7 @@ pub fn material_class(m: &Material) -> u8 {
     if blend.is_transparent() {
         class |= CLASS_BLEND;
     }
-    if m.normal_texture.is_some() || m.uv1_maps != MapMask::NONE {
+    if m.normal_texture.is_some() || m.uv1_maps != MapMask::NONE || m.lightmap_gain > 0.0 {
         class |= CLASS_EXT;
     }
     class

@@ -1239,3 +1239,32 @@ still a pure function of that frame.
 * `src/examples/post_processing`: every effect on a top-down space scene, keys `1`–`9` toggle them,
   `T` cycles the tonemappers, `G` prints the post passes' GPU timings once per second;
   `SPACE3D_HEADLESS=1 cargo run -p post_processing` writes `post_processing.png` and exits.
+
+## Camera motion and focus
+
+```rust
+let post = PostProcess::default()
+    .with_motion_blur(0.5)
+    .with_depth_of_field(8.0, 4.0);
+```
+
+Both effects default to zero. They share the HDR screen-effects pass before
+bloom and display overlays. They need sampleable scene depth. LDR and passthrough
+groups skip them. At most 12 extra samples of depth and color contribute to a
+pixel. The filter rejects large depth jumps and clamps taps to the viewport.
+
+Motion blur reprojects the current opaque surface through the camera's previous
+view-projection. Shutter ranges from 0 to 1 frame, with a 24-pixel cap.
+This captures camera movement only. The first frame, a missed frame and a changed
+viewport reset history. A displacement of 20% of the view or more is rejected.
+For an authored cut set shutter to zero for the cut frame. Sky pixels stay sharp.
+Transparent objects use the depth behind them.
+
+Focus is axial distance in world units. The second argument is the blur radius
+in scene pixels at infinity. Near and far blur are capped at 12 pixels.
+Use zero radius to turn it off. This single-pass approximation does not reconstruct
+occluded background or blur the silhouette of a foreground object over the sky.
+
+In the native city flythrough set `CITY_SHUTTER`, `CITY_FOCUS` and `CITY_DEFOCUS`.
+Use a moving camera to see motion blur. For identical input paths and GPU timings
+see [the headless example](materials.md#bake-and-check-a-room).

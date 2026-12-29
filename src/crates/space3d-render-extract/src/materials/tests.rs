@@ -20,6 +20,10 @@ fn material_defaults_are_legacy() {
     assert_eq!(g.flags, [0; 4]);
     assert_eq!((g.uv_row0, g.uv_row1), ([1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]));
     assert_eq!(material_class(&m), 0);
+    let coat = Material::default().with_vertex_coat_mask();
+    assert_eq!(gpu_material(&coat, 0).flags[2], 1);
+    assert_eq!(gpu_material(&coat.clone().with_alpha_mask(0.5), 0).flags[2], 0);
+    assert_eq!(gpu_material(&coat.with_blend(BlendMode::AlphaBlend), 0).flags[2], 0);
     let legacy = Material {
         alpha_blend: true,
         double_sided: true,
@@ -32,6 +36,7 @@ fn material_defaults_are_legacy() {
     );
     assert_eq!(BlendMode::from_class(class), BlendMode::AlphaBlend);
     let t = handle(1);
+    assert_ne!(material_class(&Material::default().with_lightmap(t, 1.)) & CLASS_EXT, 0);
     assert_ne!(
         material_class(&Material::default().with_normal_map(t, 1.0)) & CLASS_EXT,
         0
@@ -65,6 +70,13 @@ fn material_key_covers_new_fields() {
         base.clone().with_uv1_maps(MapMask::NORMAL),
         base.clone().with_shadows(ShadowMode::None),
         base.clone().with_render_order(2),
+        base.clone().with_clear_coat(0.9, 0.2),
+        base.clone().with_clear_coat(0.9, 0.2).with_vertex_coat_mask(),
+        base.clone().with_clear_coat(0.9, 0.3),
+        base.clone().with_clear_coat(0.7, 0.3),
+        base.clone().with_parallax(0.04),
+        base.clone().with_lightmap(t, 0.5),
+        base.clone().with_lightmap(t, 1.0),
     ];
     let mut keys = vec![MaterialKey::new(&base)];
     for v in &variants {

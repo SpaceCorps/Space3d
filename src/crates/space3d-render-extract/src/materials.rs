@@ -18,8 +18,8 @@ const DATA_SLOTS: std::ops::RangeInclusive<usize> = 1..=3;
 struct MaterialKey {
     /// Base color, metallic, roughness, emissive, normal scale, occlusion strength, alpha cutoff,
     /// UV transform (offset, rotation, scale), as bits.
-    words: [u32; 17],
-    /// Unlit, double-sided, legacy alpha blend.
+    words: [u32; 21],
+    /// Unlit, double-sided, legacy alpha blend, vertex coat mask.
     flags: u8,
     blend: BlendMode,
     uv1_maps: u8,
@@ -42,6 +42,10 @@ impl MaterialKey {
                 b.w,
                 m.metallic,
                 m.roughness,
+                m.lightmap_gain,
+                m.parallax_depth,
+                m.coat_roughness,
+                m.clear_coat,
                 e.x,
                 e.y,
                 e.z,
@@ -55,7 +59,10 @@ impl MaterialKey {
                 t.scale.y,
             ]
             .map(f32::to_bits),
-            flags: (m.unlit as u8) | (m.double_sided as u8) << 1 | (m.alpha_blend as u8) << 2,
+            flags: (m.unlit as u8)
+                | (m.double_sided as u8) << 1
+                | (m.alpha_blend as u8) << 2
+                | (m.vertex_coat_mask as u8) << 3,
             blend: m.blend,
             uv1_maps: m.uv1_maps.0,
             shadows: m.shadows,
@@ -285,6 +292,10 @@ fn same_material(a: &Material, b: &Material) -> bool {
         | f(ab.w, bb.w)
         | f(a.metallic, b.metallic)
         | f(a.roughness, b.roughness)
+        | f(a.lightmap_gain, b.lightmap_gain)
+        | f(a.parallax_depth, b.parallax_depth)
+        | f(a.coat_roughness, b.coat_roughness)
+        | f(a.clear_coat, b.clear_coat)
         | f(ae.x, be.x)
         | f(ae.y, be.y)
         | f(ae.z, be.z)
@@ -301,7 +312,10 @@ fn same_material(a: &Material, b: &Material) -> bool {
         | h(a.metallic_roughness_texture, b.metallic_roughness_texture)
         | h(a.occlusion_texture, b.occlusion_texture)
         | h(a.emissive_texture, b.emissive_texture);
-    let small = ((a.unlit ^ b.unlit) | (a.double_sided ^ b.double_sided) | (a.alpha_blend ^ b.alpha_blend)) as u32
+    let small = ((a.unlit ^ b.unlit)
+        | (a.double_sided ^ b.double_sided)
+        | (a.alpha_blend ^ b.alpha_blend)
+        | (a.vertex_coat_mask ^ b.vertex_coat_mask)) as u32
         | (a.uv1_maps.0 ^ b.uv1_maps.0) as u32
         | (a.render_order ^ b.render_order) as u16 as u32;
     floats | small | maps == 0 && a.shader == b.shader && a.blend == b.blend && a.shadows == b.shadows
@@ -337,6 +351,7 @@ fn wanted_flags(m: &Material) -> u32 {
 /// The uniform of a material (`flags.x` from `flags`).
 fn gpu_material(m: &Material, flags: u32) -> GpuMaterial {
     let t = m.uv_transform.matrix();
+    let bounded = |v: f32, max| if v.is_finite() { v.clamp(0.0, max) } else { 0.0 };
     GpuMaterial {
         base_color: m.base_color.to_array(),
         emissive: [
@@ -349,12 +364,22 @@ fn gpu_material(m: &Material, flags: u32) -> GpuMaterial {
             m.metallic,
             m.roughness,
             if m.base_color_texture.is_some() { 1.0 } else { 0.0 },
-            0.0,
+            bounded(m.clear_coat, 1.0),
         ],
-        maps: [m.normal_scale, m.occlusion_strength, m.alpha_cutoff, 0.0],
-        flags: [flags, m.uv1_maps.0 as u32, 0, 0],
-        uv_row0: [t.x_axis.x, t.y_axis.x, t.z_axis.x, 0.0],
-        uv_row1: [t.x_axis.y, t.y_axis.y, t.z_axis.y, 0.0],
+        maps: [
+            m.normal_scale,
+            m.occlusion_strength,
+            m.alpha_cutoff,
+            bounded(m.coat_roughness, 1.0),
+        ],
+        flags: [
+            flags,
+            m.uv1_maps.0 as u32,
+            (m.vertex_coat_mask && m.effective_blend() == BlendMode::Opaque) as u32,
+            0,
+        ],
+        uv_row0: [t.x_axis.x, t.y_axis.x, t.z_axis.x, bounded(m.parallax_depth, 0.15)],
+        uv_row1: [t.x_axis.y, t.y_axis.y, t.z_axis.y, bounded(m.lightmap_gain, 65504.0)],
     }
 }
 
