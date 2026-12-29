@@ -234,4 +234,32 @@ test("Apple silicon Rust SDK is independent of the .NET starter upload", () => {
   assert.match(html, /Rust SDK for macOS · ARM64/);
   assert.ok(html.includes("/" + kit + '"'));
   assert.ok(html.includes("/" + kit + '.sha256"'));
+  assert.match(html, /Apple silicon development preview/);
+  assert.match(html, /cross-compiled the player and server/);
+  assert.match(html, /haven’t tested this starter on macOS/);
+  for (const names of [
+    release.names,
+    [...release.names, kit],
+    [...release.names, kit + ".sha256"],
+  ]) {
+    const partial = downloads({ ...release, names });
+    assert.ok(!partial.includes(kit));
+    assert.doesNotMatch(partial, /Apple silicon development preview/);
+  }
+  assert.doesNotMatch(downloads({ ...ready, tag: "v0.4.1" }), /Apple silicon development preview/);
+});
+
+test("web and mobile checksums only appear with a published archive", () => {
+  const names = ["web.tar.zst", "android.zip", "ios.zip"].map(
+    (suffix) => "space3d-dotnet-" + suffix,
+  );
+  const sums = names.map((name) => name + ".sha256");
+  const release = { tag: "v0.4.0", names: [...names, ...sums] };
+  const html = downloads(release);
+  const partial = downloads({ ...release, names: sums });
+  for (const name of names) {
+    assert.ok(html.includes("/" + name + '"'));
+    assert.ok(html.includes("/" + name + '.sha256"'));
+    assert.ok(!partial.includes(name));
+  }
 });
