@@ -11,7 +11,7 @@ python -m pip install psutil==7.2.2
 python audit_pairs.py paired-samples.zip
 ```
 
-Each of the three run directories has a `runs.csv`. The archive contains raw tick timings, the final dynamic-body poses, GPU samples, one independent frame capture per size and player, wave frames and the maximum wave errors. The hardware counters for host load, sampled process peak memory and folder sizes were recorded at run time.
+Each of the three run directories has a `runs.csv`. The archive contains raw tick timings, the final dynamic-body poses, GPU samples, one independent frame capture per size and player, wave frames and the maximum wave errors. The archive stores identical PNG and pose files once under their SHA-256 digests, linked by each run’s image or poses column. The launcher recorded host load, sampled process peak memory and folder sizes at run time.
 
 ## Run both experiments
 
@@ -48,6 +48,8 @@ python audit_pairs.py
 ```
 
 The measured child processes use Windows Above Normal priority. Before each timed pair the launcher looks for a two-second host CPU sample at or below 65%, waiting at most 60 seconds. It keeps all measured pairs regardless of load. Each pair uses a new process per language. C# runs first in rounds 1 and 3, Rust first in 2 and 4. We record overall CPU usage over each process lifetime. No attempt is made to subtract background work.
+
+In this session the Rust render for 500 cubes in round 3 exited before writing measurements. We set aside that incomplete pair, retained all completed pairs and reran both players for that case. To resume an interrupted measurement, move only incomplete directories without a matching pair in `paired-piles/runs.csv` outside the result tree, then run `python pair.py paired-piles resume`. The counters and timing windows are unchanged.
 
 ## Falling boxes
 

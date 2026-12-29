@@ -27,11 +27,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def summarise(out, n, render):
+def summarise(out, n, render, pose_file=None):
     physics = rows(out/'physics.csv')
     assert [int(r['step']) for r in physics] == list(range(1, 301))
     assert int(physics[-1]['bodies']) == n + 1
-    poses = (out/'poses.bin').read_bytes()
+    poses = (pose_file or out/'poses.bin').read_bytes()
     assert len(poses) == 28*n
     values = list(struct.iter_unpack('<7f', poses))
     assert all(abs(sum(v*v for v in p[3:])-1) < .001 for p in values)
@@ -99,19 +99,27 @@ def launch(out, language, n, render, capture):
 
 def main():
     root = Path(sys.argv[1]).resolve()
-    root.mkdir()
+    resume = 'resume' in sys.argv
+    root.mkdir(exist_ok=resume)
     for dest in (TEST, PLAYER):
         shutil.copyfile('paired.dll', dest/DLL)
     capture = 'capture' in sys.argv
     smoke = 'smoke' in sys.argv
     sizes = [500] if smoke else list(SIZES)
-    records = []
+    records = rows(root/'runs.csv') if resume else []
+    done = {(int(r['cubes']), int(r['repeat']), r['mode']) for r in records}
+    assert len(records) == 2*len(done)
+    for n, rep, mode in done:
+        assert {r['language'] for r in records if int(r['cubes'])==n and int(r['repeat'])==rep
+                and r['mode']==mode} == {'csharp','rust'}
     for rep in range(1, 2 if smoke or capture else 5):
         for n in sizes:
             cs_bytes = setup(n)
             rust_bytes = RUST.stat().st_size + sum(f.stat().st_size for f in (GAME/'assets').glob('*.ron'))
             order = ['csharp', 'rust'] if rep % 2 else ['rust', 'csharp']
             for mode in (['render'] if capture else ['test', 'render']):
+                if (n, rep, mode) in done:
+                    continue
                 if not capture and not smoke:
                     wait_for_load()
                 pair = []
@@ -128,10 +136,11 @@ def main():
                 for key in (['image'] if capture else ['poses', 'awake']):
                     if pair[0][key] != pair[1][key]:
                         raise ValueError(f'{n}-{rep} {mode} different {key}')
-                with (root/'runs.csv').open('w', newline='') as f:
+                with (root/'runs.tmp').open('w', newline='') as f:
                     writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(k for r in records for k in r)))
                     writer.writeheader()
                     writer.writerows(records)
+                (root/'runs.tmp').replace(root/'runs.csv')
 
 
 if __name__ == '__main__':

@@ -37,6 +37,8 @@ def report(root):
         assert len(shots)==2 and shots[0]['image']==shots[1]['image']
         for r in shots:
             png = captures/f"{n}-1-{r['language']}-render"/'frame.png'
+            if not png.exists():
+                png = captures/'images'/(r['image']+'.png')
             assert digest(png.read_bytes())==r['image']
         print(f"\n{n:,} cubes, awake {group[0]['awake']}, pose and screenshot checks passed")
         for lang in ('csharp','rust'):
@@ -46,7 +48,8 @@ def report(root):
                 assert [int(r['repeat']) for r in block]==[1,2,3,4]
                 for r in block:
                     out = piles/f"{n}-{r['repeat']}-{lang}-{r['mode']}"
-                    verify(r, summarise(out, n, r['mode']=='render'))
+                    shared = piles/'poses'/(r['poses']+'.bin')
+                    verify(r, summarise(out, n, r['mode']=='render', shared if shared.exists() else None))
             ticks = [float(r['tick_ms']) for r in tests]
             print(lang, 'tick %.4f [%.4f to %.4f], p95 %.4f, physics %.4f, outside %.4f, GPU %.4f, peak %.1f MiB, disk %.1f MiB' %
                   (st.median(ticks), min(ticks), max(ticks), median(tests,'p95_ms'),
