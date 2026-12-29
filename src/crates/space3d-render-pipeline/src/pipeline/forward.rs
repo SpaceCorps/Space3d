@@ -35,7 +35,7 @@ pub struct GpuMaterial {
     pub params: [f32; 4],
     /// x: normal scale, y: occlusion strength, z: alpha cutoff, w: coat roughness.
     pub maps: [f32; 4],
-    /// x: `FLAG_*` bits, y: maps sampled with the second UV set (`MapMask` bits).
+    /// x: `FLAG_*` bits, y: maps sampled with the second UV set (`MapMask` bits), z: vertex coat mask.
     pub flags: [u32; 4],
     /// XYZ rows of the UV transform (`TextureTransform::matrix`). W holds relief depth and lightmap gain.
     pub uv_row0: [f32; 4],

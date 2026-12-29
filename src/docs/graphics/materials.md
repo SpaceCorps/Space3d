@@ -22,7 +22,11 @@ suggested these effects and the [camera controls](post.md#camera-motion-and-focu
   The arguments are weight and perceptual roughness from 0 to 1. The underlying
   finish retains its own roughness. The coat reflects directional and point
   lights and a sharper mip of the environment when the coat is smoother than the base.
-  It attenuates the base reflection. Screen-space reflections use the base G-buffer.
+  For mixed finishes on one opaque mesh, add `with_vertex_coat_mask()`.
+  Vertex alpha controls coverage and is multiplied by instance alpha. A wheel
+  with zero coverage keeps the original response even when the body is coated.
+  Blended and alpha-tested materials retain their usual vertex opacity.
+  The coating attenuates the base reflection. Screen-space reflections use the base G-buffer.
 - `with_normal_map(normal, 1.0).with_parallax(0.025)` reads height from the
   linear normal texture's alpha. White is the top, black the bottom. Depth is
   a fraction of a tile, capped at 0.15. Use repeating textures with mipmaps.
@@ -69,7 +73,9 @@ Passes can overlap. These timings exclude the bake and are not wall-clock frame 
 
 For the native city demo, set `CITY_COAT=0.8` for the vehicle finish.
 Set `CITY_PROCEDURAL_PAVING=1` for both runs and compare `CITY_PARALLAX=0`
-with `CITY_PARALLAX=0.025`. The procedural slabs pack the same relief used to
+with `CITY_PARALLAX=0.008`. For a shallow view along the joints use
+`CITY_CAM=9.2,0.48,20,9.2,0.17,16.9`. Higher settings can make narrow seams
+look ridged at ground level. The procedural slabs pack the same relief used to
 generate their normals into alpha. The scanned texture has no authored height.
 
 ## Maps

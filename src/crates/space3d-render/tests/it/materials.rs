@@ -911,3 +911,46 @@ fn finish_parallax_tracks_height_at_oblique_angles() {
     app.world.insert_one(entity, mat(low, 0.08)).unwrap();
     assert!(diff(&base, &render(&mut app)) > 60, "recesses must shift");
 }
+
+#[test]
+fn finish_opaque_vertex_mask_keeps_unpainted_parts_unchanged() {
+    let Some(mut app) = app_with(96, 48, 1) else { return };
+    ortho_camera(&mut app, 2.0, Vec4::ZERO);
+    app.world.spawn((
+        Transform::IDENTITY,
+        DirectionalLight {
+            color: Vec3::ONE,
+            intensity: 0.6,
+        },
+    ));
+    let surface = Material::srgb(0.25, 0.32, 0.45)
+        .with_metallic_roughness(0.0, 0.85)
+        .with_vertex_coat_mask();
+    let mut entities = Vec::new();
+    for x in [-1.0, 1.0] {
+        let mut panel = quad(0.9, Vec3::Z);
+        let coverage = if x < 0.0 { 0.0 } else { 1.0 };
+        panel.colors = vec![[1., 1., 1., coverage]; 4];
+        let mesh = app.resources.expect_mut::<RenderAssets>().add_mesh(panel);
+        entities.push(
+            app.world
+                .spawn((Transform::from_xyz(x, 0., 0.), Mesh3d(mesh), surface.clone())),
+        );
+    }
+    let base = render(&mut app);
+    for e in entities {
+        app.world
+            .insert_one(e, surface.clone().with_clear_coat(1., 0.27))
+            .unwrap();
+    }
+    let coat = render(&mut app);
+    let mut gain = 0;
+    for y in 5..43 {
+        for x in 5..43 {
+            assert_eq!(base.get(x, y), coat.get(x, y));
+            assert_eq!(coat.get(x, y)[3], 255, "zero coat must remain opaque");
+            gain = gain.max(coat.get(x + 48, y)[0].saturating_sub(base.get(x + 48, y)[0]));
+        }
+    }
+    assert!(gain > 20, "painted panel must show a highlight");
+}

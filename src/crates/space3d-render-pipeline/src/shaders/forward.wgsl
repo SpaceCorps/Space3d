@@ -207,6 +207,19 @@ fn s3d_env_brdf(ndv: f32, roughness: f32) -> vec2<f32> {
 // shading; set per fragment before the light loops, 1 otherwise).
 var<private> s3d_ms_energy: vec3<f32> = vec3<f32>(1.0);
 
+// Shared by the forward and traced-sun passes. Only an opaque material
+// can repurpose vertex alpha. Base texture and material alpha stay intact.
+var<private> s3d_coat: f32;
+
+fn s3d_surface_color(vertex: vec4<f32>, texel: vec4<f32>) -> vec4<f32> {
+    s3d_coat = material.params.w;
+    if (material.flags.z != 0u) {
+        s3d_coat *= saturate(vertex.a);
+        return material.base_color * vec4<f32>(vertex.rgb, 1.0) * texel;
+    }
+    return material.base_color * vertex * texel;
+}
+
 fn fresnel_schlick(f0: vec3<f32>, cos_theta: f32) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cos_theta, 5.0);
 }
@@ -258,7 +271,7 @@ fn s3d_brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec
     } else {
         substrate = brdf(base, metallic, roughness, n, v, l);
     }
-    let coat = material.params.w;
+    let coat = s3d_coat;
     if (coat <= 0.0 || dot(n, l) <= 0.0) {
         return substrate;
     }
@@ -299,12 +312,12 @@ fn s3d_ibl(baked: bool, base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<
     let specular = (fss_ess * radiance + fms_ems * irradiance) * view.env_params.y * spec_ao;
     let diffuse = kd * irradiance * view.env_params.x * ao;
     let substrate = specular + select(diffuse, vec3<f32>(0.0), baked);
-    if (material.params.w <= 0.0) {
+    if (s3d_coat <= 0.0) {
         return substrate;
     }
     let cr = max(material.maps.w, 0.045);
     let cab = s3d_env_brdf(ndv, cr);
-    let weight = material.params.w * saturate(0.04 * cab.x + cab.y);
+    let weight = s3d_coat * saturate(0.04 * cab.x + cab.y);
     let gloss = textureSampleLevel(s3d_env_specular, s3d_env_sampler,
         view.env_rotation * reflect(-v, n), cr * view.env_params.z).rgb;
     return mix(substrate, gloss * view.env_params.y * ao, weight);
@@ -469,11 +482,13 @@ fn s3d_relief(in: VsOut, uv: vec2<f32>) -> vec2<f32> {
     let frame = s3d_tangent_frame(n, s3d_frag_tangent(in), dpdx(in.world_pos), dpdy(in.world_pos), dx, dy);
     let eye = transpose(frame) * normalize(view.camera_pos.xyz - in.world_pos);
     let facing = abs(eye.z);
-    let fade = smoothstep(0.04, 0.22, facing) * (1.0 - smoothstep(0.35, 1.0, max(length(dx), length(dy)) / depth));
+    let fade = smoothstep(0.08, 0.35, facing) * (1.0 - smoothstep(0.35, 1.0, max(length(dx), length(dy)) / depth));
     if (fade <= 0.0) { return uv; }
     let steps = i32(mix(24.0, 8.0, saturate(facing)));
     // The bitangent points toward -V (green up), texture coordinates run down.
-    let stride = depth * fade * vec2<f32>(eye.x, -eye.y) / max(facing, 0.2);
+    // Bound the walk at low elevation. Crossing several narrow joints per
+    // step aliases the first intersection into a row of false ridges.
+    let stride = depth * fade * vec2<f32>(eye.x, -eye.y) / max(facing, 0.35);
     var above = 1.0 - s3d_height(uv, in.layer, dx, dy);
     for (var i = 1; i <= steps; i++) {
         let t = f32(i) / f32(steps);
@@ -487,8 +502,9 @@ fn s3d_relief(in: VsOut, uv: vec2<f32>) -> vec2<f32> {
     return uv - stride;
 }
 
-// The two surface coordinates and the undisplaced lightmap chart.
-fn s3d_surface_uvs(in: VsOut, ext_tangent: vec4<f32>) -> mat3x2<f32> {
+// Shifted surface UVs, the undisplaced lightmap chart and original normal UV.
+// Derive the frame before displacement so seams never flip its orientation.
+fn s3d_surface_uvs(in: VsOut, ext_tangent: vec4<f32>) -> mat4x2<f32> {
     let second = abs(ext_tangent.w) > 0.5;
     let light_uv = select(in.uv, s3d_frag_uv1(in), second);
     var uv1 = light_uv;
@@ -506,7 +522,7 @@ fn s3d_surface_uvs(in: VsOut, ext_tangent: vec4<f32>) -> mat3x2<f32> {
     } else {
         uv0 = shifted;
     }
-    return mat3x2<f32>(uv0, uv1, light_uv);
+    return mat4x2<f32>(uv0, uv1, light_uv, height_uv);
 }
 
 @fragment
@@ -520,7 +536,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Sample unconditionally (uniform control flow); `params.z` blends it in.
     let tex = sample_base(s3d_map_uv(S3D_MAP_BASE, uv0, uv1), in.layer);
     let texel = mix(vec4<f32>(1.0), tex, material.params.z);
-    let base = material.base_color * in.color * texel;
+    let base = s3d_surface_color(in.color, texel);
     // Maps are sampled behind their flags: material uniforms are uniform values, so the
     // branches keep implicit-derivative sampling in uniform control flow.
     var emissive = material.emissive.rgb;
@@ -545,8 +561,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
                 ext_tangent,
                 dpdx(in.world_pos),
                 dpdy(in.world_pos),
-                dpdx(uvn),
-                dpdy(uvn),
+                dpdx(uvs[3]),
+                dpdy(uvs[3]),
             );
             n = normalize(frame * s3d_normal_ts(nt));
         }
@@ -584,8 +600,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         if (baked) {
             acc = base.rgb * (1.0 - metallic) * bounce;
         }
-        if (material.params.w > 0.0) {
-            acc *= 1.0 - material.params.w * fresnel_schlick(vec3<f32>(0.04), saturate(dot(n, v))).x;
+        if (s3d_coat > 0.0) {
+            acc *= 1.0 - s3d_coat * fresnel_schlick(vec3<f32>(0.04), saturate(dot(n, v))).x;
         }
         if (S3D_SHADING_STANDARD) {
             let ab = s3d_env_brdf(clamp(dot(n, v), 1e-4, 1.0), clamp(roughness, 0.045, 1.0));
@@ -669,7 +685,7 @@ fn s3d_gbuffer_surface(in: VsOut, front: bool) -> GSurface {
     let uv1 = uvs[1];
     let tex = sample_base(s3d_map_uv(S3D_MAP_BASE, uv0, uv1), in.layer);
     let texel = mix(vec4<f32>(1.0), tex, material.params.z);
-    let base = material.base_color * in.color * texel;
+    let base = s3d_surface_color(in.color, texel);
     if (S3D_ALPHA_MASK && base.a < material.maps.z) {
         discard;
     }
@@ -685,8 +701,8 @@ fn s3d_gbuffer_surface(in: VsOut, front: bool) -> GSurface {
             ext_tangent,
             dpdx(in.world_pos),
             dpdy(in.world_pos),
-            dpdx(uvn),
-            dpdy(uvn),
+            dpdx(uvs[3]),
+            dpdy(uvs[3]),
         );
         n = normalize(frame * s3d_normal_ts(nt));
     }

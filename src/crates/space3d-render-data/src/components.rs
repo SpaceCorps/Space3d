@@ -54,6 +54,8 @@ pub struct Material {
     pub roughness: f32,
     /// Dielectric clear coat weight (0..1). Zero keeps the original shading.
     pub clear_coat: f32,
+    /// On opaque surfaces, use vertex colour alpha as coat coverage instead of opacity.
+    pub vertex_coat_mask: bool,
     /// Perceptual roughness of the clear coat, independent of the substrate.
     pub coat_roughness: f32,
     /// Height in texture coordinates, from normal-map alpha (white at the top).
@@ -108,6 +110,7 @@ impl Default for Material {
             base_color_texture: None,
             metallic: 0.0,
             clear_coat: 0.0,
+            vertex_coat_mask: false,
             coat_roughness: 0.0,
             parallax_depth: 0.0,
             lightmap_gain: 0.0,
@@ -168,6 +171,12 @@ impl Material {
     pub fn with_clear_coat(mut self, weight: f32, roughness: f32) -> Self {
         self.clear_coat = weight;
         self.coat_roughness = roughness;
+        self
+    }
+    /// On opaque surfaces multiply the coat weight by interpolated vertex alpha
+    /// (including instance alpha). Masked and blended materials keep normal opacity.
+    pub fn with_vertex_coat_mask(mut self) -> Self {
+        self.vertex_coat_mask = true;
         self
     }
     /// Trace the alpha channel of the normal map. Use e.g. 0.04 for four percent of a tile.

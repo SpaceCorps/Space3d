@@ -172,7 +172,7 @@ pub(super) fn dress(ctx: &mut SystemCtx, l: Loading) {
             [0., 7.5].map(|light| {
                 let mut m = lit_material(&maps, light);
                 m.normal_scale = 0.53;
-                m.with_clear_coat(knob("CITY_COAT", 0.0), 0.2)
+                m.with_clear_coat(knob("CITY_COAT", 0.0), 0.2).with_vertex_coat_mask()
             })
         })
     });
