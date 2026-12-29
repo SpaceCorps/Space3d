@@ -1237,6 +1237,49 @@
         "src/examples/city_demo/ASSETS.md"
      ],
      "capture": "city_demo CITY_CAM street-level views"
+  },
+  {
+   "id": "character-controller",
+   "example": "jungle_shooter",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Character controller in Rust: walk, jump, climb",
+   "tags": [
+    "physics",
+    "collision",
+    "shooter",
+    "examples"
+   ],
+   "blurb": "jungle_shooter/src/player.rs and jungle-world/src/collide.rs: a kinematic first-person controller with sliding walls, step-up, ramps, coyote-free jumping, ray casts.",
+   "sources": [
+    "src/examples/jungle_shooter/src/player.rs",
+    "src/examples/jungle-world/src/collide.rs"
+   ],
+   "capture": "jungle_shooter JUNGLE_SHOTS / JUNGLE_PLAY_SHOTS"
+  },
+  {
+   "id": "motion-blur-depth-of-field",
+   "example": "city_demo",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Motion blur and depth of field in Rust",
+   "tags": [
+    "rendering",
+    "post-processing",
+    "camera",
+    "examples"
+   ],
+   "blurb": "PostProcess::with_motion_blur and with_depth_of_field, and the city_demo CITY_SHUTTER, CITY_FOCUS, CITY_DEFOCUS knobs.",
+   "env": {
+    "CITY_CAM": "26,6,44,0,4,-4",
+    "CITY_FOCUS": "18",
+    "CITY_DEFOCUS": "6"
+   },
+   "sources": [
+    "src/docs/graphics/post.md",
+    "src/examples/city_demo/src/main.rs"
+   ],
+   "capture": "city_demo CITY_CAM with CITY_DEFOCUS; flythrough CITY_LIVE=1 CITY_SHUTTER for blur"
   }
  ]
 }
