@@ -263,3 +263,50 @@ test("web and mobile checksums only appear with a published archive", () => {
     assert.ok(!partial.includes(name));
   }
 });
+
+test("six desktop targets each get a Rust SDK and matching .NET downloads", () => {
+  const names = [];
+  const targets = [];
+  for (const [os, prefix] of [
+    ["Windows", "win"],
+    ["macOS", "osx"],
+    ["Linux", "linux"],
+  ]) {
+    for (const arch of ["x64", "arm64"]) {
+      const rid = `${prefix}-${arch}`;
+      const suffix = rid + (os === "Windows" ? "-signed" : "");
+      const cpu = arch === "arm64" ? "ARM64" : "x64";
+      targets.push({ os, cpu, rid, suffix });
+      for (const part of ["runtime", "dotnet", "dotnet-starter", "dotnet-player", "dotnet-server"])
+        names.push(`space3d-${part}-${suffix}.zip`);
+      if (os === "Windows") names.push(`space3d-runtime-${suffix}.cat`);
+    }
+  }
+  const release = { tag: "v0.4.1", names: names.flatMap((name) => [name, name + ".sha256"]) };
+  const page = downloads(release);
+  for (const name of release.names) assert.ok(page.includes("/" + name + '"'), name);
+  assert.equal(page.match(/Download the runtime and Rust SDK/g).length, 6);
+  assert.equal(page.match(/Download .NET Starter kit/g).length, 6);
+  for (const { os, cpu, rid, suffix } of targets) {
+    assert.ok(page.includes(`Download .NET Starter kit for ${rid}"`));
+    const recommended = downloads(release, { os, cpu });
+    assert.ok(
+      recommended.includes(
+        `runtime-${suffix}.zip" aria-label="Download the runtime and Rust SDK for ${os} ${cpu}"`,
+      ),
+    );
+    assert.ok(recommended.includes(`Rust SDK for ${os} · ${cpu}`));
+  }
+});
+
+test("Windows ARM64 cannot borrow the x64 signature, catalog or starter checksum", () => {
+  const names = [...pair, "space3d-dotnet-starter-win-x64-signed.zip.sha256"];
+  for (const part of ["runtime", "dotnet-starter", "dotnet", "dotnet-player", "dotnet-server"])
+    names.push(`space3d-${part}-win-arm64.zip`, `space3d-${part}-win-arm64.zip.sha256`);
+  names.push(
+    "space3d-dotnet-starter-win-arm64-signed.zip",
+    "space3d-runtime-win-arm64-signed.cat",
+    "space3d-runtime-win-arm64-signed.cat.sha256",
+  );
+  assert.doesNotMatch(downloads({ tag, names }), /win-arm64/);
+});

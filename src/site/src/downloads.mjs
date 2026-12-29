@@ -1,9 +1,13 @@
 const repo = "https://github.com/SpaceCorps/Space3d";
 const platforms = [
-  ["Windows", "pc-windows-msvc", "win-x64"],
-  ["macOS", "apple-darwin", "osx-arm64"],
-  ["Linux", "unknown-linux-gnu", "linux-x64"],
+  ["Windows", "pc-windows-msvc", "win"],
+  ["macOS", "apple-darwin", "osx"],
+  ["Linux", "unknown-linux-gnu", "linux"],
 ];
+const architectures = ["x64", "arm64"];
+const desktops = platforms.flatMap(([os, , prefix]) =>
+  architectures.map((arch) => [os, `${prefix}-${arch}`, arch === "x64" ? "x64" : "ARM64"]),
+);
 const cpuLabel = (os, cpu) =>
   os === "macOS" ? (cpu === "ARM64" ? "Apple silicon" : "Intel") : cpu;
 const arrow =
@@ -92,11 +96,11 @@ export function downloads({ tag, names }, device) {
     .join("");
 
   const runtime = platforms
-    .map(([os, , rid]) => {
-      const choices = ["x64", "arm64"]
+    .map(([os, , prefix]) => {
+      const choices = architectures
         .map((arch) => {
           const cpu = arch === "x64" ? "x64" : "ARM64";
-          const name = file(os, `space3d-runtime-${rid.split("-")[0]}-${arch}.zip`);
+          const name = file(os, `space3d-runtime-${prefix}-${arch}.zip`);
           if (!available.has(name) || (os === "Windows" && !available.has(name + ".sha256")))
             return "";
           const title = `Download the runtime and Rust SDK for ${os} ${cpu}`;
@@ -111,8 +115,8 @@ export function downloads({ tag, names }, device) {
     .join("");
 
   const starters = [];
-  const rows = platforms
-    .map(([os, , rid]) => {
+  const rows = desktops
+    .map(([os, rid, arch]) => {
       const apps = [
         ["starter-", "Starter kit"],
         ["", "Test SDK"],
@@ -125,15 +129,15 @@ export function downloads({ tag, names }, device) {
           const starter = part === "starter-";
           if (starter) {
             if (!available.has(name + ".sha256")) return "";
-            starters.push(os);
+            starters.push(rid);
           }
           return link(name, label, `Download .NET ${label} for ${rid}`, starter);
         })
         .join("");
       if (!apps) return "";
-      const cpu = cpuLabel(os, rid.endsWith("arm64") ? "ARM64" : "x64");
+      const cpu = cpuLabel(os, arch);
       const preview =
-        tag === "v0.4.0" && rid === "osx-arm64" && starters.includes(os)
+        tag === "v0.4.0" && rid === "osx-arm64" && starters.includes(rid)
           ? "<p><strong>Apple silicon development preview.</strong> We cross-compiled the player and server against native libraries built on a Mac. We haven’t tested this starter on macOS yet.</p>"
           : "";
       return `<div class="dl-row"><h3>${os} <span>${cpu}${os === "Windows" ? " · Signed" : ""}</span></h3><div class="dl-actions">${apps}</div></div>${preview}`;
@@ -149,13 +153,16 @@ export function downloads({ tag, names }, device) {
       return available.has(name) ? link(name, label, "Download .NET for " + label) : "";
     })
     .join("");
-  const catalog = "space3d-runtime-win-x64-signed.cat";
-  const verification =
-    available.has("space3d-runtime-win-x64-signed.zip") &&
-    available.has(catalog) &&
-    available.has(catalog + ".sha256")
+  const verification = architectures.flatMap((arch) => {
+    const base = `space3d-runtime-win-${arch}-signed`;
+    const catalog = base + ".cat";
+    return available.has(base + ".zip") &&
+      available.has(base + ".zip.sha256") &&
+      available.has(catalog) &&
+      available.has(catalog + ".sha256")
       ? [catalog, catalog + ".sha256"]
       : [];
+  });
   const sums = names.filter(
     (n) =>
       typeof n === "string" &&
@@ -167,7 +174,7 @@ export function downloads({ tag, names }, device) {
         ) ||
         /^space3d-runtime-(win-(x64|arm64)-signed|(osx|linux)-(x64|arm64))\.zip\.sha256$/.test(n) ||
         /^space3d-dotnet-(web\.tar\.zst|android\.zip|ios\.zip)\.sha256$/.test(n) ||
-        /^space3d-dotnet-(starter-|player-|server-)?(win-x64-signed|linux-x64|osx-arm64)\.zip\.sha256$/.test(
+        /^space3d-dotnet-(starter-|player-|server-)?(win-(x64|arm64)-signed|(linux|osx)-(x64|arm64))\.zip\.sha256$/.test(
           n,
         )),
   );
@@ -199,7 +206,7 @@ export function downloads({ tag, names }, device) {
     ${rows}
     ${
       starters.length
-        ? `<p>Extract the entire starter kit.${starters.includes("Linux") ? " On Linux, use <code>unzip</code> to preserve executable permissions." : ""} Run these commands in the folder with <code>Game.csproj</code>.</p>
+        ? `<p>Extract the entire starter kit.${starters.some((rid) => rid.startsWith("linux-")) ? " On Linux, use <code>unzip</code> to preserve executable permissions." : ""} Run these commands in the folder with <code>Game.csproj</code>.</p>
     <pre>dotnet build -c Release
 dotnet run --project tests -c Release</pre>`
         : ""
