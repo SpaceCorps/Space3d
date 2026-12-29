@@ -8,9 +8,9 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { artifacts, root } from "./parts.mjs";
-import { desktop, player } from "./player.mjs";
+import { desktop, hostSystem, player } from "./player.mjs";
 
-const system = { "win32-x64": "win-x64", "linux-x64": "linux-x64", "darwin-arm64": "osx-arm64" }[`${process.platform}-${process.arch}`];
+const system = hostSystem();
 if (!system) throw new Error(`there is no desktop player for ${process.platform} ${process.arch}`);
 const pictures = path.join(artifacts, "pictures");
 mkdirSync(pictures, { recursive: true });

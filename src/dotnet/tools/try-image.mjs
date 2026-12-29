@@ -9,11 +9,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { artifacts, root } from "./parts.mjs";
-import { built } from "./player.mjs";
+import { built, hostSystem } from "./player.mjs";
 import { sleep } from "./chrome.mjs";
 
 const tag = process.argv[2] ?? "space3d-arena-server";
-const zip = path.join(artifacts, "bundle", "space3d-dotnet-server-linux-x64.zip");
+const system = hostSystem();
+const zip = path.join(artifacts, "bundle", `space3d-dotnet-server-${system}.zip`);
 if (!existsSync(zip)) throw new Error(`${zip} is not there: tools/bundle.sh server`);
 const web = path.join(artifacts, "bundle", "space3d-dotnet-web.tar.zst");
 if (!existsSync(web)) throw new Error(`${web} is not there: tools/bundle.sh web`);
@@ -36,8 +37,8 @@ cpSync(path.join(context, "space3d/page"), path.join(context, "bin/page"), { rec
 cpSync(await built(path.join(root, "samples/arena")), path.join(context, "bin/page/game"), { recursive: true });
 // A game/ left in the server's folder, as an earlier run there leaves one. The image plays the game of the page: it
 // would not start with this one.
-mkdirSync(path.join(context, "space3d/server/linux-x64/game"), { recursive: true });
-writeFileSync(path.join(context, "space3d/server/linux-x64/game/game.json"), "{}");
+mkdirSync(path.join(context, "space3d/server", system, "game"), { recursive: true });
+writeFileSync(path.join(context, "space3d/server", system, "game/game.json"), "{}");
 run("docker", ["build", "-f", "space3d/server/Dockerfile", "-t", tag, "."], { stdio: "inherit" });
 console.log(`image: ${docker("image", "inspect", "-f", "{{.Size}}", tag)} bytes`);
 
