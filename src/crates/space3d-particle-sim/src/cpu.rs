@@ -166,7 +166,13 @@ fn sample_shape(s: &LayerSim, seed: u32, scale: f32, outward: bool) -> (Vec3, Ve
 /// are the series `k = t·(1 − x/2 + x²/6 − x³/24)` and
 /// `(t − k)/drag = t²·(1/2 − x/6 + x²/24 − x³/120)` with `x = drag·t` (truncation below 1e-7
 /// relative). `simulate.wgsl`'s `s3dp_pre_age` is the same sum in the same order.
+#[inline(always)]
 fn pre_age(x: Vec3, v: Vec3, gravity: Vec3, drag: f32, t: f32) -> (Vec3, Vec3) {
+    // With no drag the series gives k = t and c = t²/2 exactly.
+    // Keep the multiplication and addition order of the general case.
+    if drag == 0.0 {
+        return (x + v * t + gravity * (t * t * 0.5), v + gravity * t);
+    }
     let u = drag * t;
     let e = (-u).exp();
     let (k, c) = if u < PRE_AGE_SERIES {
@@ -392,6 +398,7 @@ fn emit<H>(pool: &mut [Particle], r: &SpawnRecord, dt: f32, entries: &[Entry<H>]
 /// emitter motion `row` (`prev_*` → current pose), aged `(SUBTICKS − fq) × tick_step +
 /// extra_age` minus its delay (pre-aged under gravity and drag). The GPU `emit` kernel computes
 /// the same particle.
+#[inline(always)]
 pub fn spawn_particle<H>(
     e: &Entry<H>,
     entry: u32,
