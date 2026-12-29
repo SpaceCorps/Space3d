@@ -33,7 +33,7 @@ use space3d_net::{ClientId, Message, ServerEvent, WsServer};
 use space3d_replication::api::{Assignment, LobbyMember, TicketId};
 use space3d_replication::protocol::handshake::MAX_TICKET;
 use space3d_replication::{MatchId, PlayerId, RoomId};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -150,8 +150,8 @@ pub struct PlayerService {
     pub limits: Mutex<Limiters>,
     /// Revoked session ids (refresh families) → access-token expiry horizon (unix ms).
     pub revoked: Mutex<HashMap<[u8; 16], i64>>,
-    /// The deleted accounts (mirrors the store): their access tokens are refused.
-    deleted: Mutex<HashSet<PlayerId>>,
+    /// The deleted accounts and those being deleted: their access tokens are refused.
+    deletions: Mutex<deletion::Deletions>,
     /// Messages for game servers, flushed by the supervisor (`"*"` = every server).
     pub fleet_out: Mutex<Vec<(String, FleetDown)>>,
     /// Fleet bearer token (game servers; internal endpoints).
@@ -229,7 +229,7 @@ impl PlayerService {
                 lobbies: Mutex::new(lobbies::Lobbies::default()),
                 limits: Mutex::new(Limiters::new(&config)),
                 revoked: Mutex::new(revoked),
-                deleted: Mutex::new(deleted),
+                deletions: Mutex::new(deletion::Deletions::new(deleted)),
                 fleet_out: Mutex::new(Vec::new()),
                 trusted_proxies,
                 config,
@@ -273,9 +273,9 @@ impl PlayerService {
         self.revoked.lock().get(sid).is_some_and(|u| *u > self.now_ms())
     }
 
-    /// Whether the account was deleted.
+    /// Whether the account is deleted, or being deleted: its access tokens are refused.
     pub fn is_deleted(&self, player: PlayerId) -> bool {
-        self.deleted.lock().contains(&player)
+        self.deletions.lock().refuses(player)
     }
 
     /// Queue a message for a game server (`"*"` = all).

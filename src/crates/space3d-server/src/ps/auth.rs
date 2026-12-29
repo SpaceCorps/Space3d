@@ -133,6 +133,11 @@ pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<
     if svc.is_deleted(claims.player) {
         return Err(unauthorized("account deleted"));
     }
+    admit(svc, claims)
+}
+
+/// The rest of [`authenticate`], which asks nothing about deletion: the session is not revoked, the player not banned.
+pub(super) fn admit(svc: &PlayerService, claims: SessionClaims) -> Result<AuthedPlayer, ApiError> {
     if svc.is_revoked(&claims.sid) {
         return Err(unauthorized("session revoked"));
     }
@@ -148,14 +153,17 @@ pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<
 
 /// Authenticate a request (`401` / `403` on failure).
 pub fn require(svc: &PlayerService, meta: &RequestMeta) -> Result<AuthedPlayer, ApiErr> {
-    authenticate(svc, meta.authorization.as_deref()).map_err(|e| {
-        let status = if e.code == "banned" {
-            StatusCode::FORBIDDEN
-        } else {
-            StatusCode::UNAUTHORIZED
-        };
-        ApiErr(status, e)
-    })
+    authenticate(svc, meta.authorization.as_deref()).map_err(refusal)
+}
+
+/// The answer to a token that does not count.
+pub(super) fn refusal(e: ApiError) -> ApiErr {
+    let status = if e.code == "banned" {
+        StatusCode::FORBIDDEN
+    } else {
+        StatusCode::UNAUTHORIZED
+    };
+    ApiErr(status, e)
 }
 
 /// Trimmed display name: 1–32 characters, no control characters.

@@ -1,9 +1,12 @@
 //! Deleting an account: what is stored about the player ([`space3d_server_erasure`], one transaction), then what runs
 //! for them: their access tokens, their place in queues and lobbies, their seats in rooms. For `DELETE /v1/me` and the
 //! admin's `DELETE /admin/v1/players/{id}`.
+//!
+//! The access tokens are refused from before the database is asked ([`Deletions`]): a request let in between the
+//! commit and the database's answer would find no account, and say so.
 
 use super::PlayerService;
-use super::auth::{bearer_claims, require};
+use super::auth::{admit, bearer_claims, refusal};
 use super::routes::{ApiErr, RequestMeta, api_err, store_err};
 use super::store::{Erased, StoreError};
 use crate::gs::fleet::FleetDown;
@@ -12,7 +15,59 @@ use space3d_net::server::axum::extract::State;
 use space3d_net::server::axum::http::StatusCode;
 use space3d_net::server::axum::response::{IntoResponse, Response};
 use space3d_replication::PlayerId;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// The accounts whose access tokens are refused for a deletion.
+pub(super) struct Deletions {
+    /// Deleted (mirrors the store).
+    done: HashSet<PlayerId>,
+    /// The deletions that the database was asked for and has not answered, counted by account: the player may ask
+    /// twice, and the operator too.
+    under_way: HashMap<PlayerId, u32>,
+}
+
+impl Deletions {
+    /// With the accounts that the store says are deleted.
+    pub(super) fn new(done: HashSet<PlayerId>) -> Self {
+        Self {
+            done,
+            under_way: HashMap::new(),
+        }
+    }
+
+    /// Whether the account is deleted, or being deleted.
+    pub(super) fn refuses(&self, player: PlayerId) -> bool {
+        self.done.contains(&player) || self.under_way.contains_key(&player)
+    }
+}
+
+/// A deletion that is under way, until this is dropped. One that fails, or finds no account, so leaves the player as
+/// before.
+struct UnderWay<'a> {
+    service: &'a PlayerService,
+    player: PlayerId,
+}
+
+impl<'a> UnderWay<'a> {
+    fn new(service: &'a PlayerService, player: PlayerId) -> Self {
+        *service.deletions.lock().under_way.entry(player).or_default() += 1;
+        Self { service, player }
+    }
+}
+
+impl Drop for UnderWay<'_> {
+    fn drop(&mut self) {
+        let mut deletions = self.service.deletions.lock();
+        if let Entry::Occupied(mut count) = deletions.under_way.entry(self.player) {
+            *count.get_mut() -= 1;
+            if *count.get() == 0 {
+                count.remove();
+            }
+        }
+    }
+}
 
 impl PlayerService {
     /// Delete the account of `player` and what is stored about them, and remove them from the rooms. `actor` (who
@@ -29,6 +84,8 @@ impl PlayerService {
     }
 
     async fn erase_and_put_out(&self, player: PlayerId, actor: String) -> Result<Erased, StoreError> {
+        // Until the account is marked as deleted below, or left as it was.
+        let _under_way = UnderWay::new(self, player);
         let erased = self
             .store
             .delete_account(player, actor.clone(), self.now_ms())
@@ -41,7 +98,7 @@ impl PlayerService {
         if erased == Erased::Now {
             tracing::info!(target: AUDIT_TARGET, event = "account_deleted", %player, %actor, "account deleted");
         }
-        self.deleted.lock().insert(player);
+        self.deletions.lock().done.insert(player);
         self.matchmaker.lock().forget(player);
         self.lobbies.lock().forget(player, self.now_ms());
         let reason = "account deleted".into();
@@ -60,12 +117,15 @@ pub(super) async fn me_delete(State(svc): State<Arc<PlayerService>>, meta: Reque
 }
 
 async fn delete_own(svc: &Arc<PlayerService>, meta: &RequestMeta) -> Result<(), ApiErr> {
+    let claims = bearer_claims(svc, meta.authorization.as_deref()).map_err(refusal)?;
     // The answer of the first time may have been lost on the way; everywhere else the token is refused by now.
-    if bearer_claims(svc, meta.authorization.as_deref()).is_ok_and(|claims| svc.is_deleted(claims.player)) {
+    if svc.deletions.lock().done.contains(&claims.player) {
         return Ok(());
     }
-    // A banned player is refused as everywhere: the operator deletes the account on request.
-    let who = require(svc, meta)?;
+    // A banned player is refused as everywhere: the operator deletes the account on request. One whose deletion is
+    // under way is not refused here: this request waits for the database behind that one, and is answered by what it
+    // finds there.
+    let who = admit(svc, claims).map_err(refusal)?;
     match svc.delete_account(who.player(), "player").await.map_err(store_err)? {
         Erased::Now | Erased::Before => Ok(()),
         Erased::NoAccount => Err(api_err(401, "unauthorized", "account gone")),
