@@ -147,6 +147,8 @@ fn writes(stamp: &Stamp) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
 /// GPU simulation state of one renderer.
 pub(crate) struct GpuSim {
     pub renderer: u64,
+    /// When supported, unsorted groups address the compacted stream from byte zero.
+    pub indirect_first_instance: bool,
     align: u64,
     sim_layout: wgpu::BindGroupLayout,
     compact_layout: wgpu::BindGroupLayout,
@@ -281,6 +283,7 @@ impl GpuSim {
         let (sim_src, compact_src) = (simulate_shader(), compact_shader());
         Self {
             renderer,
+            indirect_first_instance: device.features().contains(wgpu::Features::INDIRECT_FIRST_INSTANCE),
             align,
             simulate: pipeline(&sim_layout, &sim_src, "simulate"),
             emit: pipeline(&sim_layout, &sim_src, "emit"),
@@ -497,6 +500,7 @@ impl GpuSim {
         layer_of: &dyn Fn(&Entry) -> Option<PackLayer>,
         input: &GpuInput<'_>,
         items: &mut Vec<PackItem>,
+        sorted: impl Fn(u32) -> bool,
     ) {
         let mut stats = GpuFrameStats::default();
         self.readback.collect();
@@ -753,12 +757,32 @@ impl GpuSim {
 
         // Compaction, when anything it reads changed: reset the block totals and draw
         // arguments, then `mark` and `scatter`.
-        if ticked || tables_changed || params_changed || input.carry.is_some() || rebind_compact {
+        // Sorting is a render-layer property. A hot reload may change it without
+        // changing the job table or advancing a tick. In that case the indirect
+        // addresses still have to be refreshed. The per-view sorted stream uses
+        // a slice (and first_instance zero), including its oversized fallback.
+        let base = |item: &PackItem| {
+            if self.indirect_first_instance && !sorted(item.layer) {
+                item.first
+            } else {
+                0
+            }
+        };
+        let recompact = ticked || tables_changed || params_changed || input.carry.is_some() || rebind_compact;
+        let blocks = self.blocks as usize;
+        if recompact
+            || (self.indirect_first_instance
+                && items
+                    .iter()
+                    .enumerate()
+                    .any(|(i, item)| self.reset_words.get(blocks + 4 * i + 3) != Some(&base(item))))
+        {
             if self.records > 0 {
                 self.reset_words.clear();
-                self.reset_words.resize(self.blocks as usize, 0);
-                for _ in 0..self.groups {
-                    self.reset_words.extend_from_slice(&[4, 0, 0, 0]);
+                self.reset_words.resize(blocks, 0);
+                debug_assert_eq!(items.len(), self.groups as usize);
+                for item in items.iter() {
+                    self.reset_words.extend_from_slice(&[4, 0, 0, base(item)]);
                 }
                 ctx.upload(
                     self.work.get(),

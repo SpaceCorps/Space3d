@@ -4,7 +4,7 @@
 use crate::effect::{Facing, ParticleBlend};
 use crate::pack::{f16_bits, oct_decode};
 use crate::rng::{GOLDEN, pcg, range, rnd, stream};
-use crate::runtime::{Entry, LayerSim, Runtime};
+use crate::runtime::{Bridge, Entry, LayerSim, Runtime};
 use space3d_core::glam::{Quat, Vec3, Vec4};
 pub(crate) use space3d_particle_sim::cpu::{CpuSim, Particle, SUBTICKS, subtick_q};
 use space3d_particle_sim::cpu::{spawn_particle, subtick};
@@ -111,7 +111,19 @@ pub(crate) fn pack(
                 .copied()
                 .unwrap_or((Vec3::ZERO, Quat::IDENTITY));
             let (tint, scale) = rt.draw_tint_scale(e);
-            pack_entry(input, ei, e, tint, scale, pose, out, &mut bounds);
+            let source = Source::Pool {
+                pool: input.pool,
+                dt: input.extrapolate,
+                pose,
+            };
+            Batch {
+                e,
+                ei,
+                tint,
+                scale,
+                source,
+            }
+            .pack(out, &mut bounds);
         }
         let count = out.len() as u32 - start;
         if count > 0 {
@@ -146,35 +158,21 @@ impl Bounds {
     };
 }
 
-#[allow(clippy::too_many_arguments)]
-fn pack_entry(
-    input: &PackInput<'_>,
-    index: u32,
-    e: &Entry,
-    tint: Vec4,
-    scale: f32,
-    pose: (Vec3, Quat),
-    out: &mut Vec<ParticleInstance>,
-    bounds: &mut Bounds,
-) {
-    let cap = e.capacity as u64;
-    let base = e.base as usize;
-    for j in 0..cap {
-        let slot = base + ((e.spawned + j) % cap) as usize;
-        let Some(p) = input.pool.get(slot) else {
-            continue;
-        };
-        // Dead, or a particle of the range's previous owner (dead too by construction).
-        if p.vel_life[3] == 0.0 || p.misc[2] != index {
-            continue;
-        }
-        pack_particle(&e.sim, p, input.extrapolate, tint, scale, pose, out, bounds);
-    }
+/// Visit a ring oldest first, even when the pool ends partway through it.
+/// Keep the logical capacity when locating the first particle.
+#[inline]
+fn spawn_order<T>(pool: &[T], base: u32, capacity: u32, spawned: u64) -> impl Iterator<Item = &T> {
+    let tail = pool.get(base as usize..).unwrap_or_default();
+    let ring = &tail[..tail.len().min(capacity as usize)];
+    let start = spawned.checked_rem(u64::from(capacity)).unwrap_or(0) as usize;
+    let (front, back) = ring.split_at(start.min(ring.len()));
+    back.iter().chain(front)
 }
 
 /// The render instance of live particle `p` of a layer `s`, `dt` seconds after its simulated
 /// state (extrapolation), if it is visible then (born, not dead).
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 fn pack_particle(
     s: &LayerSim,
     p: &Particle,
@@ -260,7 +258,7 @@ fn pack_particle(
 }
 
 /// Pack both four-component vertex attributes in one conversion.
-#[inline]
+#[inline(always)]
 fn pack_halves(v: [f32; 4], tint: [f32; 4]) -> ([u16; 4], [u16; 4]) {
     #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("f16c") && std::is_x86_feature_detected!("avx") {
@@ -368,12 +366,15 @@ pub(crate) fn pack_bridges(
                 continue;
             };
             let (tint, scale) = rt.draw_tint_scale(e);
-            let (t0, t1) = (subtick_q(b.t0), subtick_q(b.t1));
-            for j in 0..b.count {
-                let fq = subtick(t0, t1, j, b.count);
-                let p = spawn_particle(e, ei, &b.row, b.first + j as u64, fq, age_step, 0.0);
-                pack_particle(&e.sim, &p, 0.0, tint, scale, (b.row.pos, b.row.rot), out, &mut bounds);
+            let source = Source::Bridge { b: &b, age_step };
+            Batch {
+                e,
+                ei,
+                tint,
+                scale,
+                source,
             }
+            .pack(out, &mut bounds);
         }
         let count = out.len() as u32 - start;
         if count > 0 {
@@ -392,4 +393,170 @@ pub(crate) fn pack_bridges(
         k = end;
     }
     (out.len() - written) as u32
+}
+
+enum Source<'a> {
+    Pool {
+        pool: &'a [Particle],
+        dt: f32,
+        pose: (Vec3, Quat),
+    },
+    Bridge {
+        b: &'a Bridge,
+        age_step: f32,
+    },
+}
+
+struct Batch<'a> {
+    e: &'a Entry,
+    ei: u32,
+    tint: Vec4,
+    scale: f32,
+    source: Source<'a>,
+}
+
+#[cfg(target_arch = "x86_64")]
+fn supports_fast_pack() -> bool {
+    std::is_x86_feature_detected!("avx")
+        && std::is_x86_feature_detected!("fma")
+        && std::is_x86_feature_detected!("f16c")
+}
+
+impl Batch<'_> {
+    fn pack(&self, out: &mut Vec<ParticleInstance>, bounds: &mut Bounds) {
+        #[cfg(target_arch = "x86_64")]
+        if supports_fast_pack() {
+            // SAFETY: the CPU and OS support all three features.
+            return unsafe { self.pack_x86(out, bounds) };
+        }
+        self.pack_inner(out, bounds);
+    }
+
+    // Specialize the whole loop so explicit mul_add operations can use
+    // hardware FMA without changing rounding or dispatching per particle.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx,fma,f16c")]
+    unsafe fn pack_x86(&self, out: &mut Vec<ParticleInstance>, bounds: &mut Bounds) {
+        self.pack_inner(out, bounds);
+    }
+
+    #[inline(always)]
+    fn pack_inner(&self, out: &mut Vec<ParticleInstance>, bounds: &mut Bounds) {
+        let Self {
+            e,
+            ei,
+            tint,
+            scale,
+            ref source,
+        } = *self;
+        match *source {
+            Source::Pool { pool, dt, pose } => {
+                for p in spawn_order(pool, e.base, e.capacity, e.spawned) {
+                    // Ignore dead slots and the range's previous owner.
+                    if p.vel_life[3] != 0.0 && p.misc[2] == ei {
+                        pack_particle(&e.sim, p, dt, tint, scale, pose, out, bounds);
+                    }
+                }
+            }
+            Source::Bridge { b, age_step } => {
+                let (t0, t1) = (subtick_q(b.t0), subtick_q(b.t1));
+                for j in 0..b.count {
+                    let fq = subtick(t0, t1, j, b.count);
+                    let p = spawn_particle(e, ei, &b.row, b.first + j as u64, fq, age_step, 0.0);
+                    pack_particle(&e.sim, &p, 0.0, tint, scale, (b.row.pos, b.row.rot), out, bounds);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn spawn_order_matches_wrapped_slots_for_partial_pools() {
+    let slots = [0, 1, 2, 3, 4, 5, 6];
+    for base in 0..=8 {
+        for capacity in 0..=9 {
+            for spawned in [0, 1, 3, 5, 9, 47, u64::MAX - 10] {
+                let expected = (0..capacity).filter_map(|j| {
+                    let slot = (spawned + u64::from(j)) % u64::from(capacity);
+                    slots.get(base as usize + slot as usize)
+                });
+                assert!(spawn_order(&slots, base, capacity, spawned).eq(expected));
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn specialized_packing_preserves_instances_and_bounds() {
+    use crate::{registry::builtin, runtime::XformRow};
+    if !supports_fast_pack() {
+        return;
+    }
+    let exhaust = builtin::effect(builtin::ENGINE_EXHAUST).unwrap();
+    let row = XformRow {
+        prev_pos: Vec3::new(0.125, -5.0, 3.0),
+        pos: Vec3::new(4.0, 3.5, 0.125),
+        rot: Quat::from_rotation_y(0.3),
+        velocity: Vec3::new(-1.25, 30.0, 7.0),
+        ..XformRow::IDENTITY
+    };
+    let bridge = Bridge {
+        first: u64::from(u32::MAX) - 28,
+        count: 67,
+        t0: 0.03,
+        t1: 0.98,
+        row,
+    };
+    let step = (1.0 / 60.0) / SUBTICKS as f32;
+    for drag in [0.0, 0.0625, 12.0] {
+        let mut sim = LayerSim::new(&exhaust.layers[0]);
+        sim.drag = drag;
+        sim.gravity = Vec3::new(0.2, -4.5, 1.0);
+        sim.delay = (0.0, 0.003);
+        let mut e = Entry::new(0, builtin::ENGINE_EXHAUST, 0, 0, bridge.count, 19, sim, 1.0);
+        e.spawned = 103;
+        let pool: Vec<_> = (0..bridge.count)
+            .map(|i| {
+                spawn_particle(
+                    &e,
+                    3,
+                    &row,
+                    bridge.first + u64::from(i),
+                    subtick(0, SUBTICKS, i, bridge.count),
+                    step,
+                    0.0,
+                )
+            })
+            .collect();
+        for source in [
+            Source::Bridge {
+                b: &bridge,
+                age_step: step,
+            },
+            Source::Pool {
+                pool: &pool,
+                dt: 0.002,
+                pose: (row.pos, row.rot),
+            },
+        ] {
+            let batch = Batch {
+                e: &e,
+                ei: 3,
+                tint: Vec4::new(0.53, 1.0, 0.75, 0.8),
+                scale: 1.75,
+                source,
+            };
+            let (mut reference, mut actual) = (Vec::new(), Vec::new());
+            let (mut a, mut b) = (Bounds::EMPTY, Bounds::EMPTY);
+            batch.pack_inner(&mut reference, &mut a);
+            batch.pack(&mut actual, &mut b);
+            assert!(!reference.is_empty());
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&reference),
+                bytemuck::cast_slice::<_, u8>(&actual)
+            );
+            assert_eq!((a.min, a.max, a.radius), (b.min, b.max, b.radius));
+        }
+    }
 }

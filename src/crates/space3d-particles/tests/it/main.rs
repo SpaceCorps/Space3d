@@ -10,6 +10,7 @@ mod battle;
 mod budget;
 mod determinism;
 mod distortion;
+mod emitter_draws;
 mod flipbook;
 mod follow;
 mod gl;

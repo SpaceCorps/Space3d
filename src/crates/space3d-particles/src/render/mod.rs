@@ -639,6 +639,8 @@ impl ParticlesNode {
         let view_uniform = (list.uniform as u64 * gpu.view_stride) as u32;
         let mut current: Option<usize> = None;
         let mut bound_tex: Option<TexKey> = None;
+        let mut bound_layer = None;
+        let mut pool_bound = false;
         for &i in &self.view_items[range] {
             let item = self.items[i as usize];
             let info = self.layers.info[item.layer as usize];
@@ -661,6 +663,7 @@ impl ParticlesNode {
                 pass.set_pipeline(&gpu.pipelines[p].1);
                 current = Some(p);
                 bound_tex = None;
+                bound_layer = None;
             }
             if let Some(k) = info.texture
                 && bound_tex != Some(k)
@@ -672,17 +675,21 @@ impl ParticlesNode {
             let Some(bind_group) = &gpu.bind_group else {
                 return;
             };
-            pass.set_bind_group(
-                2,
-                bind_group,
-                &[view_uniform, (item.layer as u64 * gpu.draw_stride) as u32],
-            );
+            if bound_layer != Some(item.layer) {
+                pass.set_bind_group(
+                    2,
+                    bind_group,
+                    &[view_uniform, (item.layer as u64 * gpu.draw_stride) as u32],
+                );
+                bound_layer = Some(item.layer);
+            }
             match kind {
                 DrawKind::Strip => {
                     // Segment k: point k from slot 0, point k + 1 from slot 1.
                     let Some((strips, _)) = &gpu.strips else { continue };
                     let from = item.first as u64 * POINT_SIZE;
                     let len = item.count as u64 * POINT_SIZE;
+                    pool_bound = false;
                     pass.set_vertex_buffer(0, strips.slice(from..from + len));
                     pass.set_vertex_buffer(1, strips.slice(from + POINT_SIZE..from + POINT_SIZE + len));
                     pass.draw(0..4, 0..item.count);
@@ -699,6 +706,7 @@ impl ParticlesNode {
                     };
                     let bytes = item.count as u64 * INSTANCE_SIZE;
                     if let Some(d) = sorted {
+                        pool_bound = false;
                         let from = d.first as u64 * INSTANCE_SIZE;
                         if d.gpu {
                             let (Some(buffer), Some((work, _)), Some(sim)) = (
@@ -721,13 +729,24 @@ impl ParticlesNode {
                     let to = from + item.count as u64 * INSTANCE_SIZE;
                     if item.args == DIRECT {
                         let Some((instances, _)) = &gpu.instances else { continue };
+                        pool_bound = false;
                         pass.set_vertex_buffer(0, instances.slice(from..to));
                         pass.draw(0..4, 0..item.count);
                     } else {
                         let (Some((work, instances)), Some(sim)) = (indirect, self.gpu_sim.as_ref()) else {
                             continue;
                         };
-                        pass.set_vertex_buffer(0, instances.slice(from..to));
+                        // Keep emitter order. The draw's first_instance now selects
+                        // the same slot that the per-emitter slice used to start at.
+                        if sim.indirect_first_instance && !info.sorted {
+                            if !pool_bound {
+                                pass.set_vertex_buffer(0, instances.slice(..));
+                                pool_bound = true;
+                            }
+                        } else {
+                            pool_bound = false;
+                            pass.set_vertex_buffer(0, instances.slice(from..to));
+                        }
                         pass.draw_indirect(work, sim.args_offset(item.args));
                     }
                 }
