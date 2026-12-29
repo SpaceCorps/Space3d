@@ -153,8 +153,11 @@ const parts = {
     if (!SYSTEMS[system] || !folder) throw new Error("expected a desktop system and unpacked bundle");
     const manifest = (name) => JSON.parse(readFileSync(path.join(folder, name, "bundle.json"), "utf8"));
     const { id } = manifest("page");
-    if (!id || manifest("native").system !== system ||
-        ["player", "server"].some((part) => manifest(`${part}/${system}`).id !== id))
+    const web = manifest("");
+    const native = manifest("native");
+    const programs = ["player", "server"].map((part) => manifest(`${part}/${system}`));
+    if (!id || programs.some((part) => part.id !== id) ||
+        [native, ...programs].some((part) => part.system !== system || part.commit !== web.commit || part.layout !== web.layout))
       throw new Error("mismatched desktop bundles");
     add("", path.join(folder, "template"));
     add("space3d/", folder, filesIn(folder).filter((file) => !file.startsWith("template/")));
@@ -163,7 +166,8 @@ const parts = {
     ])));
   },
   sums() {
-    const packed = readdirSync(out).filter((name) => /\.(zip|zst)$/.test(name)).sort();
+    // Starter kits have individual checksums and can predate a rerun of the web bundle.
+    const packed = readdirSync(out).filter((name) => !name.startsWith("space3d-dotnet-starter-") && /\.(zip|zst)$/.test(name)).sort();
     const lines = packed.map((name) => `${sha256(readFileSync(path.join(out, name)))}  ${name}\n`).join("");
     // Not plain SHA256SUMS: a release of the engine has a file of that name already, for its CLI.
     writeFileSync(path.join(out, "space3d-dotnet-SHA256SUMS"), lines);

@@ -32,6 +32,16 @@ def desktop_rid(system, machine):
     return f"{PLATFORMS[system][0]}-{ARCHES[machine.lower()]}"
 
 
+def check_target(manifest, rid):
+    # The two CPUs on each OS use identical library names. Check the actual SDK compiler.
+    host = next(line[6:] for line in manifest["rustc"].splitlines() if line.startswith("host: "))
+    os_name, arch = rid.split("-")
+    cpu = {"arm64": "aarch64", "x64": "x86_64"}[arch]
+    target = {"linux": "unknown-linux-gnu", "win": "pc-windows-msvc", "osx": "apple-darwin"}[os_name]
+    if host != f"{cpu}-{target}":
+        raise ValueError(f"Wrong SDK for {rid}: {host}")
+
+
 def stage(sdk, artifacts, rid, *, archive):
     library, dependency = TARGETS[rid]
     binary = sdk / "bin" / library
@@ -39,6 +49,7 @@ def stage(sdk, artifacts, rid, *, archive):
         raise FileNotFoundError(f"Expected bin/{library} and manifest.json under {sdk}")
     # Only archive declared SDK files. This also catches stale files when reusing an extracted SDK.
     manifest = json.loads((sdk / "manifest.json").read_text(encoding="utf-8"))
+    check_target(manifest, rid)
     files = sorted(sdk.rglob("*"))
     if any(f.is_symlink() for f in files):
         raise ValueError(f"Unexpected symlink in the SDK: {sdk}")
@@ -91,6 +102,7 @@ def verify(bundle, rid):
         ZipFile(bundle / f"space3d-dotnet-player-{rid}.zip") as player,
     ):
         manifest = json.loads(sdk.read("manifest.json"))
+        check_target(manifest, rid)
         testing.getinfo("native/Space3d.dll")
         dependencies = [name for name in manifest["files"] if Path(name).match(f"bin/{dependency}")]
         for name in [f"bin/{library}", *dependencies]:

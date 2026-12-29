@@ -101,13 +101,15 @@ jobs:
       - uses: actions/checkout@v7
         with: { ref: "${{ needs.which.outputs.ref }}" }
       # v0.4.0 predates six-target packaging. Keep engine and game sources at the tag.
-      - uses: actions/checkout@v7
+      - &checkout-packaging
+        uses: actions/checkout@v7
         if: needs.which.outputs.tag == 'v0.4.0'
         with:
           ref: ${{ github.workflow_sha }}
           path: packaging
           sparse-checkout: src/dotnet/tools
-      - if: needs.which.outputs.tag == 'v0.4.0'
+      - &use-packaging
+        if: needs.which.outputs.tag == 'v0.4.0'
         shell: bash
         run: cp packaging/src/dotnet/tools/{desktop_runtime.py,player.mjs,pack.mjs} src/dotnet/tools/
       - name: Reuse the published web bundle for a desktop backfill
@@ -240,16 +242,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { ref: "${{ needs.which.outputs.ref }}" }
-      # v0.4.0 predates six-target packaging. Keep engine and game sources at the tag.
-      - uses: actions/checkout@v7
-        if: needs.which.outputs.tag == 'v0.4.0'
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: packaging
-          sparse-checkout: src/dotnet/tools
-      - if: needs.which.outputs.tag == 'v0.4.0'
-        shell: bash
-        run: cp packaging/src/dotnet/tools/{desktop_runtime.py,player.mjs,pack.mjs} src/dotnet/tools/
+      - *checkout-packaging
+      - *use-packaging
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/setup-dotnet@v6
@@ -436,16 +430,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { ref: "${{ needs.which.outputs.ref }}" }
-      # v0.4.0 predates six-target packaging. Keep engine and game sources at the tag.
-      - uses: actions/checkout@v7
-        if: needs.which.outputs.tag == 'v0.4.0'
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: packaging
-          sparse-checkout: src/dotnet/tools
-      - if: needs.which.outputs.tag == 'v0.4.0'
-        shell: bash
-        run: cp packaging/src/dotnet/tools/{desktop_runtime.py,player.mjs,pack.mjs} src/dotnet/tools/
+      - *checkout-packaging
+      - *use-packaging
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/download-artifact@v8
@@ -490,10 +476,21 @@ jobs:
                   missing.append(name)
               if checksum not in assets:
                   missing.append(checksum)
+          # A starter contains its own references. Never replace a released kit on a retry.
+          for kit in Path.cwd().glob("space3d-dotnet-starter-*.zip"):
+              checksum = kit.name + ".sha256"
+              if kit.name not in assets and checksum not in assets:
+                  missing.extend([kit.name, checksum])
+              elif kit.name not in assets or checksum not in assets:
+                  raise SystemExit(f"Incomplete published starter {kit.name}")
           if missing:
               subprocess.run(["gh", "release", "upload", tag, *missing], check=True)
           PY
-          gh release upload "$TAG" space3d-dotnet-* --clobber
+          files=()
+          for file in space3d-dotnet-*; do
+            [[ "$file" == space3d-dotnet-starter-* ]] || files+=("$file")
+          done
+          gh release upload "$TAG" "${files[@]}" --clobber
 
   # The part for iOS, added after the others, with its line in the sums. Its job needs a Mac and an Xcode that the
   # runner's image has as a release candidate only: when one of them is missing, the release has the other parts all

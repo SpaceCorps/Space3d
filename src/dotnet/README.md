@@ -69,6 +69,13 @@ a mistake shows as a message with file and line, and the old game goes on.
 
 ## On the desktop
 
+Desktop builds target x64 and ARM64 on Windows (`win-x64`, `win-arm64`), Linux
+(`linux-x64`, `linux-arm64`) and macOS (`osx-x64`, `osx-arm64`). Choose the same runtime identifier
+for the SDK, player and server. Check [downloads](https://space3d.dev/downloads/#dotnet) for the
+files available for a particular release. A starter kit includes all three .NET components, the
+matching references and Gem Hunt. Extract it and run `dotnet build -c Release` followed by
+`dotnet run --project tests -c Release` in the folder containing `Game.csproj`.
+
 The desktop player and tests load the engine from `runtime/` beside the program. Keep the whole directory together,
 including any Rust standard library it ships with. On Windows the native `runtime/space3d.dll` and the managed
 `Space3d.dll` would overwrite each other in one folder. For a game build, use the .NET bundles for the same
@@ -78,11 +85,11 @@ When building the bundles from source, `bash tools/bundle.sh native` needs Pytho
 SDK once and packages its engine in both archives. To reuse an already verified SDK, set `SPACE3D_RUNTIME_SDK`
 to its absolute directory containing `manifest.json` and `bin/`. The `SPACE3D_NATIVE` override still takes a path to
 the native library itself. After packing all three archives, run
-`python tools/desktop_runtime.py --verify win-x64` (or `linux-x64`, `osx-arm64`) to compare their engine bytes.
+`python tools/desktop_runtime.py --verify win-x64` (substitute the target identifier above) to compare their engine bytes.
 
 The same game, with the same dll, runs as a program of its own: a window, sound, keyboard and mouse. The **player**
 (`src/Space3d.Player`) is that program, published with .NET inside, with the engine library beside it and the game in
-`game/`. A release has one for Windows, Linux (x64) and macOS (Apple silicon), `space3d-dotnet-player-<system>.zip`.
+`game/`. A release has one for each desktop target, `space3d-dotnet-player-<system>.zip`.
 Unpack it into the game's `space3d` folder as in [the bundle](#the-bundle), and `dotnet build` also makes the program,
 by copying only:
 
@@ -112,7 +119,7 @@ For a check without a person, the engine's switches work: `SPACE3D_HEADLESS=640x
 `--keys` presses keys at ticks, from lines like `60 ArrowRight down` or `90 mouse 640 200`.
 
 From the repository, with Rust: `bash tools/build-engine.sh native && bash tools/build-dotnet.sh`, then
-`node tools/player.mjs win-x64 samples/roll-and-collect` (or `linux-x64`, `osx-arm64`, on that system) makes
+`node tools/player.mjs win-x64 samples/roll-and-collect` (use your desktop identifier) makes
 `artifacts/desktop/roll-and-collect-win-x64/`.
 
 ## On a phone
@@ -642,7 +649,7 @@ Net.MyScore("race.best", mine => Log.Info(mine is { } row ? $"my best: {row.Scor
 
 ### The server
 
-A release has it for Windows, Linux (x64) and macOS (Apple silicon): `space3d-dotnet-server-<system>.zip`, unpacked
+A release has it for each desktop target: `space3d-dotnet-server-<system>.zip`, unpacked
 into the game's `space3d` folder as in [the bundle](#the-bundle). It plays the game of the folder that it is given, such
 as `bin/page/game` of `dotnet build`; without one, that of `page/game/` beside it (the page of the game, as in the
 Docker image), or else of `game/` there:
@@ -680,7 +687,7 @@ J; on a phone a finger walks, Hi greets and a button deletes the account), after
 `server` and `tools/build-dotnet.sh`:
 
 ```bash
-node tools/player.mjs win-x64 samples/arena             # or linux-x64, osx-arm64
+node tools/player.mjs win-x64 samples/arena             # use your desktop identifier
 dotnet artifacts/dotnet/bin/Space3d.Server/release/Space3d.Server.dll artifacts/desktop/arena-win-x64/game
 artifacts/desktop/arena-win-x64/arena.exe               # twice: two players, each with an account
 ```
