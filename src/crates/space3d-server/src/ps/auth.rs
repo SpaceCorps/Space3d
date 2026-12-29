@@ -130,9 +130,21 @@ pub(super) fn bearer_claims(svc: &PlayerService, authorization: Option<&str>) ->
 /// Verify a bearer header value.
 pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<AuthedPlayer, ApiError> {
     let claims = bearer_claims(svc, authorization)?;
-    if svc.is_deleted(claims.player) {
+    not_deleted(svc, claims.player)?;
+    admit(svc, claims)
+}
+
+/// Refuses an account that is deleted, or being deleted. A request that takes its player into a queue or a lobby asks
+/// while that is locked: a deletion marks the account, and then takes the player out under the same lock.
+pub(super) fn not_deleted(svc: &PlayerService, player: space3d_replication::PlayerId) -> Result<(), ApiError> {
+    if svc.is_deleted(player) {
         return Err(unauthorized("account deleted"));
     }
+    Ok(())
+}
+
+/// The rest of [`authenticate`], which asks nothing about deletion: the session is not revoked, the player not banned.
+pub(super) fn admit(svc: &PlayerService, claims: SessionClaims) -> Result<AuthedPlayer, ApiError> {
     if svc.is_revoked(&claims.sid) {
         return Err(unauthorized("session revoked"));
     }
@@ -148,14 +160,17 @@ pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<
 
 /// Authenticate a request (`401` / `403` on failure).
 pub fn require(svc: &PlayerService, meta: &RequestMeta) -> Result<AuthedPlayer, ApiErr> {
-    authenticate(svc, meta.authorization.as_deref()).map_err(|e| {
-        let status = if e.code == "banned" {
-            StatusCode::FORBIDDEN
-        } else {
-            StatusCode::UNAUTHORIZED
-        };
-        ApiErr(status, e)
-    })
+    authenticate(svc, meta.authorization.as_deref()).map_err(refusal)
+}
+
+/// The answer to a token that does not count.
+pub(super) fn refusal(e: ApiError) -> ApiErr {
+    let status = if e.code == "banned" {
+        StatusCode::FORBIDDEN
+    } else {
+        StatusCode::UNAUTHORIZED
+    };
+    ApiErr(status, e)
 }
 
 /// Trimmed display name: 1–32 characters, no control characters.

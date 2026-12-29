@@ -240,6 +240,10 @@ mod tests {
     /// The angle between two rotations, measured in f64: an f32 dot product near 1 moves in steps that `acos` turns
     /// into jumps of hundredths of a degree (0.079°, then 0.0885°), over the 12-bit bound below.
     fn angle_deg(a: Quat, b: Quat) -> f32 {
+        // Normalising below would hide a result that is no rotation: a zero quaternion would even read as 0°.
+        for q in [a, b] {
+            assert!((q.length() - 1.0).abs() < 1e-4, "not a rotation: {q}");
+        }
         let d = a.as_dquat().normalize().dot(b.as_dquat().normalize()).abs().min(1.0);
         (2.0 * d.acos()).to_degrees() as f32
     }

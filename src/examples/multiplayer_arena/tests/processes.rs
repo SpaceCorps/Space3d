@@ -17,7 +17,7 @@
 
 mod common;
 
-use common::{PortTaken, Proc, Server, bot, free_port, http_get, on_free_ports, server_cmd, wait_ready};
+use common::{PortTaken, Proc, Server, Sighting, bot, free_port, http_get, on_free_ports, server_cmd, wait_ready};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -234,14 +234,18 @@ impl Split {
 }
 
 /// Wait until every bot is connected and sees `cubes` cubes, `bots[i]` having connected at least `connects[i]` times
-/// (a room that moves to another game server connects its players again).
-fn wait_until_see(bots: &[Proc], connects: &[u32], cubes: usize) {
+/// (a room that moves to another game server connects its players again). Returns what each bot had said by then.
+fn wait_until_see(bots: &[Proc], connects: &[u32], cubes: usize) -> Vec<Vec<Sighting>> {
     let end = Instant::now() + Duration::from_secs(30);
-    let sees = |(bot, &times): (&Proc, &u32)| {
-        bot.sees()
-            .is_some_and(|(connected, seen, had)| connected && seen == cubes && had >= times)
-    };
-    while !bots.iter().zip(connects).all(sees) {
+    loop {
+        let said: Vec<_> = bots.iter().map(Proc::sightings).collect();
+        let there = |(said, &times): (&Vec<Sighting>, &u32)| {
+            said.last()
+                .is_some_and(|now| now.connected && now.cubes == cubes && now.connects >= times)
+        };
+        if said.iter().zip(connects).all(there) {
+            return said;
+        }
         assert!(
             Instant::now() < end,
             "not every bot sees {cubes} cubes after connecting {connects:?} times:\n{}",
@@ -251,9 +255,20 @@ fn wait_until_see(bots: &[Proc], connects: &[u32], cubes: usize) {
     }
 }
 
-/// Once [`wait_until_see`] holds, the bots are released: each exits 0, connected, with no error logged.
+/// Once [`wait_until_see`] holds, the bots play on for a few seconds in which none of them may have anything new to say
+/// (a player dropped, added twice or disconnected shows as that). Then they are released: each exits 0, connected, with
+/// no error logged.
 fn assert_bots_play_on(bots: &mut [Proc], connects: &[u32], cubes: usize) {
-    wait_until_see(bots, connects, cubes);
+    let said = wait_until_see(bots, connects, cubes);
+    std::thread::sleep(Duration::from_secs(3));
+    for (bot, said) in bots.iter().zip(said) {
+        assert_eq!(
+            bot.sightings(),
+            said,
+            "nothing changes while the bots play on:\n{}",
+            bot.output()
+        );
+    }
     for bot in bots.iter_mut() {
         bot.release();
     }

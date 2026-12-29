@@ -82,10 +82,7 @@ fn a_quick_play_during_a_handoff_joins_the_moved_room() {
     assert!(!quick.is_finished(), "quick play waits for the handoff");
     assert_eq!(rooms_of_mode(&c, "world"), vec![room]);
     c.release_checkpoint_uploads();
-    assert!(
-        run_until_bg(&mut c, 1800, |_| quick.is_finished()),
-        "answered after the handoff"
-    );
+    assert!(c.run_until_done(|_| quick.is_finished()), "answered after the handoff");
     let b = quick.join().unwrap().expect("task").expect("quick play");
     assert_eq!(b.room_id, room, "bob joins the world, not a new room");
     assert_ne!(b.server_id, host, "where it was restored");
@@ -130,7 +127,7 @@ fn a_quick_play_restores_a_lost_world_instead_of_opening_another() {
         true,
     );
     assert_eq!(status, 202);
-    let stored = run_until_bg(&mut c, 600, |c| {
+    let stored = c.run_until_done(|c| {
         c.player_service()
             .store
             .get_checkpoint(room)
@@ -184,9 +181,7 @@ fn no_capacity_for_a_restore_says_when_to_ask_again() {
     c.step_ticks(30);
     let (status, _) = admin(&c, &host, "POST", "/admin/v1/drain", None, true);
     assert_eq!(status, 202);
-    assert!(run_until_bg(&mut c, 1800, |c| {
-        c.player_service().fleet.lock().room(room).is_some_and(|e| e.orphaned)
-    }));
+    assert!(c.run_until_done(|c| { c.player_service().fleet.lock().room(room).is_some_and(|e| e.orphaned) }));
     for e in [
         c.rejoin(&alice).unwrap_err(),
         c.quick_play(&carol, "world").unwrap_err(),

@@ -56,7 +56,7 @@ fn draining_hands_a_persistent_room_to_another_server() {
     assert_eq!(status, 202);
     let mut reader = space3d_core::EventReader::default();
     let mut warned = false;
-    let moved = run_until_bg(&mut c, 900, |c| {
+    let moved = c.run_until_done(|c| {
         warned |= saw_notice(c, ca, &mut reader, &Notice::Reconnect);
         failed_with(c, ca, DisconnectCode::ServerShutdown) && failed_with(c, cb, DisconnectCode::ServerShutdown)
     });
@@ -68,7 +68,7 @@ fn draining_hands_a_persistent_room_to_another_server() {
     );
     assert!(warned, "clients were told the room moves");
     // The frozen room closes once its final checkpoint is stored.
-    let handed_off = run_until_bg(&mut c, 900, |c| {
+    let handed_off = c.run_until_done(|c| {
         c.room(room).is_none() && c.player_service().fleet.lock().room(room).is_some_and(|e| e.orphaned)
     });
     assert!(handed_off, "no live copy left on the draining server");
@@ -140,7 +140,7 @@ fn a_drain_handoff_keeps_every_change_the_players_saw() {
     // The frozen room closes once its freeze capture is stored (serialization and upload run
     // in the background: real time, not ticks — and however many ticks that takes, the room
     // never closes restorable before that capture is stored).
-    let handed_off = run_until_bg(&mut c, 3000, |c| {
+    let handed_off = c.run_until_done(|c| {
         if let Some(app) = c.room(room) {
             last_in_room = pawn_health(app, player(&alice)).unwrap_or(last_in_room);
         }
@@ -193,10 +193,7 @@ fn a_rejoin_during_a_handoff_waits_for_the_final_checkpoint() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(!rejoin.is_finished(), "the rejoin waits for the handoff");
     c.release_checkpoint_uploads();
-    assert!(
-        run_until_bg(&mut c, 900, |_| rejoin.is_finished()),
-        "answered after the handoff"
-    );
+    assert!(c.run_until_done(|_| rejoin.is_finished()), "answered after the handoff");
     let target = rejoin
         .join()
         .unwrap()
@@ -327,9 +324,7 @@ fn a_rejoin_sent_the_moment_the_handoff_disconnects_is_held_for_the_restore() {
     );
     c.release_checkpoint_uploads();
     assert!(
-        run_until_bg(&mut c, 1800, |_| rejoins
-            .iter()
-            .all(std::thread::JoinHandle::is_finished)),
+        c.run_until_done(|_| rejoins.iter().all(std::thread::JoinHandle::is_finished)),
         "answered once the room was stored"
     );
     for (client, rejoin) in [ca, cb].into_iter().zip(rejoins) {

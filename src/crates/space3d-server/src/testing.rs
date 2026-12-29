@@ -24,7 +24,9 @@
 //!
 //! Blocking (`Task::block`) is used for HTTP calls and checkpoint lookups: this is a test tool,
 //! not frame code. Background work (database writes, checkpoint uploads, outbox acks) completes
-//! asynchronously; wait for it with [`TestCluster::run_until`] / [`TestCluster::settle`].
+//! asynchronously, in real time; wait for it with [`TestCluster::run_until_done`] /
+//! [`TestCluster::settle`]. [`TestCluster::run_until`] counts ticks, for what ticks alone bring
+//! about (packets, timers on the cluster's clocks).
 
 use crate::clock::{ManualUnixClock, UnixClock};
 use crate::config::{QueueConfig, Role, ServerConfig};
@@ -572,6 +574,21 @@ impl TestCluster {
             self.step();
         }
         pred(self)
+    }
+
+    /// [`Self::run_until`] for what also waits on background work (database writes, checkpoint uploads, outbox acks):
+    /// that takes real time, however many ticks go by meanwhile, so this gives up after 30 s and not after a number
+    /// of ticks. Each tick is followed by a 2 ms sleep.
+    pub fn run_until_done(&mut self, mut pred: impl FnMut(&Self) -> bool) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !pred(self) {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            self.step();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        true
     }
 
     /// Wait in real time, **without advancing the clocks**, for background work (database

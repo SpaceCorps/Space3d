@@ -54,7 +54,7 @@ fn duel_is_played_decided_reported_and_closed() {
         }
     }
     let board = c.api(&alice);
-    let reported = c.run_until(600, |_| {
+    let reported = c.run_until_done(|_| {
         board
             .leaderboard("arena.kills", 10)
             .block()

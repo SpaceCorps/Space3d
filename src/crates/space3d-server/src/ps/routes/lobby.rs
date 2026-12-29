@@ -27,6 +27,7 @@ pub(super) async fn lobby_create(
     let account = account_of(&svc, who.player()).await?;
     let code = super::super::lobbies::random_code();
     let mut lobbies = svc.lobbies.lock();
+    not_deleted(&svc, account.id).map_err(refusal)?;
     // A host has one open lobby: this closes their previous one.
     let state = lobbies.create(
         account.id,
@@ -67,6 +68,7 @@ pub(super) async fn lobby_join(
     }
     let state = {
         let mut lobbies = svc.lobbies.lock();
+        not_deleted(&svc, account.id).map_err(refusal)?;
         let state = lobbies
             .join(&req.code, account.id, &account.display_name, svc.now_ms())
             .map_err(lobby_err)?;

@@ -36,8 +36,12 @@ mkdirSync(pictures, { recursive: true });
 const options = { maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 180_000 };
 const run = (...args) => execFileSync(adb, args, { ...options, encoding: "utf8" });
 const shell = (...args) => run("shell", ...args);
-/** What the app said: the game's lines, the engine's warnings, and what ended it, if something did. */
-const phone = () => run("logcat", "-d", "-v", "brief", "-s", "space3d:V", "RustStdoutStderr:V", "AndroidRuntime:E", "DEBUG:F", "DOTNET:V");
+/** What the app said: the game's lines, the engine's warnings, and what ended it, if something did; with `more`, such
+ * as only one process. */
+const phone = (...more) => run("logcat", "-d", "-v", "brief", ...more, "-s", "space3d:V", "RustStdoutStderr:V", "AndroidRuntime:E", "DEBUG:F", "DOTNET:V");
+/** Whether a log reports a crash of this app, in Java or native. The system reports those of every app of the emulator
+ * under the same tags, and another's crash is none of the game. */
+const crashed = (said) => said.includes(`Process: ${app},`) || said.includes(`>>> ${app} <<<`);
 const pid = () => spawnSync(adb, ["shell", "pidof", app], { ...options, encoding: "utf8" }).stdout.trim();
 const count = (text, part) => text.split(part).length - 1;
 
@@ -216,7 +220,16 @@ shell("input", "keyevent", "KEYCODE_HOME");
 await sleep(2000);
 shell("am", "freeze", "--sticky", app);
 await until(`word to bob that ${me} left`, 90, () => count(bob.said(), `arena: ${me} left`) > gone);
-shell("am", "unfreeze", "--sticky", app);
+// Android may end a frozen app of its own accord (for memory, or for a call made into it meanwhile). There is nothing to
+// thaw then, and bringing the app back starts it anew, as on a phone. An app that crashed is another matter.
+try {
+  shell("am", "unfreeze", "--sticky", app);
+} catch (error) {
+  if (pid()) throw error;
+  const said = phone();
+  if (crashed(said) || said.includes("the game stopped")) fail("the app crashed while it was away");
+  console.log(`Android ended the frozen app:\n${shell("dumpsys", "activity", "exit-info", app)}`);
+}
 const mark = phone().length;
 shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", activity);
 await until(`${me} back in the game`, 120, () => {
@@ -250,7 +263,10 @@ await until("player of the phone in the game again", 240, () => {
 if (next === me) fail(`the app still plays as ${me}, whose account was deleted`);
 console.log(`the next start makes a new account: ${next}`);
 
-if (/the game stopped|Exception/.test(phone())) fail("the game did not play on");
+const last = pid();
+if (!last) fail("the app ended");
+// Its own lines, for the word of an exception, and the reports of a crash of it.
+if (/the game stopped|Exception/.test(phone(`--pid=${last}`)) || crashed(phone())) fail("the game did not play on");
 writeFileSync(path.join(pictures, "multiplayer-android.log"), phone());
 shell("am", "force-stop", app);
 run("uninstall", app);
