@@ -19,6 +19,8 @@ const names = [
   "space3d-dotnet-win-x64-signed.zip.sha256",
   "space3d-runtime-linux-x64.zip",
   "space3d-runtime-linux-x64.zip.sha256",
+  "space3d-runtime-osx-arm64.zip",
+  "space3d-runtime-osx-arm64.zip.sha256",
   "space3d-runtime-win-x64-signed.cat",
   "space3d-runtime-win-x64-signed.cat.sha256",
   "space3d-runtime-win-x64-signed.zip",
