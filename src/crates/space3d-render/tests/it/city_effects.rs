@@ -472,3 +472,16 @@ fn lens_focus_motion_first_frame_and_cuts() {
     let cut = render(&mut app);
     assert_eq!(max_diff(&cut, &render(&mut app)), 0, "large cut");
 }
+
+#[test]
+fn lens_rejects_foreground_colour_on_a_blurred_background() {
+    let Some(mut app) = headless_app(W, H) else { return };
+    wall(&mut app, Vec3::Z, Vec3::ZERO, Vec2::splat(30.));
+    wall(&mut app, Vec3::X, Vec3::new(-2., 0., 3.), Vec2::splat(4.));
+    camera(&mut app, Vec3::Z * 5., Vec3::ZERO, plain().with_depth_of_field(2., 11.));
+    let image = render(&mut app);
+    for x in W / 2..W / 2 + 8 {
+        let c = image.get(x, H / 2);
+        assert!(c[0] < 2 && c[2] > 250, "fringe at {x}: {c:?}");
+    }
+}

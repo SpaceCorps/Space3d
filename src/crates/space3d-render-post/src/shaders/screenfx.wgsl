@@ -542,7 +542,9 @@ fn fx_lens(col: vec4<f32>, suv: vec2<f32>, z: f32, world: vec3<f32>) -> vec4<f32
         let d = fx_depth(uv);
         if (!fx_is_sky(d)) {
             let w = 1.0 - smoothstep(0.02, 0.15, abs(fx_lin(d) - z) / max(z, 1e-5));
-            sum += textureSampleLevel(fx_scene, fx_samp, uv, 0.0).rgb * w;
+            // Match the exact pixel whose depth passed. Bilinear colour could
+            // pull a rejected foreground neighbour into the background.
+            sum += textureLoad(fx_scene, vec2<i32>(uv * fx_scene_size()), 0).rgb * w;
             weight += w;
         }
     }
