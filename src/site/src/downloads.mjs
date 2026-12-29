@@ -79,8 +79,9 @@ export function downloads({ tag, names }, device) {
           hasCli = true;
           const title = `Download Space3d CLI for ${os} ${cpu}`;
           if (device?.os === os && device.cpu === cpu)
-            recommended = link(name, `Download for ${os} · ${cpu}`, title, true);
-          return link(name, cpu, title);
+            recommended = link(name, `CLI for ${os} · ${cpu}`, title, true);
+          const label = os === "macOS" ? (cpu === "ARM64" ? "Apple silicon" : "Intel") : cpu;
+          return link(name, label, title);
         })
         .join("");
       const detail = os === "Windows" ? "Signed CLI" : os === "macOS" ? "tar.gz" : "GNU · tar.gz";
@@ -108,6 +109,7 @@ export function downloads({ tag, names }, device) {
     })
     .join("");
 
+  const starters = [];
   const rows = platforms
     .map(([os, , rid]) => {
       const apps = [
@@ -118,9 +120,13 @@ export function downloads({ tag, names }, device) {
       ]
         .map(([part, label]) => {
           const name = file(os, `space3d-dotnet-${part}${rid}.zip`);
-          return available.has(name)
-            ? link(name, label, `Download .NET ${label} for ${rid}`, part === "starter-")
-            : "";
+          if (!available.has(name)) return "";
+          const starter = part === "starter-";
+          if (starter) {
+            if (!available.has(name + ".sha256")) return "";
+            starters.push(os);
+          }
+          return link(name, label, `Download .NET ${label} for ${rid}`, starter);
         })
         .join("");
       if (!apps) return "";
@@ -154,7 +160,9 @@ export function downloads({ tag, names }, device) {
           n,
         ) ||
         /^space3d-runtime-(win-(x64|arm64)-signed|(osx|linux)-(x64|arm64))\.zip\.sha256$/.test(n) ||
-        /^space3d-dotnet-(starter-|player-|server-)?win-x64-signed\.zip\.sha256$/.test(n)),
+        /^space3d-dotnet-(starter-|player-|server-)?(win-x64-signed|linux-x64|osx-arm64)\.zip\.sha256$/.test(
+          n,
+        )),
   );
   return `<header class="dl-banner">
     <a class="dl-release" href="${notes}">${tag} &nbsp; / &nbsp; Release notes ↗</a>
@@ -180,11 +188,18 @@ export function downloads({ tag, names }, device) {
     <p><a href="/blog/rust-gameplay-build-time/">Measuring a Rust gameplay edit ↗</a>${runtime ? "" : ' · <a href="/blog/space3d-unified-runtime/">Inside the Unified Runtime design ↗</a>'}</p>
   </section>
   <section id="dotnet"><h2>.NET wrapper <span class="tag">Preview</span></h2>
-    <p>Use the Rust engine from C# with .NET 11. ${available.has("space3d-dotnet-starter-win-x64-signed.zip") ? "The Windows starter kit includes a sample game, desktop player, multiplayer server and tests. Keep its signed references, player and server together. Extract it and run <code>dotnet build -c Release</code> in the folder with <code>Game.csproj</code>." : "Choose the source archive or a prebuilt bundle for your platform."} <a href="${docs}">C# setup ↗</a></p>
+    <p>Install the .NET 11 SDK to build C# games with the Rust engine. ${starters.length ? "Each starter kit includes Gem Hunt, the desktop player, a multiplayer server and tests. Keep the references, player and server from the same kit together." : "Choose the source archive or a prebuilt bundle for your platform."} <a href="${docs}">C# setup ↗</a></p>
     ${rows}
+    ${
+      starters.length
+        ? `<p>Extract the entire starter kit.${starters.includes("Linux") ? " On Linux, use <code>unzip</code> to preserve executable permissions." : ""} Run these commands in the folder with <code>Game.csproj</code>.</p>
+    <pre>dotnet build -c Release
+dotnet run --project tests -c Release</pre>`
+        : ""
+    }
     ${other ? '<div class="dl-row"><h3>Web &amp; mobile</h3><div class="dl-actions">' + other + "</div></div>" : ""}
     <div class="dl-row"><h3>Source <span>All platforms</span></h3><a class="btn o sm" href="${repo}/archive/refs/tags/${tag}.zip">${arrow}Engine &amp; wrapper</a></div>
-    <p>${available.has("space3d-dotnet-web.tar.zst") ? "For browser games, use Web and its matching bundles. The signed Windows starter has its own set of references." : "Use bundles from the same release."} <a href="${notes}">See all available files ↗</a></p>
+    <p>${available.has("space3d-dotnet-web.tar.zst") ? "For browser games, use Web and its matching bundles. Desktop starter kits have their own references." : "Use bundles from the same release."} <a href="${notes}">See all available files ↗</a></p>
   </section>
   <details class="dl-verify"><summary>Signatures and SHA-256 checksums</summary>
     <p>Windows downloads on this page include binaries signed by SpaceCorps Technology AB. Check the publisher in the file’s Digital Signatures tab. Compare each archive’s SHA-256 hash with its matching checksum.</p>
