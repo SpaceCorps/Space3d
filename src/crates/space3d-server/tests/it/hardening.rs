@@ -229,7 +229,7 @@ fn player_service_outage_keeps_rooms_running_and_ready() {
         "nothing reached the player service yet"
     );
     c.set_fleet_outage(&gs, false);
-    let flushed = c.run_until(600, |c| progress(c, alice_id).is_some());
+    let flushed = c.run_until_done(|c| progress(c, alice_id).is_some());
     assert!(flushed, "the outbox flushed after the link came back");
     c.step_ticks(120);
     assert!(health.is_fleet_connected());
