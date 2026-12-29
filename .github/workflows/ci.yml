@@ -8,6 +8,8 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # A download of crates.io that fails (a DNS error, a time-out) is tried again, more often than cargo's three times.
+  CARGO_NET_RETRY: "10"
 
 jobs:
   lint:
@@ -56,6 +58,9 @@ jobs:
           SPACE3D_NO_GPU: "1"
           # Shared runners are slower than the dev machine the timing gates are calibrated on.
           SPACE3D_PERF_BUDGET_SCALE: "4"
+          # The property tests draw the same inputs in every run here, so that a change does not fail on an input it
+          # had no part in. The nightly run (gpu-tests.yml) draws new ones each time and goes on looking.
+          PROPTEST_RNG_SEED: "1"
       - run: cargo test --workspace --exclude hello_cube_mobile --doc
         env:
           SPACE3D_NO_GPU: "1"

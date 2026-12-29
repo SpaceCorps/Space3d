@@ -86,8 +86,9 @@ jobs:
       - name: Serve dist with src/site/nginx.conf and crawl the site
         run: |
           docker run -d --name s3d -p 8080:8080             -v "$PWD/src/site/dist:/usr/share/nginx/html:ro"             -v "$PWD/src/site/nginx.conf:/etc/nginx/conf.d/default.conf:ro"             nginxinc/nginx-unprivileged:stable-alpine
-          sleep 3
           B=http://localhost:8080
+          # until nginx answers: a fixed wait would fail the first request on a slow start
+          curl --retry 30 --retry-delay 1 --retry-all-errors -so /dev/null "$B/"
           fail=0
           bad() { echo "FAIL: $*"; fail=1; }
           # routes that must answer 200 (redirects followed)

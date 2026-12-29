@@ -10,6 +10,32 @@ use space3d_replication::{NetEntity, Remote};
 use space3d_server::game::{GameDefinition, RoomSpec};
 use space3d_server::gs::room::{MatchResult, PlayerDataLoaded, PlayerResult, RoomContext, RoomControl};
 
+/// A port that nobody listens on, below those that systems give to connections (from 32768 up on Linux, 49152 on
+/// macOS and Windows): none takes it before the server that is to listen there does. Each process starts at a random
+/// place among them, so that the tests that run side by side do not walk the same ones.
+pub fn free_port() -> u16 {
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: LazyLock<AtomicU16> =
+        LazyLock::new(|| AtomicU16::new((RandomState::new().hash_one(0) % 12_000) as u16));
+    for _ in 0..12_000 {
+        let port = 20_000 + NEXT.fetch_add(1, Ordering::Relaxed) % 12_000;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free port between 20000 and 32000");
+}
+
+/// Wait until nobody listens on `addr`: a server that was dropped lets its port go a moment later.
+pub fn wait_released(addr: std::net::SocketAddr) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::net::TcpListener::bind(addr).is_err() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 /// Game id of the test game.
 pub const GAME_ID: &str = "duel-test";
 

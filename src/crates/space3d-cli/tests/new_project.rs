@@ -36,6 +36,13 @@ fn run(cmd: &mut Command) -> String {
     text
 }
 
+/// The platform that this test runs on, as rustc names it.
+fn host() -> String {
+    let out = run(Command::new("rustc").current_dir(workspace_root()).arg("-vV"));
+    let host = out.lines().find_map(|line| line.strip_prefix("host: "));
+    host.expect("rustc names its host").to_owned()
+}
+
 /// `space3d new <name> --template <t> --space3d-path <workspace>` in a temp dir.
 fn generate(template: &str, name: &str) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
@@ -104,10 +111,15 @@ fn hyphenated_project_resolves() {
     );
     let main = std::fs::read_to_string(dir.join("src/main.rs")).unwrap();
     assert!(main.contains("space3d::main!(my_game::build);"));
-    // Full dependency resolution (not `--no-deps`): the mobile crate must find the game package.
-    let out = run(Command::new(env!("CARGO"))
-        .current_dir(&dir)
-        .args(["metadata", "--format-version", "1"]));
+    // Full dependency resolution (not `--no-deps`): the mobile crate must find the game package. For this machine's
+    // platform only, or cargo would download the crates of every platform here, in the middle of the test.
+    let out = run(Command::new(env!("CARGO")).current_dir(&dir).args([
+        "metadata",
+        "--format-version",
+        "1",
+        "--filter-platform",
+        &host(),
+    ]));
     assert!(out.contains(r#""name":"my-game-mobile""#), "{out}");
     // Kinsoku: the generated `[patch.crates-io]` gives egui this checkout's epaint.
     assert!(!out.contains("was not used"), "{out}");

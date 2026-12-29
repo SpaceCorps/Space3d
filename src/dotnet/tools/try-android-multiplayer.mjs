@@ -11,10 +11,9 @@
 // artifacts/multiplayer-android, pictures to artifacts/pictures.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { artifacts, dotnet, root } from "./parts.mjs";
+import { artifacts, dotnet, freePort, root } from "./parts.mjs";
 import { built, desktop, player, SYSTEMS } from "./player.mjs";
 import { pixels, white } from "./screen.mjs";
 
@@ -88,16 +87,21 @@ function picture(name) {
   return pixels(png);
 }
 
-/** Where the white label of a button is in a part of the screen, given as shares of it. */
-function label(name, what, left, top, right, bottom) {
-  const found = white(picture(name), left, top, right, bottom);
-  if (found.count < 10) fail(`there is no ${what}`);
+/** Where the white label of a button is in a part of the screen, given as shares of it, once a picture shows it. */
+async function label(name, what, left, top, right, bottom) {
+  let found;
+  // One picture can miss it, with a dialog of a busy system over the game or a frame not drawn: another is taken.
+  await until(what, 60, () => {
+    found = white(picture(name), left, top, right, bottom);
+    if (found.count < 10) shell("am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS");
+    return found.count >= 10;
+  });
   return [Math.round(found.x), Math.round(found.y)];
 }
 
 /** Tap where `button` says, until `done`: a system still busy with its start can drop a tap. */
 async function press(what, button, done) {
-  let [x, y] = button();
+  let [x, y] = await button();
   shell("input", "tap", `${x}`, `${y}`);
   let since = Date.now();
   await until(what, 90, () => {
@@ -110,14 +114,6 @@ async function press(what, button, done) {
     return false;
   });
 }
-
-const freePort = () => new Promise((done, failed) => {
-  const server = net.createServer().on("error", failed);
-  server.listen(0, "127.0.0.1", () => {
-    const { port } = server.address();
-    server.close(() => done(port));
-  });
-});
 
 // The server and the desktop player, as try-multiplayer.mjs builds them.
 const library = process.env.SPACE3D_SERVER_NATIVE ?? path.join(artifacts, "server", SYSTEMS[system].server);

@@ -22,9 +22,9 @@
 //! let handle: Handle<ImageData> = app.resources.expect_mut::<AssetServer>().load("mem://red.png");
 //!
 //! // The frame loop keeps ticking while the asset loads in the background.
-//! for _ in 0..1000 {
+//! let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+//! while !app.resources.expect::<AssetServer>().is_loaded(&handle) && std::time::Instant::now() < deadline {
 //!     app.step_ticks(1);
-//!     if app.resources.expect::<AssetServer>().is_loaded(&handle) { break; }
 //!     std::thread::sleep(std::time::Duration::from_millis(1));
 //! }
 //! let img = app.resources.expect::<Assets<ImageData>>().get(&handle).unwrap();

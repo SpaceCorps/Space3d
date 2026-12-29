@@ -153,8 +153,13 @@ await until("roll of the ball under the finger", 120, () => {
 finger("UP", to);
 // The ball rolls to a stop, and the camera follows it.
 await sleep(5000);
-const after = picture("android-after");
-if (!rolledEnough(after)) fail("the second picture does not show the ball rolled to the right of the gate");
+let after;
+// One picture can miss the game, with a dialog of a busy system over it or a frame not drawn: another is taken.
+await until("second picture with the ball rolled to the right of the gate", 60, () => {
+  after = picture("android-after");
+  if (!shows(after)) closeDialogs();
+  return rolledEnough(after);
+});
 console.log(`the drag rolled the ball ${rolled(after).toFixed(0)} pixels to the right of the gate`);
 
 /** A finger is the mouse too, but not one on a button: after `what`, C# still has the mouse where the drag ended. */

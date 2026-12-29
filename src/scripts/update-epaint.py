@@ -25,6 +25,7 @@ Needs python3 (3.9+), git and cargo.
 import argparse
 import filecmp
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -34,6 +35,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -102,6 +104,19 @@ def copy_tree(src, dest, skip=()):
     shutil.copytree(src, dest, ignore=ignore)
 
 
+def download(url, timeout):
+    """The body at `url`, asked for a few times: a network hiccup must not fail the CI job that runs this."""
+    for attempt in range(1, 5):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as r:
+                return r.read()
+        except (OSError, http.client.HTTPException) as error:
+            if attempt == 4:
+                raise
+            print(f"{url}: {error}; asking again", file=sys.stderr)
+            time.sleep(5 * attempt)
+
+
 def fetch_pristine(version, dest):
     """Unpacked epaint `version` as published on crates.io, copied to `dest`."""
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
@@ -112,14 +127,12 @@ def fetch_pristine(version, dest):
             return
     index_url = "https://index.crates.io/ep/ai/epaint"
     print(f"downloading epaint {version} from crates.io", file=sys.stderr)
-    with urllib.request.urlopen(index_url, timeout=60) as r:
-        entries = [json.loads(line) for line in r.read().decode().splitlines() if line.strip()]
+    entries = [json.loads(line) for line in download(index_url, 60).decode().splitlines() if line.strip()]
     entry = next((e for e in entries if e["vers"] == version), None)
     if entry is None:
         fail(f"epaint {version} is not on crates.io")
     url = f"https://static.crates.io/crates/epaint/epaint-{version}.crate"
-    with urllib.request.urlopen(url, timeout=120) as r:
-        data = r.read()
+    data = download(url, 120)
     if hashlib.sha256(data).hexdigest() != entry["cksum"]:
         fail(f"checksum mismatch for {url}")
     prefix = f"epaint-{version}/"

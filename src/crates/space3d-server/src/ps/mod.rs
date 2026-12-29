@@ -637,6 +637,12 @@ impl FleetHub {
         self.unregistered_since.len()
     }
 
+    /// Links over the internal WS endpoint that are open. A closed link is gone from this count only once what it sent,
+    /// and that it closed, is queued for the next [`PlayerServicePlugin`] tick.
+    pub fn ws_links(&self) -> usize {
+        self.ws.as_ref().map_or(0, WsServer::client_count)
+    }
+
     /// Attach another in-process game server (tests and embedders running several game
     /// servers next to one player service).
     pub fn add_local(&mut self, peer: InProcessFleetPeer) {

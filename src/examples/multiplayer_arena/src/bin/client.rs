@@ -8,6 +8,8 @@
 //! client --server ws://127.0.0.1:7777/play --name bob
 //! # headless bot for tests and smoke runs; exits after 10 s with code 0 if it was connected:
 //! client --headless --bot --ps http://127.0.0.1:7777 --name bot-1 --seconds 10
+//! # the same for a test that watches it: says what it sees, and exits when its standard input ends:
+//! client --headless --bot --watched --ps http://127.0.0.1:7777 --name bot-1
 //! ```
 //!
 //! `client --help` prints the options. An option the client does not know, or one without its
@@ -38,18 +40,19 @@ use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServic
 use space3d_replication::{Controlled, NetEntity};
 use space3d_tasks::Task;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// What `--help` prints.
 #[cfg(not(target_arch = "wasm32"))]
 const USAGE: &str = "\
-usage: client [--ps URL | --server WS_URL] [--name NAME] [--headless] [--bot] [--frames N] [--seconds S]
+usage: client [--ps URL | --server WS_URL] [--name NAME] [--headless] [--bot] [--watched] [--frames N] [--seconds S]
 
   --ps URL        player service (guest login, quick play, signed join ticket)
   --server URL    a dev game server's /play URL (default ws://127.0.0.1:7777/play; ignored with --ps)
   --name NAME     display name (default player)
   --headless      no window and no renderer
   --bot           play by wandering (tests, smoke runs)
+  --watched       for a test: say what it sees when that changes, and exit when standard input ends
   --frames N      exit after N frames (also SPACE3D_EXIT_AFTER_FRAMES)
   --seconds S     exit after S seconds (also SPACE3D_EXIT_AFTER_SECS)
   -h, --help      this text";
@@ -74,6 +77,7 @@ struct Options {
     name: String,
     bot: bool,
     headless: bool,
+    watched: bool,
     frames: Option<u64>,
     seconds: Option<f64>,
 }
@@ -86,6 +90,7 @@ impl Default for Options {
             name: "player".into(),
             bot: false,
             headless: false,
+            watched: false,
             frames: std::env::var("SPACE3D_EXIT_AFTER_FRAMES")
                 .ok()
                 .and_then(|v| v.parse().ok()),
@@ -121,6 +126,7 @@ impl Options {
             }
             ("bot", v) => self.bot = v.is_none_or(|v| v != "0"),
             ("headless", v) => self.headless = v.is_none_or(|v| v != "0"),
+            ("watched", v) => self.watched = v.is_none_or(|v| v != "0"),
             (option @ ("server" | "ps" | "name" | "frames" | "seconds"), None) => {
                 return Err(format!("--{option} needs a value"));
             }
@@ -144,7 +150,7 @@ impl Options {
                 return Err(format!("unexpected argument {a:?}"));
             };
             let value = match key {
-                "bot" | "headless" => None,
+                "bot" | "headless" | "watched" => None,
                 _ => args.next(),
             };
             o.apply(key, value)?;
@@ -247,8 +253,26 @@ fn main() {
     app.add_system_named(Stage::PreUpdate, "arena::online", online_flow);
     app.add_system_named(Stage::Update, "arena::log", log_events());
 
+    // `--watched`: the run ends when its standard input does (a web page has none).
+    let released = Arc::new(AtomicBool::new(false));
+    if options.watched {
+        app.add_system_named(Stage::Last, "arena::sees", report());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let released = released.clone();
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+                released.store(true, Ordering::Release);
+            });
+        }
+    }
+
     let code = Arc::new(AtomicU8::new(0));
-    app.add_system_named(Stage::Last, "arena::exit", exit_when_done(&options, code.clone()));
+    app.add_system_named(
+        Stage::Last,
+        "arena::exit",
+        exit_when_done(&options, released, code.clone()),
+    );
     app.run();
     #[cfg(not(target_arch = "wasm32"))]
     std::process::exit(i32::from(code.load(Ordering::Acquire)));
@@ -611,14 +635,40 @@ fn cube_count(world: &World) -> usize {
     world.query::<(&CubeColor, &NetEntity)>().iter().count()
 }
 
-/// Last: exit after `--frames` / `--seconds` (or on `AppExit` from Esc / window close) with a
+/// `--watched`: print, whenever one of them changes, whether the client is connected, how many cubes it sees and how
+/// often it has connected (a move to another game server connects it again).
+fn report() -> impl FnMut(&mut SystemCtx) + Send + 'static {
+    let (mut said, mut connects) = (None::<(bool, usize, u32)>, 0u32);
+    move |ctx| {
+        let connected = ctx.resources.expect::<NetClient>().is_connected();
+        if connected && !matches!(said, Some((true, ..))) {
+            connects += 1;
+        }
+        let now = (connected, cube_count(ctx.world), connects);
+        if said != Some(now) {
+            println!(
+                "multiplayer_arena client: sees connected={connected} cubes={} connects={connects}",
+                now.1
+            );
+            said = Some(now);
+        }
+    }
+}
+
+/// Last: exit after `--frames` / `--seconds`, once `released` (or on `AppExit` from Esc / window close) with a
 /// one-line summary; a bot that is not connected at the end exits with code 1.
-fn exit_when_done(options: &Options, code: Arc<AtomicU8>) -> impl FnMut(&mut SystemCtx) + Send + 'static {
+fn exit_when_done(
+    options: &Options,
+    released: Arc<AtomicBool>,
+    code: Arc<AtomicU8>,
+) -> impl FnMut(&mut SystemCtx) + Send + 'static {
     let (frames, seconds, bot) = (options.frames, options.seconds, options.bot);
     let mut exit_reader = EventReader::default();
     move |ctx| {
         let time = ctx.time();
-        let limit = frames.is_some_and(|f| time.frame >= f) || seconds.is_some_and(|s| time.elapsed_secs() >= s);
+        let limit = released.load(Ordering::Acquire)
+            || frames.is_some_and(|f| time.frame >= f)
+            || seconds.is_some_and(|s| time.elapsed_secs() >= s);
         let requested = exit_reader.read(ctx.resources.expect::<Events<AppExit>>()).count() > 0;
         if !limit && !requested {
             return;

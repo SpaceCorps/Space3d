@@ -367,7 +367,8 @@ fn client_sender_works_without_the_client_table() {
     assert!(sender.is_connected());
     sender.send(vec![7u8, 8]).unwrap();
     wait_until("delivered", || conn.drain().contains(&Message::Binary(vec![7, 8])));
-    assert_eq!(sender.backlog_bytes(), 0);
+    // The server's task takes the message off the count once it has written it, which the client can see first.
+    wait_until("backlog drained", || sender.backlog_bytes() == 0);
     sender.close_with(1008, "bye");
     assert!(!sender.is_connected(), "closing at once (no send after a queued close)");
     wait_until("closed", || conn.is_closed() && ws.client_count() == 0);

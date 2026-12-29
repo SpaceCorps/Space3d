@@ -1,7 +1,7 @@
 //! Models: what an entity looks like before, during and after loading.
 
 use crate::files::{GREEN, RED, WITH_PICTURE, glb, obj};
-use crate::game::{Folder, all_parts, bounds, file, game, logged, material, model, parts, settle};
+use crate::game::{Folder, Gate, all_parts, bounds, file, game, logged, material, model, parts, settle};
 use space3d_assets::{AssetServer, AssetsPlugin};
 use space3d_core::glam::{Vec3, Vec4};
 use space3d_core::{App, GlobalTransform, Parent, Stage, Transform};
@@ -9,15 +9,14 @@ use space3d_level::{MeshSource, RuntimeOnly, load_level, register_level_componen
 use space3d_level_assets::{FileState, LevelAssets, LevelAssetsPlugin};
 use space3d_render::{Material, Mesh3d, RenderAssets, Visibility};
 use space3d_scene::{ComponentRegistry, WorldSnapshot};
-use std::time::Duration;
 
 const GRAY: Vec4 = Vec4::new(0.8, 0.8, 0.8, 1.0);
 
 #[test]
 fn a_model_shows_with_its_materials_once_it_is_there() {
-    let folder = Folder::default()
-        .with("models/two.glb", glb(5.0))
-        .slow(Duration::from_millis(60));
+    // The file is read once the frames below have shown that nothing is there before it is.
+    let gate = Gate::default();
+    let folder = Folder::default().with("models/two.glb", glb(5.0)).held(gate.clone());
     let mut app = game(folder);
     let e = app
         .world
@@ -30,6 +29,7 @@ fn a_model_shows_with_its_materials_once_it_is_there() {
         let files = app.resources.expect::<LevelAssets>();
         assert_eq!(files.state("assets/models/two.glb"), Some(FileState::Loading));
     }
+    gate.open();
     settle(&mut app);
     let files = app.resources.expect::<LevelAssets>();
     assert_eq!(files.state("models/two.glb"), Some(FileState::Ready));

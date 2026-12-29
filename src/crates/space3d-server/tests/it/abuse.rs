@@ -42,11 +42,7 @@ fn start(role: Role, admin_tokens: &[&str], edit: impl FnOnce(&mut ServerConfig)
         server_id: "abuse-1".into(),
         ..Default::default()
     };
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = common::free_port();
     c.player_service.bind = format!("127.0.0.1:{port}").parse().unwrap();
     c.game.bind = c.player_service.bind;
     c.game.public_url = format!("ws://127.0.0.1:{port}/play");
@@ -145,7 +141,8 @@ fn idle_slow_and_excess_sockets_are_closed() {
 #[test]
 fn every_forwarded_for_line_counts() {
     let node = start(Role::PlayerService, &["admin-token-0123456789"], |c| {
-        c.player_service.http_rps_per_ip = 2;
+        // 1 a second with a burst of 2: the 30 requests may take up to 8 s and at least 20 are still refused.
+        c.player_service.http_rps_per_ip = 1;
         c.security.trusted_proxies = vec!["127.0.0.1/32".into()];
     });
     let mut limited = 0;

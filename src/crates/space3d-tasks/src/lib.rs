@@ -16,7 +16,12 @@
 //! app.resources.expect_mut::<AsyncQueue>().spawn_then(async { 21 * 2 }, |ctx, v| {
 //!     ctx.resources.insert(v);
 //! });
-//! for _ in 0..100 { app.step_ticks(1); if app.resources.contains::<i32>() { break } std::thread::sleep(std::time::Duration::from_millis(1)); }
+//! // The callback runs a few frames later, once the background runtime has run the future.
+//! let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+//! while !app.resources.contains::<i32>() && std::time::Instant::now() < deadline {
+//!     app.step_ticks(1);
+//!     std::thread::sleep(std::time::Duration::from_millis(1));
+//! }
 //! assert_eq!(*app.resources.expect::<i32>(), 42);
 //! ```
 
@@ -256,13 +261,21 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// Ends when the test lets it, so that no stall of the test's thread can end it too early. (After 30 s it ends by
+    /// itself: whatever waits for it then fails the test instead of hanging it.)
+    async fn held(released: oneshot::Receiver<()>) {
+        let _ = tokio::time::timeout(Duration::from_secs(30), released).await;
+    }
+
     #[test]
     fn poll_is_non_blocking() {
+        let (release, released) = oneshot::channel();
         let mut t = spawn(async {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            held(released).await;
             7
         });
         assert_eq!(t.poll(), None);
+        release.send(()).unwrap();
         assert_eq!(t.block(), Some(7));
     }
 
@@ -270,19 +283,25 @@ mod tests {
     fn engine_keeps_ticking_while_task_runs() {
         let mut app = App::new();
         app.add_plugin(TasksPlugin);
+        let (release, released) = oneshot::channel();
         app.resources.expect_mut::<AsyncQueue>().spawn_then(
             async {
-                tokio::time::sleep(Duration::from_millis(30)).await;
+                held(released).await;
                 "done"
             },
             |ctx, v: &'static str| {
                 ctx.resources.insert(v);
             },
         );
+        let mut release = Some(release);
         let mut frames = 0;
         while !app.resources.contains::<&'static str>() {
             app.step_ticks(1);
             frames += 1;
+            // Three frames with the task pending.
+            if frames == 3 {
+                release.take().unwrap().send(()).unwrap();
+            }
             std::thread::sleep(Duration::from_millis(1));
             assert!(frames < 10_000);
         }

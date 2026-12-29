@@ -59,7 +59,9 @@ fn scans_folders_first_sorted_and_skips_hidden() {
 
 /// Run the browser in a headless egui context until `done`.
 fn run_browser(ctx: &egui::Context, b: &mut AssetBrowser, mut done: impl FnMut(&AssetBrowser) -> bool) {
-    for _ in 0..1000 {
+    // A time limit, not a count of frames: a file job can take seconds on a loaded machine.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0))),
             ..Default::default()

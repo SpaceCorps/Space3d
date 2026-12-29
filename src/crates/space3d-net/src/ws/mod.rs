@@ -484,12 +484,20 @@ impl Driver {
         let _ = self.events.try_send(e);
     }
 
+    /// Set the state and queue the event that tells of it under the state's lock, so that whoever sees the new state
+    /// finds the event queued. (The event channel is unbounded: sending does not wait.)
+    fn publish(&self, s: WsState, e: WsEventKind) {
+        let mut state = self.state.lock();
+        *state = s;
+        self.emit(e);
+    }
+
     fn finish(&self, reason: String) {
-        self.set_state(WsState::Closed(reason.clone()));
-        self.emit(WsEventKind::Closed {
-            reason,
+        let event = WsEventKind::Closed {
+            reason: reason.clone(),
             reconnecting: false,
-        });
+        };
+        self.publish(WsState::Closed(reason), event);
     }
 
     async fn run(self) {
@@ -506,8 +514,7 @@ impl Driver {
                 rt::Race::Done(Ok(Err(e))) => (e, false),
                 rt::Race::Done(Ok(Ok(mut sock))) => {
                     attempt = 0;
-                    self.set_state(WsState::Open);
-                    self.emit(WsEventKind::Opened);
+                    self.publish(WsState::Open, WsEventKind::Opened);
                     match self.pump(&mut sock).await {
                         PumpEnd::ClosedByClient => {
                             sock.close().await;

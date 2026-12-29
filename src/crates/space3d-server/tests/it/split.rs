@@ -15,8 +15,8 @@ use space3d_replication::services::{DeviceCredentials, PlayerServiceClient};
 use space3d_server::config::{Role, ServerConfig};
 use space3d_server::gs::GameServerHandle;
 use space3d_server::health::HealthState;
-use space3d_server::ps::PlayerServiceHandle;
 use space3d_server::ps::fleet::ServerState;
+use space3d_server::ps::{FleetHub, PlayerServiceHandle};
 use space3d_server::security::Secrets;
 use space3d_server::{AdminHandle, BuildOptions, ServerMain};
 use std::time::{Duration, Instant};
@@ -69,11 +69,7 @@ fn player_service(dir: &std::path::Path) -> App {
 }
 
 fn game_server(dir: &std::path::Path, id: &str, ps_url: &str) -> App {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = common::free_port();
     let mut c = base(dir, Role::GameServer, id);
     c.game.bind = format!("127.0.0.1:{port}").parse().unwrap();
     c.game.public_url = format!("ws://127.0.0.1:{port}/play");
@@ -233,7 +229,10 @@ fn split_processes_register_play_checkpoint_lose_a_server_and_restore_elsewhere(
     w.gss.push(game_server(gs2_dir.path(), "gs-2", &ps_url));
     let fleet_ok = w.pump_until(Duration::from_secs(15), |w| {
         let fleet = handle.service.fleet.lock();
-        registered(&w.gss[0]) && fleet.server("gs-1").is_none_or(|s| s.state == ServerState::Dead)
+        // gs-2 alive too: a stall of the test's thread can let its 2 s lease run out, until its next heartbeat.
+        registered(&w.gss[0])
+            && fleet.server("gs-2").is_some_and(|s| s.state == ServerState::Ready)
+            && fleet.server("gs-1").is_none_or(|s| s.state == ServerState::Dead)
     });
     assert!(fleet_ok, "gs-1 lease expired and gs-2 registered");
 
@@ -330,12 +329,13 @@ fn a_deregister_sent_right_before_the_fleet_link_closes_is_handled() {
     )
     .unwrap();
     link.close();
+    // Until the player service's end of the link has closed, so that both wait for its next tick. (The game server's end
+    // alone does not say so: it gives up waiting for the answer to its close after a second.)
     let end = Instant::now() + Duration::from_secs(10);
-    while !link.is_closed() {
+    while !link.is_closed() || ps.resources.expect::<FleetHub>().ws_links() > 0 {
         assert!(Instant::now() < end, "closed");
         std::thread::sleep(Duration::from_millis(5));
     }
-    std::thread::sleep(Duration::from_millis(200));
     ps.update(Duration::from_millis(100));
     // Deregistered: dead at once, and forgotten (it hosted no rooms) — long before its lease
     // (2 s) could have run out.

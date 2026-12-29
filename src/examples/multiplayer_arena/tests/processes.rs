@@ -17,22 +17,16 @@
 
 mod common;
 
-use common::{Proc, Server, bot, free_port, http_get, server_cmd, wait_ready};
+use common::{PortTaken, Proc, Server, bot, free_port, http_get, on_free_ports, server_cmd, wait_ready};
 use std::time::{Duration, Instant};
 
 #[test]
 fn server_and_two_headless_bot_clients_over_localhost() {
     let mut server = Server::start(&[]);
     let ps = format!("http://127.0.0.1:{}", server.port);
-    let mut bots = [bot("bot-1", &ps, 4), bot("bot-2", &ps, 4)];
-    for bot in &mut bots {
-        let status = bot.wait(Duration::from_secs(20)).expect("client exits on its own");
-        let out = bot.output();
-        assert!(status.success(), "client failed ({status}):\n{out}");
-        assert!(out.contains("state=Connected"), "{out}");
-        assert!(out.contains("cubes=2"), "both bots see both cubes: {out}");
-        bot.assert_no_errors();
-    }
+    let mut bots = [bot("bot-1", &ps), bot("bot-2", &ps)];
+    // Both bots see both cubes.
+    assert_bots_play_on(&mut bots, &[1, 1], 2);
 
     // Graceful shutdown: SIGTERM → drain (3 s in the dev config) → exit 0.
     let status = server.stop();
@@ -144,6 +138,10 @@ struct Split {
 impl Split {
     /// Start every process, `extra_env` set on each, and wait until all are ready.
     fn start(extra_env: &[(&str, &str)]) -> Self {
+        on_free_ports(|| Self::try_start(extra_env))
+    }
+
+    fn try_start(extra_env: &[(&str, &str)]) -> Result<Self, PortTaken> {
         let dir = tempfile::tempdir().unwrap();
         let queues = r#"[{ name = "arena", mode = "arena", teams = 1, team_size = 16, min_players = 1, max_wait = "5s", backfill = true, params = { persistent = "true" } }]"#;
         let fleet_token = "process-test-fleet-token-0123456789";
@@ -165,7 +163,7 @@ impl Split {
             .env("SPACE3D__ADMIN__BIND", format!("127.0.0.1:{ps_admin}"));
         common(&mut cmd);
         let mut ps = Proc::spawn("player-service", cmd);
-        wait_ready(&mut ps, ps_admin, "player service");
+        wait_ready(&mut ps, ps_admin, "player service")?;
         let mut game_servers: Vec<GameServer> = ["gs-1", "gs-2"]
             .into_iter()
             .map(|id| {
@@ -192,14 +190,14 @@ impl Split {
             })
             .collect();
         for gs in &mut game_servers {
-            wait_ready(&mut gs.proc, gs.admin, "game server");
+            wait_ready(&mut gs.proc, gs.admin, "game server")?;
         }
-        Self {
+        Ok(Self {
             ps,
             ps_url: format!("http://127.0.0.1:{ps_port}"),
             game_servers,
             _dir: dir,
-        }
+        })
     }
 
     /// Wait until one room holds `players`: `(index of its game server, room id)`.
@@ -235,17 +233,35 @@ impl Split {
     }
 }
 
-/// Each bot exits 0 on its own, connected, seeing `cubes` cubes, with no error logged.
-fn assert_bots_play_on(bots: &mut [Proc], cubes: usize) {
+/// Wait until every bot is connected and sees `cubes` cubes, `bots[i]` having connected at least `connects[i]` times
+/// (a room that moves to another game server connects its players again).
+fn wait_until_see(bots: &[Proc], connects: &[u32], cubes: usize) {
+    let end = Instant::now() + Duration::from_secs(30);
+    let sees = |(bot, &times): (&Proc, &u32)| {
+        bot.sees()
+            .is_some_and(|(connected, seen, had)| connected && seen == cubes && had >= times)
+    };
+    while !bots.iter().zip(connects).all(sees) {
+        assert!(
+            Instant::now() < end,
+            "not every bot sees {cubes} cubes after connecting {connects:?} times:\n{}",
+            bots.iter().map(Proc::output).collect::<Vec<_>>().join("---\n")
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Once [`wait_until_see`] holds, the bots are released: each exits 0, connected, with no error logged.
+fn assert_bots_play_on(bots: &mut [Proc], connects: &[u32], cubes: usize) {
+    wait_until_see(bots, connects, cubes);
+    for bot in bots.iter_mut() {
+        bot.release();
+    }
     for bot in bots {
-        let status = bot.wait(Duration::from_secs(30)).expect("client exits on its own");
+        let status = bot.wait(Duration::from_secs(30)).expect("a released client exits");
         let out = bot.output();
         assert!(status.success(), "client failed ({status}):\n{out}");
         assert!(out.contains("state=Connected"), "{out}");
-        assert!(
-            out.contains(&format!("cubes={cubes} ")),
-            "every bot sees {cubes} cubes: {out}"
-        );
         bot.assert_no_errors();
     }
 }
@@ -261,9 +277,10 @@ fn assert_bots_play_on(bots: &mut [Proc], cubes: usize) {
 #[test]
 fn a_draining_game_server_hands_its_persistent_room_to_another_over_real_processes() {
     let mut split = Split::start(&[]);
-    let mut bots = [bot("bot-1", &split.ps_url, 10), bot("bot-2", &split.ps_url, 10)];
+    let mut bots = [bot("bot-1", &split.ps_url), bot("bot-2", &split.ps_url)];
     let (host, room) = split.room_with(2);
     // Let them play a moment, then drain the hosting game server (SIGTERM).
+    wait_until_see(&bots, &[1, 1], 2);
     std::thread::sleep(Duration::from_millis(500));
     let other = 1 - host;
     split.game_servers[host].proc.term();
@@ -282,7 +299,7 @@ fn a_draining_game_server_hands_its_persistent_room_to_another_over_real_process
             .contains(&(room.clone(), 2))
             .then_some(())
     });
-    assert_bots_play_on(&mut bots, 2);
+    assert_bots_play_on(&mut bots, &[2, 2], 2);
     split.stop(&[other]);
     split.assert_no_errors();
     let ps_out = split.ps.output();
@@ -314,15 +331,16 @@ fn a_draining_game_server_hands_its_persistent_room_to_another_over_real_process
 #[test]
 fn players_who_quick_play_during_a_handoff_join_the_moved_room_over_real_processes() {
     let mut split = Split::start(&[]);
-    let mut bots = vec![bot("bot-1", &split.ps_url, 10), bot("bot-2", &split.ps_url, 10)];
+    let mut bots = vec![bot("bot-1", &split.ps_url), bot("bot-2", &split.ps_url)];
     let (host, room) = split.room_with(2);
+    wait_until_see(&bots, &[1, 1], 2);
     std::thread::sleep(Duration::from_millis(300));
     let other = 1 - host;
     split.game_servers[host].proc.term();
     // Quick plays in the handoff window: one at once, one while the room freezes and moves.
-    bots.push(bot("bot-3", &split.ps_url, 9));
+    bots.push(bot("bot-3", &split.ps_url));
     std::thread::sleep(Duration::from_millis(250));
-    bots.push(bot("bot-4", &split.ps_url, 9));
+    bots.push(bot("bot-4", &split.ps_url));
     let status = split.game_servers[host]
         .proc
         .wait(Duration::from_secs(20))
@@ -332,7 +350,7 @@ fn players_who_quick_play_during_a_handoff_join_the_moved_room_over_real_process
         "drained game server exit {status}:\n{}",
         split.game_servers[host].proc.output()
     );
-    // Observed while the bots are in it (they leave on their own a few seconds later): the
+    // Observed while the bots are in it (they stay until they are released below): the
     // game server's whole room list at the moment all four are in the moved world.
     let listed = wait_for("the world restored with all four bots", Duration::from_secs(15), || {
         let listed = rooms(split.game_servers[other].admin);
@@ -343,7 +361,7 @@ fn players_who_quick_play_during_a_handoff_join_the_moved_room_over_real_process
         vec![(room.clone(), 4)],
         "one world, not a second copy next to it"
     );
-    assert_bots_play_on(&mut bots, 4);
+    assert_bots_play_on(&mut bots, &[2, 2, 1, 1], 4);
     // Still that one world once they left (by id: its player count drops as they go).
     let ids: Vec<String> = rooms(split.game_servers[other].admin)
         .into_iter()
@@ -364,8 +382,9 @@ fn players_who_quick_play_during_a_handoff_join_the_moved_room_over_real_process
 #[test]
 fn a_crashed_game_server_s_room_is_back_about_a_lease_later_over_real_processes() {
     let mut split = Split::start(&[("SPACE3D__FLEET__LEASE_TTL", "4s"), ("SPACE3D__FLEET__HEARTBEAT", "1s")]);
-    let mut bots = [bot("bot-1", &split.ps_url, 14), bot("bot-2", &split.ps_url, 14)];
+    let mut bots = [bot("bot-1", &split.ps_url), bot("bot-2", &split.ps_url)];
     let (host, room) = split.room_with(2);
+    wait_until_see(&bots, &[1, 1], 2);
     // Let the room store a checkpoint with both players, then crash its game server.
     std::thread::sleep(Duration::from_millis(1_000));
     let other = 1 - host;
@@ -385,7 +404,7 @@ fn a_crashed_game_server_s_room_is_back_about_a_lease_later_over_real_processes(
     // reconnect schedule ~57 s.
     let took = crashed.elapsed();
     assert!(took < Duration::from_secs(12), "room back {took:?} after the crash");
-    assert_bots_play_on(&mut bots, 2);
+    assert_bots_play_on(&mut bots, &[2, 2], 2);
     split.stop(&[other]);
     split.assert_no_errors();
 }

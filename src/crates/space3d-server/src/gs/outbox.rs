@@ -295,7 +295,9 @@ mod tests {
     }
 
     fn pump_until(outbox: &mut Outbox, link: &FakeLink, n: usize) {
-        for _ in 0..500 {
+        // A time limit, not a count of polls: the writes to the file can take seconds on a loaded machine.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
             outbox.pump(link);
             if link.sent.lock().len() >= n {
                 return;

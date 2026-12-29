@@ -70,7 +70,8 @@ fn face_selection_drives_extrude() {
 }
 
 fn settle(e: &mut ModelEditor) {
-    for _ in 0..4000 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
         e.poll_io();
         if !e.is_busy() && !e.io_pending() {
             return;

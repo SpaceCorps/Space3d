@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use tokio::sync::Notify;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct Hello {
@@ -25,6 +26,9 @@ struct AddRes {
     sum: i32,
 }
 
+/// What `/slow` waits for: the test that asks for it says when to answer.
+static ANSWER_SLOW: Notify = Notify::const_new();
+
 fn test_server(dir: &Path) -> ServerHandle {
     let flaky = Arc::new(AtomicU32::new(0));
     HttpServer::new()
@@ -34,7 +38,7 @@ fn test_server(dir: &Path) -> ServerHandle {
         .route(
             "/slow",
             get(|| async {
-                tokio::time::sleep(Duration::from_millis(40)).await;
+                ANSWER_SLOW.notified().await;
                 "slow"
             }),
         )
@@ -106,7 +110,13 @@ fn get_then_resolves_while_engine_keeps_ticking() {
     assert_eq!(app.resources.expect::<Http>().pending_callbacks(), 1);
     let tick0 = app.resources.expect::<Time>().tick;
 
+    let mut asked = 0;
     let frames = pump_until(&mut app, "/slow response", |app| {
+        // Answer once three frames ran with the request in flight.
+        asked += 1;
+        if asked == 4 {
+            ANSWER_SLOW.notify_one();
+        }
         app.resources.expect::<Got>().0.is_some()
     });
 

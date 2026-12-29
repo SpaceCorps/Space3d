@@ -268,7 +268,9 @@ fn poll_prefab_jobs(sys: &mut SystemCtx, jobs: &mut AssetJobs) {
 /// Drive `app` frame by frame (with short sleeps for the background pool) until `done`.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn poll_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
-    for _ in 0..2000 {
+    // A time limit, not a count of frames: a file job can take seconds on a loaded machine.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
         app.update(std::time::Duration::from_secs_f64(1.0 / 60.0));
         if done(app) {
             return;

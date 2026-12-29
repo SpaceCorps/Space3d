@@ -3,8 +3,8 @@
 // newest iOS runtime, on a Mac with Xcode: installed and started, until C# says in its log that it ticks, then says it
 // again, and a picture of the screen shows the game: the orange of the ball and the crates, and the red of the gate. The
 // app's output, the system's log of the app, the picture and any crash report go to artifacts/pictures. When the
-// simulator does not come up or take the app, one more is tried, which GitHub's runners need now and then
-// (actions/runner-images#15374).
+// simulator does not come up or take the app, or hangs while the picture is taken, one more is tried, which GitHub's
+// runners need now and then (actions/runner-images#15374). What the app does wrong is not tried again.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -80,6 +80,21 @@ function discard() {
     }
   }
   device = undefined;
+}
+
+/**
+ * Away with the simulator. A runner gets a new CoreSimulator too: when it hangs, shutdown and delete hang with it.
+ * Elsewhere it is left alone, for other simulators may be running.
+ */
+function reset() {
+  if (process.env.CI) {
+    try {
+      execFileSync("killall", ["-9", "com.apple.CoreSimulator.CoreSimulatorService"], { timeout: 60_000 });
+    } catch (failed) {
+      console.error(`killall: ${failed.message}`);
+    }
+  }
+  discard();
 }
 
 const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
@@ -164,10 +179,21 @@ function share({ width, height, step, size, data }, colour) {
 const orange = (r, g, b) => r > 200 && g > 80 && g < 210 && b < 135 && r - b > 100;
 const gate = (r, g, b) => r > 80 && g < r * 0.4 && b < r * 0.55;
 
+/** How many screenshots in a row simctl did not finish. */
+let hangs = 0;
+
 /** A picture of the screen, kept as ios.png, and whether the game is on it. */
 function picture() {
   const file = path.join(pictures, "ios.png");
-  simctl(120, ["io", device, "screenshot", "--type=png", ...display, file]);
+  try {
+    simctl(60, ["io", device, "screenshot", "--type=png", ...display, file]);
+  } catch (failed) {
+    // A screenshot of the simulator hangs now and then: ask again, and give the simulator up when it hangs twice.
+    if (failed.code !== "ETIMEDOUT" || ++hangs === 2) throw failed;
+    console.error(`no screenshot: ${failed.message}`);
+    return false;
+  }
+  hangs = 0;
   const shot = pixels(readFileSync(file));
   const [oranges, gates] = [share(shot, orange), share(shot, gate)];
   const percent = (part) => `${(part * 100).toFixed(2)} %`;
@@ -175,18 +201,8 @@ function picture() {
   return oranges > 0.001 && gates > 0.001;
 }
 
-for (let attempt = 1; ; attempt++) {
-  try {
-    boot();
-    start();
-    break;
-  } catch (failed) {
-    console.error(`attempt ${attempt}: ${failed.message}`);
-    if (attempt === 2) fail("the simulator did not start the app");
-    discard();
-  }
-}
-try {
+/** Waits until C# ticks, ticks again, and the game is on the screen. */
+async function play() {
   await until("tick of C# in the log", 300, () => {
     if (!alive()) fail("the app ended");
     return ticks() > 0;
@@ -202,8 +218,24 @@ try {
     return picture();
   });
   console.log(`C# ticks in the log: ${first}, and then up to ${ticks()}`);
-} catch (failed) {
-  fail(failed.stack);
+}
+
+for (let attempt = 1; ; attempt++) {
+  let launched = false;
+  hangs = 0;
+  try {
+    boot();
+    start();
+    launched = true;
+    await play();
+    break;
+  } catch (failed) {
+    console.error(`attempt ${attempt}: ${failed.message}`);
+    // Once the app runs, only a hang of simctl is the simulator's doing: another error ends the run.
+    if (launched && failed.code !== "ETIMEDOUT") fail(failed.stack);
+    if (attempt === 2) fail(launched ? "the simulator hung" : "the simulator did not start the app");
+    reset();
+  }
 }
 if (/space3d: (the game stopped|.*Exception)/.test(output())) fail("the game did not play on");
 keep();

@@ -107,9 +107,11 @@ try {
   await chrome.shot(path.join(pictures, "5-score.png"));
 
   await press(["ArrowRight"]);
-  await until("falling", (now) => now.ball.at[1] < -3);
-  await chrome.shot(path.join(pictures, "6-falls.png"));
+  await until("falling", (now) => now.ball.at[1] < -0.5);
+  // The key goes up before the picture, which takes its time: the game puts a fallen ball back at the start, and a
+  // key that is still down would roll it away again.
   await press([]);
+  await chrome.shot(path.join(pictures, "6-falls.png"));
   const back = await until("back", (now) => now.ball.at[1] > 0.4 && Math.abs(now.ball.at[0]) < 1);
   console.log(`falls off and is back at ${back.ball.at.map((v) => v.toFixed(2))}`);
 } catch (error) {
