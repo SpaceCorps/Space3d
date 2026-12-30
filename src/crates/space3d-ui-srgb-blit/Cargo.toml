@@ -1,0 +1,12 @@
+[package]
+name = "space3d-ui-srgb-blit"
+description = "Space3d ui: draws an sRGB texture's bytes into a linear one, where the GPU cannot copy them (WebGL2, GLES)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+space3d-pipeline-cache.workspace = true
+wgpu.workspace = true
