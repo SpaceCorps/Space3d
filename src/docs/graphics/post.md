@@ -317,10 +317,27 @@ over the composite alone at 1080p (the M1 record in `src/docs/performance.md`; a
 here said 0.10 ms, measured on a machine busy with other builds). That is 11 render passes at
 roughly 14 µs of wgpu/Metal pass overhead each (the renderer's own work per pass is a few map
 lookups and allocates nothing); FXAA adds one more pass, about 0.01 ms. It is above the spec's
-§4.4 line "post ≤ 0.05 ms" of the Battle CPU budget: **not met**. A compute chain (one compute
-pass of dependent dispatches on class A backends, the render-pass chain kept for WebGL2) would
-cut the CPU, the GPU pass overhead and the per-pass driver memory, and is the planned follow-up
-(not in M2).
+§4.4 line "post ≤ 0.05 ms" of the Battle CPU budget: **not met**.
+
+The High and Ultra chains now record all downsamples in one compute pass on
+discrete Vulkan adapters with compact HDR storage and at least seven active
+levels. The 1080p High chain records seven render passes and six dispatches in
+one compute pass. Each dispatch reads the previous mip and writes the next,
+using the same 13 taps as the fragment shader. The prefilter, optional resample
+and upsample blend still use render passes. The storage flag adds no extra
+chain texture. Other adapters, shorter chains, full-precision targets and the
+no-compute override keep the render path. As for auto exposure, compute work
+is counted in `compute_passes` and `compute_dispatches`, separate from
+`post_passes`.
+
+To compare, run `cargo test --locked --release -p space3d-render-post --lib
+bloom_high_recording -- --ignored --nocapture --test-threads=1` on an idle
+discrete Vulkan device with timestamps. The test warms both paths, then
+interleaves 500 samples of each in ABBA order. Each sample covers one
+1920 × 1080 High chain. CPU time includes recording and encoder finish,
+excluding queue submission. GPU timestamps span prefilter through final
+upsample. The separate `bloom_high_downsamples_match_render_passes` test
+compares the packed HDR output for bright points, borders and odd sizes.
 
 ### Small views: UI previews and thumbnails
 

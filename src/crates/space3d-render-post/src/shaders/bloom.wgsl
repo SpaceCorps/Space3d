@@ -229,7 +229,11 @@ fn fs_resample(in: FullscreenOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_down(in: FullscreenOut) -> @location(0) vec4<f32> {
-    let t = taps13(in.uv, false);
+    return bloom_down(in.uv);
+}
+
+fn bloom_down(uv: vec2<f32>) -> vec4<f32> {
+    let t = taps13(uv, false);
     let c = t.e * 0.125 + (t.a + t.c + t.g + t.i) * 0.03125 + (t.b + t.d + t.f + t.h) * 0.0625
         + (t.j + t.k + t.l + t.m) * 0.125;
     return vec4<f32>(c, 1.0);

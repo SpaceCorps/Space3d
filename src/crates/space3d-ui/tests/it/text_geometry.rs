@@ -80,7 +80,7 @@ fn outlines_match_precolored_text_including_clipped_and_underlined_rows() {
 #[test]
 #[ignore = "CPU benchmark for text tessellation"]
 fn label_cpu() {
-    for (count, shadows) in [(200, false), (30, true), (200, true)] {
+    for (count, shadows) in [(200, false), (30, true), (100, true), (200, true)] {
         let input = labels(count, shadows, false, 1.0);
         let mut times = Vec::new();
         let mut vertices = 0;
@@ -161,7 +161,37 @@ fn reserving_runs_never_changes_mesh_boundaries_or_draw_order() {
             item.transform_after_tessellation = egui::emath::TSTransform::from_translation(vec2(1.25, 2.75));
         }
     }
-    let tess = || Tessellator::new(1.25, Default::default(), [2048, 1024], vec![]);
+    compare_with_individual_shapes(shapes, false);
+}
+
+#[test]
+fn label_runs_keep_transforms_culling_and_debug_rectangles() {
+    for debug in [false, true] {
+        let mut shapes = labels(40, true, false, 1.25);
+        // A transformed first label leaves a different local clip in the
+        // tessellator. Later transforms must also interrupt a borrowed run.
+        for i in [0, 29, 30, 93] {
+            shapes[i].transform_after_tessellation = egui::emath::TSTransform::from_translation(vec2(800.0, 0.0));
+        }
+        for item in &mut shapes[102..] {
+            item.clip_rect = Rect::from_min_max(pos2(480.0, 0.0), pos2(960.0, 90.0));
+        }
+        for i in [18, 123, 194] {
+            if let egui::Shape::Text(text) = &mut shapes[i].shape {
+                text.angle = 0.25;
+                text.underline = Stroke::new(1.0, Color32::RED);
+            }
+        }
+        compare_with_individual_shapes(shapes, debug);
+    }
+}
+
+fn compare_with_individual_shapes(shapes: Vec<ClippedShape>, debug_paint_text_rects: bool) {
+    let options = egui::epaint::TessellationOptions {
+        debug_paint_text_rects,
+        ..Default::default()
+    };
+    let tess = || Tessellator::new(1.25, options, [2048, 1024], vec![]);
     let mut slow = tess();
     let mut expected = Vec::new();
     for shape in shapes.iter().cloned() {

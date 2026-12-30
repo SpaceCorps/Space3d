@@ -89,6 +89,7 @@ space3d-gamepad = { path = "src/crates/space3d-gamepad" }
 space3d-platform = { path = "src/crates/space3d-platform" }
 space3d-ui-theme = { path = "src/crates/space3d-ui-theme" }
 space3d-ui-input = { path = "src/crates/space3d-ui-input" }
+space3d-ui-srgb-blit = { path = "src/crates/space3d-ui-srgb-blit" }
 space3d-ui = { path = "src/crates/space3d-ui" }
 space3d-editor-model = { path = "src/crates/space3d-editor-model" }
 space3d-editor-scene = { path = "src/crates/space3d-editor-scene" }

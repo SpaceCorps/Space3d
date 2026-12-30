@@ -93,6 +93,7 @@ mod textures;
 /// app.insert_resource(UiTheme::compact()); // the one-line opt-in
 /// ```
 pub use space3d_ui_theme as theme;
+pub use space3d_ui_theme::credits;
 mod title_bar;
 mod tool;
 mod tracing_setup;

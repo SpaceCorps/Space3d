@@ -77,8 +77,9 @@ impl PostState {
             let key = Key::Bloom(f);
             if !self.bloom.pipelines.contains_key(&f) && self.missing(key) {
                 let (layout, module) = (self.bloom.layout.clone(), self.bloom.module.clone());
+                let params = self.bloom.down_params(f).cloned();
                 self.queue(device, key, move |d| {
-                    let pipelines = bloom::BloomPipelines::new(d, &module, &layout, f);
+                    let pipelines = bloom::BloomPipelines::new(d, &module, &layout, f, params.as_ref());
                     Box::new(move |post| {
                         post.bloom.pipelines.entry(f).or_insert(pipelines);
                     })
