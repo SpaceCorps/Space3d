@@ -470,3 +470,32 @@ the theme is unchanged or absent; the console allocates as much per frame with 1
 `editor_windows_and_engine_tools_come_to_the_front_when_clicked`,
 `engine_tools_dock_inside_the_viewport` (at 1280 × 720 and 1920 × 1080, after resizes, and the
 whole screen with the editor hidden) and `rows_reuse_their_styles_frame_after_frame`.
+
+## Credits in Settings → About
+
+Call the roll each frame the menu is visible. Pass a click or the first frame of an ending to start it.
+It uses the game's egui context, runs offline and includes Space3D contributors automatically.
+
+```rust
+use space3d::ui::{credits::Roll, egui};
+
+fn about(ui: &mut egui::Ui) {
+    let start = ui.button("Credits").clicked();
+    let mut roll = Roll::new("Orbit", &[("Ada", "Level design")]);
+    roll.thanks = &[("Lee", "Playtesting")];
+    roll.show(ui.ctx(), start);
+}
+```
+
+Translate `roll.labels` with the game's own catalog. A game can supply a thank-you line and a borrowed
+slice of public display names in `roll.supporters`. Keep account and payment information out of the roll.
+Manual scrolling pauses playback. The controls allow resuming, replaying and closing. Escape closes it too.
+
+### Updating the roster
+
+Before a release, run `python src/scripts/check-credits.py` from a full checkout. Review new authors
+and co-authors against their merged work. Add the public name and a short description in
+`src/crates/space3d-ui-theme/src/credits.rs`, grouping aliases and identifying automated contributions.
+The check never publishes raw Git identities. Games pinned to a pre-credits binary SDK can copy that
+module and the engine's licence and notice, with the parent module importing `egui`. Refresh the copy
+when updating the SDK or replace it with `space3d::ui::credits` once the SDK exports the module.
