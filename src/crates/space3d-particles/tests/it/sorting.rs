@@ -230,36 +230,45 @@ fn gpu_sort_of_large_groups() {
     );
 }
 
-/// A skipped bind must still advance the sorted draw list in both views.
-/// Otherwise the next draw uses spawn order instead of the sorted stream.
+/// An unavailable texture is filtered before planning. Two transparent
+/// layers still draw before the discs, one sorted and one unsorted.
+/// Both views must select the discs' own sorted range after that gap.
 #[test]
-fn unavailable_texture_before_a_sorted_group() {
+fn interleaved_layers_before_a_sorted_group() {
     for backend in [ParticleBackend::Gpu, ParticleBackend::Cpu] {
         let mut images = Vec::new();
-        for missing in [false, true] {
+        for extra in [false, true] {
             let Some(mut app) = app_with(W, H, ParticleSettings { backend, ..settings() }) else {
                 return;
             };
             scene(&mut app, SortMode::ByDistance);
-            if missing {
+            if extra {
                 let assets = app.resources.expect_mut::<RenderAssets>();
                 let handle = assets.add_image(ImageData::filled(4, 4, [255; 4]));
                 assert!(assets.remove_texture(handle));
-                let mut layer = dot(Vec4::ONE, ParticleBlend::Alpha, 1.0);
-                layer.render.order = -1;
-                layer.render.sort = SortMode::ByDistance;
-                layer.render.shape = SpriteShape::Texture(space3d_particles::SpriteTexture::Handle(handle));
-                let fx = effect(&mut app, layer);
-                app.spawn_effect(fx, EffectSpawn::at(Vec3::ZERO).seed(42).keep());
+                for order in [-3, -2, -1] {
+                    let mut layer = dot(Vec4::ZERO, ParticleBlend::Alpha, 1.0);
+                    layer.render.order = order;
+                    layer.render.sort = if order == -1 {
+                        SortMode::ByEmitter
+                    } else {
+                        SortMode::ByDistance
+                    };
+                    if order == -3 {
+                        layer.render.shape = SpriteShape::Texture(space3d_particles::SpriteTexture::Handle(handle));
+                    }
+                    let fx = effect(&mut app, layer);
+                    app.spawn_effect(fx, EffectSpawn::at(Vec3::ZERO).seed(42).keep());
+                }
             }
             app.step_ticks(36);
             images.push(render(&mut app).pixels);
-            assert_eq!(stats(&app).draw_calls, if missing { 4 } else { 2 });
+            assert_eq!(stats(&app).draw_calls, if extra { 6 } else { 2 });
             assert_eq!(gpu_errors(&app), 0);
         }
         assert!(
             images[0] == images[1],
-            "{backend:?}: skipped texture changed the next layer"
+            "{backend:?}: interleaved layers changed the discs"
         );
     }
 }
