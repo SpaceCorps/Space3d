@@ -412,8 +412,9 @@ fn players_who_quick_play_during_a_handoff_join_the_moved_room_over_real_process
 /// crash.
 ///
 /// This test is about that question to the player service (the resume window's end has its own
-/// tests in `space3d-replication`), so it asserts that it was how the bots got back and does not
-/// time them against the other ways. A stopwatch cannot tell those apart on a loaded machine.
+/// tests in `space3d-replication`), so it asserts that it was how the bots got back. A stopwatch
+/// cannot tell the ways apart on a loaded machine: the time limit is wide, and only catches a
+/// recovery that has become many times slower.
 #[test]
 fn a_crashed_game_server_s_room_is_back_about_a_lease_later_over_real_processes() {
     // The resume window is longer than the wait below: however slow the machine, it cannot end first and send the
@@ -432,14 +433,25 @@ fn a_crashed_game_server_s_room_is_back_about_a_lease_later_over_real_processes(
     // Let the room store a checkpoint with both players, then crash its game server.
     std::thread::sleep(Duration::from_millis(1_000));
     let other = 1 - host;
+    // One connect more than each bot has now: one that a stall made it repeat before the crash is not the way back.
+    let again: Vec<u32> = bots
+        .iter()
+        .map(|bot| bot.sightings().last().map_or(0, |now| now.connects) + 1)
+        .collect();
+    let crashed = Instant::now();
     split.game_servers[host].proc.kill();
     split.game_servers[host]
         .proc
         .wait(Duration::from_secs(5))
         .expect("the killed game server is gone");
-    // Both connect a second time and see each other again: the lease (4 s, swept) plus at most one 2 s probe
-    // period, about 6 s.
-    assert_bots_play_on(&mut bots, &[2, 2], 2);
+    // Both connect again and see each other: the lease (4 s, swept) plus at most one 2 s probe period, about 6 s.
+    wait_until_see(&bots, &again, 2);
+    let took = crashed.elapsed();
+    assert!(
+        took < Duration::from_secs(30),
+        "the bots were back {took:?} after the crash"
+    );
+    assert_bots_play_on(&mut bots, &again, 2);
     // In the same room, on the other game server, with no second world next to it.
     assert_eq!(split.listed_rooms(), [(other, room)]);
     // Each bot asked while it was still reconnecting, and followed the answer.

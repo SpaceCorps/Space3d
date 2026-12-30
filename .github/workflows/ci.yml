@@ -116,9 +116,6 @@ jobs:
           # On its own, as nextest runs it (.config/nextest.toml): it holds a real server to a tick
           # time and a snapshot rate, which the tests beside it would share.
           cargo test --profile server -p space3d-server --test it -- e2e::load_test_smoke
-        env:
-          # As in the test jobs: shared runners are slower than the machine the gates come from.
-          SPACE3D_PERF_BUDGET_SCALE: "4"
 
   mobile:
     runs-on: macos-latest
