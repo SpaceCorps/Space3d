@@ -5,6 +5,10 @@ use egui::epaint::{
 };
 
 fn labels(count: usize, copies: bool, reference: bool, scale: f32) -> Vec<ClippedShape> {
+    label_batch(count, copies, reference, scale, false)
+}
+
+fn label_batch(count: usize, copies: bool, reference: bool, scale: f32, mixed: bool) -> Vec<ClippedShape> {
     let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
     let mut fonts = fonts.with_pixels_per_point(scale);
     let clip = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0));
@@ -15,7 +19,17 @@ fn labels(count: usize, copies: bool, reference: bool, scale: f32) -> Vec<Clippe
         let text = format!("[T] Pilot {i}");
         let at = pos2(3.37 + (i % 16) as f32 * 119.5, 6.24 + (i / 16) as f32 * 62.75);
         let alpha = if i % 4 == 0 { 0.63 } else { 1.0 };
-        let face = fonts.layout_no_wrap(text.clone(), font.clone(), Color32::LIGHT_BLUE);
+        let face = if mixed {
+            use egui::epaint::text::{LayoutJob, TextFormat};
+            let mut job = LayoutJob::default();
+            let (clan, name) = text.split_at("[T] ".len());
+            for (part, color) in [(clan, Color32::GOLD), (name, Color32::LIGHT_BLUE)] {
+                job.append(part, 0.0, TextFormat::simple(font.clone(), color));
+            }
+            fonts.layout_job(job)
+        } else {
+            fonts.layout_no_wrap(text.clone(), font.clone(), Color32::LIGHT_BLUE)
+        };
         if copies {
             let shadow = if reference {
                 fonts.layout_no_wrap(text, font, ink)
@@ -80,8 +94,12 @@ fn outlines_match_precolored_text_including_clipped_and_underlined_rows() {
 #[test]
 #[ignore = "CPU benchmark for text tessellation"]
 fn label_cpu() {
-    for (count, shadows) in [(200, false), (30, true), (100, true), (200, true)] {
-        let input = labels(count, shadows, false, 1.0);
+    let cases = [(200, false), (30, true), (100, true), (200, true)];
+    for (count, shadows, mixed) in [false, true]
+        .into_iter()
+        .flat_map(|mixed| cases.map(|(n, shadow)| (n, shadow, mixed)))
+    {
+        let input = label_batch(count, shadows, false, 1.0, mixed);
         let mut times = Vec::new();
         let mut vertices = 0;
         for i in 0..1100 {
@@ -97,7 +115,7 @@ fn label_cpu() {
         }
         times.sort_by(f64::total_cmp);
         eprintln!(
-            "{count} labels shadows={shadows} {vertices} vertices median {:.3} us p95 {:.3} us",
+            "{count} labels shadows={shadows} mixed={mixed} {vertices} vertices median {:.3} us p95 {:.3} us",
             times[500], times[949]
         );
     }
@@ -142,6 +160,41 @@ fn colored_glyphs_backgrounds_and_rotated_rows_keep_their_ink() {
             );
         }
         check(actual, draw(true));
+    }
+}
+
+#[test]
+fn foreground_resolves_fallback_and_opacity_without_losing_clan_colors() {
+    use egui::epaint::text::{LayoutJob, TextFormat};
+    let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+    let mut fonts = fonts.with_pixels_per_point(1.25);
+    let fallback = Color32::from_rgba_unmultiplied(15, 176, 140, 212);
+    for mixed in [false, true] {
+        let mut job = LayoutJob::default();
+        for (text, ink) in [
+            ("Pilot", Color32::PLACEHOLDER),
+            (" [tag]", if mixed { Color32::GOLD } else { Color32::PLACEHOLDER }),
+            (" 2", Color32::PLACEHOLDER),
+        ] {
+            job.append(text, 0.0, TextFormat::simple(FontId::proportional(13.0), ink));
+        }
+        let galley = fonts.layout_job(job);
+        let source = &galley.rows[0].visuals.mesh.vertices;
+        assert!(source.iter().any(|v| v.color == Color32::PLACEHOLDER));
+        assert_eq!(source.iter().any(|v| v.color == Color32::GOLD), mixed);
+        for alpha in [0.37, 1.0] {
+            let text = TextShape::new(pos2(24.2, 31.7), galley.clone(), fallback).with_opacity_factor(alpha);
+            let actual = mesh(vec![ClippedShape::new(Rect::EVERYTHING, text)], 1.25);
+            assert_eq!(actual.vertices.len(), source.len());
+            for (v, input) in actual.vertices.iter().zip(source) {
+                let ink = if input.color == Color32::PLACEHOLDER {
+                    fallback
+                } else {
+                    input.color
+                };
+                assert_eq!(v.color, ink.gamma_multiply(alpha));
+            }
+        }
     }
 }
 
