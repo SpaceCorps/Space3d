@@ -314,8 +314,24 @@ fn gpu_ms_per_chain_at(
     chains: u32,
     rounds: u32,
 ) -> Option<f64> {
+    measure_chains(scene_size, bloom, format, chains, rounds, false)
+}
+
+/// In comparison mode, interleave raster and compute ABBA on the same device
+/// and report raw CPU and GPU samples after warming both paths.
+fn measure_chains(
+    scene_size: (u32, u32),
+    bloom: &Bloom,
+    format: wgpu::TextureFormat,
+    chains: u32,
+    rounds: u32,
+    compare: bool,
+) -> Option<f64> {
     use wgpu::TextureUsages as U;
     let r = pollster::block_on(crate::test_device::request()).ok()?;
+    if compare && !r.graphics.compact_hdr_storage {
+        return None;
+    }
     if !r.graphics.timestamps {
         return None;
     }
@@ -351,8 +367,18 @@ fn gpu_ms_per_chain_at(
         ..Default::default()
     });
     let align = device.limits().min_uniform_buffer_offset_alignment as usize;
-    let mut state = BloomState::new(device, align);
+    let mut state = BloomState::new(device, align, &r.graphics);
     let chain = chain_size(scene_size, bloom);
+    if compare {
+        state.down_params(format)?;
+        eprintln!(
+            "GPU {:?}, {} levels, {} chains/sample",
+            device.adapter_info().name,
+            chain.mips,
+            chains
+        );
+        assert!(chain.mips >= 7);
+    }
     let ChainSize {
         size,
         mips,
@@ -370,6 +396,7 @@ fn gpu_ms_per_chain_at(
     });
     state.slots = n as u32;
     let plan = BloomPlan {
+        compact_storage: r.graphics.compact_hdr_storage,
         format,
         size,
         mips,
@@ -420,7 +447,12 @@ fn gpu_ms_per_chain_at(
     up.finish();
     queue.submit([encoder.finish()]);
     let timer = crate::timing::GpuTimer::new(false, 1.0);
-    let mut record = |encoder: &mut wgpu::CommandEncoder, timed: Option<u32>| {
+    let compute = |round: u32| !compare || matches!(round % 4, 1 | 2);
+    let mut record = |encoder: &mut wgpu::CommandEncoder, round: u32, timed: bool| {
+        let plan = BloomPlan {
+            compact_storage: plan.compact_storage && compute(round),
+            ..plan
+        };
         for i in 0..chains {
             pool.begin_frame(0);
             let mut cx = PostEncode {
@@ -431,7 +463,7 @@ fn gpu_ms_per_chain_at(
                 pool: &mut pool,
                 timing: &timer,
             };
-            let timestamps = timed.map(|round| ChainTimestamps {
+            let timestamps = timed.then_some(ChainTimestamps {
                 query_set: &queries,
                 begin: (i == 0).then_some(2 * round),
                 end: (i + 1 == chains).then_some(2 * round + 1),
@@ -443,15 +475,20 @@ fn gpu_ms_per_chain_at(
         }
     };
     // Warm-up, so the GPU runs at its loaded clocks.
-    for _ in 0..30 {
+    for i in 0..30 {
         let mut encoder = device.create_command_encoder(&Default::default());
-        record(&mut encoder, None);
+        record(&mut encoder, i, false);
         queue.submit([encoder.finish()]);
     }
+    let mut cpu = Vec::with_capacity(rounds as usize);
     for round in 0..rounds {
         let mut encoder = device.create_command_encoder(&Default::default());
-        record(&mut encoder, Some(round));
-        queue.submit([encoder.finish()]);
+        let start = std::time::Instant::now();
+        record(&mut encoder, round, true);
+        let recorded = start.elapsed();
+        let commands = encoder.finish();
+        cpu.push((recorded.as_nanos(), start.elapsed().as_nanos()));
+        queue.submit([commands]);
     }
     // Resolve once every pass finished (Metal writes end-of-pass samples late).
     device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
@@ -464,6 +501,20 @@ fn gpu_ms_per_chain_at(
     let t: Vec<u64> = bytemuck::pod_collect_to_vec(&read.slice(..).get_mapped_range().expect("mapped"));
     read.unmap();
     let period = queue.get_timestamp_period() as f64 * 1e-6;
+    if compare {
+        assert_eq!(stats.compute_passes, (15 + rounds / 2) * chains);
+        eprintln!("round,compute,record_ns,cpu_ns,gpu_ns");
+        for (i, (pair, (record, total))) in t.as_chunks::<2>().0.iter().zip(cpu).enumerate() {
+            let gpu = pair[1].saturating_sub(pair[0]) as f64 * queue.get_timestamp_period() as f64;
+            eprintln!(
+                "{i},{},{},{},{:.0}",
+                compute(i as u32),
+                record / chains as u128,
+                total / chains as u128,
+                gpu / chains as f64
+            );
+        }
+    }
     let best = t
         .chunks(2)
         .map(|p| p[1].saturating_sub(p[0]) as f64 * period / chains as f64)
@@ -471,6 +522,23 @@ fn gpu_ms_per_chain_at(
         .fold(f64::MAX, f64::min);
     assert_eq!(r.errors(), 0);
     Some(best)
+}
+
+fn high() -> Bloom {
+    Bloom {
+        mip_count: 7,
+        max_mip_height: 720,
+        fast: false,
+        ..Bloom::glow()
+    }
+}
+
+#[test]
+#[ignore = "release Vulkan A/B measurement; run alone with --ignored --nocapture"]
+fn bloom_high_recording() {
+    if measure_chains((1920, 1080), &high(), wgpu::TextureFormat::Rg11b10Ufloat, 1, 1000, true).is_none() {
+        eprintln!("skipping: needs discrete Vulkan compact HDR storage and GPU timestamps");
+    }
 }
 
 /// Measurement for src/docs/graphics/post.md ("Cost"): the chain's GPU time (loaded, best of 3
@@ -565,6 +633,26 @@ fn level0_of(
     radiance: f32,
     bloom: &Bloom,
 ) -> Option<((u32, u32), Vec<f32>)> {
+    let (size, bytes, _) = read_chain(r, size, lit, radiance, bloom, wgpu::TextureFormat::Rgba16Float, false)?;
+    let out = bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|p| crate::instance::f16_to_f32(u16::from_le_bytes([p[0], p[1]])))
+        .collect();
+    Some((size, out))
+}
+
+type ChainReadback = ((u32, u32), Vec<u8>, crate::RenderStats);
+fn read_chain(
+    r: &crate::test_device::TestDevice,
+    size: (u32, u32),
+    lit: &[(u32, u32)],
+    radiance: f32,
+    bloom: &Bloom,
+    format: wgpu::TextureFormat,
+    compact_storage: bool,
+) -> Option<ChainReadback> {
     use wgpu::TextureUsages as U;
     let (device, queue) = (&r.device, &r.queue);
     let scene_texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -626,7 +714,7 @@ fn level0_of(
         ..Default::default()
     });
     let align = device.limits().min_uniform_buffer_offset_alignment as usize;
-    let mut state = BloomState::new(device, align);
+    let mut state = BloomState::new(device, align, &r.graphics);
     let chain = chain_size(size, bloom);
     let (mut reallocs, mut n) = (0, 0);
     let slot = state.slot;
@@ -637,7 +725,8 @@ fn level0_of(
     });
     state.slots = n as u32;
     let plan = BloomPlan {
-        format: wgpu::TextureFormat::Rgba16Float,
+        compact_storage,
+        format,
         size: chain.size,
         mips: chain.mips,
         merged: chain.merged,
@@ -664,7 +753,8 @@ fn level0_of(
     };
     let texture = level0.texture();
     let (w, h) = chain.size;
-    let row = (w * 8).next_multiple_of(256);
+    let width = w * format.block_copy_size(None).unwrap();
+    let row = width.next_multiple_of(256);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("bloom motion readback"),
         size: (row * h) as u64,
@@ -692,18 +782,13 @@ fn level0_of(
     buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
     device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
     let bytes = buffer.slice(..).get_mapped_range().expect("mapped");
-    let mut out = Vec::with_capacity((w * h) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let at = (y * row + x * 8) as usize;
-            out.push(crate::instance::f16_to_f32(u16::from_le_bytes([
-                bytes[at],
-                bytes[at + 1],
-            ])));
-        }
-    }
+    let out = bytes
+        .chunks_exact(row as usize)
+        .flat_map(|line| &line[..width as usize])
+        .copied()
+        .collect();
     assert_eq!(r.errors(), 0);
-    Some((chain.size, out))
+    Some((chain.size, out, stats))
 }
 
 /// The light bloom adds to a `size` frame: the composite's lookup of level 0 at every pixel
@@ -884,6 +969,8 @@ fn firefly_limit_is_continuous_and_bounded() {
 #[test]
 fn gpu_bloom_pass_matches_wgsl() {
     let src = bloom_source();
+    crate::pipeline::validate_wgsl(&(src.clone() + include_str!("../shaders/bloom_down.wgsl")))
+        .unwrap_or_else(|e| panic!("{e}"));
     let module = naga::front::wgsl::parse_str(&src).unwrap();
     let (_, pass) = module
         .types
@@ -899,4 +986,63 @@ fn gpu_bloom_pass_matches_wgsl() {
     assert_eq!(offset("threshold"), std::mem::offset_of!(GpuBloomPass, threshold));
     assert_eq!(offset("flags"), std::mem::offset_of!(GpuBloomPass, flags));
     crate::pipeline::validate_wgsl(&src).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn bloom_high_downsamples_match_render_passes() {
+    let Ok(r) = pollster::block_on(crate::test_device::request()) else {
+        return;
+    };
+    if !supports_downsample(&r.device, &r.graphics) {
+        eprintln!("skipping: needs discrete Vulkan compact HDR storage");
+        return;
+    }
+    let format = wgpu::TextureFormat::Rg11b10Ufloat;
+    let ultra = Bloom { mip_count: 8, ..high() };
+    for (size, bloom) in [
+        ((1920u32, 1080u32), high()),
+        ((1923, 1085), high()),
+        ((2591, 1445), high()),
+        ((1920, 1080), ultra),
+    ] {
+        let (w, h) = size;
+        let mut lit = vec![(0, 0), (w / 2, h / 2), (w - 1, h - 1)];
+        for y in (0..h).step_by(13) {
+            for x in (0..w).step_by(11) {
+                lit.push(((x + 17 * y) % w, y));
+            }
+        }
+        let read = |b: &Bloom, storage| read_chain(&r, size, &lit, 25.0, b, format, storage).expect("chain");
+        let downs = bloom.mip_count - 1;
+        let (a, raster, before) = read(&bloom, false);
+        let (b, compute, after) = read(&bloom, true);
+        assert_eq!(a, b);
+        assert_eq!(before.compute_passes, 0);
+        assert_eq!((after.compute_passes, after.compute_dispatches), (1, downs));
+        assert_eq!(after.render_passes + downs, before.render_passes);
+        assert_eq!(after.fullscreen_passes + downs, before.fullscreen_passes);
+        assert_eq!(after.post_passes + downs, before.post_passes);
+        assert_eq!(compute.len(), raster.len());
+        assert!(raster.iter().any(|&v| v != 0));
+        // Compare all three components in representable R11G11B10 steps.
+        let mut changed = 0;
+        let mut max_error = 0u32;
+        for (a, b) in raster.as_chunks::<4>().0.iter().zip(compute.as_chunks::<4>().0) {
+            let a = u32::from_le_bytes(*a);
+            let b = u32::from_le_bytes(*b);
+            changed += usize::from(a != b);
+            for (shift, mask) in [(0u32, 2047u32), (11, 2047), (22, 1023)] {
+                max_error = max_error.max(((a >> shift) & mask).abs_diff((b >> shift) & mask));
+            }
+        }
+        eprintln!("{size:?}: {changed} pixels changed, maximum {max_error} steps");
+        assert!(max_error <= 2);
+        if size == (1920, 1080) && downs == 6 {
+            let (_, _, short) = read(&Bloom::glow(), true);
+            assert_eq!((short.compute_passes, short.render_passes), (0, 11));
+            let (_, _, full) =
+                read_chain(&r, size, &lit, 25.0, &bloom, wgpu::TextureFormat::Rgba16Float, true).unwrap();
+            assert_eq!((full.compute_passes, full.render_passes), (0, 13));
+        }
+    }
 }

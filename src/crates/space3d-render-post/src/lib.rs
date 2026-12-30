@@ -530,7 +530,7 @@ impl PostState {
             })
             .create_view(&Default::default());
         let align = device.limits().min_uniform_buffer_offset_alignment as usize;
-        let bloom = BloomState::new(device, align);
+        let bloom = BloomState::new(device, align, caps);
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             warming: Vec::new(),

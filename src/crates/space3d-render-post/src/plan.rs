@@ -223,6 +223,7 @@ impl PostState {
         });
         self.bloom.slots = n as u32;
         Some(BloomPlan {
+            compact_storage: self.frame_caps.compact_hdr_storage,
             format,
             size: chain.size,
             mips: chain.mips,

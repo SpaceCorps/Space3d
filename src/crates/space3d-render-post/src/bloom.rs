@@ -12,7 +12,8 @@
 //! never larger: 900p or High's 720 cap at 1080p use the half rect as level 0), `mips − 1`
 //! downsamples and `mips − 1` upsamples blended by `scatter` — 11 render passes for the default
 //! 6 levels at 1080p, 10 (with the resample) for the 5 of 720p. A rect shorter than
-//! `Bloom::min_rect_height` gets no chain.
+//! `Bloom::min_rect_height` gets no chain. Long chains on discrete Vulkan GPUs
+//! with compact storage batch their downsamples into one compute pass.
 
 use super::PostEncode;
 use super::api::Bloom;
@@ -37,7 +38,7 @@ pub(crate) fn bloom_source() -> String {
 /// Most levels a chain has (`Bloom::mip_count` is clamped to 1..=8).
 pub(crate) const MAX_MIPS: u32 = 8;
 
-/// Render passes of a chain with `mips` levels: the prefilter, the resample (when `resample`),
+/// Uniform slots of a chain with `mips` levels: the prefilter, the resample (when `resample`),
 /// the downsamples and the upsamples.
 pub(crate) const fn pass_count(mips: u32, resample: bool) -> u32 {
     2 * mips - 1 + resample as u32
@@ -247,12 +248,107 @@ pub(crate) enum BloomPassKind {
     Up,
 }
 
-/// The four bloom pipelines of one chain format.
+/// Downsamples share a compute pass on long compact HDR chains. Each dispatch
+/// has its own usage scope, so a written mip can be sampled by the next one.
+/// The prefilter and fixed-function upsample blending stay on the render path.
+struct Downsample {
+    pipeline: wgpu::ComputePipeline,
+    levels: wgpu::BindGroupLayout,
+}
+
+impl Downsample {
+    fn new(device: &wgpu::Device, params: &wgpu::BindGroupLayout) -> Self {
+        let label = Some("space3d bloom down");
+        let levels = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rg11b10Ufloat,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label,
+            bind_group_layouts: &[Some(params), Some(&levels)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label,
+            source: wgpu::ShaderSource::Wgsl(Cow::Owned(bloom_source() + include_str!("shaders/bloom_down.wgsl"))),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label,
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("cs_down"),
+            compilation_options: Default::default(),
+            cache: space3d_pipeline_cache::of(device).as_ref(),
+        });
+        Self { pipeline, levels }
+    }
+
+    fn record(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        chain: &crate::pool::PoolTexture,
+        plan: &BloomPlan,
+        (params_bg, stride): (&wgpu::BindGroup, usize),
+        (sources, frame): (&mut SourceGroups, u64),
+    ) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("space3d bloom down"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        for level in 1..plan.mips {
+            let key = (3, chain.generation, u64::from(level));
+            let (bg, used) = sources.entry(key).or_insert_with(|| {
+                let entry = |binding, l: u32| wgpu::BindGroupEntry {
+                    binding,
+                    resource: wgpu::BindingResource::TextureView(&chain.mips[l as usize]),
+                };
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("space3d bloom mip pair"),
+                    layout: &self.levels,
+                    entries: &[entry(0, level - 1), entry(2, level)],
+                });
+                (bg, frame)
+            });
+            *used = frame;
+            let slot = (plan.first_slot + u32::from(plan.half.is_some()) + level) as usize;
+            pass.set_bind_group(0, params_bg, &[(slot * stride) as u32]);
+            pass.set_bind_group(1, &*bg, &[]);
+            let (w, h) = level_size(plan.size, level);
+            pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+        }
+    }
+}
+
+/// The bloom pipelines of one chain format.
 pub(crate) struct BloomPipelines {
     pub prefilter: wgpu::RenderPipeline,
     pub resample: wgpu::RenderPipeline,
     pub down: wgpu::RenderPipeline,
     pub up: wgpu::RenderPipeline,
+    compute: Option<Downsample>,
 }
 
 impl BloomPipelines {
@@ -261,6 +357,7 @@ impl BloomPipelines {
         module: &wgpu::ShaderModule,
         layout: &wgpu::PipelineLayout,
         format: wgpu::TextureFormat,
+        params: Option<&wgpu::BindGroupLayout>,
     ) -> Self {
         let pipeline = |kind: BloomPassKind| {
             let (entry, blend) = match kind {
@@ -311,6 +408,7 @@ impl BloomPipelines {
             resample: pipeline(BloomPassKind::Resample),
             down: pipeline(BloomPassKind::Down),
             up: pipeline(BloomPassKind::Up),
+            compute: params.map(|bg| Downsample::new(device, bg)),
         }
     }
 
@@ -335,6 +433,8 @@ pub(crate) fn module(device: &wgpu::Device) -> wgpu::ShaderModule {
 /// A post group's bloom chain this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct BloomPlan {
+    /// Per-frame capability, including downlevel overrides.
+    pub compact_storage: bool,
     pub format: wgpu::TextureFormat,
     /// Level 0 size and level count.
     pub size: (u32, u32),
@@ -363,7 +463,7 @@ impl BloomPlan {
                 .sum::<u64>()
     }
 
-    /// Render passes of the chain ([`pass_count`]).
+    /// Uniform slots of the chain ([`pass_count`]).
     pub fn passes(&self) -> u32 {
         pass_count(self.mips, self.half.is_some())
     }
@@ -377,6 +477,23 @@ pub(crate) struct ChainTimestamps<'a> {
     pub end: Option<u32>,
 }
 
+// Limit the CPU/GPU trade to discrete Vulkan. Integrated GPUs and software
+// adapters keep the original render path.
+fn supports_downsample(device: &wgpu::Device, caps: &crate::caps::GraphicsCaps) -> bool {
+    if !caps.compact_hdr_storage {
+        return false;
+    }
+    let info = device.adapter_info();
+    let limits = device.limits();
+    info.backend == wgpu::Backend::Vulkan
+        && info.device_type == wgpu::DeviceType::DiscreteGpu
+        && limits.max_compute_invocations_per_workgroup >= 64
+        && limits.max_compute_workgroup_size_x >= 8
+        && limits.max_compute_workgroup_size_y >= 8
+}
+
+type SourceGroups = FastMap<(u8, u64, u64), (wgpu::BindGroup, u64)>;
+
 /// Bloom resources shared by every post group.
 pub(super) struct BloomState {
     /// `GpuBloomPass` of every pass planned this frame, one aligned slot each.
@@ -384,6 +501,7 @@ pub(super) struct BloomState {
     pub slot: usize,
     /// Slots written this frame.
     pub slots: u32,
+    compute_down: bool,
     /// Group 0: pass uniforms (dynamic offset) + linear-clamp sampler; group 1: the source
     /// level (or `S`) and the exposure texture.
     params_bgl: wgpu::BindGroupLayout,
@@ -393,25 +511,25 @@ pub(super) struct BloomState {
     pub(super) pipelines: FastMap<wgpu::TextureFormat, BloomPipelines>,
     params_bg: Option<(wgpu::BindGroup, u32)>,
     /// Source bind groups by (0 = scene texture / 1 = pooled chain / 2 = the prefilter's
-    /// half-resolution target, its generation, the exposure texture's generation for the scene
+    /// half-resolution target / 3 = compute mip pair, its generation, the exposure texture's generation for the scene
     /// and the level for the chain), with the frame they were last used.
-    pub sources: FastMap<(u8, u64, u64), (wgpu::BindGroup, u64)>,
+    pub sources: SourceGroups,
 }
 
 impl BloomState {
-    pub fn new(device: &wgpu::Device, align: usize) -> Self {
+    pub fn new(device: &wgpu::Device, align: usize, caps: &crate::caps::GraphicsCaps) -> Self {
+        let compute_down = supports_downsample(device, caps);
+        let mut visibility = wgpu::ShaderStages::FRAGMENT;
+        if compute_down {
+            visibility |= wgpu::ShaderStages::COMPUTE;
+        }
         let params_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("space3d bloom params"),
             entries: &[
-                crate::pipeline::uniform_entry(
-                    0,
-                    wgpu::ShaderStages::FRAGMENT,
-                    true,
-                    std::mem::size_of::<GpuBloomPass>() as u64,
-                ),
+                crate::pipeline::uniform_entry(0, visibility, true, std::mem::size_of::<GpuBloomPass>() as u64),
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -440,6 +558,7 @@ impl BloomState {
             params: TrackedBuffer::new("space3d bloom params", wgpu::BufferUsages::UNIFORM),
             slot: std::mem::size_of::<GpuBloomPass>().next_multiple_of(align),
             slots: 0,
+            compute_down,
             params_bgl,
             source_bgl,
             layout,
@@ -450,12 +569,17 @@ impl BloomState {
         }
     }
 
+    pub(super) fn down_params(&self, format: wgpu::TextureFormat) -> Option<&wgpu::BindGroupLayout> {
+        (self.compute_down && format == wgpu::TextureFormat::Rg11b10Ufloat).then_some(&self.params_bgl)
+    }
+
     /// The pipelines of a chain in `format` (created on first use).
     pub fn pipelines(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> &BloomPipelines {
+        let params = self.down_params(format).cloned();
         let (module, layout) = (&self.module, &self.layout);
         self.pipelines
             .entry(format)
-            .or_insert_with(|| BloomPipelines::new(device, module, layout, format))
+            .or_insert_with(|| BloomPipelines::new(device, module, layout, format, params.as_ref()))
     }
 
     /// Upload this frame's pass uniforms (after every plan, before any encode).
@@ -514,12 +638,16 @@ impl BloomState {
     ) -> Option<(wgpu::TextureView, u64)> {
         use wgpu::TextureUsages as U;
         let (params_bg, _) = self.params_bg.as_ref()?;
-        let pipelines = {
-            let (module, layout) = (&self.module, &self.layout);
-            self.pipelines
-                .entry(plan.format)
-                .or_insert_with(|| BloomPipelines::new(cx.device, module, layout, plan.format))
-        };
+        let pipelines = self.pipelines.entry(plan.format).or_insert_with(|| {
+            let params =
+                (self.compute_down && plan.format == wgpu::TextureFormat::Rg11b10Ufloat).then_some(&self.params_bgl);
+            BloomPipelines::new(cx.device, &self.module, &self.layout, plan.format, params)
+        });
+        // Restrict the switch to long chains like the High and Ultra presets.
+        let compute = pipelines
+            .compute
+            .as_ref()
+            .filter(|_| plan.compact_storage && plan.mips >= 7);
         // Unit tests read level 0 back.
         let copy = if cfg!(test) { U::COPY_SRC } else { U::empty() };
         let desc = |size, mips| PoolDesc {
@@ -528,7 +656,11 @@ impl BloomState {
             mips,
             usage: U::RENDER_ATTACHMENT | U::TEXTURE_BINDING | copy,
         };
-        let index = cx.pool.acquire(cx.device, desc(plan.size, plan.mips));
+        let mut chain_desc = desc(plan.size, plan.mips);
+        if compute.is_some() {
+            chain_desc.usage |= U::STORAGE_BINDING;
+        }
+        let index = cx.pool.acquire(cx.device, chain_desc);
         let half = plan.half.map(|size| cx.pool.acquire(cx.device, desc(size, 1)));
         let chain = cx.pool.get(index);
         let half = half.map(|i| cx.pool.get(i));
@@ -544,6 +676,21 @@ impl BloomState {
             } else if j <= resample {
                 (BloomPassKind::Resample, Target::Half, Target::Level(0))
             } else if j - resample < plan.mips {
+                if let Some(down) = compute {
+                    if j == resample + 1 {
+                        down.record(
+                            cx.device,
+                            cx.encoder,
+                            chain,
+                            plan,
+                            (params_bg, self.slot),
+                            (sources, frame),
+                        );
+                        cx.stats.compute_passes += 1;
+                        cx.stats.compute_dispatches += plan.mips - 1;
+                    }
+                    continue;
+                }
                 let l = j - resample;
                 (BloomPassKind::Down, Target::Level(l - 1), Target::Level(l))
             } else {
