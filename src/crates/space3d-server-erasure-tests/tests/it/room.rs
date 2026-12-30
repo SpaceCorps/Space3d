@@ -22,7 +22,7 @@ use std::time::Duration;
 struct Report(PlayerId);
 impl NetMessage for Report {}
 
-struct Protocol;
+pub struct Protocol;
 
 impl Plugin for Protocol {
     fn build(&self, app: &mut App) {
@@ -72,7 +72,7 @@ impl Plugin for Rules {
 }
 
 #[derive(Clone, Copy)]
-struct Game;
+pub struct Game;
 
 impl GameDefinition for Game {
     fn game_id(&self) -> &str {

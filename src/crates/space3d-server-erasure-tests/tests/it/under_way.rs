@@ -163,7 +163,7 @@ fn a_request_let_in_before_a_deletion_gets_no_place_in_a_queue_or_a_lobby() {
 }
 
 /// A guest with saved settings: its id and access token.
-fn alice(ps: &Ps) -> (PlayerId, String) {
+pub fn alice(ps: &Ps) -> (PlayerId, String) {
     let client = ps.guest(&DeviceCredentials::generate(), "alice");
     ok(client.put_data(
         "settings",
