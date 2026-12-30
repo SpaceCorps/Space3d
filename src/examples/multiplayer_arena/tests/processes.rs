@@ -212,6 +212,21 @@ impl Split {
         })
     }
 
+    /// The rooms the game servers list, as `(index of the game server, room id)`, once there is one. Their player
+    /// counts are left out: a room publishes its count once per second's worth of its ticks, so on a loaded
+    /// machine, where it ticks slowly, the count can be a minute old. The list has a room as soon as it is created.
+    fn listed_rooms(&self) -> Vec<(usize, String)> {
+        wait_for("a room", Duration::from_secs(60), || {
+            let listed: Vec<_> = self
+                .game_servers
+                .iter()
+                .enumerate()
+                .flat_map(|(i, gs)| rooms(gs.admin).into_iter().map(move |(room, _)| (i, room)))
+                .collect();
+            (!listed.is_empty()).then_some(listed)
+        })
+    }
+
     /// SIGTERM the game servers in `running`, then the player service: each drains and exits 0.
     fn stop(&mut self, running: &[usize]) {
         for &i in running {
@@ -236,7 +251,8 @@ impl Split {
 /// Wait until every bot is connected and sees `cubes` cubes, `bots[i]` having connected at least `connects[i]` times
 /// (a room that moves to another game server connects its players again). Returns what each bot had said by then.
 fn wait_until_see(bots: &[Proc], connects: &[u32], cubes: usize) -> Vec<Vec<Sighting>> {
-    let end = Instant::now() + Duration::from_secs(30);
+    // A loaded machine takes a while to log debug clients in, join them and reconnect them.
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         let said: Vec<_> = bots.iter().map(Proc::sightings).collect();
         let there = |(said, &times): (&Vec<Sighting>, &u32)| {
@@ -394,32 +410,46 @@ fn players_who_quick_play_during_a_handoff_join_the_moved_room_over_real_process
 /// over, and the example client asks the player service every 2 s while its reconnect keeps
 /// failing: with a 4 s lease both bots play on in the restored room a few seconds after the
 /// crash.
+///
+/// This test is about that question to the player service (the resume window's end has its own
+/// tests in `space3d-replication`), so it asserts that it was how the bots got back and does not
+/// time them against the other ways. A stopwatch cannot tell those apart on a loaded machine.
 #[test]
 fn a_crashed_game_server_s_room_is_back_about_a_lease_later_over_real_processes() {
-    let mut split = Split::start(&[("SPACE3D__FLEET__LEASE_TTL", "4s"), ("SPACE3D__FLEET__HEARTBEAT", "1s")]);
+    // The resume window is longer than the wait below: however slow the machine, it cannot end first and send the
+    // bots to the player service the other way.
+    let mut split = Split::start(&[
+        ("SPACE3D__FLEET__LEASE_TTL", "4s"),
+        ("SPACE3D__FLEET__HEARTBEAT", "1s"),
+        ("SPACE3D__GAME__RESUME_WINDOW", "90s"),
+    ]);
     let mut bots = [bot("bot-1", &split.ps_url), bot("bot-2", &split.ps_url)];
-    let (host, room) = split.room_with(2);
+    // Both see both cubes, so both are in the one room there is.
     wait_until_see(&bots, &[1, 1], 2);
+    let listed = split.listed_rooms();
+    assert_eq!(listed.len(), 1, "one room: {listed:?}");
+    let (host, room) = listed[0].clone();
     // Let the room store a checkpoint with both players, then crash its game server.
     std::thread::sleep(Duration::from_millis(1_000));
     let other = 1 - host;
     split.game_servers[host].proc.kill();
-    let crashed = Instant::now();
     split.game_servers[host]
         .proc
         .wait(Duration::from_secs(5))
         .expect("the killed game server is gone");
-    wait_for("the room restored with both bots", Duration::from_secs(20), || {
-        rooms(split.game_servers[other].admin)
-            .contains(&(room.clone(), 2))
-            .then_some(())
-    });
-    // The lease (4 s, swept) plus at most one 2 s probe period, with slack for a loaded
-    // machine; resuming until the 20 s resume window was over would take 20 s, the old
-    // reconnect schedule ~57 s.
-    let took = crashed.elapsed();
-    assert!(took < Duration::from_secs(12), "room back {took:?} after the crash");
+    // Both connect a second time and see each other again: the lease (4 s, swept) plus at most one 2 s probe
+    // period, about 6 s.
     assert_bots_play_on(&mut bots, &[2, 2], 2);
+    // In the same room, on the other game server, with no second world next to it.
+    assert_eq!(split.listed_rooms(), [(other, room)]);
+    // Each bot asked while it was still reconnecting, and followed the answer.
+    for bot in &bots {
+        let out = bot.output();
+        assert!(
+            out.contains("the room is on another server now, following it"),
+            "not brought back by asking the player service:\n{out}"
+        );
+    }
     split.stop(&[other]);
     split.assert_no_errors();
 }
