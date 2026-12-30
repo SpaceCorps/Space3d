@@ -26,7 +26,7 @@ use space3d_net::server::axum::http::request::Parts;
 use space3d_net::server::axum::http::{HeaderValue, Method, StatusCode, header};
 use space3d_net::server::axum::middleware::{self, Next};
 use space3d_net::server::axum::response::{IntoResponse, Response};
-use space3d_net::server::axum::routing::{get, post, put};
+use space3d_net::server::axum::routing::{delete, get, post, put};
 use space3d_net::server::axum::{Json, Router};
 use space3d_net::{CorsLayer, HttpServer, WsServer};
 use space3d_replication::api::{
@@ -179,8 +179,11 @@ fn cors(origins: &[String]) -> CorsLayer {
 pub fn public_router(svc: Arc<PlayerService>) -> Router {
     let limit = svc.config.player_service.max_body_bytes as usize;
     let origins = svc.config.player_service.cors_origins.clone();
-    let api = Router::new()
-        .route("/v1/me", get(me_get).patch(me_patch).delete(super::deletion::me_delete))
+    // The routes that take a player's access token. A request of theirs that a deletion crossed answers `account
+    // deleted` ([`super::deletion::answer_deleted`]); not `DELETE /v1/me`, which is the deletion: it is added after
+    // the layer.
+    let players = Router::new()
+        .route("/v1/me", get(me_get).patch(me_patch))
         .route("/v1/me/data/{key}", get(data_get).put(data_put))
         .route("/v1/matchmaking/tickets", post(mm_create))
         .route("/v1/matchmaking/tickets/{id}", get(mm_poll).delete(mm_cancel))
@@ -190,8 +193,14 @@ pub fn public_router(svc: Arc<PlayerService>) -> Router {
         .route("/v1/lobbies/join", post(lobby::lobby_join))
         .route("/v1/lobbies/{id}", get(lobby::lobby_get))
         .route("/v1/lobbies/{id}/{action}", post(lobby::lobby_action))
-        .route("/v1/leaderboards/{board}", get(leaderboards::lb_top))
         .route("/v1/leaderboards/{board}/me", get(leaderboards::lb_me))
+        .route_layer(middleware::from_fn_with_state(
+            svc.clone(),
+            super::deletion::answer_deleted,
+        ))
+        .route("/v1/me", delete(super::deletion::me_delete));
+    let api = players
+        .route("/v1/leaderboards/{board}", get(leaderboards::lb_top))
         .route("/v1/status", get(status))
         .with_state(svc.clone())
         .merge(super::auth::routes(svc.clone()));

@@ -159,6 +159,11 @@ pub(super) async fn lobby_action(
     // address's, since accounts cost nothing to make. One that is refused costs nothing.
     let start = action == "start";
     let address = rate_key(meta.ip);
+    let refund = || {
+        let mut limits = svc.limits.lock();
+        limits.room_create.refund(&player);
+        limits.lobby_rooms_ip.refund(&address);
+    };
     if start {
         let (mut limits, at) = (svc.limits.lock(), svc.limiter_now());
         if !limits.room_create.check(&player, at) {
@@ -170,6 +175,15 @@ pub(super) async fn lobby_action(
         }
     }
     let mut lobbies = svc.lobbies.lock();
+    // Asked while the lobbies are locked, as a join is: a deletion marks the account, then takes its player out under
+    // this lock. A start that comes after the mark makes no room.
+    if let Err(e) = not_deleted(&svc, player) {
+        drop(lobbies);
+        if start {
+            refund();
+        }
+        return Err(refusal(e));
+    }
     let result = match action.as_str() {
         "ready" => {
             let ready = if body.is_empty() {
@@ -199,9 +213,7 @@ pub(super) async fn lobby_action(
         Err(e) if e == "left" => Err(api_err(404, "not_found", "left the lobby")),
         Err(e) => {
             if start {
-                let mut limits = svc.limits.lock();
-                limits.room_create.refund(&player);
-                limits.lobby_rooms_ip.refund(&address);
+                refund();
             }
             Err(lobby_err(e))
         }

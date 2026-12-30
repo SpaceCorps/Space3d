@@ -2,11 +2,11 @@
 //! rotation with reuse detection, logout, and [`authenticate`] for
 //! `Authorization: Bearer <access token>` (stateless HMAC verification + in-process revocation
 //! set, warmed from the store at startup). Per-IP and per-username login rate limits; argon2 on
-//! the compute pool.
+//! the compute pool. A sign-in or refresh that a deletion of its account crossed says so.
 
 use super::PlayerService;
 use super::routes::{ApiErr, RequestMeta, api_err, parse_json, store_err};
-use super::store::{Account, Rotation};
+use super::store::{Account, Rotation, StoreError};
 use crate::security::netaddr::rate_key;
 use crate::security::token::{SessionClaims, sign, verify};
 use sha2::{Digest, Sha256};
@@ -222,17 +222,29 @@ fn limited(retry_ms: u32) -> ApiErr {
     )
 }
 
+/// Signs `account` in. A deletion that crossed the sign-in is answered with `gone` once it is done, and with `401
+/// account deleted` while it is under way: it may fail yet, and leave the account.
 async fn finish(
     svc: &PlayerService,
     account: Account,
     family: Option<[u8; 16]>,
+    gone: ApiErr,
 ) -> Result<Json<SessionTokens>, ApiErr> {
     let tokens = issue_session(svc, &account, family)
         .wait()
         .await
-        .ok_or_else(|| api_err(500, "internal", "worker gone"))?
-        .map_err(store_err)?;
-    Ok(Json(tokens))
+        .ok_or_else(|| api_err(500, "internal", "worker gone"))?;
+    // The store takes no token of an erased account (`NotFound`), and one that it took just before is dead.
+    if matches!(tokens, Err(StoreError::NotFound)) || svc.is_erased(account.id) {
+        return Err(gone);
+    }
+    not_deleted(svc, account.id).map_err(refusal)?;
+    Ok(Json(tokens.map_err(store_err)?))
+}
+
+/// The answer to a password sign-in or registration that a deletion of its account crossed.
+fn deleted_meanwhile() -> ApiErr {
+    refusal(unauthorized("account deleted"))
 }
 
 /// `POST /v1/auth/guest`.
@@ -269,7 +281,9 @@ pub async fn guest_login(
         .map_err(store_err)?;
     check_banned(svc, &account)?;
     svc.metrics.login("guest", "ok");
-    finish(svc, account, None).await
+    // A device whose account was deleted is told so, as at every sign-in after (the game then knows that the secret is
+    // of no use).
+    finish(svc, account, None, store_err(StoreError::AccountDeleted)).await
 }
 
 /// `POST /v1/auth/register` (upgrades the caller's guest account when authenticated).
@@ -297,15 +311,19 @@ pub async fn register(
     let phc = pw::hash(req.password)
         .await
         .map_err(|e| api_err(400, "weak_password", &e))?;
-    let account = svc
+    let created = svc
         .store
         .create_password(username, phc, name, upgrade, svc.now_ms())
         .wait()
         .await
-        .ok_or_else(|| api_err(500, "internal", "worker gone"))?
-        .map_err(store_err)?;
+        .ok_or_else(|| api_err(500, "internal", "worker gone"))?;
+    // A deletion that crossed the upgrade: the store found no guest to upgrade, or upgraded one that is going.
+    if let Some(player) = upgrade {
+        not_deleted(svc, player).map_err(refusal)?;
+    }
+    let account = created.map_err(store_err)?;
     svc.metrics.login("password", "registered");
-    finish(svc, account, None).await
+    finish(svc, account, None, deleted_meanwhile()).await
 }
 
 /// `POST /v1/auth/login`.
@@ -360,7 +378,7 @@ pub async fn login(
             refund();
             check_banned(svc, &account)?;
             svc.metrics.login("password", "ok");
-            finish(svc, account, None).await
+            finish(svc, account, None, deleted_meanwhile()).await
         }
         _ => {
             svc.metrics.login("password", "bad_credentials");
@@ -444,6 +462,10 @@ pub async fn refresh(
         .await
         .ok_or_else(|| api_err(500, "internal", "worker gone"))?
         .map_err(store_err)?;
+    // A deletion that crossed the refresh: what the rotation made is dead, or nothing was left to rotate.
+    if let Some(account) = &account {
+        not_deleted(svc, account.id).map_err(refusal)?;
+    }
     match rotation {
         Rotation::Rotated { family, .. } => {
             // Only a token that had an owner above can be rotated.
@@ -478,8 +500,8 @@ pub async fn refresh(
     }
 }
 
-/// The account of a refresh token that can be rotated, unless it is banned. `None` for a token that is used, revoked,
-/// expired or unknown: the rotation says which, and revokes the family of one that is used twice.
+/// The account of a refresh token that can be rotated, unless it is banned or being deleted. `None` for a token that is
+/// used, revoked, expired or unknown: the rotation says which, and revokes the family of one that is used twice.
 async fn refreshing_account(svc: &PlayerService, token_hash: [u8; 32], now: i64) -> Result<Option<Account>, ApiErr> {
     let gone = || api_err(500, "internal", "worker gone");
     let owner = svc.store.refresh_owner(token_hash, now).wait().await.ok_or_else(gone)?;
@@ -487,10 +509,14 @@ async fn refreshing_account(svc: &PlayerService, token_hash: [u8; 32], now: i64)
         return Ok(None);
     };
     let account = svc.store.account(player).wait().await.ok_or_else(gone)?;
-    let account = account
-        .map_err(store_err)?
-        .ok_or_else(|| api_err(401, "unauthorized", "account gone"))?;
+    let Some(account) = account.map_err(store_err)? else {
+        // Deleted just now: its tokens went with it.
+        not_deleted(svc, player).map_err(refusal)?;
+        return Err(api_err(401, "unauthorized", "account gone"));
+    };
     check_banned(svc, &account)?;
+    // A deletion that is under way already leaves the token unused too: it may fail.
+    not_deleted(svc, player).map_err(refusal)?;
     Ok(Some(account))
 }
 

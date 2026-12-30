@@ -3,22 +3,24 @@
 //! admin's `DELETE /admin/v1/players/{id}`.
 //!
 //! The access tokens are refused from before the database is asked ([`Deletions`]): a request let in between the
-//! commit and the database's answer would find no account, and say so.
+//! commit and the database's answer would find no account, and say so. A request that a deletion crosses is answered
+//! `account deleted` all the same ([`answer_deleted`]).
 //!
 //! Game servers are told to remove the player and to refuse them for a while ([`refused`]): a join ticket made before
 //! the deletion still reads as good. One that was not connected then hears of it when it registers again
 //! (`FleetDown::Registered`).
 
 use super::PlayerService;
-use super::auth::{admit, bearer_claims, refusal};
+use super::auth::{admit, bearer_claims, not_deleted, refusal};
 use super::routes::{ApiErr, RequestMeta, api_err, store_err};
 use super::store::{Erased, StoreError};
 use crate::config::ServerConfig;
 use crate::gs::fleet::FleetDown;
 use crate::logging::AUDIT_TARGET;
 use crate::security::deleted::DeletedAccount;
-use space3d_net::server::axum::extract::State;
+use space3d_net::server::axum::extract::{Request, State};
 use space3d_net::server::axum::http::StatusCode;
+use space3d_net::server::axum::middleware::Next;
 use space3d_net::server::axum::response::{IntoResponse, Response};
 use space3d_replication::PlayerId;
 use std::collections::hash_map::Entry;
@@ -87,6 +89,11 @@ impl Drop for UnderWay<'_> {
 }
 
 impl PlayerService {
+    /// Whether the account is deleted: not only being deleted, which may fail ([`PlayerService::is_deleted`]).
+    pub(super) fn is_erased(&self, player: PlayerId) -> bool {
+        self.deletions.lock().done.contains(&player)
+    }
+
     /// Delete the account of `player` and what is stored about them, and remove them from the rooms. `actor` (who
     /// asked) goes to the audit log. Deleting it again answers [`Erased::Before`].
     ///
@@ -129,6 +136,24 @@ impl PlayerService {
         };
         self.send_fleet("*", kick);
         Ok(erased)
+    }
+}
+
+/// Around every route that takes a player's access token: a request that a deletion crossed is answered `401 account
+/// deleted`, whatever its handler found: that it waited through it, that there is no such account (`404`), that the
+/// search it asked about was cancelled (`200`). Not around `DELETE /v1/me`, which is the deletion.
+pub(super) async fn answer_deleted(
+    State(svc): State<Arc<PlayerService>>,
+    meta: RequestMeta,
+    request: Request,
+    next: Next,
+) -> Response {
+    // Read before the handler runs: the token may run out while it waits.
+    let caller = bearer_claims(&svc, meta.authorization.as_deref()).ok();
+    let answer = next.run(request).await;
+    match caller.map(|claims| not_deleted(&svc, claims.player)) {
+        Some(Err(e)) => refusal(e).into_response(),
+        _ => answer,
     }
 }
 
