@@ -3,7 +3,8 @@
 //! inbound internal port), or an in-process channel pair in `all-in-one` mode.
 //!
 //! * First message: `FleetUp::Register` (carries the fleet token; the player service closes the
-//!   link on a bad token). Reply: `FleetDown::Registered { lease_ttl_ms, bans }`.
+//!   link on a bad token). Reply: `FleetDown::Registered { lease_ttl_ms, bans, deleted }`
+//!   (`deleted`: the accounts deleted a short while ago, which the game server keeps out).
 //! * Heartbeat every `fleet.heartbeat` (load, per-room status, draining). A server whose lease
 //!   (`fleet.lease_ttl`) lapses is Dead; its rooms become Orphaned (rejoin → restore elsewhere).
 //! * Results / player data / scores travel as outbox entries with an `op_id` and are removed

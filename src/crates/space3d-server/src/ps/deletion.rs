@@ -4,13 +4,19 @@
 //!
 //! The access tokens are refused from before the database is asked ([`Deletions`]): a request let in between the
 //! commit and the database's answer would find no account, and say so.
+//!
+//! Game servers are told to remove the player and to refuse them for a while ([`refused`]): a join ticket made before
+//! the deletion still reads as good. One that was not connected then hears of it when it registers again
+//! (`FleetDown::Registered`).
 
 use super::PlayerService;
 use super::auth::{admit, bearer_claims, refusal};
 use super::routes::{ApiErr, RequestMeta, api_err, store_err};
 use super::store::{Erased, StoreError};
+use crate::config::ServerConfig;
 use crate::gs::fleet::FleetDown;
 use crate::logging::AUDIT_TARGET;
+use crate::security::deleted::DeletedAccount;
 use space3d_net::server::axum::extract::State;
 use space3d_net::server::axum::http::StatusCode;
 use space3d_net::server::axum::response::{IntoResponse, Response};
@@ -18,6 +24,7 @@ use space3d_replication::PlayerId;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The accounts whose access tokens are refused for a deletion.
 pub(super) struct Deletions {
@@ -41,6 +48,16 @@ impl Deletions {
     pub(super) fn refuses(&self, player: PlayerId) -> bool {
         self.done.contains(&player) || self.under_way.contains_key(&player)
     }
+}
+
+/// A deleted account as game servers are told of it. It is refused for as long as a join ticket made before the
+/// deletion could count (its TTL, the gatekeeper's leeway and some drift of the clocks), and for as long as a session
+/// lasts, so that a game server that was cut off from the player service then hears of it when it registers again.
+pub(super) fn refused(config: &ServerConfig, player: PlayerId, deleted_ms: i64) -> DeletedAccount {
+    let service = &config.player_service;
+    let tickets = service.join_ticket_ttl + Duration::from_secs(10);
+    let until_ms = deleted_ms.saturating_add(service.session_ttl.max(tickets).as_millis() as i64);
+    DeletedAccount { player, until_ms }
 }
 
 /// A deletion that is under way, until this is dropped. One that fails, or finds no account, so leaves the player as
@@ -101,8 +118,16 @@ impl PlayerService {
         self.deletions.lock().done.insert(player);
         self.matchmaker.lock().forget(player);
         self.lobbies.lock().forget(player, self.now_ms());
-        let reason = "account deleted".into();
-        self.send_fleet("*", FleetDown::Kick { player, reason });
+        // (Deleted before, it is refused anew: an account that is gone loses nothing by that.)
+        let now = self.now_ms();
+        let account = refused(&self.config, player, now);
+        self.deleted.add([account], now);
+        let kick = FleetDown::Kick {
+            player,
+            reason: "account deleted".into(),
+            refuse_until_ms: Some(account.until_ms),
+        };
+        self.send_fleet("*", kick);
         Ok(erased)
     }
 }

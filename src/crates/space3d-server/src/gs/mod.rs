@@ -28,6 +28,7 @@ use crate::health::HealthState;
 use crate::lifecycle::{DrainGates, DrainReport, LifecycleHandle, Phase};
 use crate::metrics::GameServerMetrics;
 use crate::security::bans::BanList;
+use crate::security::deleted::{DeletedAccount, DeletedList};
 use fleet::{FleetDown, FleetLink, FleetUp, Heartbeat, ServerRegistration};
 use gatekeeper::Gatekeeper;
 use outbox::Outbox;
@@ -57,6 +58,8 @@ pub struct GameServerRuntime {
     pub uplink: async_channel::Receiver<(RoomId, FleetUp)>,
     /// Bans (shared with the gatekeeper and the admission hook).
     pub bans: BanList,
+    /// Accounts deleted a short while ago (shared with the gatekeeper and the rooms).
+    pub deleted: DeletedList,
     /// Health.
     pub health: HealthState,
     /// Lifecycle.
@@ -227,11 +230,12 @@ impl GsState {
     fn fleet_down(&mut self) {
         while let Some(msg) = self.rt.fleet.try_recv() {
             match msg {
-                FleetDown::Registered { bans, .. } => {
+                FleetDown::Registered { bans, deleted, .. } => {
                     self.rt.health.set_registered(true);
                     for b in bans {
                         self.rt.bans.upsert(b);
                     }
+                    self.rt.deleted.add(deleted, self.rt.unix.now_ms());
                 }
                 FleetDown::PrepareRoom { spec } => {
                     if let Err(e) = self.rt.rooms.get_or_create(&spec) {
@@ -263,7 +267,18 @@ impl GsState {
                     self.heartbeat();
                 }
                 FleetDown::Reregister => {}
-                FleetDown::Kick { player, reason } => self.rt.rooms.kick_everywhere(player, &reason),
+                FleetDown::Kick {
+                    player,
+                    reason,
+                    refuse_until_ms,
+                } => {
+                    // Listed first: from here on no room takes them back.
+                    if let Some(until_ms) = refuse_until_ms {
+                        let account = DeletedAccount { player, until_ms };
+                        self.rt.deleted.add([account], self.rt.unix.now_ms());
+                    }
+                    self.rt.rooms.kick_everywhere(player, &reason);
+                }
                 FleetDown::Ban(ban) => {
                     let ip = matches!(ban.target, crate::security::bans::BanTarget::Ip(_));
                     // Account bans: every room the player holds a slot in removes them

@@ -56,6 +56,7 @@ use parking_lot::Mutex;
 use ps::{PlayerService, PlayerServiceHandle, PlayerServicePlugin};
 use security::Secrets;
 use security::bans::BanList;
+use security::deleted::DeletedList;
 use space3d_core::{App, Stage};
 use space3d_net::{ConnectionLimits, HttpServer, ServerHandle, WsServer, WsServerConfig};
 use space3d_replication::protocol::WireLimits;
@@ -319,6 +320,8 @@ impl<G: GameDefinition> ServerMain<G> {
         let health = HealthState::new();
         let lifecycle = LifecycleHandle::default();
         let bans = BanList::default();
+        // With both roles in one process, they share the list.
+        let deleted = DeletedList::default();
         let net_clock = options.net_clock.clone().unwrap_or_default();
         let game_dyn: Arc<dyn GameDefinition> = game.clone();
 
@@ -376,6 +379,7 @@ impl<G: GameDefinition> ServerMain<G> {
                 PlayerServiceMetrics::register(&registry),
                 secrets.fleet_token.clone(),
                 bans.clone(),
+                deleted.clone(),
             )
             .block()
             .ok_or_else(|| ServerError::Other("player service startup task lost".into()))??;
@@ -469,6 +473,7 @@ impl<G: GameDefinition> ServerMain<G> {
                 inbox_capacity: config.game.room_inbox,
                 secret_seed: options.secret_seed,
                 bans: Some(bans.clone()),
+                deleted: deleted.clone(),
             };
             let shards = (!options.manual_rooms).then(|| {
                 let n = if config.game.shards == 0 {
@@ -483,11 +488,13 @@ impl<G: GameDefinition> ServerMain<G> {
                 None => Placement::Manual(Arc::default()),
             };
             let rooms = RoomManager::new(placement, env, config.game.max_rooms, config.game.max_players);
-            let gate = Arc::new(Mutex::new(Gatekeeper::new(
+            let gate = Gatekeeper::new(
                 GatekeeperConfig::from_config(&config, game_dyn.clone()),
                 secrets.keys.clone(),
                 bans.clone(),
-            )));
+            )
+            .with_deleted(deleted.clone());
+            let gate = Arc::new(Mutex::new(gate));
             let outbound_limit = (config.limits.outbound_backlog_bytes as usize)
                 .saturating_mul(4)
                 .max(4 << 20);
@@ -539,6 +546,7 @@ impl<G: GameDefinition> ServerMain<G> {
                     outbox,
                     uplink: uplink_rx,
                     bans: bans.clone(),
+                    deleted: deleted.clone(),
                     health: health.clone(),
                     lifecycle: lifecycle.clone(),
                     draining: Arc::new(AtomicBool::new(false)),

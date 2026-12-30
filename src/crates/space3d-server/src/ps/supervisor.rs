@@ -56,8 +56,10 @@ fn apply_effects(svc: &Arc<PlayerService>, hub: &FleetHub, effects: Vec<fleet::F
     for e in effects {
         match e {
             fleet::FleetEffect::Send { server, mut msg } => {
-                if let FleetDown::Registered { bans, .. } = &mut msg {
+                if let FleetDown::Registered { bans, deleted, .. } = &mut msg {
                     *bans = svc.bans.snapshot();
+                    // A server that was not connected when an account was deleted did not hear of it.
+                    *deleted = svc.deleted.snapshot(svc.now_ms());
                 }
                 hub.send(&server, &msg);
             }

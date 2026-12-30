@@ -155,10 +155,10 @@ pub fn is_erased(c: &Connection, player: PlayerId) -> rusqlite::Result<bool> {
     Ok(found.is_some())
 }
 
-/// The ids of the deleted accounts.
-pub fn erased(c: &Connection) -> rusqlite::Result<Vec<PlayerId>> {
-    c.prepare_cached("SELECT id FROM deleted_accounts")?
-        .query_map([], |r| Ok(PlayerId(r.get::<_, i64>(0)? as u64)))?
+/// The deleted accounts, and when each was deleted (unix ms).
+pub fn erased(c: &Connection) -> rusqlite::Result<Vec<(PlayerId, i64)>> {
+    c.prepare_cached("SELECT id, deleted_ms FROM deleted_accounts")?
+        .query_map([], |r| Ok((PlayerId(r.get::<_, i64>(0)? as u64), r.get(1)?)))?
         .collect()
 }
 

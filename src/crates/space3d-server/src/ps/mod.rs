@@ -25,6 +25,7 @@ use crate::gs::fleet::{FleetDown, FleetUp, InProcessFleetPeer};
 use crate::lifecycle::{DrainGates, DrainReport};
 use crate::metrics::PlayerServiceMetrics;
 use crate::security::bans::BanList;
+use crate::security::deleted::DeletedList;
 use crate::security::ratelimit::KeyedLimiter;
 use crate::security::token::{JoinClaims, KeyRing, sign};
 use parking_lot::Mutex;
@@ -144,6 +145,8 @@ pub struct PlayerService {
     pub lobbies: Mutex<lobbies::Lobbies>,
     /// Bans (mirrors the store).
     pub bans: BanList,
+    /// The accounts deleted a short while ago, which game servers refuse (mirrors the store).
+    pub deleted: DeletedList,
     /// Metrics.
     pub metrics: PlayerServiceMetrics,
     /// Rate limiters.
@@ -163,7 +166,8 @@ pub struct PlayerService {
 }
 
 impl PlayerService {
-    /// Open the store (migrations), load bans and revoked sessions; resolves when ready.
+    /// Open the store (migrations), load bans, revoked sessions and deleted accounts; resolves when ready.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         config: ServerConfig,
         db: space3d_db::Db,
@@ -172,6 +176,7 @@ impl PlayerService {
         metrics: PlayerServiceMetrics,
         fleet_token: String,
         bans: BanList,
+        deleted: DeletedList,
     ) -> space3d_tasks::Task<Result<Arc<Self>, crate::ServerError>> {
         // A deleted account does not stay readable in the file.
         let overwriting = db.with_connection(|c| Ok(space3d_server_erasure::overwrite_deleted(c)?));
@@ -206,15 +211,19 @@ impl PlayerService {
                 .into_iter()
                 .map(|f| (f, now + session_ms))
                 .collect();
-            // An access token of a deleted account is refused after a restart too.
-            let deleted = store
+            // An access token of a deleted account is refused after a restart too, and the game servers hear again of
+            // those deleted a short while ago.
+            let gone = store
                 .deleted_accounts()
                 .wait()
                 .await
                 .ok_or_else(|| crate::ServerError::Other("db worker gone".into()))?
-                .map_err(|e| crate::ServerError::Other(e.to_string()))?
-                .into_iter()
-                .collect();
+                .map_err(|e| crate::ServerError::Other(e.to_string()))?;
+            let recent = gone
+                .iter()
+                .map(|&(player, deleted_ms)| deletion::refused(&config, player, deleted_ms));
+            deleted.add(recent, now);
+            let gone = gone.into_iter().map(|(player, _)| player).collect();
             let lease = config.fleet.lease_ttl.as_millis() as i64;
             let orphan = config.persistence.recovery_max_age.as_millis() as i64;
             let trusted_proxies = config
@@ -229,7 +238,7 @@ impl PlayerService {
                 lobbies: Mutex::new(lobbies::Lobbies::default()),
                 limits: Mutex::new(Limiters::new(&config)),
                 revoked: Mutex::new(revoked),
-                deletions: Mutex::new(deletion::Deletions::new(deleted)),
+                deletions: Mutex::new(deletion::Deletions::new(gone)),
                 fleet_out: Mutex::new(Vec::new()),
                 trusted_proxies,
                 config,
@@ -237,6 +246,7 @@ impl PlayerService {
                 keys,
                 clock,
                 bans,
+                deleted,
                 metrics,
                 fleet_token,
                 db,
