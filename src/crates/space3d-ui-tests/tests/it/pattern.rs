@@ -44,11 +44,13 @@ pub fn pattern(width: u32, height: u32, alpha: impl Fn(u32) -> u8) -> Vec<u8> {
         .collect()
 }
 
-/// A sampled, copyable texture of `format` (four bytes a texel) that holds `bytes`.
+/// A texture of `format` (four bytes a texel) that holds `bytes`. `usage` includes `COPY_DST`,
+/// which writing them needs.
 pub fn srgb_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
     (width, height): (u32, u32),
     bytes: &[u8],
 ) -> wgpu::Texture {
@@ -65,7 +67,7 @@ pub fn srgb_texture(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+        usage,
         view_formats: &[],
     });
     let layout = wgpu::TexelCopyBufferLayout {

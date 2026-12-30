@@ -74,7 +74,9 @@ fn twin_holds_the_bytes(backends: Option<wgpu::Backends>) {
         wgpu::TextureFormat::Rgba8UnormSrgb,
     ] {
         let bytes = pattern(WIDTH, HEIGHT, |i| (i * 13 + 5) as u8);
-        let source = srgb_texture(device, queue, format, (WIDTH, HEIGHT), &bytes);
+        // Drawing from a texture needs no `COPY_SRC`.
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let source = srgb_texture(device, queue, format, usage, (WIDTH, HEIGHT), &bytes);
         assert!(SrgbBlit::supports(&source));
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
         let twin = texture(device, format.remove_srgb_suffix(), usage);

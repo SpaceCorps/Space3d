@@ -3,7 +3,9 @@
 //! such a twin, so on the GL backend the twin is drawn instead.
 //!
 //! The GL tests skip without a GL adapter. A desktop GL driver accepts the copy that WebGL2
-//! rejects, so they do not fail with the copy in place: they show that the drawn twin is right.
+//! rejects, so a source with `COPY_SRC`, which render targets have, looks the same drawn or
+//! copied. One without it does not: only the draw can fill its twin, so its test fails if the
+//! overlay stops drawing on GL.
 
 use crate::pattern::{gpu, pattern, srgb_texture};
 use space3d_core::glam::Vec4;
@@ -14,6 +16,11 @@ use space3d_ui::{EguiContext, UiAppExt, UiPlugin, UiTextures, egui};
 
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 48;
+
+/// A sampled texture that the CPU writes: all the GL backend asks of a source.
+const WRITTEN: wgpu::TextureUsages = wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST);
+/// One that can also be copied from, as every other backend needs.
+const COPYABLE: wgpu::TextureUsages = WRITTEN.union(wgpu::TextureUsages::COPY_SRC);
 
 fn ui_app(renderer: Renderer) -> App {
     let mut app = App::new();
@@ -53,14 +60,21 @@ fn difference(a: &[u8], b: &[u8]) -> u8 {
 }
 
 /// An opaque sRGB view of known bytes, pixel for pixel.
-fn shows_a_texture(backends: Option<wgpu::Backends>) {
+fn shows_a_texture(backends: Option<wgpu::Backends>, usage: wgpu::TextureUsages) {
     let Some(renderer) = gpu(WIDTH, HEIGHT, backends) else {
         return;
     };
     let backend = renderer.capabilities().adapter.backend;
     let bytes = pattern(WIDTH, HEIGHT, |_| 255);
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let texture = srgb_texture(renderer.device(), renderer.queue(), format, (WIDTH, HEIGHT), &bytes);
+    let texture = srgb_texture(
+        renderer.device(),
+        renderer.queue(),
+        format,
+        usage,
+        (WIDTH, HEIGHT),
+        &bytes,
+    );
     let mut app = ui_app(renderer);
     let ctx = app.resources.expect::<EguiContext>().ctx().clone();
     let id = app
@@ -113,12 +127,17 @@ fn shows_a_render_target(backends: Option<wgpu::Backends>) {
 
 #[test]
 fn an_srgb_texture_is_shown_on_the_default_backend() {
-    shows_a_texture(None);
+    shows_a_texture(None, COPYABLE);
 }
 
 #[test]
 fn an_srgb_texture_is_shown_on_the_gl_backend() {
-    shows_a_texture(Some(wgpu::Backends::GL));
+    shows_a_texture(Some(wgpu::Backends::GL), COPYABLE);
+}
+
+#[test]
+fn an_srgb_texture_without_copy_src_is_shown_on_the_gl_backend() {
+    shows_a_texture(Some(wgpu::Backends::GL), WRITTEN);
 }
 
 #[test]
