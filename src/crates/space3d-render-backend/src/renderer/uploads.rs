@@ -42,7 +42,7 @@ impl Renderer {
         if !assets.pending_meshes.is_empty() {
             self.upload_meshes(encoder, assets, &mut allowance);
         }
-        let (meshes, textures, bytes) = assets.pending_uploads();
+        let (meshes, textures, bytes) = allowance.pending(assets);
         self.stats.pending_meshes = meshes;
         self.stats.pending_textures = textures;
         self.stats.pending_upload_bytes = bytes;
@@ -55,28 +55,26 @@ impl Renderer {
         assets: &mut RenderAssets,
         allowance: &mut UploadAllowance,
     ) {
-        let mut pending = std::mem::take(&mut assets.pending_textures);
-        for h in &pending {
+        assets.pending_textures.retain(|h| {
             let Some(entry) = assets.textures.get_mut(h.raw()) else {
-                continue;
+                return false;
             };
             if entry.render_target {
                 // A render target holds no data, and cameras that draw into it are skipped
                 // until it exists: it never waits behind queued images.
                 entry.queued = false;
                 if entry.gpu.is_some() {
-                    continue;
+                    return false;
                 }
             } else {
                 // Until its turn the texture keeps what it has: nothing for a new one (its
                 // materials draw without it), the previous contents for a replaced one.
                 if entry.source.is_some() && !allowance.admit(entry.pending_bytes()) {
-                    assets.pending_textures.push(*h);
-                    continue;
+                    return true;
                 }
                 entry.queued = false;
                 if entry.source.is_none() {
-                    continue;
+                    return false;
                 }
             }
             let targets = crate::texture::TargetCaps {
@@ -101,12 +99,8 @@ impl Renderer {
                 }
                 Err(e) => tracing::error!(texture = ?h, "texture upload failed: {e}"),
             }
-        }
-        if assets.pending_textures.is_empty() {
-            // Nothing waits: keep the queue's memory for the next uploads.
-            pending.clear();
-            assets.pending_textures = pending;
-        }
+            false
+        });
     }
 
     /// Upload the queued meshes the frame's allowance admits, and every replaced mesh that has
@@ -117,52 +111,8 @@ impl Renderer {
         assets: &mut RenderAssets,
         allowance: &mut UploadAllowance,
     ) {
-        // The meshes uploaded in this call are moved to the front of `pending` (it then lists
-        // exactly them); the ones that wait go back into the queue in their order.
-        let mut pending = std::mem::take(&mut assets.pending_meshes);
-        let mut uploading = 0;
-        // Convert; keep the existing placement when the size is unchanged.
         let scratch = &mut self.frame.mesh_scratch;
-        scratch.clear();
-        for k in 0..pending.len() {
-            let h = pending[k];
-            let Some(entry) = assets.meshes.get_mut(h.raw()) else {
-                continue;
-            };
-            // Decided from the data's size, before anything is converted or taken.
-            let bytes = entry.pending_bytes();
-            if entry.cpu.is_some() {
-                if entry.gpu.is_some() {
-                    // A replaced mesh that is being drawn: it shows its new data in this frame,
-                    // as it does without a budget. Its bytes still count against the frame.
-                    allowance.charge(bytes);
-                } else if !allowance.admit(bytes) {
-                    assets.pending_meshes.push(h);
-                    continue;
-                }
-            }
-            entry.queued = false;
-            let Some(data) = entry.cpu.take() else {
-                continue;
-            };
-            let mut v = Vec::new();
-            let mut i = Vec::new();
-            crate::arena::build_vertices(&data, &mut v, &mut i);
-            let (vc, ic) = (v.len() as u32, i.len() as u32);
-            let alloc = match entry.gpu {
-                Some(g) if g.alloc.vertex_count == vc && g.alloc.index_count == ic => Some(g.alloc),
-                Some(g) => {
-                    assets.arena.free(g.alloc);
-                    entry.gpu = None;
-                    None
-                }
-                None => None,
-            };
-            scratch.push((h, alloc, v, i, data));
-            pending[uploading] = h;
-            uploading += 1;
-        }
-        pending.truncate(uploading);
+        prepare_mesh_uploads(assets, scratch, allowance);
 
         // Allocate, growing only the buffer(s) that are short, until everything fits or the
         // device's max_buffer_size is reached.
@@ -217,7 +167,12 @@ impl Renderer {
             },
             &mut self.uploader,
         );
+        // The deferred prefix and all handles admitted this frame together fit
+        // in the original queue allocation. Only the latter need extension writes.
+        let mut pending = std::mem::take(&mut assets.pending_meshes);
+        let waiting = pending.len();
         for (h, alloc, v, i, data) in scratch.drain(..) {
+            pending.push(h);
             let Some(entry) = assets.meshes.get_mut(h.raw()) else {
                 continue;
             };
@@ -242,8 +197,55 @@ impl Renderer {
         // The extension stream (tangents, second UV set) of the meshes just placed, and of no
         // other: a mesh placed in an earlier frame has given its extension vertices away, and
         // would have its range of the stream cleared.
-        assets.upload_extras(&self.device, encoder, &pending, &mut self.uploader);
+        assets.upload_extras(&self.device, encoder, &pending[waiting..], &mut self.uploader);
+        pending.truncate(waiting);
+        assets.pending_meshes = pending;
     }
+}
+
+/// Choose and convert meshes before allocating GPU space. Replaced meshes remain
+/// eligible after the budget runs out, so the queue must be visited to the end.
+fn prepare_mesh_uploads(
+    assets: &mut RenderAssets,
+    scratch: &mut crate::frame::MeshScratch,
+    allowance: &mut UploadAllowance,
+) {
+    scratch.clear();
+    assets.pending_meshes.retain(|&h| {
+        let Some(entry) = assets.meshes.get_mut(h.raw()) else {
+            return false;
+        };
+        // Decided from the data's size, before anything is converted or taken.
+        let bytes = entry.pending_bytes();
+        if entry.cpu.is_some() {
+            if entry.gpu.is_some() {
+                // A replaced mesh that is being drawn: it shows its new data in this frame,
+                // as it does without a budget. Its bytes still count against the frame.
+                allowance.charge(bytes);
+            } else if !allowance.admit(bytes) {
+                return true;
+            }
+        }
+        entry.queued = false;
+        let Some(data) = entry.cpu.take() else {
+            return false;
+        };
+        let mut v = Vec::new();
+        let mut i = Vec::new();
+        crate::arena::build_vertices(&data, &mut v, &mut i);
+        let (vc, ic) = (v.len() as u32, i.len() as u32);
+        let alloc = match entry.gpu {
+            Some(g) if g.alloc.vertex_count == vc && g.alloc.index_count == ic => Some(g.alloc),
+            Some(g) => {
+                assets.arena.free(g.alloc);
+                entry.gpu = None;
+                None
+            }
+            None => None,
+        };
+        scratch.push((h, alloc, v, i, data));
+        false
+    });
 }
 
 /// What is left of a frame's [`crate::UploadBudget`] while its uploads are chosen.
@@ -254,6 +256,7 @@ struct UploadAllowance {
     any: bool,
     /// An item did not fit: everything after it waits too, so the order is kept.
     stopped: bool,
+    deferred_bytes: u64,
 }
 
 impl UploadAllowance {
@@ -262,6 +265,7 @@ impl UploadAllowance {
             left: budget,
             any: false,
             stopped: false,
+            deferred_bytes: 0,
         }
     }
 
@@ -272,11 +276,22 @@ impl UploadAllowance {
         let Some(left) = self.left else { return true };
         if self.stopped || (self.any && bytes > left) {
             self.stopped = true;
+            self.deferred_bytes += bytes;
             return false;
         }
         self.any = true;
         self.left = Some(left.saturating_sub(bytes));
         true
+    }
+
+    /// Only refused live entries remain in the two queues. Their sizes were
+    /// already computed during admission, so avoid walking both asset tables again.
+    fn pending(&self, assets: &RenderAssets) -> (u32, u32, u64) {
+        (
+            assets.pending_meshes.len() as u32,
+            assets.pending_textures.len() as u32,
+            self.deferred_bytes,
+        )
     }
 
     /// Count the bytes of an item that is uploaded whatever the budget.
@@ -292,6 +307,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deferred_meshes_keep_their_order_and_storage_across_removed_handles() {
+        let mut assets = RenderAssets::default();
+        let meshes: Vec<_> = (0..6)
+            .map(|_| assets.add_mesh(space3d_core::MeshData::cube(0.6)))
+            .collect();
+        let queue = assets.pending_meshes.as_ptr();
+        assert!(assets.remove_mesh(meshes[0]));
+        assert!(assets.remove_mesh(meshes[4]));
+        let mut scratch = crate::frame::MeshScratch::new();
+        let mut allowance = UploadAllowance::new(Some(2 * 1008));
+        prepare_mesh_uploads(&mut assets, &mut scratch, &mut allowance);
+        assert_eq!(scratch.iter().map(|m| m.0).collect::<Vec<_>>(), [meshes[1], meshes[2]]);
+        assert_eq!(assets.pending_meshes, [meshes[3], meshes[5]]);
+        assert_eq!(assets.pending_meshes.as_ptr(), queue);
+        assert_eq!(allowance.pending(&assets), (2, 0, 2016));
+        assert_eq!(allowance.pending(&assets), assets.pending_uploads());
+        let mut unlimited = UploadAllowance::new(None);
+        prepare_mesh_uploads(&mut assets, &mut scratch, &mut unlimited);
+        assert_eq!(scratch.iter().map(|m| m.0).collect::<Vec<_>>(), [meshes[3], meshes[5]]);
+        assert_eq!(assets.pending_meshes.as_ptr(), queue);
+        assert_eq!(unlimited.pending(&assets), (0, 0, 0));
+    }
+
+    /// CPU only. A texture has spent this frame's budget. All live new meshes must wait in order.
+    #[test]
+    #[ignore = "manual CPU measurement"]
+    fn waiting_mesh_queue_cpu() {
+        use std::{hint::black_box, time::Instant};
+        for n in [1, 64, 734, 2048] {
+            let mut assets = RenderAssets::default();
+            let meshes: Vec<_> = (0..n)
+                .map(|_| assets.add_mesh(space3d_core::MeshData::cube(0.6)))
+                .collect();
+            let mut scratch = crate::frame::MeshScratch::new();
+            let expected = assets.pending_uploads();
+            let mut times = Vec::with_capacity(1500);
+            for frame in 0..1600 {
+                let mut allowance = UploadAllowance::new(Some(4 << 20));
+                assert!(allowance.admit(16 << 20));
+                let start = Instant::now();
+                prepare_mesh_uploads(black_box(&mut assets), &mut scratch, &mut allowance);
+                let actual = black_box(allowance.pending(&assets));
+                let elapsed = start.elapsed().as_nanos();
+                assert_eq!(actual, expected);
+                assert!(scratch.is_empty());
+                assert_eq!(assets.pending_meshes, meshes);
+                if frame >= 100 {
+                    times.push(elapsed);
+                }
+            }
+            times.sort_unstable();
+            eprintln!(
+                "queue={n} p50_ns={} p95_ns={} p99_ns={}",
+                times[749], times[1424], times[1484]
+            );
+        }
+    }
+
+    #[test]
     fn an_upload_allowance_admits_a_prefix_and_always_one_item() {
         // no budget: everything
         let mut all = UploadAllowance::new(None);
@@ -299,6 +373,7 @@ mod tests {
         // 100 bytes: 60 fits, 50 does not, and nothing after it does either (the order is kept)
         let mut a = UploadAllowance::new(Some(100));
         assert_eq!([a.admit(60), a.admit(50), a.admit(10)], [true, false, false]);
+        assert_eq!(a.deferred_bytes, 60);
         // an item that fills the budget exactly fits; an empty one after it does too
         let mut a = UploadAllowance::new(Some(100));
         assert_eq!(
