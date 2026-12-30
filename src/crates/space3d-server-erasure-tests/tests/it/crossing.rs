@@ -1,15 +1,17 @@
 //! Requests that a deletion crosses say that the account is deleted: long polls that waited through it, and reads,
-//! writes and sign-ins that were let in before it and get to the database after it.
+//! writes and sign-ins that were let in before it and get to the database after it. One that crosses a deletion which
+//! then fails is answered as if there had been none: it waits to hear how the deletion ends.
 
 use crate::harness::{Ps, call, ok};
 use crate::under_way::{alice, answered, assert_refused, send};
 use serde_json::{Value, json};
 use space3d_db::Db;
 use space3d_net::{HttpRequest, HttpResponse, Method, NetError};
+use space3d_replication::PlayerId;
 use space3d_replication::api::{RegisterRequest, SessionTokens, TicketId};
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::clock::UnixClock;
-use space3d_tasks::{Task, TaskState};
+use space3d_tasks::Task;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -65,6 +67,28 @@ fn step(db: &Db, held: Gate) -> Gate {
 }
 
 type Answer = Task<Result<HttpResponse, NetError>>;
+
+/// Make the database refuse to delete an account.
+fn keep_accounts(db: &Db) {
+    db.blocking()
+        .execute_batch("CREATE TRIGGER kept BEFORE DELETE ON accounts BEGIN SELECT RAISE(ABORT, 'kept'); END")
+        .unwrap();
+}
+
+/// The deletion failed on the trigger of [`keep_accounts`].
+#[track_caller]
+fn assert_kept(answer: Answer) {
+    let (status, body) = answered(answer);
+    assert!(body.contains("kept"), "{status}: {body}");
+}
+
+/// Wait until a request of `player` waits to hear how their deletion ends.
+fn waits_for_the_deletion(ps: &Ps, player: PlayerId) {
+    let service = ps.service();
+    until("a request waits for the deletion", || {
+        service.waiting_for_deletion(player) == 1
+    });
+}
 
 /// Delete the signed-in player of `token`, without waiting for the answer: it waits for the database that is held.
 fn ask_to_delete(ps: &Ps, db: &Db, token: &str) -> Answer {
@@ -175,7 +199,7 @@ fn a_lobby_poll_that_waited_through_the_deletion_says_so() {
     for alice_hosts in [true, false] {
         let db = Db::open_in_memory();
         let ps = Ps::start(&db);
-        let (_, token) = alice(&ps);
+        let (alice_id, token) = alice(&ps);
         let bob = ps.guest(&DeviceCredentials::generate(), "bob").session().unwrap();
         let (host, member) = if alice_hosts {
             (&token, &bob.access_token)
@@ -184,10 +208,14 @@ fn a_lobby_poll_that_waited_through_the_deletion_says_so() {
         };
         let lobby = post(&ps, host, "/v1/lobbies", json!({ "mode": "duel", "max_players": 2 }));
         post(&ps, member, "/v1/lobbies/join", json!({ "code": lobby["code"] }));
-        let path = format!("/v1/lobbies/{}?wait=20", lobby["lobby_id"].as_str().unwrap());
-        let poll = long_poll(&ps, &token, &path);
-        // It takes the answer to tell that the poll waits.
-        std::thread::sleep(Duration::from_millis(300));
+        let lobby_id = lobby["lobby_id"].as_str().unwrap().to_owned();
+        // Later than when either was last heard from, so that the lobby tells the poll apart.
+        ps.clock.set_ms(ps.clock.now_ms() + 60_000);
+        let poll = long_poll(&ps, &token, &format!("/v1/lobbies/{lobby_id}?wait=20"));
+        let service = ps.service();
+        until("the poll waits", || {
+            service.lobbies.lock().last_heard(&lobby_id, alice_id) == Some(ps.clock.now_ms())
+        });
 
         delete(&ps, &token);
         assert_refused(&format!("the poll, alice hosting: {alice_hosts}"), answered(poll));
@@ -209,7 +237,8 @@ fn a_lobby_start_that_the_deletion_overtakes_makes_no_room() {
     let url = format!("{}/v1/lobbies/{}/start", ps.url, lobby["lobby_id"].as_str().unwrap());
     let request = HttpRequest::new(Method::POST, url).header("authorization", format!("Bearer {token}"));
     let start = ps.http.request(request);
-    std::thread::sleep(Duration::from_millis(300));
+    // It has passed the token check: it has drawn on the budget of rooms.
+    until("the start is let in", || service.limits.lock().room_create.len() == 1);
     // The deletion marks the account, and waits for the database.
     let gate = Gate::hold(&db);
     let deleting = service.clone();
@@ -217,9 +246,11 @@ fn a_lobby_start_that_the_deletion_overtakes_makes_no_room() {
     until("the deletion is under way", || service.is_deleted(alice_id));
     drop(lobbies);
 
-    assert_refused("the start", answered(start));
+    // The start is over, and its answer waits for the deletion.
+    waits_for_the_deletion(&ps, alice_id);
     assert!(service.lobbies.lock().starting().is_empty(), "no room is made");
     gate.open();
+    assert_refused("the start", answered(start));
     deletion.block().expect("task").expect("deleted");
 }
 
@@ -246,28 +277,44 @@ fn a_device_sign_in_that_a_done_deletion_overtook_says_so() {
     assert_eq!(answered(deletion).0, 204);
 }
 
-/// While the deletion is under way it may still fail: the device is told that the account is deleted, not that its
-/// secret is of no use.
+/// While the deletion is under way it may still fail, so a sign-in waits to hear how it ends: the device is signed in
+/// when the account is left, and told that its account is deleted when it is not.
 #[test]
-fn a_device_sign_in_while_the_deletion_is_under_way_is_told_nothing_final() {
-    let db = Db::open_in_memory();
-    let ps = Ps::start(&db);
-    let device = DeviceCredentials::generate();
-    let token = ps.guest(&device, "alice").session().unwrap().access_token;
-    let gate = Gate::hold(&db);
-    let sign_in = ps.client().login_guest(&device, None);
-    until("the sign-in reads the account", || db.queue_depth() == 2);
-    // The tokens are asked for; the deletion waits behind them, and behind one more gate.
-    let gate = step(&db, gate);
-    let last = Gate::hold(&db);
-    let deletion = ask_to_delete(&ps, &db, &token);
-    gate.open();
-    last.wait();
+fn a_device_sign_in_during_a_deletion_waits_for_how_it_ends() {
+    for fails in [false, true] {
+        let db = Db::open_in_memory();
+        let ps = Ps::start(&db);
+        let device = DeviceCredentials::generate();
+        let tokens = ps.guest(&device, "alice").session().unwrap();
+        if fails {
+            keep_accounts(&db);
+        }
+        let gate = Gate::hold(&db);
+        let sign_in = ps.client().login_guest(&device, None);
+        until("the sign-in reads the account", || db.queue_depth() == 2);
+        // The tokens are asked for; the deletion waits behind them, and behind one more gate.
+        let gate = step(&db, gate);
+        let last = Gate::hold(&db);
+        let deletion = ask_to_delete(&ps, &db, &tokens.access_token);
+        gate.open();
+        waits_for_the_deletion(&ps, tokens.profile.player_id);
+        last.open();
 
-    let refused = assert_signed_out("a sign-in", sign_in.block().expect("task"));
-    assert_eq!(refused.code(), Some("unauthorized"), "{refused}");
-    last.open();
-    assert_eq!(answered(deletion).0, 204);
+        if fails {
+            assert_kept(deletion);
+            let signed_in = sign_in.block().expect("task").expect("signed in");
+            let me = ps.public(Method::GET, "/v1/me", Some(&signed_in.access_token));
+            assert_eq!(me.0, 200, "{}", me.1);
+        } else {
+            assert_eq!(answered(deletion).0, 204);
+            let refused = sign_in.block().expect("task").expect_err("signed in");
+            assert_eq!(
+                (refused.status(), refused.code()),
+                (Some(403), Some("account_deleted")),
+                "{refused}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -291,41 +338,64 @@ fn a_password_sign_in_that_the_deletion_overtakes_says_so() {
     assert_eq!(answered(deletion).0, 204);
 }
 
-/// A refresh during a deletion that then fails: it is refused, and the session is not lost by it.
+/// A refresh during a deletion waits to hear how it ends. The deletion fails here: the refresh goes through, and the
+/// session is not lost by it.
 #[test]
-fn a_refresh_during_a_deletion_that_fails_keeps_the_session() {
+fn a_refresh_during_a_deletion_that_fails_goes_through() {
     let db = Db::open_in_memory();
     let ps = Ps::start(&db);
     let tokens = ps.guest(&DeviceCredentials::generate(), "alice").session().unwrap();
-    // The database refuses to delete an account.
-    db.blocking()
-        .execute_batch("CREATE TRIGGER kept BEFORE DELETE ON accounts BEGIN SELECT RAISE(ABORT, 'kept'); END")
-        .unwrap();
+    keep_accounts(&db);
     let url = format!("{}/v1/auth/refresh", ps.url);
     let body = json!({ "refresh_token": tokens.refresh_token });
 
     // Whose the token is has been looked up, and the account is not read yet, when the deletion is asked for.
     let gate = Gate::hold(&db);
-    let mut refresh = send(
+    let refresh = send(
         &ps.http,
         &db,
         &tokens.access_token,
         Method::POST,
         url.clone(),
-        Some(body.clone()),
+        Some(body),
     );
     let gate = step(&db, gate);
     let last = Gate::hold(&db);
     let deletion = ask_to_delete(&ps, &db, &tokens.access_token);
     gate.open();
-    // It takes no further turn at the database: the token is not rotated.
-    until("the refresh is answered", || refresh.state() != TaskState::Pending);
-    assert_refused("a refresh", answered(refresh));
+    // It has read its account, and uses up no token before it has heard.
+    waits_for_the_deletion(&ps, tokens.profile.player_id);
     last.open();
-    let (status, answer) = answered(deletion);
-    assert!(answer.contains("kept"), "{status}: {answer}");
+    assert_kept(deletion);
 
+    let (status, answer) = answered(refresh);
+    assert_eq!(status, 200, "{answer}");
+    let renewed: SessionTokens = serde_json::from_str(&answer).unwrap();
+    let body = json!({ "refresh_token": renewed.refresh_token });
     let (status, answer) = call(&ps.http, Method::POST, url, None, Some(body));
+    assert_eq!(status, 200, "{answer}");
+}
+
+/// A write that a deletion crosses and that fails keeps its answer: a client told otherwise would send it again.
+#[test]
+fn a_write_that_a_failed_deletion_crossed_keeps_its_answer() {
+    let db = Db::open_in_memory();
+    let ps = Ps::start(&db);
+    let (alice_id, token) = alice(&ps);
+    keep_accounts(&db);
+    let gate = Gate::hold(&db);
+    // Let in, and ahead of the deletion at the database.
+    let url = format!("{}/v1/me", ps.url);
+    let name = json!({ "display_name": "bob" });
+    let write = send(&ps.http, &db, &token, Method::PATCH, url, Some(name));
+    let last = Gate::hold(&db);
+    let deletion = ask_to_delete(&ps, &db, &token);
+    gate.open();
+    waits_for_the_deletion(&ps, alice_id);
+    last.open();
+    assert_kept(deletion);
+
+    let (status, answer) = answered(write);
     assert_eq!(status, 200, "{answer}");
 }
 

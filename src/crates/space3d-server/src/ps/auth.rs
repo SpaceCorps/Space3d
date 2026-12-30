@@ -2,7 +2,8 @@
 //! rotation with reuse detection, logout, and [`authenticate`] for
 //! `Authorization: Bearer <access token>` (stateless HMAC verification + in-process revocation
 //! set, warmed from the store at startup). Per-IP and per-username login rate limits; argon2 on
-//! the compute pool. A sign-in or refresh that a deletion of its account crossed says so.
+//! the compute pool. A sign-in or refresh that a deletion of its account crossed says so, once the account is gone:
+//! it waits for one that is under way, as a deletion may fail.
 
 use super::PlayerService;
 use super::routes::{ApiErr, RequestMeta, api_err, parse_json, store_err};
@@ -143,6 +144,21 @@ pub(super) fn not_deleted(svc: &PlayerService, player: space3d_replication::Play
     Ok(())
 }
 
+/// Refuses an account that is deleted by now, `401 account deleted`. A deletion that is under way is waited for first:
+/// it may fail and leave the account, and then nothing is to be refused.
+pub(super) async fn not_erased(svc: &PlayerService, player: space3d_replication::PlayerId) -> Result<(), ApiErr> {
+    svc.deletion_over(player).await;
+    if svc.is_erased(player) {
+        return Err(deleted_meanwhile());
+    }
+    Ok(())
+}
+
+/// The answer to a request or sign-in that a deletion of its account crossed.
+fn deleted_meanwhile() -> ApiErr {
+    refusal(unauthorized("account deleted"))
+}
+
 /// The rest of [`authenticate`], which asks nothing about deletion: the session is not revoked, the player not banned.
 pub(super) fn admit(svc: &PlayerService, claims: SessionClaims) -> Result<AuthedPlayer, ApiError> {
     if svc.is_revoked(&claims.sid) {
@@ -222,8 +238,8 @@ fn limited(retry_ms: u32) -> ApiErr {
     )
 }
 
-/// Signs `account` in. A deletion that crossed the sign-in is answered with `gone` once it is done, and with `401
-/// account deleted` while it is under way: it may fail yet, and leave the account.
+/// Signs `account` in. A sign-in that a deletion of the account crossed is answered with `gone` once the deletion is
+/// done. One that is under way is waited for: it may fail and leave the account.
 async fn finish(
     svc: &PlayerService,
     account: Account,
@@ -234,17 +250,12 @@ async fn finish(
         .wait()
         .await
         .ok_or_else(|| api_err(500, "internal", "worker gone"))?;
+    svc.deletion_over(account.id).await;
     // The store takes no token of an erased account (`NotFound`), and one that it took just before is dead.
     if matches!(tokens, Err(StoreError::NotFound)) || svc.is_erased(account.id) {
         return Err(gone);
     }
-    not_deleted(svc, account.id).map_err(refusal)?;
     Ok(Json(tokens.map_err(store_err)?))
-}
-
-/// The answer to a password sign-in or registration that a deletion of its account crossed.
-fn deleted_meanwhile() -> ApiErr {
-    refusal(unauthorized("account deleted"))
 }
 
 /// `POST /v1/auth/guest`.
@@ -319,7 +330,7 @@ pub async fn register(
         .ok_or_else(|| api_err(500, "internal", "worker gone"))?;
     // A deletion that crossed the upgrade: the store found no guest to upgrade, or upgraded one that is going.
     if let Some(player) = upgrade {
-        not_deleted(svc, player).map_err(refusal)?;
+        not_erased(svc, player).await?;
     }
     let account = created.map_err(store_err)?;
     svc.metrics.login("password", "registered");
@@ -464,7 +475,7 @@ pub async fn refresh(
         .map_err(store_err)?;
     // A deletion that crossed the refresh: what the rotation made is dead, or nothing was left to rotate.
     if let Some(account) = &account {
-        not_deleted(svc, account.id).map_err(refusal)?;
+        not_erased(svc, account.id).await?;
     }
     match rotation {
         Rotation::Rotated { family, .. } => {
@@ -500,8 +511,9 @@ pub async fn refresh(
     }
 }
 
-/// The account of a refresh token that can be rotated, unless it is banned or being deleted. `None` for a token that is
-/// used, revoked, expired or unknown: the rotation says which, and revokes the family of one that is used twice.
+/// The account of a refresh token that can be rotated, unless it is banned or deleted (one that is being deleted is
+/// waited for). `None` for a token that is used, revoked, expired or unknown: the rotation says which, and revokes the
+/// family of one that is used twice.
 async fn refreshing_account(svc: &PlayerService, token_hash: [u8; 32], now: i64) -> Result<Option<Account>, ApiErr> {
     let gone = || api_err(500, "internal", "worker gone");
     let owner = svc.store.refresh_owner(token_hash, now).wait().await.ok_or_else(gone)?;
@@ -511,12 +523,12 @@ async fn refreshing_account(svc: &PlayerService, token_hash: [u8; 32], now: i64)
     let account = svc.store.account(player).wait().await.ok_or_else(gone)?;
     let Some(account) = account.map_err(store_err)? else {
         // Deleted just now: its tokens went with it.
-        not_deleted(svc, player).map_err(refusal)?;
+        not_erased(svc, player).await?;
         return Err(api_err(401, "unauthorized", "account gone"));
     };
     check_banned(svc, &account)?;
-    // A deletion that is under way already leaves the token unused too: it may fail.
-    not_deleted(svc, player).map_err(refusal)?;
+    // The token of an account that is being deleted is not used up while the deletion may still fail.
+    not_erased(svc, player).await?;
     Ok(Some(account))
 }
 

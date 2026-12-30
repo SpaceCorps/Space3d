@@ -158,8 +158,9 @@ pub enum FleetDown {
         lease_ttl_ms: u64,
         /// Current bans.
         bans: Vec<Ban>,
-        /// Accounts deleted a short while ago: refuse their tickets and remove them from the rooms. A server that was
-        /// not connected when one was deleted learns of it here.
+        /// Accounts deleted a short while ago, whose join tickets may still read as good: refuse them and remove them
+        /// from the rooms. A server that was not connected when one was deleted learns of it here; one that was cut off
+        /// for longer is sent a `Kick` when its heartbeat shows the seat.
         #[serde(default)]
         deleted: Vec<DeletedAccount>,
     },

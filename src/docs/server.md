@@ -649,16 +649,24 @@ It is one transaction, so an account is deleted whole or not at all:
 - **What was running.** The player leaves matchmaking queues and lobbies and is kicked from
   their rooms (`Disconnect(Kicked)`). The game servers are told of the account and refuse its
   join tickets, also those issued just before (`Reject(BadTicket)`, "account deleted"). A game
-  server that is not connected to the player service at that moment removes the player once it
-  registers again. It is told for as long as the access tokens of the account would count
-  (`session_ttl`, an hour unless set, and never less than 10 s more than a join ticket lasts);
-  one that is cut off for longer keeps the seat until the player leaves. A save, a score or a
-  match result of theirs that a game server sends later is refused or left out, also one that
-  waited in its outbox: nothing of theirs is stored.
+  server that did not hear of it, because it was not connected then or the message was lost,
+  is told of the accounts deleted within the last join ticket's time when it registers again,
+  and is told to remove any deleted player whom it still reports in a room, however long it was
+  cut off. A save, a score or a match result of theirs that a game server sends later is refused
+  or left out, also one that waited in its outbox: nothing of theirs is stored. (A game server of
+  an earlier engine version removes the player, but still admits a join ticket made before the
+  deletion, until the player service hears of the seat and tells it to remove them.)
 - **What was under way.** A request of the player that the deletion crossed, a long poll too,
   answers 401 "account deleted", whatever it would have answered. So do a password login, a
-  refresh and the registration that upgrades a guest. A login with the device's secret gets 403
-  `account_deleted` once the account is gone, and 401 until then.
+  refresh and the registration that upgrades a guest, when they had found the account or the
+  token before it was erased; later ones are answered as for any unknown name or token ("wrong
+  username or password", "invalid refresh token"). A login with the device's secret gets 403
+  `account_deleted`. A deletion can fail (a full disk, a locked file), so whatever it crossed
+  waits to hear how it ends, and a failed one changes nothing: they are answered as if it had
+  not been asked for. A new request that comes while it is under way gets 401, and a refresh
+  made then waits too. The Rust client answers a 401 with a refresh, so a Rust game is told
+  what the refresh says ("invalid refresh token" once the account is gone); a login with the
+  device's secret says `account_deleted`.
 - **Deleted by you.** A game whose account you delete on request keeps its secret. Until the
   account's access tokens would have run out it is told `account_deleted` ("the account of this
   device was deleted") and gets no new account, so it makes none by itself; after that its next
