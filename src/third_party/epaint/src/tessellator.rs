@@ -2567,6 +2567,28 @@ impl Tessellator {
                     && mesh.texture_id == TextureId::default()
                 {
                     reserved = reserve_label_run(mesh, *clip_rect, shapes.as_slice());
+                    // The reservation identified adjacent text with this mesh's clip
+                    // and texture. Borrow it in place instead of moving each Shape
+                    // through the general dispatcher. Keep per-row culling, and let
+                    // the dispatcher handle transforms and debug rectangles.
+                    if reserved >= 16 && !self.options.debug_paint_text_rects {
+                        let mut drawn = 0;
+                        for next in &shapes.as_slice()[..reserved] {
+                            let Shape::Text(label) = &next.shape else {
+                                break;
+                            };
+                            if next.transform_after_tessellation != TSTransform::IDENTITY {
+                                break;
+                            }
+                            self.clip_rect = *clip_rect;
+                            self.tessellate_text(label, mesh);
+                            drawn += 1;
+                        }
+                        if drawn > 0 {
+                            shapes.nth(drawn - 1);
+                            reserved -= drawn;
+                        }
+                    }
                 }
             }
         }
