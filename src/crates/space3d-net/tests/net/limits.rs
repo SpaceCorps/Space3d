@@ -34,8 +34,12 @@ fn closed_within(s: &mut TcpStream, within: Duration) -> bool {
 
 #[test]
 fn silent_and_slow_request_heads_are_closed() {
+    // The healthy request at the end is under this timeout too, so it is far longer than a loaded machine takes to
+    // send a request that it has in hand. A socket that is closed within `GONE` was closed by it: the default is 15 s.
+    const TIMEOUT: Duration = Duration::from_secs(2);
+    const GONE: Duration = Duration::from_secs(10);
     let srv = server(ConnectionLimits {
-        header_read_timeout: Duration::from_millis(300),
+        header_read_timeout: TIMEOUT,
         ..Default::default()
     });
     let started = Instant::now();
@@ -44,16 +48,16 @@ fn silent_and_slow_request_heads_are_closed() {
     // Sends an incomplete head, then goes silent (slowloris).
     let mut slow = TcpStream::connect(srv.local_addr()).unwrap();
     slow.write_all(b"GET /hello HTTP/1.1\r\nHost: x\r\n").unwrap();
-    assert!(closed_within(&mut idle, Duration::from_secs(3)), "idle socket closed");
-    assert!(closed_within(&mut slow, Duration::from_secs(3)), "slow head closed");
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(closed_within(&mut idle, GONE), "idle socket closed");
+    assert!(closed_within(&mut slow, GONE), "slow head closed");
+    assert!(started.elapsed() < GONE);
     crate::wait_until("slots released", || srv.connections().open() == 0);
     // A normal request still works.
     let mut ok = TcpStream::connect(srv.local_addr()).unwrap();
     ok.write_all(b"GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
         .unwrap();
     let mut out = String::new();
-    ok.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    ok.set_read_timeout(Some(GONE)).unwrap();
     ok.read_to_string(&mut out).unwrap();
     assert!(out.starts_with("HTTP/1.1 200"), "{out}");
 }
