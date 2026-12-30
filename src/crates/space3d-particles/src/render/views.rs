@@ -1,9 +1,64 @@
 //! Per-view culling, visibility and CPU or GPU sorting.
 
 use super::{
-    Aabb, DIRECT, GpuParticleView, GpuSort, MAX_SORT, ParticleSettings, ParticlesNode, PrepareContext, SortJob,
-    SortedDraw, ViewList, order_key, soft_clips, sort_size,
+    Aabb, DIRECT, GpuParticleView, GpuSort, MAX_SORT, PackItem, ParticleSettings, ParticlesNode, PrepareContext,
+    SortJob, SortedDraw, ViewList, layers::LayerInfo, order_key, soft_clips, sort_size,
 };
+
+use space3d_core::glam::Mat4;
+use space3d_render::Frustum;
+
+/// Append the visible draws of one view, returning the end of its color range.
+/// Transform each visible emitter once. Keep the keys only until the next view.
+fn order_draws(
+    items: &[PackItem],
+    layers: &[LayerInfo],
+    frustum: &Frustum,
+    view: Mat4,
+    keys: &mut Vec<(u64, u32)>,
+    out: &mut Vec<u32>,
+) -> usize {
+    keys.clear();
+    let mut end = out.len();
+    for (i, it) in items.iter().enumerate() {
+        // Unbounded items (GPU world attractors) are always visible.
+        if it.min.is_finite()
+            && it.max.is_finite()
+            && !frustum.intersects_aabb(&Aabb {
+                min: it.min,
+                max: it.max,
+            })
+        {
+            continue;
+        }
+        let layer = &layers[it.layer as usize];
+        let key = if layer.distortion {
+            // All distortion follows color. Only the tie breakers apply.
+            u64::MAX
+        } else {
+            end += 1;
+            // Signed order, alpha before additive, then back to front.
+            // order_key matches total_cmp, including signed zeros and NaNs.
+            let order = (layer.order as u16) ^ 0x8000;
+            let depth = if layer.pack.batched {
+                0.0
+            } else {
+                view.transform_point3(it.center).z
+            };
+            (u64::from(order) << 33) | (u64::from(layer.additive) << 32) | u64::from(order_key(depth))
+        };
+        keys.push((key, i as u32));
+    }
+    keys.sort_unstable_by(|&(ka, a), &(kb, b)| {
+        ka.cmp(&kb).then_with(|| {
+            let (left, right) = (&items[a as usize], &items[b as usize]);
+            // Simulated particles precede their render-time bridge on ties.
+            (left.layer, left.serial, a).cmp(&(right.layer, right.serial, b))
+        })
+    });
+    out.extend(keys.iter().map(|&(_, i)| i));
+    end
+}
 
 impl ParticlesNode {
     /// Cull and sort the draw items of every camera view; per-view flags.
@@ -20,55 +75,14 @@ impl ParticlesNode {
             let mut end = start;
             let sorted_start = self.sorted_draws.len() as u32;
             if settings.enabled {
-                // Color draws first, then distortion draws (culled alike).
-                for distortion in [false, true] {
-                    for (i, it) in self.items.iter().enumerate() {
-                        if self.layers.info[it.layer as usize].distortion != distortion {
-                            continue;
-                        }
-                        // Unbounded items (world attractors on the GPU backend) are never culled.
-                        let unbounded = !(it.min.is_finite() && it.max.is_finite());
-                        if unbounded
-                            || v.frustum.intersects_aabb(&Aabb {
-                                min: it.min,
-                                max: it.max,
-                            })
-                        {
-                            self.view_items.push(i as u32);
-                        }
-                    }
-                    if !distortion {
-                        end = self.view_items.len();
-                    }
-                }
-                let (items, layers, view) = (&self.items, &self.layers.info, v.view);
-                // Order, then alpha/premultiplied before additive, then back to front for sorted
-                // layers; ties by layer and allocation serial, then the simulated particles
-                // before their render-time bridge (deterministic).
-                let key = |i: u32| {
-                    let it = &items[i as usize];
-                    let l = &layers[it.layer as usize];
-                    let depth = if l.pack.batched {
-                        0.0
-                    } else {
-                        view.transform_point3(it.center).z
-                    };
-                    (l.order, l.additive, depth, it.layer, it.serial)
-                };
-                self.view_items[start..end].sort_unstable_by(|&a, &b| {
-                    let (ka, kb) = (key(a), key(b));
-                    ka.0.cmp(&kb.0)
-                        .then(ka.1.cmp(&kb.1))
-                        .then(ka.2.total_cmp(&kb.2))
-                        .then(ka.3.cmp(&kb.3))
-                        .then(ka.4.cmp(&kb.4))
-                        .then(a.cmp(&b))
-                });
-                // Distortion adds up (order-independent): layer and serial, for determinism.
-                self.view_items[end..].sort_unstable_by_key(|&i| {
-                    let it = &items[i as usize];
-                    (it.layer, it.serial, i)
-                });
+                end = order_draws(
+                    &self.items,
+                    &self.layers.info,
+                    &v.frustum,
+                    v.view,
+                    &mut self.view_keys,
+                    &mut self.view_items,
+                );
                 // `ByDistance` layers: their particles back to front in this view, sorted on the
                 // CPU (direct draws) or by the GPU sort (indirect draws).
                 let row = v.view.row(2).to_array();
@@ -198,3 +212,6 @@ impl ParticlesNode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
