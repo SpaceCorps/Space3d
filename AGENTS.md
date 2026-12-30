@@ -84,6 +84,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-metal-sim` | Apple's Simulator only: its Metal aborts on indirect command buffers, which wgpu 31 tries while it opens a device (gfx-rs/wgpu#11504); this makes it answer no, and the renderer calls it |
 | `space3d-ui-theme` | egui density presets, style synchronization and theme previews without the renderer |
 | `space3d-ui-input` | egui event translation, key repeat, IME and pointer cancellation without the renderer |
+| `space3d-ui-srgb-blit` | draws an sRGB texture's bytes into a linear one where the GPU cannot copy them (WebGL2, GLES), for textures shown in egui; tests in `space3d-ui-tests` |
 | `space3d-ui` | egui integration, debug overlay, profiler |
 | `space3d-editor-model` | Model editing, mesh operations, face picking and offscreen preview without the editor host |
 | `space3d-editor-scene` | Editor scene operations, component access and undo history without the editor host |

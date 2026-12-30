@@ -11,3 +11,6 @@ publish.workspace = true
 space3d-core.workspace = true
 space3d-platform.workspace = true
 space3d-ui.workspace = true
+space3d-ui-srgb-blit.workspace = true
+space3d-render.workspace = true
+pollster.workspace = true

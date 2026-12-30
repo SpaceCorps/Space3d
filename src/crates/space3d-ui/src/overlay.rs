@@ -5,10 +5,12 @@
 //! mirrored on the CPU with a version number, so every renderer (including ones created later)
 //! can be brought up to date independently. Native textures (render targets) are copied into a
 //! non-sRGB twin each frame — egui samples textures as gamma-encoded values — and bound to an
-//! egui-managed placeholder id, which keeps texture ids identical across renderers.
+//! egui-managed placeholder id, which keeps texture ids identical across renderers. The GL backend
+//! draws the twin instead (`space3d_ui_srgb_blit`): WebGL2 and GLES cannot copy sRGB into it.
 
 use space3d_render::wgpu;
 use space3d_render::{OverlayTarget, RenderOverlay};
+use space3d_ui_srgb_blit::{SrgbBlit, SrgbDraw};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -67,6 +69,8 @@ struct NativeTexture {
     present: bool,
     /// Non-sRGB copy of an sRGB source (`None` when the source can be bound directly).
     copy: Option<wgpu::TextureView>,
+    /// Fills `copy` with a draw (`None`: with a texture copy).
+    draw: Option<SrgbDraw>,
     generation: u64,
 }
 
@@ -117,6 +121,8 @@ pub(crate) struct EguiOverlay {
     patches: HashMap<egui::TextureId, TexturePatch>,
     pending_free: Vec<egui::TextureId>,
     natives: HashMap<egui::TextureId, NativeTexture>,
+    /// Pipelines of the drawn twins, made when the first one is.
+    blit: Option<SrgbBlit>,
     renderers: Vec<FormatRenderer>,
     dithering: bool,
     next_version: u64,
@@ -132,6 +138,7 @@ impl EguiOverlay {
             patches: HashMap::new(),
             pending_free: Vec::new(),
             natives: HashMap::new(),
+            blit: None,
             renderers: Vec::new(),
             dithering,
             next_version: 1,
@@ -192,6 +199,7 @@ impl EguiOverlay {
                     source: view,
                     present: true,
                     copy: None,
+                    draw: None,
                     generation: self.next_version,
                 },
             );
@@ -263,7 +271,8 @@ impl EguiOverlay {
         self.renderers.len() - 1
     }
 
-    /// Copy sRGB native sources into their non-sRGB twins (recreated on size change).
+    /// Fill the non-sRGB twins (recreated on size change) of sRGB native sources: by copy, on
+    /// the GL backend by a draw.
     fn update_natives(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
         for n in self.natives.values_mut() {
             let src = n.source.texture();
@@ -274,6 +283,20 @@ impl EguiOverlay {
             let size = src.size();
             let stale = n.copy.as_ref().is_none_or(|c| c.texture().size() != size);
             if stale {
+                // (`adapter_info` allocates: asked only when a twin is made.)
+                let gl = device.adapter_info().backend == wgpu::Backend::Gl;
+                let drawn = gl && SrgbBlit::supports(src);
+                if gl && !drawn {
+                    tracing::warn!(
+                        ?format,
+                        "native texture cannot be drawn (no TEXTURE_BINDING?): WebGL2 and GLES leave it blank"
+                    );
+                }
+                let fill = if drawn {
+                    wgpu::TextureUsages::RENDER_ATTACHMENT
+                } else {
+                    wgpu::TextureUsages::COPY_DST
+                };
                 let copy = device.create_texture(&wgpu::TextureDescriptor {
                     texture_binding_view_dimension: None,
                     label: Some("space3d_ui native texture copy"),
@@ -282,18 +305,24 @@ impl EguiOverlay {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: format.remove_srgb_suffix(),
-                    usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                    usage: fill | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                 });
-                n.copy = Some(copy.create_view(&Default::default()));
+                let view = copy.create_view(&Default::default());
+                n.draw = drawn.then(|| {
+                    let blit = self.blit.get_or_insert_with(|| SrgbBlit::new(device));
+                    blit.draw(device, src, &view)
+                });
+                n.copy = Some(view);
                 n.generation = self.next_version;
                 self.next_version += 1;
             }
-            if !src.usage().contains(wgpu::TextureUsages::COPY_SRC) {
-                continue;
+            if let Some(draw) = &n.draw {
+                draw.encode(encoder);
+            } else if src.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+                let dst = n.copy.as_ref().expect("created above").texture();
+                encoder.copy_texture_to_texture(src.as_image_copy(), dst.as_image_copy(), size);
             }
-            let dst = n.copy.as_ref().expect("created above").texture();
-            encoder.copy_texture_to_texture(src.as_image_copy(), dst.as_image_copy(), size);
         }
     }
 }

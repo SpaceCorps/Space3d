@@ -71,7 +71,9 @@ impl UiTextures {
     }
 
     /// Show an arbitrary texture view. sRGB textures need `COPY_SRC` usage (they are copied
-    /// into a non-sRGB twin each frame); other formats are sampled directly.
+    /// into a non-sRGB twin each frame); other formats are sampled directly. On the GL backend
+    /// (WebGL2, GLES), which cannot make that copy, the twin is drawn and they need
+    /// `TEXTURE_BINDING` usage instead.
     pub fn register_view(&mut self, ctx: &egui::Context, view: wgpu::TextureView) -> egui::TextureId {
         let id = placeholder(ctx, "space3d native texture");
         self.entries.push(Entry {
