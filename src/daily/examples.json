@@ -957,6 +957,42 @@
    ]
   },
   {
+   "id": "clear-coat-parallax-mapping",
+   "example": "space3d-render",
+   "frame": 30,
+   "size": "1920x1080",
+   "title": "Clear coat and parallax mapping in Rust",
+   "tags": [
+    "rendering",
+    "materials",
+    "examples"
+   ],
+   "blurb": "Material::with_clear_coat and with_parallax in surface_study.",
+   "sources": [
+    "src/crates/space3d-render/examples/surface_study.rs",
+    "src/docs/graphics/materials.md"
+   ],
+   "note": "Posted 2026-12-30: frames come from `cargo run --locked -p space3d-render --example surface_study -- <dir> 1920 1080` (coat.png, base.png, relief.png)."
+  },
+  {
+   "id": "lightmap-baking",
+   "example": "space3d-render",
+   "frame": 30,
+   "size": "1920x1080",
+   "title": "Lightmap baking in Rust",
+   "tags": [
+    "rendering",
+    "lighting",
+    "examples"
+   ],
+   "blurb": "render::lightmap::bake and Material::with_lightmap in surface_study.",
+   "sources": [
+    "src/crates/space3d-render/examples/surface_study.rs",
+    "src/docs/graphics/materials.md"
+   ],
+   "note": "Posted 2026-12-30: frames come from `cargo run --locked -p space3d-render --example surface_study -- <dir> 1920 1080` (bounce.png, base.png, indirect.png)."
+  },
+  {
    "id": "point-lights",
    "example": "city_demo",
    "frame": 900,
