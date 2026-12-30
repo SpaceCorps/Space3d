@@ -94,6 +94,8 @@ fn a_budgeted_queue_drains_in_order_and_what_is_drawn_stays_drawn() {
     // A cube is 24 vertices of 36 bytes and 36 indices: 1008 bytes; a texture 1024. Two cubes
     // fit a frame; a texture and a cube do not, and neither do two textures.
     let (cube, texture) = (1008u64, 1024u64);
+    let mesh_queue = assets.pending_meshes.as_ptr();
+    let texture_queue = assets.pending_textures.as_ptr();
     app.insert_resource(UploadBudget {
         bytes: Some(2 * cube),
         headless: true,
@@ -106,6 +108,8 @@ fn a_budgeted_queue_drains_in_order_and_what_is_drawn_stays_drawn() {
         let stats = app.resources.expect::<RenderStats>().clone();
         let assets = app.resources.expect::<RenderAssets>();
         let left = (5 - done_meshes) as u64 * cube + (4 - done_textures) as u64 * texture;
+        assert_eq!(assets.pending_meshes.as_ptr(), mesh_queue, "frame {frame}");
+        assert_eq!(assets.pending_textures.as_ptr(), texture_queue, "frame {frame}");
         assert_eq!(
             (stats.pending_meshes, stats.pending_textures, stats.pending_upload_bytes),
             (5 - done_meshes, 4 - done_textures, left),

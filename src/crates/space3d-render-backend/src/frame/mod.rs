@@ -94,7 +94,7 @@ impl SurfaceAcquire {
 
 /// Pending mesh uploads: handle, arena placement (once allocated), converted vertices and
 /// indices, and the CPU data (restored to the entry if the mesh does not fit the arena).
-type MeshScratch = Vec<(
+pub(crate) type MeshScratch = Vec<(
     MeshHandle,
     Option<ArenaAlloc>,
     Vec<Vertex>,
