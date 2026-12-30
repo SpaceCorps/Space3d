@@ -19,7 +19,12 @@
 
 #![warn(missing_docs)]
 
-use egui::{CornerRadius, Margin, Style, TextStyle, vec2};
+pub mod credits;
+
+#[cfg(test)]
+mod credits_tests;
+
+use egui::{self, CornerRadius, Margin, Style, TextStyle, vec2};
 
 /// Size tokens of a UI density (all in egui points).
 ///
