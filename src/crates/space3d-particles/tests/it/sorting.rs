@@ -229,3 +229,37 @@ fn gpu_sort_of_large_groups() {
         "the backends agree ({diff} pixels differ)"
     );
 }
+
+/// A skipped bind must still advance the sorted draw list in both views.
+/// Otherwise the next draw uses spawn order instead of the sorted stream.
+#[test]
+fn unavailable_texture_before_a_sorted_group() {
+    for backend in [ParticleBackend::Gpu, ParticleBackend::Cpu] {
+        let mut images = Vec::new();
+        for missing in [false, true] {
+            let Some(mut app) = app_with(W, H, ParticleSettings { backend, ..settings() }) else {
+                return;
+            };
+            scene(&mut app, SortMode::ByDistance);
+            if missing {
+                let assets = app.resources.expect_mut::<RenderAssets>();
+                let handle = assets.add_image(ImageData::filled(4, 4, [255; 4]));
+                assert!(assets.remove_texture(handle));
+                let mut layer = dot(Vec4::ONE, ParticleBlend::Alpha, 1.0);
+                layer.render.order = -1;
+                layer.render.sort = SortMode::ByDistance;
+                layer.render.shape = SpriteShape::Texture(space3d_particles::SpriteTexture::Handle(handle));
+                let fx = effect(&mut app, layer);
+                app.spawn_effect(fx, EffectSpawn::at(Vec3::ZERO).seed(42).keep());
+            }
+            app.step_ticks(36);
+            images.push(render(&mut app).pixels);
+            assert_eq!(stats(&app).draw_calls, if missing { 4 } else { 2 });
+            assert_eq!(gpu_errors(&app), 0);
+        }
+        assert!(
+            images[0] == images[1],
+            "{backend:?}: skipped texture changed the next layer"
+        );
+    }
+}

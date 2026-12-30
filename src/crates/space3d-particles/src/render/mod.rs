@@ -318,6 +318,7 @@ pub(crate) struct ParticlesNode {
     /// The strip points changed since they were last uploaded.
     strips_dirty: bool,
     view_items: Vec<u32>,
+    view_keys: Vec<(u64, u32)>,
     views: Vec<ViewList>,
     view_uniforms: Vec<GpuParticleView>,
     /// Per-particle sorted draws of every view (`ViewList::sorted`).
@@ -381,6 +382,7 @@ impl ParticlesNode {
             segments: 0,
             strips_dirty: false,
             view_items: Vec::new(),
+            view_keys: Vec::new(),
             views: Vec::new(),
             view_uniforms: Vec::new(),
             sorted_draws: Vec::new(),
@@ -419,7 +421,7 @@ impl ParticlesNode {
             self.items.capacity(),
             self.keys.capacity(),
             self.poses.capacity() + self.moved.capacity(),
-            self.view_items.capacity(),
+            self.view_items.capacity() + self.view_keys.capacity(),
             self.views.capacity(),
             self.view_uniforms.capacity(),
             self.gpu_sim.as_ref().map_or(0, GpuSim::capacities),
@@ -641,7 +643,14 @@ impl ParticlesNode {
         let mut bound_tex: Option<TexKey> = None;
         let mut bound_layer = None;
         let mut pool_bound = false;
+        // plan_views appends sorted draws in color draw order. Consume each
+        // match before texture or buffer checks can skip it. The distortion
+        // slot is disjoint and has no sorted draws.
+        let mut sorted_draws = self.sorted_draws[list.sorted.0 as usize..list.sorted.1 as usize]
+            .iter()
+            .peekable();
         for &i in &self.view_items[range] {
+            let sorted = sorted_draws.next_if(|d| d.item == i).copied();
             let item = self.items[i as usize];
             let info = self.layers.info[item.layer as usize];
             let kind = if distortion {
@@ -696,14 +705,6 @@ impl ParticlesNode {
                 }
                 DrawKind::Sprite | DrawKind::Distortion => {
                     // `ByDistance` layers draw their instances sorted for this view.
-                    let sorted = if info.sorted && !distortion {
-                        self.sorted_draws[list.sorted.0 as usize..list.sorted.1 as usize]
-                            .iter()
-                            .find(|d| d.item == i)
-                            .copied()
-                    } else {
-                        None
-                    };
                     let bytes = item.count as u64 * INSTANCE_SIZE;
                     if let Some(d) = sorted {
                         pool_bound = false;
