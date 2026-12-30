@@ -647,11 +647,18 @@ It is one transaction, so an account is deleted whole or not at all:
 | a record that the id is deleted, with the time | added, so that nothing brings the data back |
 
 - **What was running.** The player leaves matchmaking queues and lobbies and is kicked from
-  their rooms (`Disconnect(Kicked)`). A save, a score or a match result of theirs that a game
-  server sends later is refused or left out, also one that waited in its outbox. A join ticket
-  issued less than a minute before can still enter a room, and a game server that is not
-  connected at that moment keeps the seat until the player leaves: nothing of theirs is stored
-  from either.
+  their rooms (`Disconnect(Kicked)`). The game servers are told of the account and refuse its
+  join tickets, also those issued just before (`Reject(BadTicket)`, "account deleted"). A game
+  server that is not connected to the player service at that moment removes the player once it
+  registers again. It is told for as long as the access tokens of the account would count
+  (`session_ttl`, an hour unless set, and never less than 10 s more than a join ticket lasts);
+  one that is cut off for longer keeps the seat until the player leaves. A save, a score or a
+  match result of theirs that a game server sends later is refused or left out, also one that
+  waited in its outbox: nothing of theirs is stored.
+- **What was under way.** A request of the player that the deletion crossed, a long poll too,
+  answers 401 "account deleted", whatever it would have answered. So do a password login, a
+  refresh and the registration that upgrades a guest. A login with the device's secret gets 403
+  `account_deleted` once the account is gone, and 401 until then.
 - **Deleted by you.** A game whose account you delete on request keeps its secret. Until the
   account's access tokens would have run out it is told `account_deleted` ("the account of this
   device was deleted") and gets no new account, so it makes none by itself; after that its next

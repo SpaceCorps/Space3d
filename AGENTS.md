@@ -64,7 +64,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-server-matchmaking` | Native lobby state, queue matching and build compatibility for server allocation |
 | `space3d-server-ops` | Native process lifecycle, clocks, health probes and metrics |
 | `space3d-server-admission` | Token buckets and secret comparison shared by the gateway and replication server |
-| `space3d-server-security` | Native server configuration, secrets, room tickets, passwords, rate limits and bans |
+| `space3d-server-security` | Native server configuration, secrets, room tickets, passwords, rate limits, bans and the accounts deleted a short while ago |
 | `space3d-server-transport` | Native game callbacks, WebSocket links and connection admission |
 | `space3d-server` | dedicated authoritative game server + player service (auth, matchmaking, lobbies, fleet, checkpoints, admin/metrics); see src/docs/server.md |
 | `space3d-server-erasure` | Deleting a player's account and what is stored about them from the player service's database, in one transaction (native) |
