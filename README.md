@@ -10,9 +10,11 @@ Build a scene in the editor, render it with **wgpu**, and test gameplay one tick
 
 **[Try the 3D editor](https://space3d.dev/play/editor/)** · [Play the examples](https://space3d.dev/examples.html) · [Quickstart](#quickstart) · [Documentation](https://space3d.dev/docs/) · [CLI reference](https://space3d.dev/cli/)
 
-[![Space3d renders five ships exchanging fire among asteroids, with engine trails, shield ripples and a particle explosion](src/site/public/img/og.png)](https://space3d.dev/play/graphics_showcase/)
+[![Eleven survivors fire from behind a barricade as a horde of zombies advances across a suspension bridge](src/site/public/video/bridge-defense.webp)](https://space3d.dev/video/bridge-defense.mp4)
 
-*Open the [space battle](https://space3d.dev/play/graphics_showcase/) and press **1** to toggle bloom, **2** for shadows or **Q** to switch quality presets. [Read the Rust source](src/examples/graphics_showcase).*
+**[Watch the bridge defense with sound](https://space3d.dev/video/bridge-defense.mp4)** (20 seconds) · A scripted scene rendered in Space3d with 10,000 zombies.
+
+[Play the space battle](https://space3d.dev/play/graphics_showcase/) or [read its Rust source](src/examples/graphics_showcase). Press **1** to toggle bloom, **2** for shadows or **Q** to switch quality presets.
 
 ## Quickstart
 
