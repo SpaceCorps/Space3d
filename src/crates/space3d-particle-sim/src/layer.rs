@@ -201,16 +201,19 @@ impl LayerSim {
     }
 
     /// The emitter throttle `rate_scale` clamped to the layer's `Spawn::max_rate_scale`.
+    #[inline]
     pub fn throttle_of(&self, rate_scale: f32) -> f32 {
         rate_scale.clamp(0.0, self.spawn.max_rate_scale.max(0.0))
     }
 
     /// Initial speed multiplier of the throttle `rate_scale` (`ThrottleResponse::speed`).
+    #[inline]
     pub fn speed_throttle(&self, rate_scale: f32) -> f32 {
         throttle_factor(self.throttle_of(rate_scale), self.throttle.speed)
     }
 
     /// `(size, brightness)` multipliers of the throttle `rate_scale`.
+    #[inline]
     pub fn draw_throttle(&self, rate_scale: f32) -> (f32, f32) {
         let t = self.throttle_of(rate_scale);
         (

@@ -1,39 +1,6 @@
 use super::tables::Word;
 use std::ops::Range;
 
-type Key = (u32, u64, u32);
-
-#[derive(Default)]
-pub(super) struct DrawOrder {
-    pub(super) input: Vec<Key>,
-    pub(super) sorted: Vec<Key>,
-}
-
-impl DrawOrder {
-    pub(super) fn update(&mut self, keys: impl Iterator<Item = Key>) -> &[Key] {
-        let mut changed = false;
-        let mut count = 0;
-        for key in keys {
-            if let Some(slot) = self.input.get_mut(count) {
-                if *slot != key {
-                    *slot = key;
-                    changed = true;
-                }
-            } else {
-                self.input.push(key);
-                changed = true;
-            }
-            count += 1;
-        }
-        if changed || count != self.input.len() {
-            self.input.truncate(count);
-            self.sorted.clone_from(&self.input);
-            self.sorted.sort_unstable();
-        }
-        &self.sorted
-    }
-}
-
 // Compare contiguous blocks first so identical stretches can use the
 // platform's vectorized byte comparison. Refine both edges to single words.
 fn changed(new: &[Word], old: &[Word]) -> Range<usize> {
@@ -131,21 +98,6 @@ mod tests {
                     }
                     assert!(gpu == new);
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn order_tracks_replacement_growth_shrink_and_reappearance() {
-        let mut order = DrawOrder::default();
-        for n in [0, 1000, 1000, 32, 0, 80, 80] {
-            for serial in [0, 0, u64::MAX] {
-                let mut keys: Vec<Key> = (0..n)
-                    .map(|i| (i % 7, serial - u64::from(i % 2).min(serial), i))
-                    .collect();
-                let actual = order.update(keys.iter().copied());
-                keys.sort_unstable();
-                assert_eq!(actual, keys);
             }
         }
     }

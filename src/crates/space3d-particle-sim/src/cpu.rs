@@ -34,10 +34,12 @@ impl Particle {
         self.vel_life[3] != 0.0
     }
     /// Position in the layer's simulation space.
+    #[inline]
     pub fn pos(&self) -> Vec3 {
         Vec3::new(self.pos_age[0], self.pos_age[1], self.pos_age[2])
     }
     /// Velocity in the layer's simulation space.
+    #[inline]
     pub fn vel(&self) -> Vec3 {
         Vec3::new(self.vel_life[0], self.vel_life[1], self.vel_life[2])
     }
@@ -49,6 +51,7 @@ impl Particle {
 pub const SUBTICKS: u32 = 16_384;
 
 /// `t` (a fraction of the tick, 0..=1) in sub-tick units.
+#[inline]
 pub fn subtick_q(t: f32) -> u32 {
     (t.clamp(0.0, 1.0) * SUBTICKS as f32).round() as u32
 }
@@ -59,6 +62,7 @@ pub fn subtick_q(t: f32) -> u32 {
 /// scheduler gives a continuous record the times its first and last particles cross the rate
 /// accumulator's integers (`crate::spawn::continuous`), so the stream is evenly spaced across
 /// ticks at any rate; bursts have `t0 == t1`.
+#[inline]
 pub fn subtick(t0: u32, t1: u32, k: u32, count: u32) -> u32 {
     if t1 > t0 && count > 1 {
         let n = count - 1;

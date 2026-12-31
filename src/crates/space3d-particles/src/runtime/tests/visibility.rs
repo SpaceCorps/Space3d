@@ -331,7 +331,7 @@ fn bridge_previews_the_next_tick() {
     poses[i].0 = Vec3::new(50.0, 0.0, 0.0);
     let b = h.rt.bridge(&entry, &poses, DT).expect("bridge");
     let moved = vec![true; poses.len()];
-    let (mut keys, mut out, mut items) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut keys, mut out, mut items) = (Default::default(), Vec::new(), Vec::new());
     let layer_of = |_: &Entry| {
         Some(PackLayer {
             id: 0,
@@ -357,6 +357,44 @@ fn bridge_previews_the_next_tick() {
     for p in &out {
         assert!(p.pos_size[0] > 40.0 && p.pos_size[0] <= 50.0, "{:?}", p.pos_size);
     }
+
+    // A stationary frame emits nothing, even when the previous order is still in scratch.
+    // Motion resumes with the same keys but a new position, age and sprite extent.
+    let mut next_out = Vec::new();
+    let mut next_items = Vec::new();
+    let stopped = vec![false; poses.len()];
+    let still = BridgeInput {
+        moved: &stopped,
+        ..input
+    };
+    assert_eq!(
+        pack_bridges(&still, &layer_of, &mut keys, &mut next_out, &mut next_items),
+        0
+    );
+    assert!(next_out.is_empty() && next_items.is_empty());
+    let mut farther = poses.clone();
+    farther[i].0.x += 8.0;
+    let resumed = BridgeInput {
+        poses: &farther,
+        age: 0.5 * DT,
+        ..input
+    };
+    let larger = |entry: &Entry| layer_of(entry).map(|l| PackLayer { extent: 1.5, ..l });
+    let count = pack_bridges(&resumed, &larger, &mut keys, &mut next_out, &mut next_items);
+    assert!(count > n);
+    let (mut reference_out, mut reference_items) = (Vec::new(), Vec::new());
+    pack_bridges(
+        &resumed,
+        &larger,
+        &mut Default::default(),
+        &mut reference_out,
+        &mut reference_items,
+    );
+    assert_eq!(next_items, reference_items);
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&next_out),
+        bytemuck::cast_slice::<_, u8>(&reference_out)
+    );
 
     // The next tick reads the moved pose and emits exactly the bridge.
     h.tick();
