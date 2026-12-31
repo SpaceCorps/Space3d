@@ -291,3 +291,40 @@ fn growth_is_clamped_to_max_buffer_size() {
     assert_eq!(b.capacity(), 1 << 20, "1.5x would be 1.05 MB");
     assert!(!b.ensure(&device, 1 << 20, false, &mut up));
 }
+
+/// A paced renderer can need all its staging buffers again after a shallow queue.
+/// Keep existing ones while small uploads continue, then release them when idle.
+#[test]
+fn staging_reserve_reuses_existing_chunks_only_while_active() {
+    let Some((device, queue)) = device_queue() else { return };
+    let mut up = Uploader::new(&device);
+    let big = vec![3u8; 5 * STAGING_CHUNK as usize];
+    let target = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: big.len() as u64,
+        usage: wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let upload = |up: &mut Uploader, data: &[u8]| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        up.write(&mut encoder, &target, 0, data);
+        up.finish();
+        queue.submit([encoder.finish()]);
+        up.recall_with_reserve(4);
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    };
+    upload(&mut up, &big[..16]);
+    assert_eq!(up.chunks_created(), 1);
+    upload(&mut up, &big);
+    let created = up.chunks_created();
+    for _ in 0..2 * TRIM_WINDOW {
+        upload(&mut up, &big[..16]);
+    }
+    assert_eq!(up.resident_chunks(), 4);
+    upload(&mut up, &big[..4 * STAGING_CHUNK as usize]);
+    assert_eq!(up.chunks_created(), created);
+    for _ in 0..2 * TRIM_WINDOW {
+        up.recall_with_reserve(4);
+    }
+    assert_eq!(up.resident_chunks(), 1);
+}

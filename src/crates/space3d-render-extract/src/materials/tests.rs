@@ -226,3 +226,46 @@ fn material_cache_survives_id_reuse() {
     assert!(t.entries[ia2 as usize].key == MaterialKey::new(&a));
     assert!(t.entries[ib as usize].key == MaterialKey::new(&b));
 }
+
+/// Sparse and bulk retirement must leave the same material and texture slots in use,
+/// and reuse the freed ids in the same order, independent of hash table iteration.
+#[test]
+fn material_retirement_keeps_live_slots_and_reuse_order() {
+    for expired in [1_u32, 96] {
+        let mut table = MaterialTable::default();
+        let mut buf = TrackedBuffer::new("gc", wgpu::BufferUsages::UNIFORM);
+        let mut reallocs = 0;
+        let material = |i: u32| Material {
+            base_color: Vec4::new(i as f32 / 256.0, 1.0, 1.0, 1.0),
+            base_color_texture: Some(handle(u32::from(i != 0))),
+            ..Material::default()
+        };
+        for i in 0..128 {
+            let id = table.intern(&material(i), 167, &mut buf, 256, &mut reallocs).0;
+            assert_eq!(id, i);
+        }
+        // Exactly 600 frames old at the sweep. The first texture becomes unreachable,
+        // the second is shared between expired and refreshed materials in the bulk case.
+        for i in expired..128 {
+            table.intern(&material(i), 168, &mut buf, 256, &mut reallocs);
+        }
+        table.gc(767);
+        assert!(table.free.is_empty());
+        table.gc(768);
+        assert_eq!(table.free, (0..expired).collect::<Vec<_>>());
+        assert_eq!(table.free_sets, [0]);
+        for i in 0..128 {
+            let key = MaterialKey::new(&material(i));
+            assert_eq!(table.map.get(&key).copied(), (i >= expired).then_some(i));
+        }
+        for i in 0..expired {
+            let id = table.intern(&material(128 + i), 768, &mut buf, 256, &mut reallocs).0;
+            assert_eq!(id, expired - 1 - i);
+        }
+        let restored = table.intern(&material(0), 769, &mut buf, 256, &mut reallocs).0;
+        assert_eq!(restored, 128);
+        assert_eq!(table.texture(restored), Some(handle(0)));
+        assert_eq!(table.set_of(restored), 0);
+        assert_eq!(table.set_of(0), 1);
+    }
+}

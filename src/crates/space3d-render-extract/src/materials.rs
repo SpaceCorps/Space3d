@@ -508,16 +508,26 @@ impl MaterialTable {
         if !frame.is_multiple_of(256) {
             return;
         }
-        let mut freed = false;
+        let first = self.free.len();
         for (i, e) in self.entries.iter_mut().enumerate() {
             if e.live && e.last_used + MAX_IDLE < frame {
                 e.live = false;
-                self.map.remove(&e.key);
                 self.free.push(i as u32);
-                freed = true;
             }
         }
-        if freed {
+        let expired = &self.free[first..];
+        if !expired.is_empty() {
+            // Animated colours can retire hundreds of uniforms together. Walk the map once
+            // instead of hashing and probing a full material key for every expired slot.
+            // For a small fraction of expired keys, direct removal avoids
+            // scanning a mostly unrelated table. Slot recycling follows entry order in both paths.
+            if expired.len() > self.map.capacity() / 16 {
+                self.map.retain(|_, id| self.entries[*id as usize].live);
+            } else {
+                for &id in expired {
+                    self.map.remove(&self.entries[id as usize].key);
+                }
+            }
             // Freed ids get reused for other materials: forget every cached key → id.
             self.cache = std::array::from_fn(|_| None);
             self.last = None;
