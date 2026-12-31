@@ -699,7 +699,15 @@ impl Renderer {
         )))]
         let submission = self.queue.submit([commands]);
         self.timer.submitted(&self.queue);
-        self.uploader.recall();
+        // After a quiet depth window the GPU queue can refill immediately. On desktop
+        // keep one existing chunk per queued frame plus the one being recorded.
+        // Leave the smaller mobile and web footprint unchanged.
+        let reserve = if cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos")) {
+            MAX_FRAMES_IN_FLIGHT + 1
+        } else {
+            0
+        };
+        self.uploader.recall_with_reserve(reserve);
         drop(span);
         if let Some(t) = surface_tex {
             let _span = part("render.submit.present");

@@ -272,6 +272,13 @@ impl Uploader {
     /// After submission: re-map the chunks just submitted (they come back once the GPU is
     /// done with them) and release idle chunks beyond what recent frames needed.
     pub fn recall(&mut self) {
+        self.recall_with_reserve(0);
+    }
+
+    /// Like [`Self::recall`], but while uploads are active keep up to `chunks` existing
+    /// chunks even when the measured queue depth falls. This never allocates a chunk or
+    /// changes the number of frames in flight. A fully idle ring still shrinks to one.
+    pub fn recall_with_reserve(&mut self, chunks: usize) {
         self.frames += 1;
         for mut c in self.closed.drain(..) {
             c.state.store(MAPPING, Ordering::Relaxed);
@@ -308,7 +315,8 @@ impl Uploader {
         // 4 MiB chunk every few frames even for a 16-byte upload. One spare stays, so an
         // occasional small edit after a quiet period does not create a chunk.
         let peak = self.peak[0].max(self.peak[1]) as usize;
-        let resident = (2 * peak).max(peak * (depth + 1)).max(1);
+        let reserve = if peak == 0 { 1 } else { chunks };
+        let resident = (2 * peak).max(peak * (depth + 1)).max(reserve);
         let keep = resident.saturating_sub(self.in_flight.len());
         self.free.truncate(keep);
     }
