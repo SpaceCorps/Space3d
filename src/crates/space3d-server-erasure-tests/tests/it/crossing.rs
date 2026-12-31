@@ -485,10 +485,18 @@ fn a_request_that_comes_during_a_deletion_that_fails_is_answered_as_usual() {
     let (alice_id, token) = alice(&ps);
     // She is in Bob's lobby.
     let bob = ps.guest(&DeviceCredentials::generate(), "bob").session().unwrap();
-    let lobby = post(&ps, &bob.access_token, "/v1/lobbies", json!({ "mode": "duel", "max_players": 2 }));
+    let lobby = post(
+        &ps,
+        &bob.access_token,
+        "/v1/lobbies",
+        json!({ "mode": "duel", "max_players": 2 }),
+    );
     post(&ps, &token, "/v1/lobbies/join", json!({ "code": lobby["code"] }));
     let lobby_id = lobby["lobby_id"].as_str().unwrap();
-    let (theirs, ready) = (format!("/v1/lobbies/{lobby_id}"), format!("/v1/lobbies/{lobby_id}/ready"));
+    let (theirs, ready) = (
+        format!("/v1/lobbies/{lobby_id}"),
+        format!("/v1/lobbies/{lobby_id}/ready"),
+    );
     keep_accounts(&db);
 
     let gate = Gate::hold(&db);
@@ -498,15 +506,30 @@ fn a_request_that_comes_during_a_deletion_that_fails_is_answered_as_usual() {
     let mut requests: Vec<_> = [
         (Method::GET, "/v1/me", None, 200),
         (Method::PATCH, "/v1/me", Some(json!({ "display_name": "bob" })), 200),
-        (Method::PUT, "/v1/me/data/settings", Some(json!({ "value": "quiet" })), 200),
+        (
+            Method::PUT,
+            "/v1/me/data/settings",
+            Some(json!({ "value": "quiet" })),
+            200,
+        ),
         (Method::GET, "/v1/me/data/settings", None, 200),
         (Method::GET, "/v1/leaderboards/wins/me", None, 200),
-        (Method::POST, "/v1/matchmaking/tickets", Some(json!({ "queue": "duel" })), 200),
+        (
+            Method::POST,
+            "/v1/matchmaking/tickets",
+            Some(json!({ "queue": "duel" })),
+            200,
+        ),
         (Method::GET, "/v1/matchmaking/tickets/none", None, 404),
         (Method::DELETE, "/v1/matchmaking/tickets/none", None, 404),
         (Method::POST, "/v1/play/quick", Some(json!({ "mode": "duel" })), 503),
         (Method::POST, "/v1/sessions/rejoin", None, 404),
-        (Method::POST, "/v1/lobbies", Some(json!({ "mode": "duel", "max_players": 2 })), 200),
+        (
+            Method::POST,
+            "/v1/lobbies",
+            Some(json!({ "mode": "duel", "max_players": 2 })),
+            200,
+        ),
         (Method::POST, "/v1/lobbies/join", Some(json!({ "code": "ABCDEF" })), 404),
         (Method::GET, theirs.as_str(), None, 200),
         (Method::POST, ready.as_str(), None, 200),

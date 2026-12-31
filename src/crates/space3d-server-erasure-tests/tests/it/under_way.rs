@@ -55,7 +55,10 @@ fn an_account_whose_deletion_is_under_way_is_refused_as_a_deleted_one_is() {
     .into_iter()
     .map(|(method, path, body)| {
         let what = format!("{method} {path}");
-        (what, request(&ps.http, &token, method, format!("{}{path}", ps.url), body))
+        (
+            what,
+            request(&ps.http, &token, method, format!("{}{path}", ps.url), body),
+        )
     })
     .collect();
     until("every route waits for the deletion", || {
