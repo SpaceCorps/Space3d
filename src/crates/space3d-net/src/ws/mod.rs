@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -178,6 +178,42 @@ impl WsConfig {
     }
 }
 
+/// Maximum unread WebSocket driver events and aggregate message payload bytes.
+/// The final permanent `Closed` event may exceed the event count by one;
+/// payload bytes never exceed the limit. Counts include lifecycle events.
+/// This is not a bound on backend buffers or total process memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WsUnreadLimits {
+    max_events: usize,
+    max_bytes: usize,
+}
+
+impl WsUnreadLimits {
+    /// Both limits are clamped to at least one. An individual message larger
+    /// than the aggregate byte limit terminates the connection.
+    pub fn new(max_events: usize, max_bytes: usize) -> Self {
+        Self {
+            max_events: max_events.max(1),
+            max_bytes: max_bytes.max(1),
+        }
+    }
+
+    /// Largest number of unread events before the permanent close event.
+    pub fn max_events(self) -> usize {
+        self.max_events
+    }
+    /// Largest number of unread message payload bytes.
+    pub fn max_bytes(self) -> usize {
+        self.max_bytes
+    }
+}
+
+impl Default for WsUnreadLimits {
+    fn default() -> Self {
+        Self::new(1024, 64 * 1024 * 1024)
+    }
+}
+
 /// What happened on a connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WsEventKind {
@@ -215,6 +251,7 @@ pub struct WsConnection {
     outgoing: async_channel::Sender<Message>,
     close: async_channel::Sender<()>,
     events: async_channel::Receiver<WsEventKind>,
+    unread_bytes: Arc<AtomicUsize>,
 }
 
 impl std::fmt::Debug for WsConnection {
@@ -268,7 +305,7 @@ impl WsConnection {
     /// Next received message, skipping lifecycle events (see [`Self::state`]). Never blocks.
     pub fn try_recv(&self) -> Option<Message> {
         loop {
-            match self.events.try_recv().ok()? {
+            match self.poll_event()? {
                 WsEventKind::Message(m) => return Some(m),
                 _ => continue,
             }
@@ -282,7 +319,21 @@ impl WsConnection {
 
     /// Next lifecycle or message event. Never blocks.
     pub fn poll_event(&self) -> Option<WsEventKind> {
-        self.events.try_recv().ok()
+        let event = self.events.try_recv().ok()?;
+        if let WsEventKind::Message(m) = &event {
+            self.unread_bytes.fetch_sub(m.len(), Ordering::AcqRel);
+        }
+        Some(event)
+    }
+
+    /// Current unread message payload bytes (excludes lifecycle events).
+    pub fn unread_bytes(&self) -> usize {
+        self.unread_bytes.load(Ordering::Acquire)
+    }
+
+    /// Number of unread driver events, including lifecycle events.
+    pub fn unread_events(&self) -> usize {
+        self.events.len()
     }
 
     /// Close gracefully (buffered messages are flushed first). Idempotent.
@@ -331,12 +382,29 @@ impl WsClient {
 
     /// Open a standalone connection with options.
     pub fn connect_with(url: impl Into<String>, config: WsConfig) -> WsConnection {
+        let mut limits = WsUnreadLimits::default();
+        // Preserve callers that explicitly allow a larger individual frame.
+        if let Some(size) = config.max_message_size {
+            limits.max_bytes = limits.max_bytes.max(size);
+        }
+        Self::connect_with_unread_limits(url, config, limits)
+    }
+
+    /// Open with explicit unread limits. If the application does not drain
+    /// events fast enough, the connection is closed permanently rather than
+    /// silently dropping messages or reconnecting into the same full queue.
+    pub fn connect_with_unread_limits(
+        url: impl Into<String>,
+        config: WsConfig,
+        limits: WsUnreadLimits,
+    ) -> WsConnection {
         let url = url.into();
         let id = ConnectionId(NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed));
         let (out_tx, out_rx) = async_channel::unbounded();
         let (close_tx, close_rx) = async_channel::bounded(1);
         let (ev_tx, ev_rx) = async_channel::unbounded();
         let state = Arc::new(Mutex::new(WsState::Connecting));
+        let unread_bytes = Arc::new(AtomicUsize::new(0));
         let driver = Driver {
             url: url.clone(),
             config,
@@ -344,6 +412,8 @@ impl WsClient {
             outgoing: out_rx,
             close: close_rx,
             events: ev_tx,
+            unread_bytes: unread_bytes.clone(),
+            unread_limits: limits,
         };
         // The task handle is intentionally dropped: the driver owns its lifetime
         // and exits when the connection handle is dropped or closed.
@@ -355,6 +425,7 @@ impl WsClient {
             outgoing: out_tx,
             close: close_tx,
             events: ev_rx,
+            unread_bytes,
         }
     }
 
@@ -456,14 +527,12 @@ enum Step {
 enum PumpEnd {
     ClosedByClient,
     Lost(String),
+    UnreadOverflow,
 }
 
 const CLOSED_BY_CLIENT: &str = "closed by client";
 
-/// The web: unread events a connection keeps before it is dropped (see [`Driver::pump`]); at a
-/// game's 20 to 30 messages a second, about half a minute of a hidden tab.
-#[cfg(target_arch = "wasm32")]
-const WEB_MAX_UNREAD: usize = 1024;
+const UNREAD_OVERFLOW: &str = "unread websocket event or payload byte limit exceeded";
 
 /// Background state machine shared by native and web: connect, pump, reconnect.
 struct Driver {
@@ -473,6 +542,8 @@ struct Driver {
     outgoing: async_channel::Receiver<Message>,
     close: async_channel::Receiver<()>,
     events: async_channel::Sender<WsEventKind>,
+    unread_bytes: Arc<AtomicUsize>,
+    unread_limits: WsUnreadLimits,
 }
 
 impl Driver {
@@ -482,6 +553,32 @@ impl Driver {
 
     fn emit(&self, e: WsEventKind) {
         let _ = self.events.try_send(e);
+    }
+
+    fn event_limit_reached(&self) -> bool {
+        self.events.len() >= self.unread_limits.max_events
+    }
+
+    fn emit_message(&self, m: Message) -> bool {
+        let bytes = m.len();
+        // Only this one driver reserves bytes; consumers only subtract after
+        // receiving. Reserve before publication so a concurrent consumer can
+        // never subtract an unaccounted message. Checked addition avoids wrap.
+        if self.event_limit_reached()
+            || self
+                .unread_bytes
+                .load(Ordering::Acquire)
+                .checked_add(bytes)
+                .is_none_or(|sum| sum > self.unread_limits.max_bytes)
+        {
+            return false;
+        }
+        self.unread_bytes.fetch_add(bytes, Ordering::AcqRel);
+        if self.events.try_send(WsEventKind::Message(m)).is_err() {
+            self.unread_bytes.fetch_sub(bytes, Ordering::AcqRel);
+            return false;
+        }
+        true
     }
 
     /// Set the state and queue the event that tells of it under the state's lock, so that whoever sees the new state
@@ -503,6 +600,9 @@ impl Driver {
     async fn run(self) {
         let mut attempt = 0u32;
         loop {
+            if self.event_limit_reached() {
+                return self.finish(UNREAD_OVERFLOW.into());
+            }
             self.set_state(WsState::Connecting);
             let connect = rt::timeout(
                 self.config.connect_timeout,
@@ -521,9 +621,16 @@ impl Driver {
                             return self.finish(CLOSED_BY_CLIENT.into());
                         }
                         PumpEnd::Lost(reason) => (reason, true),
+                        // Drop the overloaded socket immediately; do not wait
+                        // on a potentially stalled peer or reconnect into the
+                        // same unread queue. Publish exactly one final event.
+                        PumpEnd::UnreadOverflow => return self.finish(UNREAD_OVERFLOW.into()),
                     }
                 }
             };
+            if self.event_limit_reached() {
+                return self.finish(UNREAD_OVERFLOW.into());
+            }
             let policy = match self.config.reconnect {
                 Some(p) if p.allows(attempt) => p,
                 _ => return self.finish(reason),
@@ -586,16 +693,11 @@ impl Driver {
                     }
                 }
                 Step::Incoming(Incoming::Message(m)) => {
-                    // The web: a hidden tab stops the frames that read the events, while the
-                    // socket's callbacks keep filling them. Past a cap the connection is dropped
-                    // (the game reconnects when it reads again) instead of growing without end.
-                    #[cfg(target_arch = "wasm32")]
-                    if self.events.len() >= WEB_MAX_UNREAD {
-                        return PumpEnd::Lost(format!(
-                            "{WEB_MAX_UNREAD} messages unread (the page stopped reading: a hidden tab?)"
-                        ));
+                    // Native and web share the same driver budget. Stop rather
+                    // than drop reliable messages or grow without bounds.
+                    if !self.emit_message(m) {
+                        return PumpEnd::UnreadOverflow;
                     }
-                    self.emit(WsEventKind::Message(m))
                 }
                 Step::Incoming(Incoming::Closed(reason)) => return PumpEnd::Lost(reason),
             }

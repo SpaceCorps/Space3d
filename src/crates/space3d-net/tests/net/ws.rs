@@ -375,3 +375,77 @@ fn client_sender_works_without_the_client_table() {
     assert_eq!(sender.send(vec![1u8]), Err(NetError::Closed));
     assert!(ws.client_sender(id).is_none(), "gone from the table");
 }
+
+#[test]
+fn unread_client_event_limit_closes_even_with_reconnect() {
+    let ws = WsServer::new();
+    let handle = ws.listen(LOCALHOST_ANY_PORT).unwrap();
+    let conn = WsClient::connect_with_unread_limits(
+        handle.ws_url("/"),
+        WsConfig::default().reconnect(ReconnectPolicy::default()),
+        WsUnreadLimits::new(4, 4096),
+    );
+    wait_until("client open", || conn.is_open() && ws.client_count() == 1);
+    let id = ws.clients()[0];
+    for _ in 0..8 {
+        if ws.send(id, vec![1u8; 8]).is_err() {
+            break;
+        }
+    }
+    wait_until("unread overflow permanently closes", || conn.is_closed());
+    assert!(matches!(conn.state(), WsState::Closed(reason) if reason.contains("unread websocket")));
+    assert!(conn.unread_events() <= 5); // four budget events plus terminal close
+    assert!(conn.unread_bytes() <= 4096);
+    let events: Vec<_> = std::iter::from_fn(|| conn.poll_event()).collect();
+    assert!(matches!(
+        events.last(),
+        Some(WsEventKind::Closed {
+            reconnecting: false,
+            ..
+        })
+    ));
+    assert_eq!(conn.unread_events(), 0);
+    assert_eq!(conn.unread_bytes(), 0);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(conn.is_closed());
+    assert!(conn.poll_event().is_none());
+}
+
+#[test]
+fn unread_client_byte_limit_and_both_receive_paths() {
+    let ws = WsServer::new();
+    let handle = ws.listen(LOCALHOST_ANY_PORT).unwrap();
+    let conn =
+        WsClient::connect_with_unread_limits(handle.ws_url("/"), WsConfig::default(), WsUnreadLimits::new(16, 12));
+    wait_until("client open", || conn.is_open() && ws.client_count() == 1);
+    let id = ws.clients()[0];
+    ws.send(id, vec![2u8; 8]).unwrap();
+    wait_until("first bytes queued", || {
+        conn.unread_bytes() == 8 && conn.unread_events() >= 2
+    });
+    assert_eq!(conn.try_recv(), Some(Message::Binary(vec![2u8; 8])));
+    assert_eq!(conn.unread_bytes(), 0);
+    ws.send(id, vec![3u8; 8]).unwrap();
+    wait_until("second bytes queued", || {
+        conn.unread_bytes() == 8 && conn.unread_events() >= 1
+    });
+    assert_eq!(
+        conn.poll_event(),
+        Some(WsEventKind::Message(Message::Binary(vec![3u8; 8])))
+    );
+    assert_eq!(conn.unread_bytes(), 0);
+    ws.send(id, vec![4u8; 8]).unwrap();
+    ws.send(id, vec![5u8; 8]).unwrap();
+    wait_until("byte overflow", || conn.is_closed());
+    assert_eq!(conn.unread_bytes(), 8);
+    let events: Vec<_> = std::iter::from_fn(|| conn.poll_event()).collect();
+    assert_eq!(events[0], WsEventKind::Message(Message::Binary(vec![4u8; 8])));
+    assert!(matches!(
+        events.last(),
+        Some(WsEventKind::Closed {
+            reconnecting: false,
+            ..
+        })
+    ));
+    assert_eq!(conn.unread_bytes(), 0);
+}

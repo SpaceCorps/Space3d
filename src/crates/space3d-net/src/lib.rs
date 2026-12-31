@@ -66,7 +66,8 @@ pub use server::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use tls::http_client_builder;
 pub use ws::{
-    ConnectionId, Message, WsClient, WsConfig, WsConnection, WsEvent, WsEventKind, WsState, ws_events_system,
+    ConnectionId, Message, WsClient, WsConfig, WsConnection, WsEvent, WsEventKind, WsState, WsUnreadLimits,
+    ws_events_system,
 };
 
 use space3d_core::{App, Plugin, Stage};
@@ -116,6 +117,7 @@ pub mod prelude {
     pub use crate::{
         Backoff, Channel, Codec, ConnectionId, Frame, Http, HttpConfig, HttpRequest, HttpResponse, Message, NetError,
         NetPlugin, ReconnectPolicy, RetryPolicy, WsClient, WsConfig, WsConnection, WsEvent, WsEventKind, WsState,
+        WsUnreadLimits,
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::{ClientId, HttpServer, ServerEvent, ServerHandle, WsServer, WsServerConfig};
