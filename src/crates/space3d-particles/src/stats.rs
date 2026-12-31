@@ -40,7 +40,7 @@ pub struct ParticleStats {
     pub catchup_resets: u32,
     /// Compute dispatches this frame.
     pub dispatches: u32,
-    /// Draw calls this frame.
+    /// Visible logical draws across views, before combining adjacent GPU commands.
     pub draw_calls: u32,
     /// Ribbon and beam segments drawn this frame.
     pub ribbon_segments: u32,

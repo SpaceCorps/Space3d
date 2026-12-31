@@ -16,9 +16,9 @@
 //!   and beams from the render poses of their ends. Textures (`textures`: the procedural
 //!   built-ins, and assets by handle) get their bind groups before the draws are planned.
 //! * `draw`: bind groups 0 (view) and 1 (scene depth) of the frame, group 2 (LUT, per-view
-//!   flags, per-layer draw parameters), group 3 for textured layers, one instanced strip per
-//!   draw item (an indirect draw on the GPU backend, its instance count written by the
-//!   compaction; a strip segment per instance for ribbons and beams).
+//!   flags, per-layer draw parameters), group 3 for textured layers. Adjacent sprites of one
+//!   layer can share a direct draw or a multi-draw command. Compaction writes each indirect
+//!   instance count. Ribbons and beams draw one strip segment per instance.
 //! * Pipelines per `PassTarget`, built in `prewarm` (WebGL2 links programs at creation). The
 //!   shader reads scene depth according to `PassTarget::depth_access`: the hardware test plus
 //!   `s3d_soft_fade` with a read-only attachment, a manual `s3d_scene_occluded` test plus the
@@ -27,6 +27,7 @@
 //!   match meshes in every frame mode; in `FrameMode::Direct` (no tonemapper) they soft-clip
 //!   with `1 − e^−x` (`ParticleSettings::direct_soft_clip`).
 
+mod batches;
 mod layers;
 mod pipeline;
 mod simulate;
@@ -652,7 +653,9 @@ impl ParticlesNode {
         let mut sorted_draws = self.sorted_draws[list.sorted.0 as usize..list.sorted.1 as usize]
             .iter()
             .peekable();
-        for &i in &self.view_items[range] {
+        let mut draws = &self.view_items[range];
+        while let Some((&i, rest)) = draws.split_first() {
+            draws = rest;
             let sorted = sorted_draws.next_if(|d| d.item == i).copied();
             let item = self.items[i as usize];
             let info = self.layers.info[item.layer as usize];
@@ -729,13 +732,13 @@ impl ParticlesNode {
                         }
                         continue;
                     }
-                    let from = item.first as u64 * INSTANCE_SIZE;
-                    let to = from + item.count as u64 * INSTANCE_SIZE;
                     if item.args == DIRECT {
                         let Some((instances, _)) = &gpu.instances else { continue };
                         pool_bound = false;
-                        pass.set_vertex_buffer(0, instances.slice(from..to));
-                        pass.draw(0..4, 0..item.count);
+                        let count = batches::instances(&item, &self.items, &mut draws);
+                        let from = item.first as u64 * INSTANCE_SIZE;
+                        pass.set_vertex_buffer(0, instances.slice(from..from + count as u64 * INSTANCE_SIZE));
+                        pass.draw(0..4, 0..count);
                     } else {
                         let (Some((work, instances)), Some(sim)) = (indirect, self.gpu_sim.as_ref()) else {
                             continue;
@@ -747,9 +750,15 @@ impl ParticlesNode {
                                 pass.set_vertex_buffer(0, instances.slice(..));
                                 pool_bound = true;
                             }
+                            let count = batches::commands(&item, &self.items, &mut draws);
+                            if count > 1 {
+                                pass.multi_draw_indirect(work, sim.args_offset(item.args), count);
+                                continue;
+                            }
                         } else {
                             pool_bound = false;
-                            pass.set_vertex_buffer(0, instances.slice(from..to));
+                            let from = item.first as u64 * INSTANCE_SIZE;
+                            pass.set_vertex_buffer(0, instances.slice(from..from + bytes));
                         }
                         pass.draw_indirect(work, sim.args_offset(item.args));
                     }

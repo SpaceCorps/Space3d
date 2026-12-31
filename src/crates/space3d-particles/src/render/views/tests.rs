@@ -153,3 +153,39 @@ fn view_order_cpu() {
         }
     }
 }
+
+#[test]
+fn sprite_runs_stop_before_gaps_reversals_layer_changes_and_bridges() {
+    use crate::render::batches::{commands, instances};
+
+    let (mut items, _) = scene(10);
+    for (i, item) in items.iter_mut().enumerate() {
+        item.layer = 1;
+        item.args = i as u32 + 2;
+        item.first = i as u32 * 3;
+        item.count = 3;
+    }
+    items[6].layer = 2;
+    items[8].args = DIRECT;
+    let order = [0, 1, 2, 4, 3, 5, 6, 7, 8, 9];
+    let mut left = order.as_slice();
+    for (start, expected) in [(0, 3), (4, 1), (3, 1), (5, 1), (6, 1), (7, 1)] {
+        let (&i, rest) = left.split_first().unwrap();
+        assert_eq!(i, start);
+        left = rest;
+        assert_eq!(commands(&items[i as usize], &items, &mut left), expected);
+    }
+    assert_eq!(left, &[8, 9]);
+
+    for item in &mut items[..8] {
+        item.args = DIRECT;
+    }
+    let mut left = order.as_slice();
+    for (start, expected) in [(0, 9), (4, 3), (3, 3), (5, 3), (6, 3), (7, 6)] {
+        let (&i, rest) = left.split_first().unwrap();
+        assert_eq!(i, start);
+        left = rest;
+        assert_eq!(instances(&items[i as usize], &items, &mut left), expected);
+    }
+    assert_eq!(left, &[9]);
+}
