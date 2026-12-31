@@ -33,6 +33,10 @@ impl Worker {
             .spawn(move || {
                 let mut conn = open_or_log(&config);
                 while let Ok(job) = rx.recv() {
+                    // A database that was only busy is free again sooner or later: the next job opens it again.
+                    if matches!(&conn, Err(e) if is_busy(e)) {
+                        conn = open_or_log(&config);
+                    }
                     job(&mut conn);
                 }
                 tracing::debug!(path = %config.path.display(), "db worker shutting down");

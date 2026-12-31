@@ -19,7 +19,8 @@ pub enum DbError {
         /// Human readable message.
         message: String,
     },
-    /// The database could not be opened; every queued job fails with this.
+    /// The database could not be opened: the job fails with this, and so does every later one, unless the database was
+    /// only busy. Then the next job tries to open it again.
     #[error("failed to open database: {0}")]
     Open(String),
     /// A migration's `up_sql` failed (the migration was rolled back).

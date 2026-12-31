@@ -6,7 +6,7 @@ mod common;
 
 use common::{Answer, Fake, Server, free_port};
 use space3d_core::App;
-use space3d_db::{Db, DbConfig, rusqlite};
+use space3d_db::{Db, DbConfig, DbError, rusqlite};
 use space3d_dotnet_online::{Account, Address, Device, Trouble, clean_name, sign_in};
 use space3d_net::{Http, HttpConfig, RetryPolicy};
 use space3d_replication::PlayerId;
@@ -192,6 +192,23 @@ fn a_store_that_is_held_longer_than_the_busy_timeout_is_waited_for() {
     std::thread::sleep(Duration::from_secs(1));
     holder.execute_batch("COMMIT").unwrap();
     kept.block().expect("an answer").unwrap();
+}
+
+#[test]
+fn a_store_that_was_busy_is_opened_by_the_next_call() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let holder = hold(&path);
+    let db = Db::open_with(DbConfig {
+        busy_timeout: Duration::from_millis(10),
+        ..DbConfig::new(&path)
+    });
+    let store = db.kv("test");
+    // Held for as long as the call takes, so the store cannot be opened for it.
+    let refused = store.set("kept", &1).block().expect("an answer");
+    assert!(matches!(refused, Err(DbError::Open(_))), "{refused:?}");
+    drop(holder);
+    store.set("kept", &1).block().expect("an answer").unwrap();
 }
 
 #[test]

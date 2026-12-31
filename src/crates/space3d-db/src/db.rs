@@ -103,7 +103,8 @@ const WEB_SQL: &str = "raw SQL is not available on the web backend; use KvStore 
 impl Db {
     /// Open (or create) the database at `path` with default [`DbConfig`].
     /// Returns immediately; opening happens on the worker, and an open failure
-    /// is reported as [`DbError::Open`] by every subsequent call.
+    /// is reported as [`DbError::Open`] by every subsequent call. A database
+    /// that was only busy is opened again by the next call.
     pub fn open(path: impl AsRef<Path>) -> Self {
         Self::open_with(DbConfig::new(path))
     }
