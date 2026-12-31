@@ -1439,6 +1439,55 @@ pub struct Tessellator {
     scratchpad_path: Path,
 }
 
+// egui constructs the tessellator inside Context::tessellate. Offer a retired
+// mesh only for the duration of that call, on the calling thread.
+std::thread_local! {
+    static LABEL_SCRATCH: core::cell::Cell<Option<Mesh>> = const { core::cell::Cell::new(None) };
+}
+
+impl Tessellator {
+    /// Offer storage for one large single-line text run. The old geometry is
+    /// discarded. Restore the caller's slot even on nested calls or unwinding.
+    pub fn with_label_scratch<R>(mesh: Mesh, draw: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Mesh>);
+
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                LABEL_SCRATCH.set(self.0.take());
+            }
+        }
+
+        let _restore = Restore(LABEL_SCRATCH.replace(Some(mesh)));
+        draw()
+    }
+}
+
+fn reuse_label_storage(mesh: &mut Mesh, vertices: usize, indices: usize) {
+    // The first label has already gone through the regular dispatcher.
+    // Avoid copying a large prefix or growing an undersized spare.
+    if vertices < 4096
+        || mesh.vertices.len() > 256
+        || mesh.indices.len() > 384
+        || mesh.vertices.capacity() >= mesh.vertices.len() + vertices
+    {
+        return;
+    }
+    let Some(mut spare) = LABEL_SCRATCH.take() else {
+        return;
+    };
+    if spare.vertices.capacity() < mesh.vertices.len() + vertices
+        || spare.indices.capacity() < mesh.indices.len() + indices
+    {
+        return;
+    }
+    spare.texture_id = mesh.texture_id;
+    spare.vertices.clear();
+    spare.indices.clear();
+    spare.vertices.extend_from_slice(&mesh.vertices);
+    spare.indices.extend_from_slice(&mesh.indices);
+    *mesh = spare;
+}
+
 // Space3d: outlined labels arrive in long runs on one layer. Estimate storage
 // once per run instead of repeatedly reallocating and copying the growing mesh.
 // Only capacity changes. Each shape still gets its own transform and clip test.
@@ -1461,6 +1510,7 @@ fn reserve_label_run(mesh: &mut Mesh, clip: Rect, pending: &[ClippedShape]) -> u
         count += 1;
     }
     if count >= 16 {
+        reuse_label_storage(mesh, vertices, indices);
         mesh.vertices.reserve(vertices);
         mesh.indices.reserve(indices);
     }

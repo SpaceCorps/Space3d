@@ -93,6 +93,15 @@ glyphs still use the per-vertex path. Run the mesh comparisons with
 `cargo test -p space3d-ui --test it -- text_geometry::`. The ignored
 `text_geometry::label_cpu` benchmark measures plain and outlined labels.
 
+For large label runs, Space3d keeps at most one retired mesh per UI context,
+bounded to 100,000 vertices and 150,000 indices (2.6 MB at most). It offers
+the empty buffers to the next synchronous egui tessellation on the current
+thread. A nested call or unwind restores the previous slot. The previous
+frame stays intact for upload comparisons. The tessellator uses the spare
+only if it fits the run, including any prefix already drawn. It regenerates
+every vertex and index from the current shapes. With upstream epaint the
+engine uses the regular allocation path.
+
 ### Path meshes
 
 For feathered paths the tessellator reserves the stroke and fill indices together

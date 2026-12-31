@@ -150,14 +150,14 @@ impl EguiOverlay {
         self.primitives.clear();
     }
 
-    /// Install the output of one egui pass.
+    /// Install one egui pass and return the retired primitives for storage reuse.
     pub(crate) fn set_frame(
         &mut self,
         primitives: Vec<egui::ClippedPrimitive>,
         pixels_per_point: f32,
         mut delta: egui::TexturesDelta,
         natives: impl IntoIterator<Item = (egui::TextureId, wgpu::TextureView)>,
-    ) {
+    ) -> Vec<egui::ClippedPrimitive> {
         // egui frees textures *after* painting the frame that freed them.
         for id in self.pending_free.drain(..) {
             self.textures.remove(&id);
@@ -182,7 +182,7 @@ impl EguiOverlay {
                 r.uploaded = None;
             }
         }
-        self.primitives = primitives;
+        let retired = std::mem::replace(&mut self.primitives, primitives);
         self.pixels_per_point = pixels_per_point;
 
         // Native textures: keep entries whose source is unchanged.
@@ -206,6 +206,7 @@ impl EguiOverlay {
             self.next_version += 1;
         }
         self.natives.retain(|_, n| std::mem::take(&mut n.present));
+        retired
     }
 
     fn apply_delta(&mut self, id: egui::TextureId, d: egui::epaint::ImageDelta) {

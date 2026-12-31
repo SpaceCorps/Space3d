@@ -95,6 +95,7 @@ pub struct EguiContext {
     /// `cursor_icon` has been written to `space3d_platform::WindowCursor` at least once.
     cursor_sent: bool,
     stats: UiFrameStats,
+    label_scratch: egui::epaint::Mesh,
     /// Plugins whose pass hooks the engine runs, in order.
     plugin_hooks: Vec<(TypeId, HookRunner)>,
     /// The pass's top-level `Ui`, handed to the plugins' begin and end hooks.
@@ -133,6 +134,7 @@ impl EguiContext {
             cursor_icon: egui::CursorIcon::Default,
             cursor_sent: false,
             stats: UiFrameStats::default(),
+            label_scratch: Default::default(),
             plugin_hooks: builtin_hooks(),
             top_ui: None,
             title_bar: TitleBarPass::default(),
@@ -505,6 +507,7 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
     if !e.in_pass {
         if !e.enabled {
             // Nothing to draw while disabled, and nothing of the UI's in the title bar.
+            e.label_scratch = Default::default();
             crate::overlay::lock(overlay).clear_frame();
             publish_title_bar_claims(sys);
         }
@@ -554,7 +557,12 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
         .is_some_and(|ime| ime.should_interrupt_composition);
     let (password, caret) = ime_text_input(output.platform_output.ime, ppp);
     let span = part("ui::end_frame.tessellate");
-    let primitives = e.ctx.tessellate(output.shapes, ppp);
+    let draw = || e.ctx.tessellate(output.shapes, ppp);
+    let primitives = if e.label_scratch.vertices.capacity() > 0 {
+        egui::epaint::Tessellator::with_label_scratch(std::mem::take(&mut e.label_scratch), draw)
+    } else {
+        draw()
+    };
     drop(span);
     let (mut vertices, mut indices) = (0, 0);
     for p in &primitives {
@@ -572,13 +580,16 @@ pub(crate) fn end_frame(sys: &mut SystemCtx, overlay: &Arc<Mutex<EguiOverlay>>) 
         pixels_per_point: ppp,
     };
     let natives = crate::textures::resolve_native_views(sys.resources);
-    {
+    let retired = {
         let mut ui = crate::overlay::lock(overlay);
         ui.base_vertex = sys
             .resources
             .get::<Renderer>()
             .is_some_and(|r| r.capabilities().base_vertex);
-        ui.set_frame(primitives, ppp, output.textures_delta, natives);
+        ui.set_frame(primitives, ppp, output.textures_delta, natives)
+    };
+    if let Some(e) = sys.resources.get_mut::<EguiContext>() {
+        e.label_scratch = label_scratch(retired);
     }
     if cursor_changed && let Some(window_cursor) = sys.resources.get_mut::<space3d_platform::WindowCursor>() {
         window_cursor.icon = winit_cursor(new_cursor);
@@ -684,9 +695,78 @@ pub fn winit_cursor(icon: egui::CursorIcon) -> Option<space3d_platform::CursorIc
     })
 }
 
+// A game may resolve egui against stock epaint or an older SDK. Rust prefers
+// the patched inherent method when present. Keep the regular egui path otherwise.
+#[allow(dead_code)]
+trait StockTessellator {
+    fn with_label_scratch<R>(_: egui::epaint::Mesh, draw: impl FnOnce() -> R) -> R {
+        draw()
+    }
+}
+impl StockTessellator for egui::epaint::Tessellator {}
+
+// Keep at most one retired allocation per context, bounded to 2.6 MB.
+// Preserve the current frame for rendering and exact upload comparisons.
+fn label_scratch(retired: Vec<egui::ClippedPrimitive>) -> egui::epaint::Mesh {
+    retired
+        .into_iter()
+        .filter_map(|p| match p.primitive {
+            egui::epaint::Primitive::Mesh(mut mesh)
+                if mesh.vertices.len() >= 4096
+                    && mesh.vertices.capacity() <= 100_000
+                    && mesh.indices.capacity() <= 150_000 =>
+            {
+                mesh.vertices.clear();
+                mesh.indices.clear();
+                Some(mesh)
+            }
+            _ => None,
+        })
+        .max_by_key(|mesh| mesh.vertices.capacity())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_retired_label_buffers_are_reused_and_disabling_ui_releases_them() {
+        use crate::UiAppExt;
+        use space3d_core::App;
+
+        let mut app = App::new();
+        app.add_plugin(UiPlugin::deterministic());
+        app.add_ui_system(|ctx, _| {
+            let paint = ctx.layer_painter(egui::LayerId::background());
+            let name = paint.layout_no_wrap(
+                "Pilot 012".into(),
+                egui::FontId::proportional(14.),
+                egui::Color32::WHITE,
+            );
+            for i in 0..180 {
+                let pos = egui::pos2((i % 12) as f32 * 60., (i / 12) as f32 * 18.);
+                paint.galley(pos, name.clone(), egui::Color32::WHITE);
+            }
+        });
+        let spare = |app: &App| {
+            let mesh = &app.resources.expect::<EguiContext>().label_scratch;
+            assert!(mesh.indices.is_empty() && mesh.vertices.is_empty());
+            (mesh.vertices.capacity(), mesh.vertices.as_ptr(), mesh.indices.as_ptr())
+        };
+        app.step_ticks(1);
+        assert_eq!(spare(&app).0, 0);
+        app.step_ticks(1);
+        let first = spare(&app);
+        assert!(first.0 >= 4096);
+        app.step_ticks(1);
+        assert_ne!(spare(&app).1, first.1);
+        app.step_ticks(1);
+        assert_eq!(spare(&app), first);
+        app.resources.expect_mut::<EguiContext>().set_enabled(false);
+        app.step_ticks(1);
+        assert_eq!(spare(&app).0, 0);
+    }
 
     fn ime(purpose: egui::IMEPurpose, rect: egui::Rect, cursor_rect: egui::Rect) -> egui::output::IMEOutput {
         egui::output::IMEOutput {

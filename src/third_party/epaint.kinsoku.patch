@@ -6,7 +6,7 @@ crate with `git apply -p1` from its root (src/scripts/update-epaint.py does it);
 `src/scripts/update-epaint.py --refresh`.
 
 diff --git a/src/tessellator.rs b/src/tessellator.rs
-index fcb6006..04e9825 100644
+index fcb6006..8661ddb 100644
 --- a/src/tessellator.rs
 +++ b/src/tessellator.rs
 @@ -862,13 +862,13 @@ fn triangulate_band_outline(
@@ -260,10 +260,59 @@ index fcb6006..04e9825 100644
  
                          // The extension:
                          out.add_triangle(idx + 4 * i1 + 0, idx + 4 * i1 + 1, idx + 4 * i1 + 2);
-@@ -1435,6 +1439,34 @@ pub struct Tessellator {
+@@ -1435,6 +1439,84 @@ pub struct Tessellator {
      scratchpad_path: Path,
  }
  
++// egui constructs the tessellator inside Context::tessellate. Offer a retired
++// mesh only for the duration of that call, on the calling thread.
++std::thread_local! {
++    static LABEL_SCRATCH: core::cell::Cell<Option<Mesh>> = const { core::cell::Cell::new(None) };
++}
++
++impl Tessellator {
++    /// Offer storage for one large single-line text run. The old geometry is
++    /// discarded. Restore the caller's slot even on nested calls or unwinding.
++    pub fn with_label_scratch<R>(mesh: Mesh, draw: impl FnOnce() -> R) -> R {
++        struct Restore(Option<Mesh>);
++
++        impl Drop for Restore {
++            fn drop(&mut self) {
++                LABEL_SCRATCH.set(self.0.take());
++            }
++        }
++
++        let _restore = Restore(LABEL_SCRATCH.replace(Some(mesh)));
++        draw()
++    }
++}
++
++fn reuse_label_storage(mesh: &mut Mesh, vertices: usize, indices: usize) {
++    // The first label has already gone through the regular dispatcher.
++    // Avoid copying a large prefix or growing an undersized spare.
++    if vertices < 4096
++        || mesh.vertices.len() > 256
++        || mesh.indices.len() > 384
++        || mesh.vertices.capacity() >= mesh.vertices.len() + vertices
++    {
++        return;
++    }
++    let Some(mut spare) = LABEL_SCRATCH.take() else {
++        return;
++    };
++    if spare.vertices.capacity() < mesh.vertices.len() + vertices
++        || spare.indices.capacity() < mesh.indices.len() + indices
++    {
++        return;
++    }
++    spare.texture_id = mesh.texture_id;
++    spare.vertices.clear();
++    spare.indices.clear();
++    spare.vertices.extend_from_slice(&mesh.vertices);
++    spare.indices.extend_from_slice(&mesh.indices);
++    *mesh = spare;
++}
++
 +// Space3d: outlined labels arrive in long runs on one layer. Estimate storage
 +// once per run instead of repeatedly reallocating and copying the growing mesh.
 +// Only capacity changes. Each shape still gets its own transform and clip test.
@@ -286,6 +335,7 @@ index fcb6006..04e9825 100644
 +        count += 1;
 +    }
 +    if count >= 16 {
++        reuse_label_storage(mesh, vertices, indices);
 +        mesh.vertices.reserve(vertices);
 +        mesh.indices.reserve(indices);
 +    }
@@ -295,7 +345,7 @@ index fcb6006..04e9825 100644
  impl Tessellator {
      /// Create a new [`Tessellator`].
      ///
-@@ -2330,6 +2362,49 @@ impl Tessellator {
+@@ -2330,6 +2412,49 @@ impl Tessellator {
                      .map(|index| index + index_offset),
              );
  
@@ -345,7 +395,7 @@ index fcb6006..04e9825 100644
              out.vertices.extend(
                  row.visuals
                      .mesh
-@@ -2501,8 +2576,46 @@ impl Tessellator {
+@@ -2501,8 +2626,46 @@ impl Tessellator {
  
          {
              profiling::scope!("tessellate");
