@@ -623,3 +623,20 @@ fn gpu_prepare_cpu_time() {
         assert!((with - without) <= 1.0 * budget_scale(), "{:.3} ms", with - without);
     }
 }
+
+/// The first sample includes any first-use driver work. Subsequent samples
+/// recreate the four pipelines on the same device, outside a game frame.
+#[test]
+#[ignore = "GPU particle initialization timing, run alone in release mode"]
+fn particle_pipeline_startup() {
+    let Some(renderer) = device() else { return };
+    let adapter = &renderer.capabilities().adapter;
+    eprintln!("particle startup: {} {:?}", adapter.name, adapter.backend);
+    for sample in 0..25 {
+        let start = std::time::Instant::now();
+        let sim = GpuSim::new(renderer.device(), 1);
+        let ns = start.elapsed().as_nanos();
+        eprintln!("startup,{sample},{ns}");
+        drop(sim);
+    }
+}

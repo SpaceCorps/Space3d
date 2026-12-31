@@ -261,9 +261,11 @@ impl GpuSim {
                 uniform(4, false, frame_size),
             ],
         });
-        let pipeline = |layout: &wgpu::BindGroupLayout, source: &str, entry: &'static str| {
+        // Each source defines two entry points with the same bindings. Validate
+        // the module and build its layout once, retaining a pipeline per entry.
+        let pair = |layout: &wgpu::BindGroupLayout, source: String, entries: [&'static str; 2]| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(entry),
+                label: Some(entries[0]),
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             });
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -271,24 +273,27 @@ impl GpuSim {
                 bind_group_layouts: &[Some(layout)],
                 immediate_size: 0,
             });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&pipeline_layout),
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: space3d_render::pipeline_cache::of(device).as_ref(),
+            entries.map(|entry| {
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(entry),
+                    layout: Some(&pipeline_layout),
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: space3d_render::pipeline_cache::of(device).as_ref(),
+                })
             })
         };
-        let (sim_src, compact_src) = (simulate_shader(), compact_shader());
+        let [simulate, emit] = pair(&sim_layout, simulate_shader(), ["simulate", "emit"]);
+        let [mark, scatter] = pair(&compact_layout, compact_shader(), ["mark", "scatter"]);
         Self {
             renderer,
             indirect_first_instance: device.features().contains(wgpu::Features::INDIRECT_FIRST_INSTANCE),
             align,
-            simulate: pipeline(&sim_layout, &sim_src, "simulate"),
-            emit: pipeline(&sim_layout, &sim_src, "emit"),
-            mark: pipeline(&compact_layout, &compact_src, "mark"),
-            scatter: pipeline(&compact_layout, &compact_src, "scatter"),
+            simulate,
+            emit,
+            mark,
+            scatter,
             sim_layout,
             compact_layout,
             pool: Buf::default(),

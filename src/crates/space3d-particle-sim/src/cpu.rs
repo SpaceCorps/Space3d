@@ -72,6 +72,9 @@ pub fn subtick(t0: u32, t1: u32, k: u32, count: u32) -> u32 {
 /// quarter turn and minimax polynomials on ±π/4 (Cephes `sinf` / `cosf`), within 2 ulp of libm
 /// for about a quarter of its cost (the render-time bridges spawn thousands of particles a
 /// frame), with the same bits on every platform.
+// Inline the sampling chain into the render-time bridge's target-feature
+// loop so that it can use the same hardware rounding instructions.
+#[inline(always)]
 pub fn sin_cos_turns(t: f32) -> (f32, f32) {
     let x = 4.0 * t;
     let q = x.round();
@@ -79,15 +82,17 @@ pub fn sin_cos_turns(t: f32) -> (f32, f32) {
     let r2 = r * r;
     let s = r + r * r2 * (-1.666_665_5e-1 + r2 * (8.332_161e-3 + r2 * -1.951_529_6e-4));
     let c = 1.0 - 0.5 * r2 + r2 * r2 * (4.166_664_6e-2 + r2 * (-1.388_731_6e-3 + r2 * 2.443_315_7e-5));
-    match (q as i32) & 3 {
-        0 => (s, c),
-        1 => (c, -s),
-        2 => (-s, -c),
-        _ => (-c, s),
-    }
+    // Spawn angles are random. Swap on odd quarter turns. Bit 1 of
+    // the quarter turn controls the sine sign, one turn step ahead for
+    // cosine. XOR preserves the sign of zero at the quadrant boundaries.
+    let quadrant = (q as i32 as u32) & 3;
+    let (sin, cos) = if quadrant & 1 == 0 { (s, c) } else { (c, s) };
+    let signed = |v: f32, quarter: u32| f32::from_bits(v.to_bits() ^ ((quarter & 2) << 30));
+    (signed(sin, quadrant), signed(cos, quadrant + 1))
 }
 
 /// A uniformly distributed unit vector from two uniforms.
+#[inline(always)]
 fn uniform_dir(u: f32, v: f32) -> Vec3 {
     let z = 1.0 - 2.0 * u;
     let r = (1.0 - z * z).max(0.0).sqrt();
@@ -103,6 +108,7 @@ fn cone_dir(axis: Vec3, cos_half: f32, u: f32, v: f32) -> Vec3 {
 }
 
 /// [`cone_dir`] with the basis `(bx, by)` of the axis' normal plane given.
+#[inline(always)]
 fn cone_dir_in(axis: Vec3, (bx, by): (Vec3, Vec3), cos_half: f32, u: f32, v: f32) -> Vec3 {
     let cos_t = 1.0 - u * (1.0 - cos_half);
     let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
@@ -113,6 +119,7 @@ fn cone_dir_in(axis: Vec3, (bx, by): (Vec3, Vec3), cos_half: f32, u: f32, v: f32
 /// Emitter-local offset and "outward" direction of a spawn point of layer `s`'s shape at
 /// `scale`. Without `outward` (a fixed or random direction) the shapes that draw it only for
 /// the direction skip it (its random streams are its own: nothing else changes).
+#[inline(always)]
 fn sample_shape(s: &LayerSim, seed: u32, scale: f32, outward: bool) -> (Vec3, Vec3) {
     let (u, v, w) = (
         rnd(seed, stream::SHAPE_A),
@@ -625,9 +632,13 @@ mod tests {
             worst = worst.max((s as f64 - a.sin()).abs()).max((c as f64 - a.cos()).abs());
         }
         assert!(worst < 2.5e-7, "{worst:e}");
-        assert_eq!(sin_cos_turns(0.0), (0.0, 1.0));
-        assert_eq!(sin_cos_turns(0.25), (1.0, -0.0));
-        assert_eq!(sin_cos_turns(0.5), (-0.0, -1.0));
-        assert_eq!(sin_cos_turns(0.75), (-1.0, 0.0));
+        // Floating-point equality alone cannot catch a swapped zero sign.
+        for (i, expected) in [[0.0f32, 1.0], [1.0, -0.0], [-0.0, -1.0], [-1.0, 0.0], [0.0, 1.0]]
+            .into_iter()
+            .enumerate()
+        {
+            let (s, c) = sin_cos_turns(i as f32 * 0.25);
+            assert_eq!([s, c].map(f32::to_bits), expected.map(f32::to_bits));
+        }
     }
 }
