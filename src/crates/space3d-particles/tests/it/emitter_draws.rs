@@ -124,3 +124,55 @@ fn changing_sort_without_a_tick_updates_indirect_addresses() {
         assert_eq!(stats(&app).dispatches, 0);
     }
 }
+
+/// Give the reference sprites distinct layers so no two can share a command.
+/// Equal depths make their increasing layer IDs match the single layer's spawn
+/// order. The middle emitter is culled. Its argument must not replace the first
+/// visible sprite after the gap.
+#[test]
+fn adjacent_emitters_keep_blend_order_and_visible_slots() {
+    let mut reference = None;
+    for backend in [ParticleBackend::Cpu, ParticleBackend::Gpu] {
+        for separate in [true, false] {
+            let Some(mut app) = app_with(96, 96, ParticleSettings { backend, ..settings() }) else {
+                return;
+            };
+            ortho_camera(&mut app, 6.0, Vec4::W);
+            let mut layer = dot(Vec4::ONE, ParticleBlend::Alpha, 1.5);
+            layer.render.sort = SortMode::ByEmitter;
+            let shared = effect(&mut app, layer.clone());
+            for (i, (x, color)) in [
+                (-1.5, Vec4::X),
+                (-1.5, Vec4::Y),
+                (-1.5, Vec4::Z),
+                (300.0, Vec4::Z),
+                (1.5, Vec4::Z),
+                (1.5, Vec4::Y),
+                (1.5, Vec4::X),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let fx = if separate {
+                    effect(&mut app, layer.clone())
+                } else {
+                    shared
+                };
+                let spawn = EffectSpawn::at(Vec3::new(x, 0.0, 0.0))
+                    .tint(color.with_w(0.5))
+                    .seed(i as u32 + 1)
+                    .keep();
+                app.spawn_effect(fx, spawn);
+            }
+            app.step_ticks(2);
+            let image = render(&mut app);
+            assert_eq!(gpu_errors(&app), 0);
+            assert_eq!(stats(&app).draw_calls, 6);
+            let left = image.get(24, 48);
+            let right = image.get(72, 48);
+            assert!(left[2] > left[1] && left[1] > left[0] && left[0] > 0, "{left:?}");
+            assert!(right[0] > right[1] && right[1] > right[2] && right[2] > 0, "{right:?}");
+            assert!(reference.get_or_insert_with(|| image.pixels.clone()) == &image.pixels);
+        }
+    }
+}
