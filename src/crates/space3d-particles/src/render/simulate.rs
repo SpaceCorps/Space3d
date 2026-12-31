@@ -113,7 +113,7 @@ impl ParticlesNode {
                             extrapolate,
                         },
                         &layer_of,
-                        &mut self.keys,
+                        &mut self.pool_order,
                         &mut self.instances,
                         &mut self.items,
                     );
@@ -141,7 +141,7 @@ impl ParticlesNode {
                 age: extrapolate,
             },
             &layer_of,
-            &mut self.keys,
+            &mut self.bridge_order,
             &mut self.instances,
             &mut self.items,
         );

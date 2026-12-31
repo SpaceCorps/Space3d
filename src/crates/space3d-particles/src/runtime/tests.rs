@@ -394,7 +394,7 @@ fn cpu_backend_16k_within_budget() {
         h.step();
     }
     let poses = vec![(Vec3::ZERO, Quat::IDENTITY); h.rt.instances.len()];
-    let (mut keys, mut out, mut items) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut keys, mut out, mut items) = (Default::default(), Vec::new(), Vec::new());
     let layer = crate::cpu::PackLayer {
         id: 0,
         batched: true,
@@ -502,7 +502,7 @@ fn bridges_of_20_fast_bolts_within_budget() {
         p.0.x += per_tick;
     }
     let moved = vec![true; poses.len()];
-    let (mut keys, mut out, mut items) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut keys, mut out, mut items) = (Default::default(), Vec::new(), Vec::new());
     let layer = PackLayer {
         id: 0,
         batched: true,
@@ -589,7 +589,7 @@ fn bridges_of_a_battle_fleet_within_budget() {
             })
             .collect();
     let moved = vec![true; poses.len()];
-    let (mut keys, mut out, mut items) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut keys, mut out, mut items) = (Default::default(), Vec::new(), Vec::new());
     let layer = PackLayer {
         id: 0,
         batched: true,

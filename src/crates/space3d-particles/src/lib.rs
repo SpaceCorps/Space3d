@@ -41,6 +41,7 @@ mod asset;
 mod components;
 mod cpu;
 mod gpu;
+mod order;
 use space3d_particle_sim::{pack, rng};
 mod registry;
 mod render;

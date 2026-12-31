@@ -2,6 +2,7 @@
 //! Fixed-tick simulation and the pool layout live in `space3d-particle-sim`.
 
 use crate::effect::{Facing, ParticleBlend};
+use crate::order::DrawOrder;
 use crate::pack::{f16_bits, oct_decode};
 use crate::rng::{GOLDEN, pcg, range, rnd, stream};
 use crate::runtime::{Bridge, Entry, LayerSim, Runtime};
@@ -63,28 +64,24 @@ pub(crate) struct PackInput<'a> {
 }
 
 /// Write the render instances of every live, visible layer instance (oldest → newest per ring)
-/// into `out`, grouped into draw items, in (render layer, allocation serial) order. `keys` is
+/// into `out`, grouped into draw items, in (render layer, allocation serial) order. `order` is
 /// scratch.
 pub(crate) fn pack(
     input: &PackInput<'_>,
     layer_of: &dyn Fn(&Entry) -> Option<PackLayer>,
-    keys: &mut Vec<(u32, u64, u32)>,
+    order: &mut DrawOrder,
     out: &mut Vec<ParticleInstance>,
     items: &mut Vec<PackItem>,
 ) {
     let rt = input.rt;
-    keys.clear();
     out.clear();
     items.clear();
-    for (i, e) in rt.entries.iter().enumerate() {
+    let keys = order.update(rt.entries.iter().enumerate().filter_map(|(i, e)| {
         if !e.live || rt.instances[e.instance as usize].hidden {
-            continue;
+            return None;
         }
-        if let Some(l) = layer_of(e) {
-            keys.push((l.id, e.serial, i as u32));
-        }
-    }
-    keys.sort_unstable();
+        layer_of(e).map(|l| (l.id, e.serial, i as u32))
+    }));
     let mut k = 0;
     while k < keys.len() {
         let (id, serial, first_entry) = keys[k];
@@ -182,6 +179,7 @@ fn pack_particle(
     (pose_pos, pose_rot): (Vec3, Quat),
     out: &mut Vec<ParticleInstance>,
     bounds: &mut Bounds,
+    halves: impl Fn([f32; 4], [f32; 4]) -> ([u16; 4], [u16; 4]),
 ) {
     let life = p.vel_life[3];
     let age = p.pos_age[3] + dt;
@@ -248,7 +246,7 @@ fn pack_particle(
     } else {
         rot.to_bits()
     };
-    let (vel_age, tint) = pack_halves([dir.x, dir.y, dir.z, t], [rgb.x, rgb.y, rgb.z, a]);
+    let (vel_age, tint) = halves([dir.x, dir.y, dir.z, t], [rgb.x, rgb.y, rgb.z, a]);
     out.push(ParticleInstance {
         pos_size: [pos.x, pos.y, pos.z, size],
         vel_age,
@@ -317,29 +315,30 @@ pub(crate) struct BridgeInput<'a> {
 /// Append the render-time bridges ([`Runtime::bridge`]) of every live, visible world-space
 /// layer instance whose emitter moved since the last tick to `out`, as direct draw items in
 /// (render layer, allocation serial) order (one per render layer when batched); returns the
-/// particles written. `keys` is scratch.
+/// particles written. `order` is scratch.
 pub(crate) fn pack_bridges(
     input: &BridgeInput<'_>,
     layer_of: &dyn Fn(&Entry) -> Option<PackLayer>,
-    keys: &mut Vec<(u32, u64, u32)>,
+    order: &mut DrawOrder,
     out: &mut Vec<ParticleInstance>,
     items: &mut Vec<PackItem>,
 ) -> u32 {
     let rt = input.rt;
-    keys.clear();
-    for (i, e) in rt.entries.iter().enumerate() {
+    // No bridge is possible without motion since the tick. Keep the previous order
+    // for the next moving frame, when every key will be checked again.
+    if !input.moved.contains(&true) {
+        return 0;
+    }
+    let keys = order.update(rt.entries.iter().enumerate().filter_map(|(i, e)| {
         let inst = e.instance as usize;
         if !e.live || e.sim.local || !input.moved.get(inst).copied().unwrap_or(false) || rt.instances[inst].hidden {
-            continue;
+            return None;
         }
-        if let Some(l) = layer_of(e) {
-            keys.push((l.id, e.serial, i as u32));
-        }
-    }
+        layer_of(e).map(|l| (l.id, e.serial, i as u32))
+    }));
     if keys.is_empty() {
         return 0;
     }
-    keys.sort_unstable();
     let written = out.len();
     let age_step = input.age.max(0.0) * (1.0 / SUBTICKS as f32);
     let mut k = 0;
@@ -429,7 +428,7 @@ impl Batch<'_> {
             // SAFETY: the CPU and OS support all three features.
             return unsafe { self.pack_x86(out, bounds) };
         }
-        self.pack_inner(out, bounds);
+        self.pack_inner(out, bounds, pack_halves);
     }
 
     // Specialize the whole loop so explicit mul_add operations can use
@@ -437,11 +436,18 @@ impl Batch<'_> {
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx,fma,f16c")]
     unsafe fn pack_x86(&self, out: &mut Vec<ParticleInstance>, bounds: &mut Bounds) {
-        self.pack_inner(out, bounds);
+        // This whole batch has F16C and AVX. Avoid feature checks on every sprite.
+        // SAFETY: this method requires both features and the closure runs synchronously here.
+        self.pack_inner(out, bounds, |v, tint| unsafe { pack_f16c(v, tint) });
     }
 
     #[inline(always)]
-    fn pack_inner(&self, out: &mut Vec<ParticleInstance>, bounds: &mut Bounds) {
+    fn pack_inner(
+        &self,
+        out: &mut Vec<ParticleInstance>,
+        bounds: &mut Bounds,
+        halves: impl Fn([f32; 4], [f32; 4]) -> ([u16; 4], [u16; 4]) + Copy,
+    ) {
         let Self {
             e,
             ei,
@@ -454,7 +460,7 @@ impl Batch<'_> {
                 for p in spawn_order(pool, e.base, e.capacity, e.spawned) {
                     // Ignore dead slots and the range's previous owner.
                     if p.vel_life[3] != 0.0 && p.misc[2] == ei {
-                        pack_particle(&e.sim, p, dt, tint, scale, pose, out, bounds);
+                        pack_particle(&e.sim, p, dt, tint, scale, pose, out, bounds, halves);
                     }
                 }
             }
@@ -463,7 +469,17 @@ impl Batch<'_> {
                 for j in 0..b.count {
                     let fq = subtick(t0, t1, j, b.count);
                     let p = spawn_particle(e, ei, &b.row, b.first + j as u64, fq, age_step, 0.0);
-                    pack_particle(&e.sim, &p, 0.0, tint, scale, (b.row.pos, b.row.rot), out, bounds);
+                    pack_particle(
+                        &e.sim,
+                        &p,
+                        0.0,
+                        tint,
+                        scale,
+                        (b.row.pos, b.row.rot),
+                        out,
+                        bounds,
+                        halves,
+                    );
                 }
             }
         }
@@ -549,7 +565,7 @@ fn specialized_packing_preserves_instances_and_bounds() {
             };
             let (mut reference, mut actual) = (Vec::new(), Vec::new());
             let (mut a, mut b) = (Bounds::EMPTY, Bounds::EMPTY);
-            batch.pack_inner(&mut reference, &mut a);
+            batch.pack_inner(&mut reference, &mut a, pack_halves);
             batch.pack(&mut actual, &mut b);
             assert!(!reference.is_empty());
             assert_eq!(

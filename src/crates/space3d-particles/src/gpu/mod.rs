@@ -25,7 +25,7 @@
 
 mod readback;
 mod uploads;
-use uploads::DrawOrder;
+use crate::order::DrawOrder;
 #[cfg(test)]
 mod plan_tests;
 pub(crate) mod sort;
@@ -342,8 +342,7 @@ impl GpuSim {
             + self.tick_bytes.capacity()
             + self.keep.capacity()
             + self.paths.capacity()
-            + self.order.input.capacity()
-            + self.order.sorted.capacity()
+            + self.order.capacity()
             + self.group_words.capacity()
             + self.reset_words.capacity()
     }

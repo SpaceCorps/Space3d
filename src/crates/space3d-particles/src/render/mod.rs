@@ -41,6 +41,7 @@ use crate::cpu::{
 };
 use crate::gpu::sort::{GpuSort, MAX_SORT, SortJob, sort_size};
 use crate::gpu::{GpuInput, GpuSim, PARTICLE_SIZE};
+use crate::order::DrawOrder;
 use crate::runtime::{ParticleRuntime, Runtime};
 use crate::{ParticleBackend, ParticleEffects, ParticleSettings, ParticleStats, resolve_backend};
 use layers::{GpuDrawParams, LayerKind, TexKey};
@@ -302,7 +303,8 @@ pub(crate) struct ParticlesNode {
     layers: RenderLayers,
     instances: Vec<ParticleInstance>,
     items: Vec<PackItem>,
-    keys: Vec<(u32, u64, u32)>,
+    pool_order: DrawOrder,
+    bridge_order: DrawOrder,
     poses: Vec<(Vec3, Quat)>,
     /// Per instance: the emitter moved since the last tick (`update_poses`).
     moved: Vec<bool>,
@@ -372,7 +374,8 @@ impl ParticlesNode {
             layers: RenderLayers::default(),
             instances: Vec::new(),
             items: Vec::new(),
-            keys: Vec::new(),
+            pool_order: DrawOrder::default(),
+            bridge_order: DrawOrder::default(),
             poses: Vec::new(),
             moved: Vec::new(),
             packed: (0, 0),
@@ -419,7 +422,7 @@ impl ParticlesNode {
                 + self.gpu_sort.as_ref().map_or(0, GpuSort::capacities),
             self.instances.capacity(),
             self.items.capacity(),
-            self.keys.capacity(),
+            self.pool_order.capacity() + self.bridge_order.capacity(),
             self.poses.capacity() + self.moved.capacity(),
             self.view_items.capacity() + self.view_keys.capacity(),
             self.views.capacity(),
