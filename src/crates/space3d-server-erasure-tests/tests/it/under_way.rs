@@ -144,7 +144,7 @@ fn a_deletion_that_finds_no_account_leaves_the_player_as_before() {
 fn a_request_let_in_before_a_deletion_gets_no_place_in_a_queue_or_a_lobby() {
     let db = Db::open_in_memory();
     let ps = Ps::start(&db);
-    let (_, token) = alice(&ps);
+    let (alice_id, token) = alice(&ps);
     let bob = ps.guest(&DeviceCredentials::generate(), "bob");
     let lobby = ok(bob.create_lobby(&CreateLobbyRequest {
         mode: "duel".into(),
@@ -171,6 +171,12 @@ fn a_request_let_in_before_a_deletion_gets_no_place_in_a_queue_or_a_lobby() {
     }
     let (status, body) = answered(deletion);
     assert_eq!(status, 204, "{body}");
+    let service = ps.service();
+    let waiting = service.matchmaker.lock().searching("duel");
+    assert!(waiting.is_empty(), "{waiting:?}");
+    let lobbies = service.lobbies.lock();
+    assert_eq!(lobbies.hosted_by(alice_id), 0);
+    assert_eq!(lobbies.view(&lobby.lobby_id, alice_id), None);
 }
 
 /// A guest with saved settings: its id and access token.

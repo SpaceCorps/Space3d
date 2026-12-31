@@ -405,8 +405,8 @@ fn a_write_that_a_failed_deletion_crossed_keeps_its_answer() {
 }
 
 /// Each of these is let in, and has its account being read, when the deletion is asked for. Each looks again before it
-/// gives the player a place, while the deletion is under way, and waits there to hear how it ends: a place when it
-/// fails, and none when it is done.
+/// gives the player a place, while the deletion is under way, and waits there to hear how it ends: nothing has a place
+/// for her meanwhile, a place when it fails, and none when it is done.
 #[test]
 fn a_request_that_looks_again_during_a_deletion_waits_for_how_it_ends() {
     for fails in [true, false] {
@@ -433,6 +433,16 @@ fn a_request_that_looks_again_during_a_deletion_waits_for_how_it_ends() {
             keep_accounts(&db);
         }
         assert!(c.settle(Duration::from_secs(10), |c| c.player_service().db.queue_depth() == 0));
+        // The places that a request can give her: a seat that quick play holds, a search, a lobby of her own and one
+        // in Bob's.
+        let places = || {
+            let seat = service.fleet.lock().reservations_of(alice_id) > 0;
+            let waiting = service.matchmaker.lock().searching("duel");
+            let search = waiting.iter().any(|entry| entry.player == alice_id);
+            let lobbies = service.lobbies.lock();
+            let hosted = lobbies.hosted_by(alice_id) > 0;
+            [seat, search, hosted, lobbies.view(&lobby.lobby_id, alice_id).is_some()]
+        };
 
         let (http, url) = (Http::new(), c.player_service_url());
         let first = Gate::hold(&db);
@@ -457,6 +467,7 @@ fn a_request_that_looks_again_during_a_deletion_waits_for_how_it_ends() {
         until("the requests wait for the deletion", || {
             service.waiting_for_deletion(alice_id) == requests.len()
         });
+        assert_eq!(places(), [false; 4], "while the deletion is under way");
         last.open();
 
         if fails {
@@ -473,6 +484,7 @@ fn a_request_that_looks_again_during_a_deletion_waits_for_how_it_ends() {
             })
             .collect();
         assert!(wrong.is_empty(), "the deletion fails: {fails}: {wrong:#?}");
+        assert_eq!(places(), [fails; 4], "the deletion fails: {fails}");
     }
 }
 
