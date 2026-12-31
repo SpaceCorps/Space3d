@@ -610,6 +610,49 @@
    "capture": "cargo run -p space3d-render --example headless_capture -- out.png gpu|cpu"
   },
   {
+   "id": "fps-weapon-viewmodel",
+   "example": "jungle_shooter",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "FPS weapon viewmodel in Rust: recoil and aiming",
+   "tags": [
+    "shooter",
+    "camera",
+    "animation",
+    "examples"
+   ],
+   "env": {
+    "JUNGLE_AUTOPLAY": "1"
+   },
+   "blurb": "jungle_shooter/src/weapon.rs: a rifle parented to the camera, built from code, with sway, bob, recoil, spread, tracers and grenades.",
+   "sources": [
+    "src/examples/jungle_shooter/src/weapon.rs"
+   ],
+   "capture": "jungle_shooter JUNGLE_AUTOPLAY=1 JUNGLE_PLAY_SHOTS, JUNGLE_AIM=1 for the sights"
+  },
+  {
+   "id": "game-hud-egui",
+   "example": "jungle_shooter",
+   "frame": 900,
+   "size": "1920x1080",
+   "title": "Game HUD in Rust with egui: crosshair, compass",
+   "tags": [
+    "ui",
+    "egui",
+    "shooter",
+    "examples"
+   ],
+   "env": {
+    "JUNGLE_AUTOPLAY": "1"
+   },
+   "blurb": "jungle_shooter/src/hud.rs: crosshair that follows the spread cone, compass with threats, health, ammo and damage direction painted with egui.",
+   "sources": [
+    "src/examples/jungle_shooter/src/hud.rs",
+    "src/docs/ui.md"
+   ],
+   "capture": "jungle_shooter JUNGLE_AUTOPLAY=1 JUNGLE_PLAY_SHOTS"
+  },
+  {
    "id": "skybox-ibl",
    "example": "pbr_showcase",
    "frame": 90,
