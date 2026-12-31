@@ -6,7 +6,7 @@ crate with `git apply -p1` from its root (src/scripts/update-epaint.py does it);
 `src/scripts/update-epaint.py --refresh`.
 
 diff --git a/src/tessellator.rs b/src/tessellator.rs
-index fcb6006..ce550ab 100644
+index fcb6006..255f99e 100644
 --- a/src/tessellator.rs
 +++ b/src/tessellator.rs
 @@ -1435,6 +1435,34 @@ pub struct Tessellator {
@@ -44,35 +44,57 @@ index fcb6006..ce550ab 100644
  impl Tessellator {
      /// Create a new [`Tessellator`].
      ///
-@@ -2330,6 +2358,27 @@ impl Tessellator {
+@@ -2330,6 +2358,49 @@ impl Tessellator {
                      .map(|index| index + index_offset),
              );
  
-+            // Space3d: a plain text shadow has one ink for the whole row.
-+            // Keep the general path for color emoji, decorations and rotation.
-+            if let Some(mut color) = *override_text_color
-+                && *angle == 0.0
++            // Space3d: resolve the shadow once per row and foreground ink
++            // once per run of matching vertex colors. Leave decorations,
++            // rotated labels and color glyphs on the general path.
++            if *angle == 0.0
 +                && *underline == Stroke::NONE
 +                && !row_has_color_glyphs
 +                && row.visuals.glyph_vertex_range == (0..row.visuals.mesh.vertices.len())
 +            {
-+                if *opacity_factor < 1.0 {
-+                    color = color.gamma_multiply(*opacity_factor);
-+                }
-+                debug_assert!(color != Color32::PLACEHOLDER);
-+                out.vertices
-+                    .extend(row.visuals.mesh.vertices.iter().map(|v| Vertex {
-+                        pos: final_row_pos + v.pos.to_vec2(),
-+                        uv: (v.uv.to_vec2() * uv_normalizer).to_pos2(),
-+                        color,
++                let fade = |mut color: Color32| {
++                    if *opacity_factor < 1.0 {
++                        color = color.gamma_multiply(*opacity_factor);
++                    }
++                    debug_assert!(color != Color32::PLACEHOLDER);
++                    color
++                };
++                let vertex = |v: &Vertex, color| Vertex {
++                    pos: final_row_pos + v.pos.to_vec2(),
++                    uv: (v.uv.to_vec2() * uv_normalizer).to_pos2(),
++                    color,
++                };
++                let vertices = &row.visuals.mesh.vertices;
++                if let Some(color) = *override_text_color {
++                    let color = fade(color);
++                    out.vertices
++                        .extend(vertices.iter().map(|v| vertex(v, color)));
++                } else {
++                    let mut last = None;
++                    let mut ink = Color32::TRANSPARENT;
++                    out.vertices.extend(vertices.iter().map(|v| {
++                        if last != Some(v.color) {
++                            last = Some(v.color);
++                            ink = fade(if v.color == Color32::PLACEHOLDER {
++                                *fallback_color
++                            } else {
++                                v.color
++                            });
++                        }
++                        vertex(v, ink)
 +                    }));
++                }
 +                continue;
 +            }
 +
              out.vertices.extend(
                  row.visuals
                      .mesh
-@@ -2501,8 +2550,46 @@ impl Tessellator {
+@@ -2501,8 +2572,46 @@ impl Tessellator {
  
          {
              profiling::scope!("tessellate");
