@@ -250,7 +250,7 @@ impl Matchmaker {
         true
     }
 
-    /// Cancel the searching tickets of `player`, whose account was deleted.
+    /// Cancel the searches of `player`, whose account was deleted.
     pub fn forget(&mut self, player: PlayerId) {
         let theirs: Vec<TicketId> = self
             .tickets
@@ -259,6 +259,12 @@ impl Matchmaker {
             .map(|(ticket, _)| ticket.clone())
             .collect();
         for ticket in theirs {
+            // One whose match has no room yet counts too: else [`Self::requeue`] would put it back in the queue.
+            if let Some(info) = self.tickets.get_mut(&ticket)
+                && info.state == TicketState::Matched(None)
+            {
+                info.state = TicketState::Searching { waited_ms: 0 };
+            }
             self.cancel(&ticket);
         }
     }

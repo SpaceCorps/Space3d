@@ -8,7 +8,8 @@
 //! epoch, [`restored_epoch`]; a crash rebuild continues its placement, [`rebuilt_epoch`]).
 //!
 //! `RoomPlugin` systems: PreUpdate `room::commands` (apply [`RoomCommand`]s: kick, broadcast,
-//! close, drain, shutdown, checkpoint, joinable, inspect, player data); at the end of Last, after
+//! close, drain, shutdown, checkpoint, joinable, inspect, player data; then remove deleted
+//! accounts, before the game runs); at the end of Last, after
 //! the game's systems, `room::ops` (forward [`RoomControl`] requests to the outbox, presence to
 //! the fleet link, 1 Hz [`RoomStatus`] + metric deltas, checkpoint cadence, empty-room TTL,
 //! close/shutdown).
@@ -672,6 +673,12 @@ pub struct RoomRuntime {
     upload_retry_in: u32,
     resumed: EventReader,
     bans_seen: u64,
+    /// `DeletedList::generation` last enforced on everyone holding a slot.
+    deleted_seen: u64,
+    /// Arrivals that the deletion check has seen (it runs before the game; `joined` and
+    /// `resumed` are read after).
+    checked_joined: EventReader,
+    checked_resumed: EventReader,
     ticks_since_checkpoint: u32,
     checkpoint_every: u32,
     ticks_since_status: u32,
@@ -725,6 +732,9 @@ impl RoomRuntime {
             upload_retry_in: 0,
             resumed: EventReader::default(),
             bans_seen: u64::MAX,
+            deleted_seen: u64::MAX,
+            checked_joined: EventReader::default(),
+            checked_resumed: EventReader::default(),
             ticks_since_checkpoint: 0,
             ticks_since_status: u32::MAX / 2,
             empty_ticks: 0,

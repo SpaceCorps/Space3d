@@ -16,6 +16,7 @@ space3d-server = { workspace = true, features = ["testing"] }
 space3d-core.workspace = true
 space3d-db.workspace = true
 space3d-net.workspace = true
+space3d-server-erasure.workspace = true
 space3d-replication = { workspace = true, features = ["harness"] }
 space3d-tasks.workspace = true
 serde.workspace = true

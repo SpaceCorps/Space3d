@@ -405,6 +405,8 @@ fn kick_everywhere(state: &AdminState, player: PlayerId, reason: &str) {
             FleetDown::Kick {
                 player,
                 reason: reason.to_owned(),
+                // A kick is no ban: they may join again.
+                refuse_until_ms: None,
             },
         );
     }

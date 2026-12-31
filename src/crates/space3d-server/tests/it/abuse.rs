@@ -68,7 +68,8 @@ fn start(role: Role, admin_tokens: &[&str], edit: impl FnOnce(&mut ServerConfig)
 /// Send a raw HTTP/1.1 request; the status code (0 = connection closed without an answer).
 fn raw_status(addr: SocketAddr, request: &str) -> u16 {
     let mut s = TcpStream::connect(addr).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    // Only a server that does not answer waits this out.
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     s.write_all(request.as_bytes()).unwrap();
     let mut buf = [0u8; 128];
     let n = s.read(&mut buf).unwrap_or(0);
@@ -94,14 +95,46 @@ fn closed_within(s: &mut TcpStream, within: Duration) -> bool {
     }
 }
 
-/// Regression (slowloris): silent sockets and incomplete request heads were held forever and
-/// one address could open unlimited sockets on the game port and the player-service port;
+/// Whether the server has not closed `s`: there is nothing to read yet, not even the end.
+fn still_open(s: &TcpStream) -> bool {
+    s.set_nonblocking(true).unwrap();
+    let open = matches!(s.peek(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
+    s.set_nonblocking(false).unwrap();
+    open
+}
+
+/// Regression (slowloris): one address could open unlimited sockets on the game port and the
+/// player-service port.
+#[test]
+fn excess_sockets_from_one_address_are_refused() {
+    // Nothing times the held sockets out before the test is over, so only the cap can close a socket here.
+    let node = start(Role::AllInOne, &["admin-token-0123456789"], |c| {
+        c.limits.http_header_timeout = Duration::from_secs(60);
+        c.limits.http_connections_per_ip = 3;
+    });
+    let held: Vec<TcpStream> = (0..3).map(|_| TcpStream::connect(node.addr).unwrap()).collect();
+    // Over the per-address cap: refused at accept.
+    let mut extra = TcpStream::connect(node.addr).unwrap();
+    assert!(
+        closed_within(&mut extra, Duration::from_secs(30)),
+        "4th socket from one address"
+    );
+    assert!(held.iter().all(still_open), "the sockets within the cap stay open");
+}
+
+/// Regression (slowloris): silent sockets and incomplete request heads were held forever;
 /// request bodies could trickle in forever.
 #[test]
-fn idle_slow_and_excess_sockets_are_closed() {
+fn idle_slow_and_trickling_sockets_are_closed() {
+    // The healthy request at the end is under these timeouts too, so they are far longer than a loaded machine takes
+    // to send a request that it has in hand. A socket that is closed within `GONE` was closed by them: the defaults
+    // are 10 s.
+    const TIMEOUT: Duration = Duration::from_secs(2);
+    const GONE: Duration = Duration::from_secs(9);
     let node = start(Role::AllInOne, &["admin-token-0123456789"], |c| {
-        c.limits.http_header_timeout = Duration::from_millis(400);
-        c.limits.http_body_timeout = Duration::from_millis(400);
+        c.limits.http_header_timeout = TIMEOUT;
+        c.limits.http_body_timeout = TIMEOUT;
+        // The three sockets below take every slot: the request at the end needs a closed one's slot back.
         c.limits.http_connections_per_ip = 3;
     });
     let started = Instant::now();
@@ -113,26 +146,19 @@ fn idle_slow_and_excess_sockets_are_closed() {
     trickle
         .write_all(b"POST /v1/auth/guest HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 60000\r\n\r\n{")
         .unwrap();
-    // Over the per-address cap: refused at accept.
-    let mut extra = TcpStream::connect(node.addr).unwrap();
-    assert!(
-        closed_within(&mut extra, Duration::from_secs(3)),
-        "4th socket from one address"
-    );
     let mut answer = String::new();
-    trickle.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    trickle.set_read_timeout(Some(GONE)).unwrap();
     let _ = trickle.read_to_string(&mut answer);
     assert!(answer.starts_with("HTTP/1.1 408"), "trickled body: {answer}");
-    assert!(closed_within(&mut idle, Duration::from_secs(3)), "idle socket");
-    assert!(closed_within(&mut slow, Duration::from_secs(3)), "incomplete head");
-    assert!(started.elapsed() < Duration::from_secs(4));
+    assert!(closed_within(&mut idle, GONE), "idle socket");
+    assert!(closed_within(&mut slow, GONE), "incomplete head");
+    assert!(started.elapsed() < GONE);
     // The service still answers.
     let status = raw_status(
         node.addr,
         "GET /v1/status HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
     );
     assert_eq!(status, 200);
-    drop(node);
 }
 
 /// Regression: only the first `X-Forwarded-For` line was read. Behind a proxy that adds its

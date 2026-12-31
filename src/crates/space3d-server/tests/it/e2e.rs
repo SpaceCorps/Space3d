@@ -289,6 +289,42 @@ fn invalid_load_settings_return_server_errors_before_connecting() {
     }
 }
 
+/// Watch the snapshots that a server sends for 300 of its ticks (5 s at 60 Hz): they go on arriving, and the closest
+/// two are at most 4 ticks apart. A server sends one every 2 ticks however slow it is, and a slow watcher misses the
+/// gap between some of them, not between all.
+fn assert_snapshots_keep_coming(url: String) {
+    let mut watcher = client();
+    watcher.resources.expect_mut::<NetClient>().connect(ConnectTarget::Dev {
+        url,
+        name: "watcher".into(),
+    });
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut last = Instant::now();
+    let (mut first, mut newest, mut closest) = (None, None, u32::MAX);
+    loop {
+        let now = Instant::now();
+        watcher.update(now - last);
+        last = now;
+        let net = watcher.resources.expect::<NetClient>();
+        // Connected from its first whole snapshot on.
+        if net.is_connected() {
+            let tick = net.last_snapshot_tick();
+            if let Some(before) = newest
+                && tick > before
+            {
+                closest = closest.min(tick.0 - before.0);
+            }
+            newest = Some(tick);
+            if tick.0 - first.get_or_insert(tick).0 >= 300 {
+                break;
+            }
+        }
+        assert!(now < end, "snapshots stopped: first {first:?}, newest {newest:?}");
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(closest <= 4, "a snapshot only every {closest} ticks");
+}
+
 #[test]
 fn load_test_smoke_over_real_sockets() {
     let dir = tempfile::tempdir().unwrap();
@@ -323,17 +359,19 @@ fn load_test_smoke_over_real_sockets() {
             std::thread::sleep(Duration::from_millis(10));
         }
     });
-    let (ps, play, metrics) = rx.recv_timeout(Duration::from_secs(10)).expect("server ready");
-    // Shared CI runners (macOS: 100+ ms RTT, skipped ticks) deliver fewer snapshots: relax the
-    // rate by the documented `SPACE3D_PERF_BUDGET_SCALE`.
-    let scale: f64 = std::env::var("SPACE3D_PERF_BUDGET_SCALE")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(1.0);
+    // A debug server starting on a loaded machine takes a while: only a broken one waits this out.
+    let (ps, play, metrics) = rx.recv_timeout(Duration::from_secs(60)).expect("server ready");
+    // This checks that both ways in work and that snapshots keep coming. How fast an unloaded server is, the release
+    // load test measures (`multiplayer_arena/tests/load.rs`, nightly), and what a room sends per tick is counted on a
+    // manual clock (`space3d-replication-stall-tests`). The snapshot rate of a debug server and its bots here is their
+    // share of the machine (1.0 on an idle one, 0.1 on one CPU beside 32 busy loops), and an average over the time each
+    // bot was connected, which its first snapshots alone keep above the floor: the floor only catches a server that
+    // sends next to nothing. That the snapshots go on, one more client watches below. The tick gate only counts ticks
+    // over 50 ms, the histogram's largest bucket: at most 1 in 100 may be.
     let slo = Slo {
         connect_success: 1.0,
-        tick_p99_ms: Some(50.0 * scale),
-        snapshot_rate: 0.5 / scale,
+        tick_p99_ms: Some(50.0),
+        snapshot_rate: 0.05,
         max_unexpected_disconnects: 0,
     };
     let protocol: fn(&mut App) = |app| {
@@ -343,7 +381,8 @@ fn load_test_smoke_over_real_sockets() {
     // player service: logging in and matchmaking first) can take a good part of one on a busy
     // machine, more still on slow shared runners. A run a little over a second long then counted
     // no bot, and reported a snapshot rate of 0.
-    let duration = Duration::from_secs_f64(scale.max(3.0));
+    let duration = Duration::from_secs(5);
+    let watch_url = play.clone();
     let direct = loadtest::run(
         LoadTestConfig {
             target: LoadTarget::DirectDev { url: play },
@@ -396,6 +435,7 @@ fn load_test_smoke_over_real_sockets() {
         |_| scripted(|_| Move::default()),
     )
     .unwrap();
+    assert_snapshots_keep_coming(watch_url);
     stop.store(true, Ordering::Release);
     server.join().unwrap();
     assert_eq!(via_ps.connected, 4, "{via_ps:#?}");

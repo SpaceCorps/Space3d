@@ -188,6 +188,8 @@ pub struct RoomEnv {
     pub secret_seed: Option<u64>,
     /// Account bans (rooms remove banned players, including ones that resume).
     pub bans: Option<crate::security::bans::BanList>,
+    /// Accounts deleted a short while ago (rooms remove them, including ones that resume).
+    pub deleted: crate::security::deleted::DeletedList,
 }
 
 /// A room build waiting for its checkpoint lookup (manual mode).

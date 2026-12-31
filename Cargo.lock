@@ -6740,6 +6740,7 @@ dependencies = [
  "space3d-net",
  "space3d-replication",
  "space3d-server",
+ "space3d-server-erasure",
  "space3d-tasks",
  "tempfile",
 ]

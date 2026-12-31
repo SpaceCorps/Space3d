@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use space3d_player_services::api::PlayerDataEntry;
 use space3d_replication::{PlayerId, RoomId};
 pub use space3d_server_matchmaking::{Capacity, ServerRegistration};
-use space3d_server_security::{RoomSpec, security::bans::Ban};
+use space3d_server_security::{RoomSpec, security::bans::Ban, security::deleted::DeletedAccount};
 
 /// Load report.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -158,6 +158,11 @@ pub enum FleetDown {
         lease_ttl_ms: u64,
         /// Current bans.
         bans: Vec<Ban>,
+        /// Accounts deleted a short while ago, whose join tickets may still read as good: refuse them and remove them
+        /// from the rooms. A server that was not connected when one was deleted learns of it here; one that was cut off
+        /// for longer is sent a `Kick` when its heartbeat shows the seat.
+        #[serde(default)]
+        deleted: Vec<DeletedAccount>,
     },
     /// Pre-create a room (optional; tickets also carry the spec).
     PrepareRoom {
@@ -188,6 +193,10 @@ pub enum FleetDown {
         player: PlayerId,
         /// Reason.
         reason: String,
+        /// Set when the account was deleted: refuse the player (a join ticket made before the deletion still reads as
+        /// good) until then, unix ms. An admin kick has none: it is no ban.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refuse_until_ms: Option<i64>,
     },
     /// New ban.
     Ban(Ban),

@@ -3,8 +3,14 @@
 use super::{Conn, FleetHub, PlayerService, fleet, store};
 use crate::gs::fleet::{FleetDown, FleetUp};
 use space3d_replication::{MatchId, PlayerId};
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+/// The most deleted accounts that one `Registered` tells of, those refused longest first: a flood of deletions is not to
+/// make a message that the fleet link cannot carry ([`MAX_FLEET_MESSAGE`](crate::gs::fleet::MAX_FLEET_MESSAGE)). The
+/// seat of one that is left out is still found by the server's heartbeat.
+const MAX_DELETED_TOLD: usize = 100_000;
 
 pub(super) fn fleet_io(svc: &Arc<PlayerService>, hub: &mut FleetHub, now: i64) {
     hub.expire_unregistered(now);
@@ -30,8 +36,13 @@ pub(super) fn fleet_io(svc: &Arc<PlayerService>, hub: &mut FleetHub, now: i64) {
                 continue;
             }
         };
+        // A server that still seats a deleted account is told to remove them.
+        let kicks = svc.kicks_for_deleted(&msg);
         let effects = svc.fleet.lock().on_message(&server, msg, now);
         apply_effects(svc, hub, effects);
+        for kick in &kicks {
+            hub.send(&server, kick);
+        }
     }
     for (client, reason) in std::mem::take(&mut hub.closed) {
         let Some(Some(server)) = hub.conns.remove(&Conn::Ws(client)) else {
@@ -56,8 +67,12 @@ fn apply_effects(svc: &Arc<PlayerService>, hub: &FleetHub, effects: Vec<fleet::F
     for e in effects {
         match e {
             fleet::FleetEffect::Send { server, mut msg } => {
-                if let FleetDown::Registered { bans, .. } = &mut msg {
+                if let FleetDown::Registered { bans, deleted, .. } = &mut msg {
                     *bans = svc.bans.snapshot();
+                    // A server that was not connected when an account was deleted did not hear of it.
+                    *deleted = svc.deleted.snapshot(svc.now_ms());
+                    deleted.sort_unstable_by_key(|account| Reverse(account.until_ms));
+                    deleted.truncate(MAX_DELETED_TOLD);
                 }
                 hub.send(&server, &msg);
             }

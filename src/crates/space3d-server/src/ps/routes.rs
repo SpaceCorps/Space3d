@@ -11,7 +11,7 @@ mod leaderboards;
 mod lobby;
 
 use super::PlayerService;
-use super::auth::{not_deleted, profile, refusal, require, sanitize_name};
+use super::auth::{lock_for, profile, require, sanitize_name};
 use super::fleet::Build;
 use super::matchmaker::{MatchmakingError, QueueEntry, TicketState};
 use super::store::StoreError;
@@ -26,7 +26,7 @@ use space3d_net::server::axum::http::request::Parts;
 use space3d_net::server::axum::http::{HeaderValue, Method, StatusCode, header};
 use space3d_net::server::axum::middleware::{self, Next};
 use space3d_net::server::axum::response::{IntoResponse, Response};
-use space3d_net::server::axum::routing::{get, post, put};
+use space3d_net::server::axum::routing::{delete, get, post, put};
 use space3d_net::server::axum::{Json, Router};
 use space3d_net::{CorsLayer, HttpServer, WsServer};
 use space3d_replication::api::{
@@ -179,8 +179,11 @@ fn cors(origins: &[String]) -> CorsLayer {
 pub fn public_router(svc: Arc<PlayerService>) -> Router {
     let limit = svc.config.player_service.max_body_bytes as usize;
     let origins = svc.config.player_service.cors_origins.clone();
-    let api = Router::new()
-        .route("/v1/me", get(me_get).patch(me_patch).delete(super::deletion::me_delete))
+    // The routes that take a player's access token. A request of theirs that a deletion crossed answers `account
+    // deleted` ([`super::deletion::answer_deleted`]); not `DELETE /v1/me`, which is the deletion: it is added after
+    // the layer.
+    let players = Router::new()
+        .route("/v1/me", get(me_get).patch(me_patch))
         .route("/v1/me/data/{key}", get(data_get).put(data_put))
         .route("/v1/matchmaking/tickets", post(mm_create))
         .route("/v1/matchmaking/tickets/{id}", get(mm_poll).delete(mm_cancel))
@@ -190,8 +193,14 @@ pub fn public_router(svc: Arc<PlayerService>) -> Router {
         .route("/v1/lobbies/join", post(lobby::lobby_join))
         .route("/v1/lobbies/{id}", get(lobby::lobby_get))
         .route("/v1/lobbies/{id}/{action}", post(lobby::lobby_action))
-        .route("/v1/leaderboards/{board}", get(leaderboards::lb_top))
         .route("/v1/leaderboards/{board}/me", get(leaderboards::lb_me))
+        .route_layer(middleware::from_fn_with_state(
+            svc.clone(),
+            super::deletion::answer_deleted,
+        ))
+        .route("/v1/me", delete(super::deletion::me_delete));
+    let api = players
+        .route("/v1/leaderboards/{board}", get(leaderboards::lb_top))
         .route("/v1/status", get(status))
         .with_state(svc.clone())
         .merge(super::auth::routes(svc.clone()));
@@ -303,12 +312,12 @@ async fn account_of(svc: &PlayerService, player: PlayerId) -> Result<super::stor
 // ---- profile & data ------------------------------------------------------------------------
 
 async fn me_get(State(svc): State<Arc<PlayerService>>, meta: RequestMeta) -> Res<Profile> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     Ok(Json(profile(&account_of(&svc, who.player()).await?)))
 }
 
 async fn me_patch(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<Profile> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     let req: UpdateProfileRequest = parse_json(&body)?;
     let account = match req.display_name {
         Some(name) => wait(svc.store.set_display_name(who.player(), sanitize_name(&name)?)).await?,
@@ -331,7 +340,7 @@ async fn data_get(
     meta: RequestMeta,
     Path(key): Path<String>,
 ) -> Res<PlayerDataEntry> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     if !valid_key(&key) {
         return Err(api_err(400, "invalid_key", "keys are 1-64 of [A-Za-z0-9_.-]"));
     }
@@ -349,7 +358,7 @@ async fn data_put(
     Path(key): Path<String>,
     body: Bytes,
 ) -> Res<PlayerDataEntry> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     if !svc.config.player_service.client_writable_keys.iter().any(|k| k == &key) {
         return Err(api_err(403, "read_only", "this key is written by game servers only"));
     }
@@ -404,7 +413,7 @@ fn placeable(svc: &PlayerService, queue: &QueueConfig, build: &Build) -> Result<
 }
 
 async fn mm_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<MatchmakeResponse> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     let req: MatchmakeRequest = parse_json(&body)?;
     let account = account_of(&svc, who.player()).await?;
     let build = Build::new(&req.game_id, req.schema_hash);
@@ -413,6 +422,7 @@ async fn mm_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bod
         placeable(&svc, queue, &build)?;
     }
     let ticket = super::new_ticket_id();
+    let mut matchmaker = lock_for(&svc, account.id, &svc.matchmaker).await?;
     let now = svc.now_ms();
     let entry = QueueEntry {
         ticket: ticket.clone(),
@@ -423,8 +433,6 @@ async fn mm_create(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bod
         enqueued_ms: now,
         build,
     };
-    let mut matchmaker = svc.matchmaker.lock();
-    not_deleted(&svc, account.id).map_err(refusal)?;
     // A match is a room of its own, so an account has a budget of searches, as of the rooms that quick play opens.
     if queue.is_some()
         && !matchmaker.is_waiting(account.id, now)
@@ -487,7 +495,7 @@ async fn mm_poll(
     Path(id): Path<String>,
     Query(q): Query<WaitQuery>,
 ) -> Res<TicketStatus> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     let ticket = TicketId(id);
     let deadline = std::time::Instant::now() + Duration::from_secs(q.wait.unwrap_or(0).min(20));
     // While this waits, and a moment after, the player counts as waiting for the match.
@@ -515,7 +523,7 @@ async fn mm_cancel(
     meta: RequestMeta,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiErr> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     let ticket = TicketId(id);
     let mut mm = svc.matchmaker.lock();
     if mm.owner(&ticket) != Some(who.player()) {
@@ -542,7 +550,7 @@ fn limited(retry_after_ms: u32, what: &str) -> ApiErr {
 }
 
 async fn quick_play(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, body: Bytes) -> Res<Assignment> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     let req: QuickPlayRequest = parse_json(&body)?;
     if !valid_mode(&req.mode) {
         return Err(api_err(400, "bad_request", "mode: 1-32 of [A-Za-z0-9_.-]"));
@@ -559,7 +567,7 @@ async fn quick_play(State(svc): State<Arc<PlayerService>>, meta: RequestMeta, bo
     let started = std::time::Instant::now();
     let placed = loop {
         // Asked again each time, for this may have waited: the account may be deleted, or banned, by now.
-        require(&svc, &meta)?;
+        require(&svc, &meta).await?;
         match svc.quick_play_room(&region, &req.mode, &build, account.id) {
             Err(super::QuickPlayRefusal::RoomMoving) if started.elapsed() < HANDOFF_REJOIN_WAIT => {
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -631,11 +639,11 @@ async fn wait_for_handoff(svc: &PlayerService, player: PlayerId) -> Result<(), A
 }
 
 async fn rejoin(State(svc): State<Arc<PlayerService>>, meta: RequestMeta) -> Res<Assignment> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     let account = account_of(&svc, who.player()).await?;
     wait_for_handoff(&svc, account.id).await?;
     // Asked again, for this may have waited: the account may be deleted, or banned, by now.
-    require(&svc, &meta)?;
+    require(&svc, &meta).await?;
     let now = svc.now_ms();
     let mut abandoned: Option<(RoomId, Option<space3d_replication::MatchId>)> = None;
     let placed = {

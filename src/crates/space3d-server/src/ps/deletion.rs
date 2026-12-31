@@ -2,30 +2,49 @@
 //! for them: their access tokens, their place in queues and lobbies, their seats in rooms. For `DELETE /v1/me` and the
 //! admin's `DELETE /admin/v1/players/{id}`.
 //!
-//! The access tokens are refused from before the database is asked ([`Deletions`]): a request let in between the
-//! commit and the database's answer would find no account, and say so.
+//! The account is marked before the database is asked ([`Deletions`]), and from then on a request with its access token
+//! waits to hear how the deletion ends ([`PlayerService::deletion_over`]): one let in between the commit and the
+//! database's answer would find no account, and say so. One that was let in before, and that the deletion crosses, is
+//! answered `account deleted` whatever it found ([`answer_deleted`]). A deletion may fail yet, so nothing says that an
+//! account is deleted before it is, and after one that failed everything is answered as if there had been none.
+//!
+//! Game servers are told to remove the player and to refuse their join tickets, those made before the deletion too,
+//! until the last of them has run out ([`refused`]). One that was not connected then hears of it when it registers again
+//! (`FleetDown::Registered`). A seat lasts longer than a ticket: one that a server still reports is taken away whenever
+//! that is ([`PlayerService::kicks_for_deleted`]).
 
 use super::PlayerService;
-use super::auth::{admit, bearer_claims, refusal};
+use super::auth::{admit, bearer_claims, not_erased, refusal};
 use super::routes::{ApiErr, RequestMeta, api_err, store_err};
 use super::store::{Erased, StoreError};
-use crate::gs::fleet::FleetDown;
+use crate::config::ServerConfig;
+use crate::gs::fleet::{FleetDown, FleetUp};
 use crate::logging::AUDIT_TARGET;
-use space3d_net::server::axum::extract::State;
+use crate::security::deleted::DeletedAccount;
+use space3d_net::server::axum::extract::{Request, State};
 use space3d_net::server::axum::http::StatusCode;
+use space3d_net::server::axum::middleware::Next;
 use space3d_net::server::axum::response::{IntoResponse, Response};
 use space3d_replication::PlayerId;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
 
-/// The accounts whose access tokens are refused for a deletion.
+/// The accounts that are deleted, and those being deleted.
 pub(super) struct Deletions {
     /// Deleted (mirrors the store).
     done: HashSet<PlayerId>,
-    /// The deletions that the database was asked for and has not answered, counted by account: the player may ask
-    /// twice, and the operator too.
-    under_way: HashMap<PlayerId, u32>,
+    /// The deletions that the database was asked for and has not answered, by account.
+    under_way: HashMap<PlayerId, Pending>,
+}
+
+/// The deletions of one account that are under way: the player may ask twice, and the operator too.
+struct Pending {
+    count: u32,
+    /// Closed with the last of them, which wakes whoever waits to hear how they end: nothing is sent on it.
+    over: watch::Sender<()>,
 }
 
 impl Deletions {
@@ -43,6 +62,24 @@ impl Deletions {
     }
 }
 
+/// A deleted account as game servers are told of it. It is refused for as long as a join ticket made before the
+/// deletion could count: its TTL, the gatekeeper's leeway and some drift of the clocks. (A seat is not bound to that
+/// time: [`PlayerService::kicks_for_deleted`].)
+pub(super) fn refused(config: &ServerConfig, player: PlayerId, deleted_ms: i64) -> DeletedAccount {
+    let tickets = config.player_service.join_ticket_ttl + Duration::from_secs(10);
+    let until_ms = deleted_ms.saturating_add(tickets.as_millis() as i64);
+    DeletedAccount { player, until_ms }
+}
+
+/// What a game server is told of a deleted account: to remove its player, and to refuse them.
+fn kick(account: DeletedAccount) -> FleetDown {
+    FleetDown::Kick {
+        player: account.player,
+        reason: "account deleted".into(),
+        refuse_until_ms: Some(account.until_ms),
+    }
+}
+
 /// A deletion that is under way, until this is dropped. One that fails, or finds no account, so leaves the player as
 /// before.
 struct UnderWay<'a> {
@@ -52,7 +89,13 @@ struct UnderWay<'a> {
 
 impl<'a> UnderWay<'a> {
     fn new(service: &'a PlayerService, player: PlayerId) -> Self {
-        *service.deletions.lock().under_way.entry(player).or_default() += 1;
+        let mut deletions = service.deletions.lock();
+        let pending = deletions.under_way.entry(player).or_insert_with(|| Pending {
+            count: 0,
+            over: watch::channel(()).0,
+        });
+        pending.count += 1;
+        drop(deletions);
         Self { service, player }
     }
 }
@@ -60,16 +103,58 @@ impl<'a> UnderWay<'a> {
 impl Drop for UnderWay<'_> {
     fn drop(&mut self) {
         let mut deletions = self.service.deletions.lock();
-        if let Entry::Occupied(mut count) = deletions.under_way.entry(self.player) {
-            *count.get_mut() -= 1;
-            if *count.get() == 0 {
-                count.remove();
+        if let Entry::Occupied(mut pending) = deletions.under_way.entry(self.player) {
+            pending.get_mut().count -= 1;
+            if pending.get().count == 0 {
+                pending.remove();
             }
         }
     }
 }
 
 impl PlayerService {
+    /// Whether the account is deleted: not only being deleted, which may fail ([`PlayerService::is_deleted`]).
+    pub(super) fn is_erased(&self, player: PlayerId) -> bool {
+        self.deletions.lock().done.contains(&player)
+    }
+
+    /// Wait until no deletion of `player` is under way: each is done, or has failed and left the account.
+    pub(super) async fn deletion_over(&self, player: PlayerId) {
+        let over = {
+            let deletions = self.deletions.lock();
+            deletions.under_way.get(&player).map(|pending| pending.over.subscribe())
+        };
+        if let Some(mut over) = over {
+            // Nothing is sent: this returns when the sender is dropped.
+            let _ = over.changed().await;
+        }
+    }
+
+    /// How many requests wait to hear how a deletion of `player` ends.
+    #[cfg(feature = "testing")]
+    pub fn waiting_for_deletion(&self, player: PlayerId) -> usize {
+        let deletions = self.deletions.lock();
+        let pending = deletions.under_way.get(&player);
+        pending.map_or(0, |pending| pending.over.receiver_count())
+    }
+
+    /// What a game server is told when it reports its rooms: to remove each seated player whose account is deleted. It
+    /// was not connected when that happened or the message was lost, or it has not got to it yet.
+    pub(super) fn kicks_for_deleted(&self, report: &FleetUp) -> Vec<FleetDown> {
+        let FleetUp::Heartbeat(heartbeat) = report else {
+            return Vec::new();
+        };
+        let seated = heartbeat.rooms.iter().flat_map(|room| &room.player_ids).copied();
+        let gone: BTreeSet<PlayerId> = {
+            let deletions = self.deletions.lock();
+            seated.filter(|player| deletions.done.contains(player)).collect()
+        };
+        let now = self.now_ms();
+        gone.into_iter()
+            .map(|player| kick(refused(&self.config, player, now)))
+            .collect()
+    }
+
     /// Delete the account of `player` and what is stored about them, and remove them from the rooms. `actor` (who
     /// asked) goes to the audit log. Deleting it again answers [`Erased::Before`].
     ///
@@ -101,9 +186,35 @@ impl PlayerService {
         self.deletions.lock().done.insert(player);
         self.matchmaker.lock().forget(player);
         self.lobbies.lock().forget(player, self.now_ms());
-        let reason = "account deleted".into();
-        self.send_fleet("*", FleetDown::Kick { player, reason });
+        // (Deleted before, it is refused anew: an account that is gone loses nothing by that.)
+        let now = self.now_ms();
+        let account = refused(&self.config, player, now);
+        self.deleted.add([account], now);
+        self.send_fleet("*", kick(account));
         Ok(erased)
+    }
+}
+
+/// Around every route that takes a player's access token: a request that a deletion crossed is answered `401 account
+/// deleted`, whatever its handler found: that it waited through it, that there is no such account (`404`), that the
+/// search it asked about was cancelled (`200`). A deletion that is still under way when the handler is done is waited
+/// for, and one that fails leaves the handler's answer: a write that was made is not to be asked for again. Not around
+/// `DELETE /v1/me`, which is the deletion.
+pub(super) async fn answer_deleted(
+    State(svc): State<Arc<PlayerService>>,
+    meta: RequestMeta,
+    request: Request,
+    next: Next,
+) -> Response {
+    // Read before the handler runs: the token may run out while it waits.
+    let caller = bearer_claims(&svc, meta.authorization.as_deref()).ok();
+    let answer = next.run(request).await;
+    let Some(claims) = caller else {
+        return answer;
+    };
+    match not_erased(&svc, claims.player).await {
+        Ok(()) => answer,
+        Err(e) => e.into_response(),
     }
 }
 

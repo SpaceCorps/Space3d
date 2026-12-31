@@ -320,7 +320,7 @@ impl PlayerStore for SqliteStore {
         })
     }
 
-    fn deleted_accounts(&self) -> Task<Result<Vec<PlayerId>, StoreError>> {
+    fn deleted_accounts(&self) -> Task<Result<Vec<(PlayerId, i64)>, StoreError>> {
         self.tx(|c| Ok(space3d_server_erasure::erased(c)?))
     }
 

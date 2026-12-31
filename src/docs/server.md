@@ -647,11 +647,26 @@ It is one transaction, so an account is deleted whole or not at all:
 | a record that the id is deleted, with the time | added, so that nothing brings the data back |
 
 - **What was running.** The player leaves matchmaking queues and lobbies and is kicked from
-  their rooms (`Disconnect(Kicked)`). A save, a score or a match result of theirs that a game
-  server sends later is refused or left out, also one that waited in its outbox. A join ticket
-  issued less than a minute before can still enter a room, and a game server that is not
-  connected at that moment keeps the seat until the player leaves: nothing of theirs is stored
-  from either.
+  their rooms (`Disconnect(Kicked)`). The game servers are told of the account and refuse its
+  join tickets, also those issued just before (`Reject(BadTicket)`, "account deleted"). A game
+  server that did not hear of it, because it was not connected then or the message was lost,
+  is told of the accounts deleted within the last join ticket's time when it registers again,
+  and is told to remove any deleted player whom it still reports in a room, however long it was
+  cut off. A save, a score or a match result of theirs that a game server sends later is refused
+  or left out, also one that waited in its outbox: nothing of theirs is stored. (A game server of
+  an earlier engine version removes the player, but still admits a join ticket made before the
+  deletion, until the player service hears of the seat and tells it to remove them.)
+- **What was under way.** A request of the player that the deletion crossed, a long poll too,
+  answers 401 "account deleted", whatever it would have answered. So do a password login, a
+  refresh and the registration that upgrades a guest, when they had found the account or the
+  token before it was erased; later ones are answered as for any unknown name or token ("wrong
+  username or password", "invalid refresh token"). A login with the device's secret gets 403
+  `account_deleted`. A deletion can fail (a full disk, a locked file), so whatever it crossed
+  waits to hear how it ends, as does a request or a refresh that comes while it is under way,
+  and a failed one changes nothing: they are answered as if it had not been asked for. The
+  Rust client answers a 401 with a refresh, so a Rust game is told what the refresh says
+  ("invalid refresh token" once the account is gone); a login with the device's secret says
+  `account_deleted`.
 - **Deleted by you.** A game whose account you delete on request keeps its secret. Until the
   account's access tokens would have run out it is told `account_deleted` ("the account of this
   device was deleted") and gets no new account, so it makes none by itself; after that its next
@@ -808,7 +823,7 @@ clients per room.
 | Full stack in process: PS, GSs, gatekeeper, tickets, rooms and clients over the conditioned memory network, with manual clocks (`TestCluster`) | `src/crates/space3d-server/tests/{cluster,acceptance}.rs` | `cargo test -p space3d-server` |
 | Real sockets: all-in-one; split with lease expiry and restore; separate PS and GS Apps with ticket then connect | `src/crates/space3d-server/tests/{e2e,split,acceptance}.rs` | same |
 | Abuse over real sockets: idle / slow / excess sockets, trickled bodies, `X-Forwarded-For` lines, login lockout, cross-site admin requests, lobby limits, audit actor; the deployment files (documented compose command; the Dockerfile's pinned toolchain; the Kubernetes ConfigMap under production validation and restating every example key; grace periods that cover the drain) | `src/crates/space3d-server/tests/{abuse,deploy}.rs` | same |
-| Example: WASD through the `ActionMap` in the harness; the shipped `server` plus 2 `client --headless --bot` processes; the split drain handoff with real processes (player service, 2 game servers, 2 bots, SIGTERM the hosting game server mid-play: the room moves, both bots play on; 2 more bots that quick play while it moves join it there, one world); the split crash (SIGKILL the hosting game server: with a 4 s lease both bots are back in the restored room within 12 s). Every process's stdout and stderr is captured and must hold no ERROR line (`SPACE3D_PROCESS_TEST_LOGS=<dir>` keeps them) | `src/examples/multiplayer_arena/tests/{netcode,processes}.rs` | `cargo test -p multiplayer_arena` |
+| Example: WASD through the `ActionMap` in the harness; the shipped `server` plus 2 `client --headless --bot` processes; the split drain handoff with real processes (player service, 2 game servers, 2 bots, SIGTERM the hosting game server mid-play: the room moves, both bots play on; 2 more bots that quick play while it moves join it there, one world); the split crash (SIGKILL the hosting game server: with a 4 s lease both bots learn from the player service where the room is now and follow it there, about a lease later). Every process's stdout and stderr is captured and must hold no ERROR line (`SPACE3D_PROCESS_TEST_LOGS=<dir>` keeps them) | `src/examples/multiplayer_arena/tests/{netcode,processes}.rs` | `cargo test -p multiplayer_arena` |
 | Load: 200 bots | `src/examples/multiplayer_arena/tests/load.rs` (`#[ignore]`), `loadtest` binary | see §7.3 |
 
 ### 7.1 Lossy network acceptance

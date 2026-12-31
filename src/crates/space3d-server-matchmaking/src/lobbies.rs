@@ -275,6 +275,11 @@ impl Lobbies {
         }
     }
 
+    /// When `player` was last heard from (see [`Self::heard`]).
+    pub fn last_heard(&self, lobby_id: &str, player: PlayerId) -> Option<i64> {
+        self.lobbies.get(lobby_id)?.heard.get(&player).copied()
+    }
+
     /// Keep the client address that starts the lobby, whose budget of rooms the start draws on.
     pub fn set_started_from(&mut self, lobby_id: &str, address: IpAddr) {
         if let Some(lobby) = self.lobbies.get_mut(lobby_id) {

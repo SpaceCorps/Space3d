@@ -1,9 +1,11 @@
-//! Security building blocks: signed tokens, passwords, rate limits, bans, client-IP resolution.
+//! Security building blocks: signed tokens, passwords, rate limits, bans, accounts deleted a short while ago,
+//! client-IP resolution.
 
 // Preserve existing per-module log filters for the server's configuration warnings.
 const LOG_TARGET: &str = "space3d_server::security";
 
 pub mod bans;
+pub mod deleted;
 pub mod netaddr;
 #[cfg(feature = "password-auth")]
 pub mod password;

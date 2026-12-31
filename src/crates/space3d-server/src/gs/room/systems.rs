@@ -1,4 +1,5 @@
-//! Room commands before simulation, then checkpoint, presence and shutdown work after each tick.
+//! Room commands and the removal of deleted accounts before simulation, then checkpoint, presence
+//! and shutdown work after each tick.
 
 use super::{
     Closing, Handoff, MoveNotice, PlayerDataLoaded, RoomContext, RoomControl, RoomRequest, RoomRuntime,
@@ -21,7 +22,41 @@ pub(super) fn room_commands(ctx: &mut SystemCtx) {
         while let Ok(cmd) = rt.commands.try_recv() {
             apply_command(world, res, rt, cmd);
         }
+        enforce_deletions(res, rt);
     });
+}
+
+/// Deleted accounts inside the room, before the game runs this tick: players who (re)joined just
+/// now (the gatekeeper may have let one in just before it heard of the deletion, and resumes are
+/// verified by the room alone) and, whenever the list changed, everyone holding a slot. A kick
+/// command of the deletion may be lost (the command queue is bounded), and a server that was cut
+/// off hears of the account only when it registers again.
+fn enforce_deletions(res: &mut space3d_core::Resources, rt: &mut RoomRuntime) {
+    let mut arrived = Vec::new();
+    if let Some(events) = res.get::<Events<PlayerJoined>>() {
+        arrived.extend(rt.checked_joined.read(events).map(|e| e.identity.player));
+    }
+    if let Some(events) = res.get::<Events<PlayerResumed>>() {
+        arrived.extend(rt.checked_resumed.read(events).map(|e| e.player));
+    }
+    let generation = rt.env.deleted.generation();
+    let net = res.expect_mut::<NetServer>();
+    let check: Vec<PlayerId> = if generation != rt.deleted_seen {
+        rt.deleted_seen = generation;
+        net.clients().iter().map(|c| c.identity.player).collect()
+    } else {
+        arrived
+    };
+    if check.is_empty() {
+        return;
+    }
+    let now = rt.env.unix.now_ms();
+    for player in check {
+        if rt.env.deleted.refuses(player, now) {
+            net.kick(player, DisconnectCode::Kicked, "account deleted", false);
+            tracing::info!(event = "deletion_enforced", room = %rt.spec.room_id, %player, "deleted account removed from room");
+        }
+    }
 }
 
 fn apply_command(

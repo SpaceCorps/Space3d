@@ -6,7 +6,7 @@
 //! must be a `Hello` (≤ 4 KiB): structure (`parse_hello`), game id, draining, then by
 //! `HelloAuth`:
 //! * `Ticket` → `verify::<JoinClaims>` (kind, kid, MAC, exp/iat ± leeway), `server_id == self`,
-//!   `room == spec.room_id`, player not banned, `GameDefinition::validate_spec`, `jti` unused
+//!   `room == spec.room_id`, player not deleted or banned, `GameDefinition::validate_spec`, `jti` unused
 //!   (`NonceCache`) → [`GateOutcome::Admit`] (the room is created lazily from the spec; while
 //!   draining only rooms that already run here are joined, creating one is refused).
 //! * `Resume` → route by the token's room (the room verifies the secret and the ban list) →
@@ -22,6 +22,7 @@
 
 use crate::game::{GameDefinition, RoomSpec};
 use crate::security::bans::BanList;
+use crate::security::deleted::DeletedList;
 use crate::security::netaddr::{Cidr, rate_key};
 use crate::security::ratelimit::{ConnRefusal, ConnectionLimiter, TokenBucket};
 use crate::security::token::{JoinClaims, KeyRing, NonceCache, NonceCheck, TokenError, verify};
@@ -213,6 +214,8 @@ pub struct Gatekeeper {
     keys: Arc<KeyRing>,
     nonces: NonceCache,
     bans: BanList,
+    /// Accounts deleted a short while ago: their tickets are refused.
+    deleted: DeletedList,
     limiter: ConnectionLimiter,
     draining: bool,
     pending: FastMap<LinkId, Pending>,
@@ -260,6 +263,7 @@ impl Gatekeeper {
             keys,
             nonces: NonceCache::new(1 << 20),
             bans,
+            deleted: DeletedList::default(),
             limiter,
             draining: false,
             pending: Default::default(),
@@ -269,6 +273,12 @@ impl Gatekeeper {
             bans_seen: 0,
             dropped_packets: 0,
         }
+    }
+
+    /// Refuse the join tickets of the accounts in `deleted` (the player service adds them there).
+    pub fn with_deleted(mut self, deleted: DeletedList) -> Self {
+        self.deleted = deleted;
+        self
     }
 
     /// Packets dropped so far by the per-link budget ([`GatekeeperConfig::link_packets_per_sec`]).
@@ -475,6 +485,10 @@ impl Gatekeeper {
                 }
                 if claims.room != claims.spec.room_id || claims.room == RoomId(0) {
                     return refuse(p.tx, RejectCode::BadTicket, "ticket room mismatch");
+                }
+                // Made before the account was deleted.
+                if self.deleted.refuses(claims.player, now_ms) {
+                    return refuse(p.tx, RejectCode::BadTicket, "account deleted");
                 }
                 if let Some(ban) = self.bans.player(claims.player, now_ms) {
                     return refuse(p.tx, RejectCode::Banned, &ban.reason);

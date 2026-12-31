@@ -158,8 +158,8 @@ pub trait PlayerStore: Send + Sync + 'static {
     /// Delete `player`'s account and what is stored about them in one transaction ([`space3d_server_erasure`]).
     /// `actor` (who asked) goes to the audit log.
     fn delete_account(&self, player: PlayerId, actor: String, now_ms: i64) -> Task<Result<Erased, StoreError>>;
-    /// The ids of the deleted accounts: their access tokens are refused.
-    fn deleted_accounts(&self) -> Task<Result<Vec<PlayerId>, StoreError>>;
+    /// The deleted accounts, and when each was deleted (unix ms): their access tokens are refused.
+    fn deleted_accounts(&self) -> Task<Result<Vec<(PlayerId, i64)>, StoreError>>;
     /// Revoke a family (logout / theft).
     fn revoke_family(&self, family: [u8; 16]) -> Task<Result<(), StoreError>>;
     /// Revoke the family of a refresh token (logout); returns the family if the token existed.

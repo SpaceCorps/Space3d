@@ -291,9 +291,11 @@ impl FleetRegistry {
                 self.recount_reserved();
                 vec![FleetEffect::Send {
                     server: id,
+                    // The player service fills in the lists.
                     msg: FleetDown::Registered {
                         lease_ttl_ms: self.lease_ttl_ms as u64,
                         bans: Vec::new(),
+                        deleted: Vec::new(),
                     },
                 }]
             }
