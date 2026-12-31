@@ -15,7 +15,7 @@ try {
     $dll = Join-Path $out 'space3d_dotnet_native.dll'
     $sdk = Join-Path $out 'libplayer.rlib'
     $stamp = Join-Path $out 'sdk.version'
-    $toolchain = '1.98.1-x86_64-pc-windows-msvc'
+    $toolchain = '1.101.0-x86_64-pc-windows-msvc'
     $commit = '1c0b9f44740b0e75c998188dcc047ecb784adaac'
     $wireHash = 'D3E5AC7AFB6E48E79081549969C5DC558B43BBBD77BAE27E428A7FACC1C270E3'
     $dllHash = '6E7F7D2ABA8146E8CB036BE951A0BF384A83BFA747D2D2F5C056704CF18357D6'

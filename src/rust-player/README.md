@@ -2,7 +2,7 @@
 
 This small Windows x64 starter uses the native Rust engine published with Space3D v0.3.0. The archive is named after the .NET Test SDK. Only the signed native DLL is extracted. The game runs without .NET.
 
-Use PowerShell 7, rustup with the `1.98.1-x86_64-pc-windows-msvc` toolchain and the MSVC build tools. Copy this directory into your project or work here. From this directory run
+Use PowerShell 7, rustup with the `1.101.0-x86_64-pc-windows-msvc` toolchain and the MSVC build tools. Copy this directory into your project or work here. From this directory run
 
 ```powershell
 ./build.ps1 -Test

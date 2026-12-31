@@ -311,6 +311,8 @@ without its standalone lockfile, with the egui licenses included. The published
 crate uses wgpu 30. Space3d uses this path dependency for wgpu 31 across the
 renderer, UI and optional DLSS. Local changes cover the dependency version,
 texture descriptors, sRGB format query and optional queue submission index.
+Backends without Windows composition use a unit struct for the unused visual.
+Rust 1.101 diagnoses calls with an uninhabited argument in shared surface code.
 The renderer also reuses packed index and vertex bindings, texture bindings and
 clip rectangles between meshes. Space3d enables base vertex offsets only on
 supporting adapters. Recheck the overlay pixel test and encoder benchmark in

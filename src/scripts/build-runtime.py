@@ -22,6 +22,12 @@ if WIN:
 
 
 def run(cmd, **kw):
+    # The per-crate search paths can exceed the Windows command line limit.
+    if WIN and cmd[0] == "rustc" and len(subprocess.list2cmdline(cmd)) > 30000:
+        with tempfile.TemporaryDirectory(prefix="space3d-rustc-") as tmp:
+            args = Path(tmp) / "args.txt"
+            args.write_text("\n".join(map(str, cmd[1:])) + "\n", encoding="utf-8", newline="\n")
+            return subprocess.run(["rustc", f"@{args}"], check=True, cwd=ROOT, **kw)
     return subprocess.run(cmd, check=True, cwd=ROOT, **kw)
 
 
@@ -64,7 +70,7 @@ def compile_engine(dlss):
 
 
 def runtime_artifacts(messages):
-    paths, native, macros = set(), set(), set()
+    paths, native, search = set(), set(), set()
     for line in messages.splitlines():
         item = json.loads(line)
         if item["reason"] == "build-script-executed":
@@ -75,13 +81,11 @@ def runtime_artifacts(messages):
         if item["reason"] == "compiler-artifact":
             files = {Path(f).resolve() for f in item["filenames"]}
             paths.update(files)
-            if "proc-macro" in item["target"]["kind"]:
-                macros.update(f.parent for f in files)
+            # Cargo 1.100+ can put each crate under its own build/<crate>/<hash>/out.
+            # Host proc macros may also live outside the target directory.
+            search.update(f.parent for f in files if f.suffix == ".rlib" or "proc-macro" in item["target"]["kind"])
     engine, = [f for f in paths if f.name.startswith("libspace3d_dotnet_native") and f.suffix == ".rlib"]
-    # With an explicit target, Cargo puts procedural macros in the host
-    # directory even when the target triple matches the build machine.
-    dep, = {f.parent for f in paths if f.name.startswith("libspace3d_core-") and f.suffix == ".rlib"}
-    return engine, paths, sorted(native), [dep, *sorted(macros - {dep})]
+    return engine, paths, sorted(native), sorted(search)
 
 
 def dependency_flags(directories):

@@ -532,11 +532,10 @@ impl Run<'_> {
     /// Start every event node matching `trigger`.
     fn trigger(&mut self, trigger: &Trigger) {
         let c = self.c;
-        for n in 0..c.nodes.len() {
+        for (n, node) in c.nodes.iter().enumerate() {
             if self.aborted {
                 return;
             }
-            let node = &c.nodes[n];
             let NodeImpl::Event(src) = &node.def.imp else {
                 continue;
             };
