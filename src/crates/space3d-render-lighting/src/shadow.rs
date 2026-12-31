@@ -766,9 +766,7 @@ mod tests {
         };
         let mut view: GpuView = bytemuck::Zeroable::zeroed();
         view.counts[0] = 3;
-        for i in 0..3 {
-            view.dir_lights[i] = dl(i as u32);
-        }
+        view.dir_lights[..3].copy_from_slice(&[dl(0), dl(1), dl(2)]);
         let order = |v: &GpuView| v.dir_lights.map(|l| l.direction[0] as u32);
         active(2).fill(&mut view);
         assert_eq!((order(&view), view.counts[0]), ([2, 0, 1, 0], 3));
