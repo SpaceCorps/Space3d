@@ -137,6 +137,28 @@ fn a_short_match_that_cannot_be_placed_is_tried_again() {
     assert_eq!(again.players().count(), 2);
 }
 
+/// (A match that no server took once went back into the queue with a player whose account was deleted meanwhile.)
+#[test]
+fn a_match_that_cannot_be_placed_goes_back_without_a_deleted_player() {
+    let mut matchmaker = Matchmaker::new(&[queue("duel")]);
+    let (ann, ben) = (entry(1, 0), entry(2, 0));
+    let (anns, bens) = (ann.ticket.clone(), ben.ticket.clone());
+    matchmaker.enqueue("duel", ann).expect("queued");
+    matchmaker.enqueue("duel", ben).expect("queued");
+    // The match is formed, and Ann's account is deleted before a server is found for it: there is none.
+    let formed = matchmaker.tick(0).remove(0);
+    matchmaker.forget(PlayerId(1));
+    matchmaker.requeue(formed, 0);
+
+    let waiting: Vec<_> = matchmaker.searching("duel").into_iter().map(|e| e.player).collect();
+    assert_eq!(waiting, [PlayerId(2)]);
+    assert_eq!(matchmaker.state(&anns, 0), Some(TicketState::Cancelled));
+    assert_eq!(
+        matchmaker.state(&bens, 0),
+        Some(TicketState::Searching { waited_ms: 0 })
+    );
+}
+
 // ---- the player service ------------------------------------------------------------------------
 
 /// A game whose rooms do nothing, with the modes "versus", "world" and "crowd".
