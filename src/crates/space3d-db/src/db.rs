@@ -20,7 +20,7 @@ pub struct DbConfig {
     pub path: PathBuf,
     /// Maximum number of cached prepared statements (native).
     pub statement_cache_capacity: usize,
-    /// How long SQLite waits on a locked database before failing (native).
+    /// How long SQLite waits on a locked database before failing (native). Opening waits up to six times as long.
     pub busy_timeout: Duration,
     /// Enable write-ahead logging (native, file databases only).
     pub wal: bool,

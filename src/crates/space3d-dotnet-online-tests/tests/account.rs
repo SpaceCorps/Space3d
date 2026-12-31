@@ -6,13 +6,14 @@ mod common;
 
 use common::{Answer, Fake, Server, free_port};
 use space3d_core::App;
-use space3d_db::Db;
+use space3d_db::{Db, DbConfig, rusqlite};
 use space3d_dotnet_online::{Account, Address, Device, Trouble, clean_name, sign_in};
 use space3d_net::{Http, HttpConfig, RetryPolicy};
 use space3d_replication::PlayerId;
 use space3d_replication::api::{AccountKind, RegisterRequest, SessionTokens};
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::game::{GameDefinition, RoomSpec};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
@@ -166,6 +167,31 @@ fn a_database_that_cannot_be_opened_is_an_error() {
         matches!(&trouble, Trouble::Final(why) if why.starts_with("cannot keep an account on this device: ")),
         "{trouble:?}"
     );
+}
+
+/// Holds the database at `path`, as another copy of the game does while it sets it up or closes it, until it commits
+/// or is dropped.
+fn hold(path: &Path) -> rusqlite::Connection {
+    let holder = rusqlite::Connection::open(path).unwrap();
+    // A table first, so that the COMMIT has nothing to write.
+    holder.execute_batch("CREATE TABLE holder(x); BEGIN EXCLUSIVE").unwrap();
+    holder
+}
+
+#[test]
+fn a_store_that_is_held_longer_than_the_busy_timeout_is_waited_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let holder = hold(&path);
+    let db = Db::open_with(DbConfig {
+        busy_timeout: Duration::from_millis(250),
+        ..DbConfig::new(&path)
+    });
+    let kept = db.kv("test").set("kept", &1);
+    // Four busy timeouts, as when the disk is slow for the one that holds it.
+    std::thread::sleep(Duration::from_secs(1));
+    holder.execute_batch("COMMIT").unwrap();
+    kept.block().expect("an answer").unwrap();
 }
 
 #[test]
