@@ -8,6 +8,7 @@ mod cursor;
 mod kinsoku;
 mod line_breaks;
 mod pointer;
+mod shape_geometry;
 mod spans;
 mod text_geometry;
 mod theme;
