@@ -647,9 +647,12 @@ impl Runtime {
         }
         self.new_emitters = new;
 
+        // Each live layer belongs to one instance. Fold its window into the replay
+        // limit here, after checking whether this tick frees the layers.
+        let mut replay_window = 1u32;
         // Instances whose entity or emitter is gone; rows; finish.
         for i in 0..self.instances.len() as u32 {
-            let inst = self.instances[i as usize];
+            let inst = &self.instances[i as usize];
             if !inst.live {
                 continue;
             }
@@ -675,7 +678,6 @@ impl Runtime {
             if inst.finished {
                 continue;
             }
-            let inst = *inst;
             self.log.row(XformRow {
                 instance: i,
                 prev_pos: inst.prev_pos,
@@ -687,24 +689,24 @@ impl Runtime {
                 throttle: inst.rate_scale,
             });
             if dt > 0.0 {
-                self.instances[i as usize].time += dt as f64;
+                inst.time += dt as f64;
             }
+            // window_ticks is monotonic for a fixed dt. Convert once per emitter.
             let window = inst
                 .entries()
                 .iter()
-                .map(|&e| window_ticks(self.entries[e as usize].sim.window, dt))
-                .max()
-                .unwrap_or(0);
+                .map(|&e| self.entries[e as usize].sim.window)
+                .reduce(f32::max)
+                .map_or(0, |seconds| window_ticks(seconds, dt));
             let speed = inst.velocity.length().max(inst.inherit.length());
             self.paths[i as usize].record(t, window.min(1 << 20), inst.prev_pos, inst.pos, speed);
-            let emitting = self.instances[i as usize].emitting();
+            let emitting = inst.emitting();
             let ribbons_done = inst.tracks().iter().all(|&k| {
                 let tr = &self.tracks[k as usize];
                 tr.len == 0 || t >= tr.last_tick.saturating_add(window_ticks(tr.sim.lifetime, dt) as u64)
             });
-            let current = &self.instances[i as usize];
-            let light_done = current.light.is_none()
-                && (!current.attached || current.orphaned || current.time >= current.flash_end as f64);
+            let light_done =
+                inst.light.is_none() && (!inst.attached || inst.orphaned || inst.time >= inst.flash_end as f64);
             if !emitting
                 && dt > 0.0
                 && t >= inst.last_spawn_tick.saturating_add(window as u64)
@@ -712,19 +714,14 @@ impl Runtime {
                 && light_done
             {
                 self.finish(i);
+            } else {
+                replay_window = replay_window.max(window);
             }
         }
 
         // Keep the log to the catch-up window: frames older than the longest live particle
         // life are not needed to reproduce the pool (§3), so an unconsumed log stays bounded.
-        let window = self
-            .entries
-            .iter()
-            .filter(|e| e.live)
-            .map(|e| window_ticks(e.sim.window, dt))
-            .max()
-            .unwrap_or(1);
-        self.log.trim(window.saturating_add(1) as usize);
+        self.log.trim(replay_window.saturating_add(1) as usize);
         self.time += dt as f64;
         self.reserve_companions();
         let after = self.capacities();
