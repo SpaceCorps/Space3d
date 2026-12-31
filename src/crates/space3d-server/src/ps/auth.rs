@@ -2,14 +2,15 @@
 //! rotation with reuse detection, logout, and [`authenticate`] for
 //! `Authorization: Bearer <access token>` (stateless HMAC verification + in-process revocation
 //! set, warmed from the store at startup). Per-IP and per-username login rate limits; argon2 on
-//! the compute pool. A sign-in or refresh that a deletion of its account crossed says so, once the account is gone:
-//! it waits for one that is under way, as a deletion may fail.
+//! the compute pool. A request, sign-in or refresh that a deletion of its account meets says that the account is
+//! deleted only once it is gone: it waits for a deletion that is under way, as that may fail ([`not_erased`]).
 
 use super::PlayerService;
 use super::routes::{ApiErr, RequestMeta, api_err, parse_json, store_err};
 use super::store::{Account, Rotation, StoreError};
 use crate::security::netaddr::rate_key;
 use crate::security::token::{SessionClaims, sign, verify};
+use parking_lot::{Mutex, MutexGuard};
 use sha2::{Digest, Sha256};
 use space3d_net::server::axum::body::Bytes;
 use space3d_net::server::axum::extract::State;
@@ -128,20 +129,11 @@ pub(super) fn bearer_claims(svc: &PlayerService, authorization: Option<&str>) ->
     verify(&svc.keys, token, svc.now_ms(), TOKEN_LEEWAY_MS).map_err(|e| unauthorized(&e.to_string()))
 }
 
-/// Verify a bearer header value.
-pub fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<AuthedPlayer, ApiError> {
+/// Verify a bearer header value. While the account is being deleted, this waits to hear how that ends.
+pub async fn authenticate(svc: &PlayerService, authorization: Option<&str>) -> Result<AuthedPlayer, ApiError> {
     let claims = bearer_claims(svc, authorization)?;
-    not_deleted(svc, claims.player)?;
+    not_erased(svc, claims.player).await.map_err(|ApiErr(_, e)| e)?;
     admit(svc, claims)
-}
-
-/// Refuses an account that is deleted, or being deleted. A request that takes its player into a queue or a lobby asks
-/// while that is locked: a deletion marks the account, and then takes the player out under the same lock.
-pub(super) fn not_deleted(svc: &PlayerService, player: space3d_replication::PlayerId) -> Result<(), ApiError> {
-    if svc.is_deleted(player) {
-        return Err(unauthorized("account deleted"));
-    }
-    Ok(())
 }
 
 /// Refuses an account that is deleted by now, `401 account deleted`. A deletion that is under way is waited for first:
@@ -154,7 +146,26 @@ pub(super) async fn not_erased(svc: &PlayerService, player: space3d_replication:
     Ok(())
 }
 
-/// The answer to a request or sign-in that a deletion of its account crossed.
+/// Locks `shared` (the matchmaking queues, the lobbies) for a request that puts `player` there: neither deleted nor
+/// being deleted, or refused as by [`not_erased`]. A deletion marks the account and then takes the player out under the
+/// same lock, so one that is asked for later takes out what was put in. One that is under way is waited for with the
+/// lock let go.
+pub(super) async fn lock_for<'a, T>(
+    svc: &PlayerService,
+    player: space3d_replication::PlayerId,
+    shared: &'a Mutex<T>,
+) -> Result<MutexGuard<'a, T>, ApiErr> {
+    loop {
+        not_erased(svc, player).await?;
+        let guard = shared.lock();
+        // A deletion may have been asked for while this waited for the lock.
+        if !svc.is_deleted(player) {
+            return Ok(guard);
+        }
+    }
+}
+
+/// The answer to a request or sign-in of an account that is deleted.
 fn deleted_meanwhile() -> ApiErr {
     refusal(unauthorized("account deleted"))
 }
@@ -174,9 +185,9 @@ pub(super) fn admit(svc: &PlayerService, claims: SessionClaims) -> Result<Authed
     Ok(AuthedPlayer(claims))
 }
 
-/// Authenticate a request (`401` / `403` on failure).
-pub fn require(svc: &PlayerService, meta: &RequestMeta) -> Result<AuthedPlayer, ApiErr> {
-    authenticate(svc, meta.authorization.as_deref()).map_err(refusal)
+/// Authenticate a request (`401` / `403` on failure), once no deletion of the account is under way.
+pub async fn require(svc: &PlayerService, meta: &RequestMeta) -> Result<AuthedPlayer, ApiErr> {
+    authenticate(svc, meta.authorization.as_deref()).await.map_err(refusal)
 }
 
 /// The answer to a token that does not count.
@@ -316,7 +327,7 @@ pub async fn register(
     }
     let name = sanitize_name(&req.display_name)?;
     let upgrade = match meta.authorization.as_deref() {
-        Some(_) => Some(require(svc, meta)?.player()),
+        Some(_) => Some(require(svc, meta).await?.player()),
         None => None,
     };
     let phc = pw::hash(req.password)

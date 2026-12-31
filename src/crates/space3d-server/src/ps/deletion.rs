@@ -2,10 +2,11 @@
 //! for them: their access tokens, their place in queues and lobbies, their seats in rooms. For `DELETE /v1/me` and the
 //! admin's `DELETE /admin/v1/players/{id}`.
 //!
-//! The access tokens are refused from before the database is asked ([`Deletions`]): a request let in between the
-//! commit and the database's answer would find no account, and say so. A request that a deletion crosses is answered
-//! `account deleted` all the same ([`answer_deleted`]). A deletion may fail yet, so what it crosses waits to hear how it
-//! ends ([`PlayerService::deletion_over`]) and, when it has failed, is answered as if there had been none.
+//! The account is marked before the database is asked ([`Deletions`]), and from then on a request with its access token
+//! waits to hear how the deletion ends ([`PlayerService::deletion_over`]): one let in between the commit and the
+//! database's answer would find no account, and say so. One that was let in before, and that the deletion crosses, is
+//! answered `account deleted` whatever it found ([`answer_deleted`]). A deletion may fail yet, so nothing says that an
+//! account is deleted before it is, and after one that failed everything is answered as if there had been none.
 //!
 //! Game servers are told to remove the player and to refuse their join tickets, those made before the deletion too,
 //! until the last of them has run out ([`refused`]). One that was not connected then hears of it when it registers again
@@ -31,7 +32,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
-/// The accounts whose access tokens are refused for a deletion.
+/// The accounts that are deleted, and those being deleted.
 pub(super) struct Deletions {
     /// Deleted (mirrors the store).
     done: HashSet<PlayerId>,
@@ -205,17 +206,13 @@ pub(super) async fn answer_deleted(
     request: Request,
     next: Next,
 ) -> Response {
-    // Read before the handler runs: the token may run out while it waits. A request that comes while the account is
-    // being deleted, or after, is refused by its handler: no deletion crossed it.
+    // Read before the handler runs: the token may run out while it waits.
     let caller = bearer_claims(&svc, meta.authorization.as_deref()).ok();
-    let player = caller
-        .map(|claims| claims.player)
-        .filter(|&player| !svc.is_deleted(player));
     let answer = next.run(request).await;
-    let Some(player) = player else {
+    let Some(claims) = caller else {
         return answer;
     };
-    match not_erased(&svc, player).await {
+    match not_erased(&svc, claims.player).await {
         Ok(()) => answer,
         Err(e) => e.into_response(),
     }

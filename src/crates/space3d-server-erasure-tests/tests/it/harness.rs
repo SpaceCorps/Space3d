@@ -13,6 +13,7 @@ use space3d_server::security::Secrets;
 use space3d_server::{AdminHandle, BuildOptions, NoGame, ServerMain};
 use space3d_tasks::Task;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub const ADMIN: &str = "admin-token";
 
@@ -162,6 +163,15 @@ pub fn stored<T>(task: Task<Result<T, StoreError>>) -> Result<T, StoreError> {
 /// A player's id as the database keeps it.
 pub fn row_id(player: PlayerId) -> i64 {
     player.0 as i64
+}
+
+/// Wait until `done`, or fail the test.
+pub fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(Instant::now() < end, "gave up waiting until {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// The number that `sql` (a `SELECT COUNT(*)`) answers for `param`.

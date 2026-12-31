@@ -153,7 +153,7 @@ pub struct PlayerService {
     pub limits: Mutex<Limiters>,
     /// Revoked session ids (refresh families) → access-token expiry horizon (unix ms).
     pub revoked: Mutex<HashMap<[u8; 16], i64>>,
-    /// The deleted accounts and those being deleted: their access tokens are refused.
+    /// The deleted accounts and those being deleted: no request with their access tokens goes on.
     deletions: Mutex<deletion::Deletions>,
     /// Messages for game servers, flushed by the supervisor (`"*"` = every server).
     pub fleet_out: Mutex<Vec<(String, FleetDown)>>,
@@ -283,7 +283,8 @@ impl PlayerService {
         self.revoked.lock().get(sid).is_some_and(|u| *u > self.now_ms())
     }
 
-    /// Whether the account is deleted, or being deleted: its access tokens are refused.
+    /// Whether the account is deleted, or being deleted: requests with its access tokens are refused, or wait to hear
+    /// how the deletion ends.
     pub fn is_deleted(&self, player: PlayerId) -> bool {
         self.deletions.lock().refuses(player)
     }

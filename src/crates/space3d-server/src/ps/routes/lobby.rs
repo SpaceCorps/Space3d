@@ -16,7 +16,7 @@ pub(super) async fn lobby_create(
     meta: RequestMeta,
     body: Bytes,
 ) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     let req: CreateLobbyRequest = parse_json(&body)?;
     if !valid_mode(&req.mode) {
         return Err(api_err(400, "bad_request", "mode: 1-32 of [A-Za-z0-9_.-]"));
@@ -26,8 +26,7 @@ pub(super) async fn lobby_create(
     }
     let account = account_of(&svc, who.player()).await?;
     let code = super::super::lobbies::random_code();
-    let mut lobbies = svc.lobbies.lock();
-    not_deleted(&svc, account.id).map_err(refusal)?;
+    let mut lobbies = lock_for(&svc, account.id, &svc.lobbies).await?;
     // A host has one open lobby: this closes their previous one.
     let state = lobbies.create(
         account.id,
@@ -48,7 +47,7 @@ pub(super) async fn lobby_join(
     meta: RequestMeta,
     body: Bytes,
 ) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     let req: JoinLobbyRequest = parse_json(&body)?;
     let account = account_of(&svc, who.player()).await?;
     // Codes are not to be guessed: a join that fails costs a token of the account and of its address. Both are drawn
@@ -67,8 +66,7 @@ pub(super) async fn lobby_join(
         }
     }
     let state = {
-        let mut lobbies = svc.lobbies.lock();
-        not_deleted(&svc, account.id).map_err(refusal)?;
+        let mut lobbies = lock_for(&svc, account.id, &svc.lobbies).await?;
         let state = lobbies
             .join(&req.code, account.id, &account.display_name, svc.now_ms())
             .map_err(lobby_err)?;
@@ -87,7 +85,7 @@ pub(super) async fn lobby_get(
     Path(id): Path<String>,
     Query(q): Query<WaitQuery>,
 ) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     let deadline = std::time::Instant::now() + Duration::from_secs(q.wait.unwrap_or(0).min(20));
     let start_version = {
         let mut lobbies = svc.lobbies.lock();
@@ -152,8 +150,7 @@ pub(super) async fn lobby_action(
     Path((id, action)): Path<(String, String)>,
     body: Bytes,
 ) -> Res<LobbyState> {
-    let who = require(&svc, &meta)?;
-    let now = svc.now_ms();
+    let who = require(&svc, &meta).await?;
     let player = who.player();
     // A start makes a room: it is of the account's budget of new rooms, which quick play draws on too, and of the
     // address's, since accounts cost nothing to make. One that is refused costs nothing.
@@ -174,16 +171,17 @@ pub(super) async fn lobby_action(
             return Err(limited(10_000, "too many new rooms from this address"));
         }
     }
-    let mut lobbies = svc.lobbies.lock();
-    // Asked while the lobbies are locked, as a join is: a deletion marks the account, then takes its player out under
-    // this lock. A start that comes after the mark makes no room.
-    if let Err(e) = not_deleted(&svc, player) {
-        drop(lobbies);
-        if start {
-            refund();
+    // Locked as for a join, so a deleted account makes no room.
+    let mut lobbies = match lock_for(&svc, player, &svc.lobbies).await {
+        Ok(lobbies) => lobbies,
+        Err(e) => {
+            if start {
+                refund();
+            }
+            return Err(e);
         }
-        return Err(refusal(e));
-    }
+    };
+    let now = svc.now_ms();
     let result = match action.as_str() {
         "ready" => {
             let ready = if body.is_empty() {

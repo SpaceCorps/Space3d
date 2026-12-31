@@ -1,28 +1,22 @@
 //! Requests that a deletion crosses say that the account is deleted: long polls that waited through it, and reads,
 //! writes and sign-ins that were let in before it and get to the database after it. One that crosses a deletion which
-//! then fails is answered as if there had been none: it waits to hear how the deletion ends.
+//! then fails, or comes while it is under way, is answered as if there had been none: it waits to hear how the deletion
+//! ends.
 
-use crate::harness::{Ps, call, ok};
-use crate::under_way::{alice, answered, assert_refused, send};
+use crate::harness::{Ps, call, ok, until};
+use crate::room::{Game, Protocol};
+use crate::under_way::{Answer, alice, answered, assert_refused, request, send};
 use serde_json::{Value, json};
 use space3d_db::Db;
-use space3d_net::{HttpRequest, HttpResponse, Method, NetError};
+use space3d_net::{Http, HttpRequest, Method};
 use space3d_replication::PlayerId;
-use space3d_replication::api::{RegisterRequest, SessionTokens, TicketId};
+use space3d_replication::api::{CreateLobbyRequest, RegisterRequest, SessionTokens, TicketId};
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::clock::UnixClock;
-use space3d_tasks::Task;
+use space3d_server::testing::{TestCluster, TestClusterConfig};
+use space3d_tasks::{Task, TaskState};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
-
-/// Wait until `done`, or fail the test.
-fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(30);
-    while !done() {
-        assert!(Instant::now() < end, "gave up waiting until {what}");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
+use std::time::Duration;
 
 /// A job that holds the database until it is opened.
 struct Gate {
@@ -65,8 +59,6 @@ fn step(db: &Db, held: Gate) -> Gate {
     until("the request asks the database again", || db.queue_depth() == 2);
     next
 }
-
-type Answer = Task<Result<HttpResponse, NetError>>;
 
 /// Make the database refuse to delete an account.
 fn keep_accounts(db: &Db) {
@@ -223,35 +215,48 @@ fn a_lobby_poll_that_waited_through_the_deletion_says_so() {
 }
 
 /// A start that passed the token check before the deletion was asked, and gets to the lobbies after it: it starts
-/// nothing.
+/// nothing before it knows how the deletion ends, then the lobby if the deletion failed, and nothing if it did not.
 #[test]
-fn a_lobby_start_that_the_deletion_overtakes_makes_no_room() {
-    let db = Db::open_in_memory();
-    let ps = Ps::start(&db);
-    let (alice_id, token) = alice(&ps);
-    let lobby = post(&ps, &token, "/v1/lobbies", json!({ "mode": "duel", "max_players": 2 }));
-    let service = ps.service();
+fn a_lobby_start_that_a_deletion_overtakes_waits_for_how_it_ends() {
+    for fails in [false, true] {
+        let db = Db::open_in_memory();
+        let ps = Ps::start(&db);
+        let (alice_id, token) = alice(&ps);
+        let lobby = post(&ps, &token, "/v1/lobbies", json!({ "mode": "duel", "max_players": 2 }));
+        if fails {
+            keep_accounts(&db);
+        }
+        let service = ps.service();
 
-    // The start waits for the lobbies, its token checked.
-    let lobbies = service.lobbies.lock();
-    let url = format!("{}/v1/lobbies/{}/start", ps.url, lobby["lobby_id"].as_str().unwrap());
-    let request = HttpRequest::new(Method::POST, url).header("authorization", format!("Bearer {token}"));
-    let start = ps.http.request(request);
-    // It has passed the token check: it has drawn on the budget of rooms.
-    until("the start is let in", || service.limits.lock().room_create.len() == 1);
-    // The deletion marks the account, and waits for the database.
-    let gate = Gate::hold(&db);
-    let deleting = service.clone();
-    let deletion = space3d_tasks::spawn(async move { deleting.delete_account(alice_id, "player").await });
-    until("the deletion is under way", || service.is_deleted(alice_id));
-    drop(lobbies);
+        // The start waits for the lobbies, its token checked.
+        let lobbies = service.lobbies.lock();
+        let url = format!("{}/v1/lobbies/{}/start", ps.url, lobby["lobby_id"].as_str().unwrap());
+        let start = request(&ps.http, &token, Method::POST, url, None);
+        // It has passed the token check: it has drawn on the budget of rooms.
+        until("the start is let in", || service.limits.lock().room_create.len() == 1);
+        // The deletion marks the account, and waits for the database.
+        let gate = Gate::hold(&db);
+        let deleting = service.clone();
+        let deletion = space3d_tasks::spawn(async move { deleting.delete_account(alice_id, "player").await });
+        until("the deletion is under way", || service.is_deleted(alice_id));
+        drop(lobbies);
 
-    // The start is over, and its answer waits for the deletion.
-    waits_for_the_deletion(&ps, alice_id);
-    assert!(service.lobbies.lock().starting().is_empty(), "no room is made");
-    gate.open();
-    assert_refused("the start", answered(start));
-    deletion.block().expect("task").expect("deleted");
+        // The start waits to hear how the deletion ends.
+        waits_for_the_deletion(&ps, alice_id);
+        assert!(service.lobbies.lock().starting().is_empty(), "no room is made");
+        gate.open();
+        let deletion = deletion.block().expect("task");
+        let (status, body) = answered(start);
+        if fails {
+            deletion.expect_err("deleted");
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(service.lobbies.lock().starting().len(), 1);
+        } else {
+            deletion.expect("deleted");
+            assert_refused("the start", (status, body));
+            assert!(service.lobbies.lock().starting().is_empty(), "no room is made");
+        }
+    }
 }
 
 /// The device is told what it is told from then on, once the deletion is done.
@@ -397,6 +402,138 @@ fn a_write_that_a_failed_deletion_crossed_keeps_its_answer() {
 
     let (status, answer) = answered(write);
     assert_eq!(status, 200, "{answer}");
+}
+
+/// Each of these is let in, and has its account being read, when the deletion is asked for. Each looks again before it
+/// gives the player a place, while the deletion is under way, and waits there to hear how it ends: a place when it
+/// fails, and none when it is done.
+#[test]
+fn a_request_that_looks_again_during_a_deletion_waits_for_how_it_ends() {
+    for fails in [true, false] {
+        let mut config = TestClusterConfig::default();
+        // No room is checkpointed while the test counts what the database is asked.
+        config.server.persistence.checkpoint_interval = Duration::from_secs(3600);
+        let mut c = TestCluster::new(Game, config);
+        let (alice, bob) = (c.guest("alice"), c.guest("bob"));
+        let alice_id = alice.profile.player_id;
+        // She is in a room, which she can rejoin, and Bob has a lobby that she can join.
+        let assignment = c.quick_play(&alice, "duel").expect("quick play");
+        c.connect(&assignment, |app| {
+            app.add_plugin(Protocol);
+        });
+        assert!(c.run_until(600, |c| c.player_service().fleet.lock().room_of(alice_id).is_some()));
+        let lobby = ok(c.api(&bob).create_lobby(&CreateLobbyRequest {
+            mode: "duel".into(),
+            max_players: 2,
+            ..Default::default()
+        }));
+        let service = c.player_service().clone();
+        let db = service.db.clone();
+        if fails {
+            keep_accounts(&db);
+        }
+        assert!(c.settle(Duration::from_secs(10), |c| c.player_service().db.queue_depth() == 0));
+
+        let (http, url) = (Http::new(), c.player_service_url());
+        let first = Gate::hold(&db);
+        let requests: Vec<_> = [
+            ("/v1/play/quick", Some(json!({ "mode": "duel" }))),
+            ("/v1/sessions/rejoin", None),
+            ("/v1/matchmaking/tickets", Some(json!({ "queue": "duel" }))),
+            ("/v1/lobbies", Some(json!({ "mode": "duel", "max_players": 2 }))),
+            ("/v1/lobbies/join", Some(json!({ "code": lobby.code }))),
+        ]
+        .into_iter()
+        .map(|(path, body)| {
+            let url = format!("{url}{path}");
+            (path, send(&http, &db, &alice.access_token, Method::POST, url, body))
+        })
+        .collect();
+        // The deletion waits behind the reads of the account, and behind one more gate.
+        let last = Gate::hold(&db);
+        let delete = format!("{url}/v1/me");
+        let deletion = send(&http, &db, &alice.access_token, Method::DELETE, delete, None);
+        first.open();
+        until("the requests wait for the deletion", || {
+            service.waiting_for_deletion(alice_id) == requests.len()
+        });
+        last.open();
+
+        if fails {
+            assert_kept(deletion);
+        } else {
+            assert_eq!(answered(deletion).0, 204);
+        }
+        let wrong: Vec<_> = requests
+            .into_iter()
+            .map(|(path, answer)| (path, answered(answer)))
+            .filter(|(_, (status, body))| match fails {
+                true => *status != 200,
+                false => *status != 401 || !body.contains("account deleted"),
+            })
+            .collect();
+        assert!(wrong.is_empty(), "the deletion fails: {fails}: {wrong:#?}");
+    }
+}
+
+/// Requests that come while a deletion is under way wait to hear how it ends. It fails: each is answered as if it had
+/// not been asked for.
+#[test]
+fn a_request_that_comes_during_a_deletion_that_fails_is_answered_as_usual() {
+    let db = Db::open_in_memory();
+    let ps = Ps::start(&db);
+    let (alice_id, token) = alice(&ps);
+    // She is in Bob's lobby.
+    let bob = ps.guest(&DeviceCredentials::generate(), "bob").session().unwrap();
+    let lobby = post(&ps, &bob.access_token, "/v1/lobbies", json!({ "mode": "duel", "max_players": 2 }));
+    post(&ps, &token, "/v1/lobbies/join", json!({ "code": lobby["code"] }));
+    let lobby_id = lobby["lobby_id"].as_str().unwrap();
+    let (theirs, ready) = (format!("/v1/lobbies/{lobby_id}"), format!("/v1/lobbies/{lobby_id}/ready"));
+    keep_accounts(&db);
+
+    let gate = Gate::hold(&db);
+    let deletion = ask_to_delete(&ps, &db, &token);
+    let account = json!({ "username": "alice", "password": "a long password", "display_name": "alice" });
+    // With the status that each gets without a deletion: no game server runs, and there is no room to rejoin.
+    let mut requests: Vec<_> = [
+        (Method::GET, "/v1/me", None, 200),
+        (Method::PATCH, "/v1/me", Some(json!({ "display_name": "bob" })), 200),
+        (Method::PUT, "/v1/me/data/settings", Some(json!({ "value": "quiet" })), 200),
+        (Method::GET, "/v1/me/data/settings", None, 200),
+        (Method::GET, "/v1/leaderboards/wins/me", None, 200),
+        (Method::POST, "/v1/matchmaking/tickets", Some(json!({ "queue": "duel" })), 200),
+        (Method::GET, "/v1/matchmaking/tickets/none", None, 404),
+        (Method::DELETE, "/v1/matchmaking/tickets/none", None, 404),
+        (Method::POST, "/v1/play/quick", Some(json!({ "mode": "duel" })), 503),
+        (Method::POST, "/v1/sessions/rejoin", None, 404),
+        (Method::POST, "/v1/lobbies", Some(json!({ "mode": "duel", "max_players": 2 })), 200),
+        (Method::POST, "/v1/lobbies/join", Some(json!({ "code": "ABCDEF" })), 404),
+        (Method::GET, theirs.as_str(), None, 200),
+        (Method::POST, ready.as_str(), None, 200),
+        (Method::POST, "/v1/auth/register", Some(account), 200),
+    ]
+    .into_iter()
+    .map(|(method, path, body, status)| {
+        let what = format!("{method} {path}");
+        let url = format!("{}{path}", ps.url);
+        (what, status, request(&ps.http, &token, method, url, body))
+    })
+    .collect();
+    let service = ps.service();
+    until("every request is answered or waits for the deletion", || {
+        let answers = requests.iter_mut().map(|(_, _, answer)| answer.state());
+        let answered = answers.filter(|state| *state != TaskState::Pending).count();
+        answered + service.waiting_for_deletion(alice_id) == requests.len()
+    });
+    gate.open();
+    assert_kept(deletion);
+
+    let wrong: Vec<_> = requests
+        .into_iter()
+        .map(|(what, status, answer)| (what, status, answered(answer)))
+        .filter(|(_, status, (answer, _))| answer != status)
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// A refresh asks the database three times: whose the token is, for the account, and to rotate it. The deletion comes

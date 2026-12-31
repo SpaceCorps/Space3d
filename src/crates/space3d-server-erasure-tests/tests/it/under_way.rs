@@ -1,8 +1,9 @@
-//! While the database deletes an account, the account's tokens are refused, as they are after. A request let through
-//! between the deletion and the database's answer found no account, and was answered as if there had never been one
-//! (a save as "not found"). One let in before the deletion and still at work gets no place in a queue or a lobby.
+//! While the database deletes an account, requests with the account's tokens wait, and are refused once it is done, as
+//! they are after. A request let through between the deletion and the database's answer found no account, and was
+//! answered as if there had never been one (a save as "not found"). One let in before the deletion and still at work
+//! gets no place in a queue or a lobby.
 
-use crate::harness::{Ps, ok, row_id};
+use crate::harness::{Ps, ok, row_id, until};
 use serde_json::{Value, json};
 use space3d_db::Db;
 use space3d_net::{Http, HttpRequest, HttpResponse, Method, NetError};
@@ -17,14 +18,14 @@ use std::time::{Duration, Instant};
 fn an_account_whose_deletion_is_under_way_is_refused_as_a_deleted_one_is() {
     let db = Db::open_in_memory();
     let ps = Ps::start(&db);
-    let (_, token) = alice(&ps);
+    let (alice_id, token) = alice(&ps);
 
     // The database is busy, so the deletion waits its turn.
     let (release, busy) = hold(&db, "");
     let deletion = ask(&ps, &db, &token, Method::DELETE, "/v1/me", None);
     // Asked again meanwhile, it is not refused: it waits behind the first and is answered as the first.
     let again = ask(&ps, &db, &token, Method::DELETE, "/v1/me", None);
-    // Every other route that takes the token refuses it.
+    // Every other route that takes the token waits to hear how the deletion ends, and then refuses it.
     let account = json!({ "username": "alice", "password": "a long password", "display_name": "alice" });
     let others: Vec<_> = [
         (Method::PUT, "/v1/me/data/settings", Some(json!({ "value": "quiet" }))),
@@ -54,9 +55,12 @@ fn an_account_whose_deletion_is_under_way_is_refused_as_a_deleted_one_is() {
     .into_iter()
     .map(|(method, path, body)| {
         let what = format!("{method} {path}");
-        (what, ask(&ps, &db, &token, method, path, body))
+        (what, request(&ps.http, &token, method, format!("{}{path}", ps.url), body))
     })
     .collect();
+    until("every route waits for the deletion", || {
+        ps.service().waiting_for_deletion(alice_id) == others.len()
+    });
     release.send(()).unwrap();
     busy.block().expect("task").expect("the database");
 
@@ -69,8 +73,8 @@ fn an_account_whose_deletion_is_under_way_is_refused_as_a_deleted_one_is() {
     }
 }
 
-/// A deletion that fails leaves the player as before. Of two that overlap, the one that is still under way keeps the
-/// tokens refused.
+/// A deletion that fails leaves the player as before. Of two that overlap, the one that is still under way keeps
+/// requests waiting.
 #[test]
 fn a_deletion_that_fails_leaves_the_player_as_before() {
     let db = Db::open_in_memory();
@@ -102,7 +106,11 @@ fn a_deletion_that_fails_leaves_the_player_as_before() {
     release.send(()).unwrap();
     busy.block().expect("task").expect("the database");
     assert_kept(answered(first));
-    let meanwhile = ask(&ps, &db, &token, Method::GET, "/v1/me/data/settings", None);
+    let url = format!("{}/v1/me/data/settings", ps.url);
+    let meanwhile = request(&ps.http, &token, Method::GET, url, None);
+    until("the read waits for the second deletion", || {
+        ps.service().waiting_for_deletion(alice_id) == 1
+    });
     go_on.send(()).unwrap();
     mended.block().expect("task").expect("the database");
     assert_refused("a read while the second deletion is under way", answered(meanwhile));
@@ -187,22 +195,26 @@ pub fn hold(db: &Db, then: &'static str) -> (Sender<()>, Task<space3d_db::Result
     (release, busy)
 }
 
-type Answer = Task<Result<HttpResponse, NetError>>;
+pub type Answer = Task<Result<HttpResponse, NetError>>;
 
 /// [`send`] to the public API of `ps`.
 fn ask(ps: &Ps, db: &Db, token: &str, method: Method, path: &str, body: Option<Value>) -> Answer {
     send(&ps.http, db, token, method, format!("{}{path}", ps.url), body)
 }
 
-/// Send a request, and wait until it is answered or waits for the database, which the caller holds.
-pub fn send(http: &Http, db: &Db, token: &str, method: Method, url: String, body: Option<Value>) -> Answer {
-    let mut request = HttpRequest::new(method, url.clone());
-    request = request.header("authorization", format!("Bearer {token}"));
+/// Send a request with `token` as the access token, and do not wait for anything.
+pub fn request(http: &Http, token: &str, method: Method, url: String, body: Option<Value>) -> Answer {
+    let mut request = HttpRequest::new(method, url).header("authorization", format!("Bearer {token}"));
     if let Some(body) = body {
         request = request.json(&body).expect("json");
     }
+    http.request(request)
+}
+
+/// Send a request, and wait until it is answered or waits for the database, which the caller holds.
+pub fn send(http: &Http, db: &Db, token: &str, method: Method, url: String, body: Option<Value>) -> Answer {
     let queued = db.queue_depth();
-    let mut answer = http.request(request);
+    let mut answer = request(http, token, method, url.clone(), body);
     let end = Instant::now() + Duration::from_secs(30);
     while answer.state() == TaskState::Pending && db.queue_depth() == queued {
         assert!(

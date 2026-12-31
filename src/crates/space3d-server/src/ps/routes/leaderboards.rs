@@ -29,7 +29,7 @@ pub(super) async fn lb_me(
     meta: RequestMeta,
     Path(board): Path<String>,
 ) -> Res<Option<LeaderboardRow>> {
-    let who = require(&svc, &meta)?;
+    let who = require(&svc, &meta).await?;
     if !valid_board(&board) {
         return Err(api_err(400, "invalid_board", "bad board name"));
     }
