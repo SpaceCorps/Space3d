@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{Answer, Fake, Server, free_port};
+use common::{Answer, Fake, Server, free_port, tokens};
 use space3d_core::App;
 use space3d_db::{Db, DbConfig, DbError, rusqlite};
 use space3d_dotnet_online::{Account, Address, Device, Trouble, clean_name, sign_in};
@@ -94,13 +94,6 @@ fn no_name_takes_over_the_account_of_a_copy_without_one() {
     let first = sign(&mut Device::open(path(&folder)), "");
     assert_ne!(sign(&mut Device::open(path(&folder)), "#1"), first);
     assert_eq!(sign(&mut Device::open(path(&folder)), ""), first);
-}
-
-/// What a server answers a sign-in with: an account of this name, whose tokens end at `expires` (unix ms).
-fn tokens(name: &str, expires: i64) -> String {
-    format!(
-        r#"{{"access_token":"a","access_expires_ms":{expires},"refresh_token":"r","refresh_expires_ms":{expires},"profile":{{"player_id":"0000000000000001","display_name":"{name}","kind":"guest","rating":1000.0,"created_ms":0}}}}"#
-    )
 }
 
 #[test]

@@ -14,7 +14,7 @@ mod player_data;
 #[path = "join/scores.rs"]
 mod scores;
 
-use common::{Answer, Fake, Server, free_port};
+use common::{Answer, Fake, Server, free_port, tokens};
 use space3d::platform::ActionMap;
 use space3d::prelude::*;
 use space3d_db::Db;
@@ -708,7 +708,20 @@ fn a_refused_address_does_not_stand_in_the_way_of_ws() {
 
 #[test]
 fn trying_again_keeps_saying_why_the_last_try_failed() {
-    let server = server(free_port(), Db::open_in_memory());
+    // A service of the test's own, which holds its answer to every try after the first until the game was seen on the
+    // way: a try that is refused at once can be over between two ticks of the game, which then never sees it.
+    let (answer, held) = std::sync::mpsc::channel::<()>();
+    let asked = AtomicUsize::new(0);
+    let server = Fake::start(move |path| match path {
+        "/v1/play/quick" => {
+            if asked.fetch_add(1, Relaxed) > 0 {
+                let _ = held.recv_timeout(SOON);
+            }
+            Answer::json(404, r#"{"code":"unknown_mode","message":"no server hosts this mode"}"#)
+        }
+        // The sign-in, with tokens that last until 2100.
+        _ => Answer::json(200, tokens("ann", 4_102_444_800_000)),
+    });
     let folder = tempfile::tempdir().unwrap();
     let mut player = Player::new(protocol(false));
     let connecting = |g: &[&Game]| g[0].status == wire::NET_CONNECTING;
@@ -718,6 +731,7 @@ fn trying_again_keeps_saying_why_the_last_try_failed() {
     player.sign_in(&server.url, "", folder.path(), "duel");
     run_until(&mut [&mut player], "trying again", SOON, connecting);
     assert_eq!(player.game().why, "the server has no mode 'duel'");
+    answer.send(()).unwrap();
     run_until(&mut [&mut player], "given up again", SOON, given_up);
     // Something else is a new matter.
     player.sign_in(&server.url, "", folder.path(), "play");
