@@ -378,7 +378,7 @@ impl FrameState {
 use {
     crate::culling::Sphere,
     glam::Vec3,
-    visibility::{cull_mask, outside_view},
+    visibility::{EarlyVisibility, cull_mask, early_visibility},
 };
 
 #[test]
@@ -389,13 +389,38 @@ fn early_rejection_keeps_edge_cases_and_mixed_batches() {
         radius: 0.5,
     };
     let matrices = [5.0, 2.5, 0.0, -4.0].map(|x| Mat4::from_translation(Vec3::new(x, 0.0, 0.5)).to_cols_array());
-    let outside = |indices: &[u32]| outside_view(&matrices, indices, sphere, &frustum);
+    let outside = |indices: &[u32]| early_visibility(&matrices, indices, sphere, &frustum) == EarlyVisibility::Outside;
     assert!(outside(&[0, 3]));
     assert!(!outside(&[0, 1])); // Tangent.
     assert!(!outside(&[3, 0, 2])); // Last member overlaps.
     let mut shear = Mat4::from_translation(Vec3::new(3.0, 0.0, 0.5));
     shear.y_axis.x = 4.0;
-    assert!(!outside_view(&[shear.to_cols_array()], &[0], sphere, &frustum));
+    assert_ne!(
+        early_visibility(&[shear.to_cols_array()], &[0], sphere, &frustum),
+        EarlyVisibility::Outside
+    );
+}
+
+#[test]
+fn only_single_spheres_clear_of_every_edge_can_skip_gpu_culling() {
+    let mut f = Frustum::from_view_proj(&Mat4::IDENTITY);
+    let sphere = Sphere {
+        center: Vec3::new(0.25, 0.0, 0.5),
+        radius: 0.25,
+    };
+    let matrices = [0.0, 0.5, 0.50001, 1.0, 1.01].map(|x| Mat4::from_translation(Vec3::X * x).to_cols_array());
+    let classify = |indices: &[u32]| early_visibility(&matrices, indices, sphere, &f);
+    assert_eq!(classify(&[0]), EarlyVisibility::SingleInside);
+    assert_eq!(classify(&[0, 0]), EarlyVisibility::Uncertain);
+    for id in 1..=3 {
+        assert_eq!(classify(&[id]), EarlyVisibility::Uncertain);
+    }
+    assert_eq!(classify(&[4]), EarlyVisibility::Outside);
+    f.small.w = 1.0;
+    assert_eq!(
+        early_visibility(&matrices, &[0], sphere, &f),
+        EarlyVisibility::Uncertain
+    );
 }
 
 #[test]

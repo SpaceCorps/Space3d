@@ -347,7 +347,7 @@ fn draw_compaction_is_order_preserving() {
     }
 }
 
-/// Three distinct materials force three independent jobs. Turning the camera around
+/// Three distinct materials have independent visibility. Turning the camera around
 /// must bring the rear cube back immediately. Compare actual GPU pixels with CpuDirect.
 #[test]
 fn offscreen_sources_skip_gpu_jobs_and_reenter_after_a_turn() {
@@ -390,7 +390,8 @@ fn offscreen_sources_skip_gpu_jobs_and_reenter_after_a_turn() {
         }
         previous = Some(actual);
         let renderer = app.resources.expect::<Renderer>();
-        assert_eq!(renderer.frame.jobs.len(), 1);
+        assert_eq!(renderer.frame.draws.len(), 1);
+        assert_eq!(renderer.frame.jobs.len(), usize::from(best == DrawPath::GpuIndirect));
         assert_eq!(renderer.gpu_error_count(), 0);
     }
 
@@ -410,7 +411,13 @@ fn offscreen_sources_skip_gpu_jobs_and_reenter_after_a_turn() {
         set_path(&mut app, path);
         let actual = crate::render_to_image(&mut app).expect("GPU split screen");
         assert_eq!(differing_px(&reference, &actual), 0, "{path:?}");
-        assert_eq!(app.resources.expect::<Renderer>().frame.jobs.len(), 2, "{path:?}");
+        let frame = &app.resources.expect::<Renderer>().frame;
+        assert_eq!(frame.draws.len(), 2, "{path:?}");
+        assert_eq!(
+            frame.jobs.len(),
+            if path == DrawPath::GpuIndirect { 2 } else { 0 },
+            "{path:?}"
+        );
     }
 }
 
@@ -492,7 +499,13 @@ fn stream_offsets_survive_direct_fallback_and_repacking() {
             assert!(offset(b).is_some());
             assert!(f.draws.iter().any(|d| d.vb == VertexSource::Ecs
                 && d.vb_offset == u64::from(offset(b).unwrap())
-                && matches!(d.kind, DrawKind::Direct { instances: 32 })));
+                && matches!(
+                    d.kind,
+                    DrawKind::Direct {
+                        instances: 32,
+                        first: 0
+                    }
+                )));
         }
     }
 }

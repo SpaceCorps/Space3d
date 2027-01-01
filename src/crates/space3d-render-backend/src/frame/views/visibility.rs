@@ -8,22 +8,44 @@ use glam::Vec3;
 #[cfg(target_arch = "x86_64")]
 use glam::Vec4;
 
-/// Don't set up an indirect draw and compute job for a tiny ECS batch if every
-/// mesh is clearly outside this particular view. Large batches stay on the GPU.
-/// Test the full transformed sphere (including shear and an offset mesh origin).
-/// Ignore shadow size thresholds here and leave borderline cases to the shader.
-pub(super) fn outside_view(matrices: &[[f32; 16]], order: &[u32], sphere: Sphere, frustum: &Frustum) -> bool {
-    order.iter().all(|&index| {
+/// Early test of a tiny ECS batch. Reject only if every transformed sphere
+/// is clearly out. A single sphere safely inside can be drawn directly.
+/// Leave edge cases, size thresholds and mixed batches to the GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EarlyVisibility {
+    Outside,
+    SingleInside,
+    Uncertain,
+}
+
+pub(super) fn early_visibility(
+    matrices: &[[f32; 16]],
+    order: &[u32],
+    sphere: Sphere,
+    frustum: &Frustum,
+) -> EarlyVisibility {
+    for &index in order {
         let m = Mat4::from_cols_array(&matrices[index as usize]);
         let s = sphere.transformed(&m);
         let point = s.center.extend(1.0);
         // Include transform and plane magnitudes in the margin for large translated worlds.
         let scale = m.w_axis.abs().max_element() + s.center.abs().max_element() + s.radius + 1.0;
-        frustum.planes.iter().any(|plane| {
+        let mut inside = order.len() == 1 && frustum.small.w == 0.0;
+        let outside = frustum.planes.iter().any(|plane| {
             let margin = 32.0 * f32::EPSILON * (scale + plane.w.abs());
-            plane.dot(point) < -s.radius - margin
-        })
-    })
+            let distance = plane.dot(point);
+            inside &= distance > s.radius + margin;
+            distance < -s.radius - margin
+        });
+        if !outside {
+            return if inside {
+                EarlyVisibility::SingleInside
+            } else {
+                EarlyVisibility::Uncertain
+            };
+        }
+    }
+    EarlyVisibility::Outside
 }
 
 /// ECS batches at or above this many instances are frustum-tested on all rayon workers.

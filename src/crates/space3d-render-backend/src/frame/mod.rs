@@ -411,7 +411,7 @@ impl FrameState {
             // until they are drawn from it.
             f.ecs_needed.clear();
             for d in &f.draws {
-                if let (VertexSource::Ecs, DrawKind::Direct { instances }) = (d.vb, d.kind) {
+                if let (VertexSource::Ecs, DrawKind::Direct { instances, .. }) = (d.vb, d.kind) {
                     let start = d.vb_offset as usize;
                     f.ecs_needed.push(start..start + instances as usize * 64);
                 }

@@ -268,7 +268,7 @@ impl FrameState {
         let mut args = Vec::new();
         for cmd in &self.draws[self.depth_views[index].draws.clone()] {
             match cmd.kind {
-                DrawKind::Direct { instances } => total += instances as u64,
+                DrawKind::Direct { instances, .. } => total += instances as u64,
                 DrawKind::Indirect { args: a } => args.push(a..a + 1),
                 DrawKind::Multi { args_first, count } | DrawKind::MultiCount { args_first, count, .. } => {
                     args.push(args_first..args_first + count)
@@ -424,7 +424,9 @@ impl Renderer {
             }
             let indices = cmd.first_index..cmd.first_index + cmd.index_count;
             match cmd.kind {
-                DrawKind::Direct { instances } => pass.draw_indexed(indices, base_vertex, 0..instances),
+                DrawKind::Direct { instances, first } => {
+                    pass.draw_indexed(indices, base_vertex, first..first + instances)
+                }
                 DrawKind::Indirect { args } => pass.draw_indexed_indirect(f.args.get(), args as u64 * ARGS_SIZE),
                 DrawKind::Multi { args_first, count } => {
                     pass.multi_draw_indexed_indirect(f.args.get(), args_first as u64 * ARGS_SIZE, count)
