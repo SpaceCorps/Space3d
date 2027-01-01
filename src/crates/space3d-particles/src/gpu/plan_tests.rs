@@ -193,3 +193,133 @@ fn particle_plan_cpu() {
         );
     }
 }
+
+fn render_pose(poses: &mut [(Vec3, Quat)], frame: usize) {
+    for (i, (p, q)) in poses.iter_mut().enumerate() {
+        p.x = (i as f32 - 40.) * (frame as f32 + 1.) * 0.125;
+        p.y = if frame.is_multiple_of(2) { -125.0 } else { 350.0 };
+        *q = Quat::from_rotation_y((i + frame) as f32 * 0.1);
+    }
+}
+
+#[test]
+fn between_ticks_matches_full_plan_for_every_pose_and_texture_change() {
+    let Some(renderer) = super::tests::device() else { return };
+    let mut full = GpuSim::new(renderer.device(), 1);
+    let mut cached = GpuSim::new(renderer.device(), 1);
+    for sim in [&mut full, &mut cached] {
+        sim.entry_cap = 128;
+        sim.words.resize(sim.entry_cap * ENTRY_WORDS, [0xdead_beef; 4]);
+    }
+    let mut rt = fleet(25);
+    let (mut poses, mut a, mut b) = (Vec::new(), Vec::new(), Vec::new());
+    for tick in 1..=12 {
+        move_emitters(&mut rt, tick, &mut poses);
+        rt.instances[2].hidden = tick % 3 == 0;
+        rt.instances[5].scale = 0.5 + tick as f32;
+        for f in 0..15 {
+            // Different histories and visibility even with identical tick and entry counts.
+            if f == 3 {
+                rt = fleet(25);
+                move_emitters(&mut rt, tick, &mut poses);
+                rt.instances[6].hidden = true;
+            }
+            render_pose(&mut poses, f);
+            let input = GpuInput {
+                poses: if f == 12 { &poses[..3] } else { &poses },
+                dt: if f == 4 { 0.0 } else { DT },
+                extrapolate: f as f32 * 0.001,
+                max_catchup: 4,
+                carry: None,
+            };
+            let ready = |e: &Entry| {
+                if (6..=7).contains(&f) && e.layer == 2 {
+                    return None;
+                }
+                let mut l = layer(e)?;
+                if f == 9 {
+                    l.extent *= 2.;
+                    l.batched = false;
+                }
+                if f >= 13 {
+                    l.id = 0;
+                    l.batched = true;
+                }
+                Some(l)
+            };
+            if f == 3 {
+                assert!(!cached.tick_plan.owns(&rt));
+            }
+            a.clear();
+            b.clear();
+            full.plan(&rt, &ready, &input, &mut a);
+            cached.plan_frame(&mut rt, &ready, &input, &mut b);
+            assert!(cached.tick_plan.owns(&rt));
+            assert_eq!(a, b, "tick {tick} frame {f}");
+            assert_eq!(full.words, cached.words, "tick {tick} frame {f}");
+            assert_eq!(full.records_at, cached.records_at);
+            assert_eq!(full.blocks, cached.blocks);
+            assert_eq!(full.groups, cached.groups);
+            assert_eq!(full.records, cached.records);
+        }
+    }
+}
+
+#[test]
+#[ignore = "CPU draw planning across simulation ticks, run optimized"]
+fn particle_render_plan_cpu() {
+    let Some(renderer) = super::tests::device() else { return };
+    // Mode 0 forces a full plan, mode 1 reuses only within one simulation tick.
+    // Report emitter count, frames per tick, mode and mean/p50/p95/p99 in ns.
+    let mut full = GpuSim::new(renderer.device(), 1);
+    let mut cached = GpuSim::new(renderer.device(), 1);
+    let (mut poses, mut a, mut b) = (Vec::new(), Vec::new(), Vec::new());
+    for n in [32, 180, 535] {
+        let mut rt = fleet(n);
+        for cadence in [1, 4, 8] {
+            let mut times = [Vec::new(), Vec::new()];
+            for frame in 0..1080 {
+                if frame % cadence == 0 {
+                    let tick = rt.tick + 1;
+                    move_emitters(&mut rt, tick, &mut poses);
+                    rt.instances[frame % n].hidden = tick % 7 == 0;
+                }
+                render_pose(&mut poses, frame);
+                let input = GpuInput {
+                    poses: &poses,
+                    dt: DT,
+                    extrapolate: 0.0,
+                    max_catchup: 4,
+                    carry: None,
+                };
+                for mode in [frame % 2, 1 - frame % 2] {
+                    let start = std::time::Instant::now();
+                    if mode == 0 {
+                        a.clear();
+                        full.plan(&rt, &layer, &input, &mut a);
+                        std::hint::black_box((&full.words, &a));
+                    } else {
+                        b.clear();
+                        cached.plan_frame(&mut rt, &layer, &input, &mut b);
+                        std::hint::black_box((&cached.words, &b));
+                    }
+                    if frame >= 80 {
+                        times[mode].push(start.elapsed().as_nanos());
+                    }
+                }
+                assert_eq!(a, b);
+                assert_eq!(full.words, cached.words);
+            }
+            for (i, t) in times.iter_mut().enumerate() {
+                t.sort_unstable();
+                eprintln!(
+                    "plan {n} {cadence} {i} {} {} {} {}",
+                    t.iter().sum::<u128>() / t.len() as u128,
+                    t[499],
+                    t[949],
+                    t[989]
+                );
+            }
+        }
+    }
+}

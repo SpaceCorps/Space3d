@@ -35,7 +35,7 @@ fn v3(v: Vec3, w: f32) -> Word {
 }
 
 /// Refresh the static prefix and return the range of words that may need uploading.
-/// Jobs are rebuilt separately every frame, including on frames between simulation ticks.
+/// The job suffix is managed separately by the draw planner.
 pub(crate) fn sync_entries(rt: &Runtime, previous: Option<u64>, words: &mut [Word]) -> std::ops::Range<usize> {
     debug_assert_eq!(rt.entries.len(), rt.entry_versions.len());
     debug_assert!(rt.entries.len() * ENTRY_WORDS <= words.len());

@@ -23,6 +23,7 @@
 //! the CPU backend's (`tests/parity.rs`); positions agree within float rounding. Output
 //! positions come from sums of integers, never from the order of atomics.
 
+mod cached;
 mod readback;
 mod uploads;
 use crate::order::DrawOrder;
@@ -189,6 +190,7 @@ pub(crate) struct GpuSim {
     keep: Vec<u32>,
     order: DrawOrder,
     paths: FramePaths,
+    tick_plan: cached::TickPlan,
     group_words: Vec<Word>,
     frame_params: Option<GpuFrame>,
     pub readback: readback::AliveReadback,
@@ -322,6 +324,7 @@ impl GpuSim {
             keep: Vec::new(),
             order: DrawOrder::default(),
             paths: FramePaths::default(),
+            tick_plan: cached::TickPlan::default(),
             group_words: Vec::new(),
             frame_params: None,
             readback: readback::AliveReadback::default(),
@@ -342,6 +345,7 @@ impl GpuSim {
             + self.tick_bytes.capacity()
             + self.keep.capacity()
             + self.paths.capacity()
+            + self.tick_plan.capacity()
             + self.order.capacity()
             + self.group_words.capacity()
             + self.reset_words.capacity()
@@ -385,13 +389,17 @@ impl GpuSim {
         input: &GpuInput<'_>,
         items: &mut Vec<PackItem>,
     ) {
-        // Check membership every frame. Only ordering is reusable: positions,
-        // bounds, tails, tint and draw groups are always rebuilt below.
+        let cache = &mut self.tick_plan;
+        cache.layers.clear();
+        cache.jobs.clear();
+        cache.mixed = false;
         let keys = self.order.update(rt.entries.iter().enumerate().filter_map(|(i, e)| {
             if !rt.may_be_alive(e, input.dt) || rt.instances[e.instance as usize].hidden {
                 return None;
             }
-            layer_of(e).map(|l| (l.id, e.serial, i as u32))
+            let layer = layer_of(e);
+            cache.layers.push((i as u32, layer));
+            layer.map(|l| (l.id, e.serial, i as u32))
         }));
         let jobs_at = self.entry_cap * ENTRY_WORDS;
         self.paths.begin();
@@ -432,7 +440,10 @@ impl GpuSim {
                     .extend(tables::job_words(ei, tail, records, g, tint, pose, scale));
                 records += cap.div_ceil(LANES);
                 out += cap;
-                let (lo, hi) = rt.entry_bounds(&mut self.paths, e, pose.0, layer.extent, scale);
+                let (lo, hi, radius) = rt.entry_bounds(&mut self.paths, e, pose.0, layer.extent, scale);
+                // Mixed simulation spaces in one draw require a full reduction.
+                cache.mixed |= e.sim.local != e0.sim.local;
+                cache.jobs.push((e.instance, e.sim.local.then_some(radius)));
                 min = min.min(lo);
                 max = max.max(hi);
             }
@@ -516,23 +527,29 @@ impl GpuSim {
             self.entry_cap = n_entries.max(64).next_power_of_two();
         }
         let jobs_at = self.entry_cap * ENTRY_WORDS;
-        let previous =
-            if jobs_at == jobs_at_before && input.carry.is_none() && self.entries_version == rt.last_table_version {
-                self.entries_version
-            } else {
-                None
-            };
+        let previous = if jobs_at == jobs_at_before
+            && input.carry.is_none()
+            && self.tick_plan.owns(rt)
+            && self.entries_version == rt.last_table_version
+        {
+            self.entries_version
+        } else {
+            None
+        };
         let dirty = {
             let _span = tracing::trace_span!("system", name = "particles.prepare.entries").entered();
-            self.words.resize(jobs_at, [0; 4]);
-            tables::sync_entries(rt, previous, &mut self.words)
+            // Preserve the job suffix until we know whether this tick's plan still applies.
+            if self.words.len() < jobs_at {
+                self.words.resize(jobs_at, [0; 4]);
+            }
+            tables::sync_entries(rt, previous, &mut self.words[..jobs_at])
         };
         self.entries_version = Some(rt.entries_version);
         rt.last_table_version = self.entries_version;
         items.clear();
         {
             let _span = tracing::trace_span!("system", name = "particles.prepare.jobs").entered();
-            self.plan(rt, layer_of, input, items);
+            self.plan_frame(rt, layer_of, input, items);
         }
 
         let rebind = self.ensure_buffers(ctx, rt, items, &mut stats);

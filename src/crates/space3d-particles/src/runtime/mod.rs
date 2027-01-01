@@ -199,6 +199,8 @@ pub(crate) struct Runtime {
     pub entry_versions: Vec<u64>,
     /// A replacement runtime can have the same revision but has never supplied this table.
     pub last_table_version: Option<u64>,
+    /// Allocated once on first GPU draw. A replacement runtime may have the same tick.
+    pub draw_identity: Option<std::sync::Arc<()>>,
     /// Pool budget for the resolved backend (set by the tick system; `None`:
     /// `ParticleSettings::max_particles_cpu`).
     pub budget: Option<u32>,
@@ -753,7 +755,7 @@ impl Runtime {
         }
     }
 
-    /// Conservative culling box. Several world layers of an emitter use the same path,
+    /// Conservative culling box and its expansion radius. Several world layers of an emitter use the same path,
     /// but each has its own reach, size and draw scale. Local layers follow the render pose.
     #[inline]
     pub fn entry_bounds(
@@ -763,7 +765,7 @@ impl Runtime {
         pose: Vec3,
         sprite: f32,
         draw_scale: f32,
-    ) -> (Vec3, Vec3) {
+    ) -> (Vec3, Vec3, f32) {
         let i = e.instance as usize;
         let inst = &self.instances[i];
         let (lo, hi, speed) = if e.sim.local {
@@ -775,7 +777,7 @@ impl Runtime {
         let s = &e.sim;
         let size = s.size.0.abs().max(s.size.1.abs()) * draw_scale.abs() * sprite;
         let r = Vec3::splat(s.reach(inst.scale, speed) + size);
-        (lo - r, hi + r)
+        (lo - r, hi + r, r.x)
     }
 
     /// The render-time bridge of world-space layer instance `e`, whose emitter moved after the
