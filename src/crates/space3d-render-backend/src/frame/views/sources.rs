@@ -280,8 +280,8 @@ impl FrameState {
                         dst_word: (region / 4) as u32,
                         draw,
                         wg_start: 0,
-                        // Set once the view's frustum slot is known (below).
-                        view: 0,
+                        // All jobs of this view share the next frustum slot.
+                        view: f.cull_planes.len() as u32,
                         pad: 0,
                     },
                 ));
@@ -462,11 +462,7 @@ impl FrameState {
                 }
                 planes[6] = frustum.small.to_array();
             }
-            let slot = f.cull_planes.len() as u32;
             f.cull_planes.push(planes);
-            for (_, job) in &mut f.jobs[jobs_start..] {
-                job.view = slot;
-            }
         }
         opaque_end.unwrap_or(f.draws.len())
     }
