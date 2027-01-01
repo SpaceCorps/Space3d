@@ -2,7 +2,7 @@
 //! each running copy of a game holds.
 
 use crate::{Address, Trouble, clean_name};
-use space3d_db::{Db, KvStore};
+use space3d_db::{Db, DbConfig, KvStore};
 use space3d_replication::services::DeviceCredentials;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -39,7 +39,11 @@ impl Device {
         let db = if cfg!(target_arch = "wasm32") {
             Db::open("online.db")
         } else if let Some(folder) = &folder {
-            Db::open(folder.join("online.db"))
+            // Other copies of the game share the file. One that was held too long is tried again at the next sign-in.
+            Db::open_with(DbConfig {
+                reopen_when_busy: true,
+                ..DbConfig::new(folder.join("online.db"))
+            })
         } else {
             tracing::warn!("there is no folder to keep the account in: it lasts this run");
             Db::open_in_memory()

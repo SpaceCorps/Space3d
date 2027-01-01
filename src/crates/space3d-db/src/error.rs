@@ -19,8 +19,8 @@ pub enum DbError {
         /// Human readable message.
         message: String,
     },
-    /// The database could not be opened: the job fails with this, and so does every later one, unless the database was
-    /// only busy. Then the next job tries to open it again.
+    /// The database could not be opened: every job fails with this, unless
+    /// [`DbConfig::reopen_when_busy`](crate::DbConfig::reopen_when_busy) has it opened again.
     #[error("failed to open database: {0}")]
     Open(String),
     /// A migration's `up_sql` failed (the migration was rolled back).
@@ -58,6 +58,13 @@ impl DbError {
     /// Convenience constructor for [`DbError::Other`].
     pub fn other(msg: impl Display) -> Self {
         Self::Other(msg.to_string())
+    }
+
+    /// `true` if a statement failed because another connection holds the database (`SQLITE_BUSY`), so that it may
+    /// succeed later. An [`DbError::Open`] is never this, whatever kept the database from opening.
+    pub fn is_busy(&self) -> bool {
+        // SQLITE_BUSY = 5; extended codes keep the primary code in the low byte.
+        matches!(self, DbError::Sqlite { code: Some(c), .. } if c & 0xff == 5)
     }
 
     /// `true` if this is a SQLite constraint violation (unique, foreign key, check, ...).

@@ -162,13 +162,33 @@ fn a_database_that_cannot_be_opened_is_an_error() {
     );
 }
 
-/// Holds the database at `path`, as another copy of the game does while it sets it up or closes it, until it commits
-/// or is dropped.
+/// Holds the database at `path` for writing, as another copy of the game does while it sets it up or writes to it,
+/// until it commits or is dropped. SQLite refuses to set a connection up then at once, without its busy handler, so
+/// that only the clock of `space3d-db` says how long that is tried. A write of a connection that is set up waits in
+/// the busy handler first.
 fn hold(path: &Path) -> rusqlite::Connection {
     let holder = rusqlite::Connection::open(path).unwrap();
     // A table first, so that the COMMIT has nothing to write.
-    holder.execute_batch("CREATE TABLE holder(x); BEGIN EXCLUSIVE").unwrap();
+    holder.execute_batch("CREATE TABLE holder(x); BEGIN IMMEDIATE").unwrap();
     holder
+}
+
+/// The store at `path` with a busy timeout of `millis`.
+fn store_at(path: &Path, millis: u64, reopen_when_busy: bool) -> Db {
+    Db::open_with(DbConfig {
+        busy_timeout: Duration::from_millis(millis),
+        reopen_when_busy,
+        ..DbConfig::new(path)
+    })
+}
+
+/// Closes the file of `db`, so that its folder can be removed: dropping a `Db` does not wait for its worker.
+fn close(db: Db) {
+    let closed = db.with_connection(|connection| {
+        *connection = rusqlite::Connection::open_in_memory()?;
+        Ok(())
+    });
+    closed.block().expect("an answer").unwrap();
 }
 
 #[test]
@@ -176,32 +196,62 @@ fn a_store_that_is_held_longer_than_the_busy_timeout_is_waited_for() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("online.db");
     let holder = hold(&path);
-    let db = Db::open_with(DbConfig {
-        busy_timeout: Duration::from_millis(250),
-        ..DbConfig::new(&path)
-    });
+    let db = store_at(&path, 1_000, false);
     let kept = db.kv("test").set("kept", &1);
-    // Four busy timeouts, as when the disk is slow for the one that holds it.
-    std::thread::sleep(Duration::from_secs(1));
+    // Two busy timeouts, as when the disk is slow for the one that holds it.
+    std::thread::sleep(Duration::from_secs(2));
     holder.execute_batch("COMMIT").unwrap();
     kept.block().expect("an answer").unwrap();
+    close(db);
 }
 
 #[test]
-fn a_store_that_was_busy_is_opened_by_the_next_call() {
+fn a_store_that_was_busy_is_opened_by_a_later_call() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("online.db");
     let holder = hold(&path);
-    let db = Db::open_with(DbConfig {
-        busy_timeout: Duration::from_millis(10),
-        ..DbConfig::new(&path)
-    });
+    let db = store_at(&path, 500, true);
     let store = db.kv("test");
-    // Held for as long as the call takes, so the store cannot be opened for it.
-    let refused = store.set("kept", &1).block().expect("an answer");
+    // Held for as long as the first try to open takes.
+    let mut waiting = [1, 2, 3].map(|number| store.set("kept", &number)).into_iter();
+    let mut answer = || waiting.next().unwrap().block().expect("an answer");
+    let first = answer();
+    assert!(matches!(first, Err(DbError::Open(_))), "{first:?}");
+    drop(holder);
+    // The calls that waited for the same try get what it brought: they do not each try, and wait, for themselves.
+    for next in [answer(), answer()] {
+        assert!(matches!(next, Err(DbError::Open(_))), "{next:?}");
+    }
+    store.set("kept", &4).block().expect("an answer").unwrap();
+    close(db);
+}
+
+#[test]
+fn a_store_that_was_busy_stays_closed_unless_it_is_to_be_opened_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let holder = hold(&path);
+    let db = store_at(&path, 10, false);
+    let set = || db.kv("test").set("kept", &1).block().expect("an answer");
+    let refused = set();
     assert!(matches!(refused, Err(DbError::Open(_))), "{refused:?}");
     drop(holder);
-    store.set("kept", &1).block().expect("an answer").unwrap();
+    let still = set();
+    assert!(matches!(still, Err(DbError::Open(_))), "{still:?}");
+}
+
+#[test]
+fn a_store_that_failed_for_another_reason_is_not_opened_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    std::fs::create_dir(&path).unwrap();
+    let db = store_at(&path, 10, true);
+    let set = || db.kv("test").set("kept", &1).block().expect("an answer");
+    let refused = set();
+    assert!(matches!(refused, Err(DbError::Open(_))), "{refused:?}");
+    std::fs::remove_dir(&path).unwrap();
+    let still = set();
+    assert!(matches!(still, Err(DbError::Open(_))), "{still:?}");
 }
 
 #[test]

@@ -19,23 +19,27 @@ const SETUP_TIMEOUTS: u32 = 6;
 
 /// Owns the sending side of the job queue; the thread owns the connection.
 pub(crate) struct Worker {
-    tx: mpsc::Sender<Job>,
+    /// Each job with the time it was queued.
+    tx: mpsc::Sender<(Instant, Job)>,
     /// Jobs submitted and not finished yet.
     depth: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Worker {
     pub(crate) fn spawn(config: &DbConfig) -> Self {
-        let (tx, rx) = mpsc::channel::<Job>();
+        let (tx, rx) = mpsc::channel::<(Instant, Job)>();
         let config = config.clone();
         std::thread::Builder::new()
             .name("space3d-db".into())
             .spawn(move || {
                 let mut conn = open_or_log(&config);
-                while let Ok(job) = rx.recv() {
-                    // A database that was only busy is free again sooner or later: the next job opens it again.
-                    if matches!(&conn, Err(e) if is_busy(e)) {
+                let mut tried = Instant::now();
+                while let Ok((queued, job)) = rx.recv() {
+                    // A job that waited for the last try to open gets what that brought, so that the jobs of a queue
+                    // do not each wait as long again. One queued after it tries anew, where that is asked for.
+                    if config.reopen_when_busy && queued > tried && matches!(&conn, Err(e) if e.is_busy()) {
                         conn = open_or_log(&config);
+                        tried = Instant::now();
                     }
                     job(&mut conn);
                 }
@@ -82,7 +86,7 @@ impl Worker {
             let _ = otx.send(result);
         });
         // If the worker is gone the job (and `otx`) is dropped: the receiver reports WorkerGone.
-        let _ = self.tx.send(job);
+        let _ = self.tx.send((Instant::now(), job));
         orx
     }
 }
@@ -132,11 +136,6 @@ fn open_or_log(config: &DbConfig) -> Result<Connection> {
     })
 }
 
-/// SQLITE_BUSY (5), in its extended forms too: another connection holds the database.
-fn is_busy(error: &DbError) -> bool {
-    matches!(error, DbError::Sqlite { code: Some(code), .. } if code & 0xff == 5)
-}
-
 fn open(config: &DbConfig) -> Result<Connection> {
     let conn = if config.is_in_memory() {
         Connection::open_in_memory()?
@@ -154,7 +153,7 @@ fn open(config: &DbConfig) -> Result<Connection> {
     let until = Instant::now() + config.busy_timeout * SETUP_TIMEOUTS;
     loop {
         match set_up(&conn, config) {
-            Err(e) if is_busy(&e) && Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) if e.is_busy() && Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
             result => return result.map(|()| conn),
         }
     }
