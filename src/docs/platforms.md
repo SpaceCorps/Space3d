@@ -1,4 +1,25 @@
-# Platforms
+# Build a Rust game for desktop, web and mobile
+
+## Try one scene on desktop and in a browser
+
+With the [CLI installed](https://space3d.dev/downloads/), start with a small 3D scene.
+Run the native build first, close its window, then serve the same game locally.
+
+```sh
+space3d new arena --template 3d
+cd arena
+space3d doctor
+space3d run
+space3d serve
+```
+
+Open `http://localhost:8080` on the same machine. If WebGPU is unavailable,
+the browser build tries WebGL2. Check the same camera view and controls on
+both paths. A lower render scale on WebGL2 is expected. For a second check,
+run the WebGL2 showcase stories on desktop. They simulate reduced graphics
+features, so also try a real WebGL2 browser before shipping.
+
+## How the targets share game logic
 
 One `build(app: &mut App)` function runs everywhere; `space3d::main!(build)` generates the
 platform entry points:

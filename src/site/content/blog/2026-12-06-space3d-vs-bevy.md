@@ -1,7 +1,8 @@
 ---
-title: Space3d vs Bevy: Two Rust ECS Game Engines Compared (2026)
-description: Space3d and Bevy are both Rust game engines built on an ECS and wgpu. How they differ in maturity, rendering, editor, testing, web and mobile support.
+title: Is Bevy good for 3D games? Bevy vs Space3d in Rust
+description: Compare Bevy and Space3d for a first Rust 3D game. Try the same scene in each engine and check lighting, input replay and headless tests.
 date: 2026-12-06
+updated: 2027-01-01
 slug: space3d-vs-bevy-rust-game-engine-comparison
 tags: [comparison, rust, bevy, engines]
 image: /img/blog/2026-12-06-ray-tracing.webp
@@ -10,7 +11,11 @@ image_height: 720
 alt: A rain-wet street with neon signs and glossy spheres rendered by the Space3d rt_effects example with hardware ray-traced reflections, shadows and ambient occlusion
 ---
 
-Space3d and [Bevy](https://bevy.org) are the two Rust game engines that people most often put side by side, because on paper they look alike: both are code-first, both organise a game as entities and components, and both draw through [wgpu](https://wgpu.rs). In practice they make different bets. Bevy is a large community project that builds its own ECS and is working toward an editor; Space3d is a small engine built around a deterministic fixed tick, a built-in test harness and an AI-assisted workflow. This article compares the two as of December 2026, using Bevy 0.20 and Space3d's `main` branch, and says plainly where Bevy is ahead.
+Yes. [Bevy](https://bevy.org) is a good choice for a 3D game if you want to work in Rust, compose systems in code and draw on a large plugin community. For a small team, the useful test is whether you can reproduce a player’s bug on another machine. Space3d bundles fixed-tick input replay and screenshot testing. With Bevy, choose the testing tools that fit your own schedule and renderer.
+
+Try the same small scene in both. Load one model, give it a light and a camera, then move it with a recorded input. Check its position after 30 ticks and capture the next frame. Compare setup time and the work needed to diagnose a missing shadow. Start with [Bevy’s examples](https://bevy.org/examples/) and [Space3d’s headless tests](/docs/testing/).
+
+On paper the engines look alike: both are code-first, both organise a game as entities and components, and both draw through [wgpu](https://wgpu.rs). In practice they make different bets. Bevy is a large community project that builds its own ECS and is working toward an editor; Space3d is a small engine built around a deterministic fixed tick, a built-in test harness and an AI-assisted workflow. This comparison uses Bevy 0.20 and the Space3d 0.5 release line.
 
 The picture above is Space3d's `rt_effects` example with its opt-in hardware ray tracing. Bevy has its own ray-traced renderer, Solari, which the [Bevy 0.20 release post](https://bevy.org/news/bevy-0-20/) shows with the Zorah scene.
 
@@ -18,7 +23,7 @@ The picture above is Space3d's `rt_effects` example with its opt-in hardware ray
 
 | | Space3d | Bevy |
 |---|---|---|
-| Latest version | `0.1.0` on `main`, built from source | [0.20.1](https://crates.io/crates/bevy) (October 2026) |
+| Versions compared | [0.5.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.5.0) | [0.20.1](https://crates.io/crates/bevy) (October 2026) |
 | License | Apache-2.0 | MIT or Apache-2.0 |
 | Language | Rust (edition 2024, Rust 1.98) | Rust (MSRV 1.97 for 0.20) |
 | ECS | [hecs](https://crates.io/crates/hecs), systems on fixed stages | Bevy's own `bevy_ecs`, parallel scheduler |
@@ -34,7 +39,7 @@ Bevy's numbers come from its [0.20 release post](https://bevy.org/news/bevy-0-20
 
 This is where Bevy wins clearly. Bevy has shipped a breaking release roughly every three months since 2020, its 0.19 release in June 2026 had 261 contributors and 1,185 pull requests, and there are commercial games built with it, such as the life sim *Fields of Aaru* that heads the [0.19 post](https://bevy.org/news/bevy-0-19/). It has a large plugin ecosystem listed on [Bevy Assets](https://bevy.org/assets/), a Discord, and books and tutorials written by people outside the project.
 
-Space3d published its source in November 2026. It is at version 0.1.0, there are no prebuilt binaries yet, and the `space3d` CLI is installed with `cargo install --git`. Its ecosystem is the engine's own crates. If you need a community that has already solved your problem, Bevy is the safer choice today.
+Space3d published its source in November 2026. The [download page](/downloads/) lists the current installation options. Pin the [0.5.0 release](https://github.com/SpaceCorps/Space3d/releases/tag/v0.5.0) to reproduce this comparison. Its ecosystem is the engine's own crates. If you need a community that has already solved your problem, Bevy is the safer choice today.
 
 ## How do they differ in architecture?
 
