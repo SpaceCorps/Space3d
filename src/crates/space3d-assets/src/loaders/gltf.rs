@@ -116,10 +116,14 @@ fn fan_to_list(idx: &[u32]) -> Vec<u32> {
 /// Decode a glTF/GLB document. External buffers/images must already be present in `ctx`
 /// (the asset server takes care of that); missing images are replaced by a checker.
 pub fn load_gltf(bytes: &[u8], ctx: &LoadContext, load_images: bool) -> Result<ModelData, AssetError> {
-    let path = ctx.path();
-    let gltf = Gltf::from_slice(bytes).map_err(|e| AssetError::decode(path, e))?;
-    let doc = &gltf.document;
+    let gltf = Gltf::from_slice(bytes).map_err(|e| AssetError::decode(ctx.path(), e))?;
+    let buffers = decode_buffers(&gltf, ctx)?;
+    decode_static(&gltf, &buffers, ctx, load_images)
+}
 
+pub(crate) fn decode_buffers<'a>(gltf: &'a Gltf, ctx: &'a LoadContext) -> Result<Vec<Cow<'a, [u8]>>, AssetError> {
+    let path = ctx.path();
+    let doc = &gltf.document;
     let mut buffers: Vec<Cow<[u8]>> = Vec::new();
     for b in doc.buffers() {
         let data = match b.source() {
@@ -141,6 +145,17 @@ pub fn load_gltf(bytes: &[u8], ctx: &LoadContext, load_images: bool) -> Result<M
         buffers.push(data);
     }
 
+    Ok(buffers)
+}
+
+pub(crate) fn decode_static(
+    gltf: &Gltf,
+    buffers: &[Cow<'_, [u8]>],
+    ctx: &LoadContext,
+    load_images: bool,
+) -> Result<ModelData, AssetError> {
+    let path = ctx.path();
+    let doc = &gltf.document;
     let images: Vec<ImageData> = if load_images {
         let sources: Vec<ImageSource> = doc
             .images()
