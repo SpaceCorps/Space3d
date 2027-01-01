@@ -11,6 +11,27 @@ cpSync(join(root, "integrations/claude-code/AGENTS.template.md"), join(pub, "cla
 cpSync(join(root, "integrations/claude-code/skills/space3d-game/SKILL.md"), join(pub, "claude/SKILL.md"));
 cpSync(join(root, "site/content/SETUP.md"), join(pub, "claude/SETUP.md"));
 
+// Keep the site's search and copyable commands on the CLI's actual catalog revision.
+const catalog = readFileSync(join(root, "crates/space3d-cli/src/commands/assets/catalog.tsv"), "utf8");
+const evidence = [];
+const assets = [];
+let source;
+for (const line of catalog.trimEnd().split(/\r?\n/)) {
+  const fields = line.split("\t");
+  const [id, author, , path] = fields;
+  if (id.startsWith("@")) {
+    const [, repo, revision, licence] = fields;
+    source = `https://github.com/${repo}/blob/${revision}/${licence}`;
+    continue;
+  }
+  if (!/^[a-z0-9-]+$/.test(id) || !source) throw new Error(`Invalid asset ID: ${id}`);
+  // Khronos publishes separate licence evidence for each model, preserving its original case.
+  const link = source.replace("{model}", path.split("/")[1]);
+  if (!evidence.includes(link)) evidence.push(link);
+  assets.push([id, author, path.split(".").pop(), evidence.indexOf(link)]);
+}
+writeFileSync(join(pub, "asset-index.json"), JSON.stringify({ assets, evidence }));
+
 const docs = readdirSync(join(root, "docs")).filter((f) => f.endsWith(".md")).sort();
 // The setup text first: an agent that reads only the start of the file learns how to begin.
 const body = [readFileSync(join(root, "site/content/SETUP.md"), "utf8"), readFileSync(join(root, "..", "README.md"), "utf8")]

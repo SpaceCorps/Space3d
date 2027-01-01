@@ -1,6 +1,7 @@
 node_modules
 dist
 public/llms-full.txt
+public/asset-index.json
 public/claude
 public/play
 docs

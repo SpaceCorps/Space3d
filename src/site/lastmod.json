@@ -1,6 +1,6 @@
 {
  "/": {
-  "hash": "c1a9be278138956b",
+  "hash": "2cc6e6ad790eb8b4",
   "date": "2027-01-01"
  },
  "/about/": {
@@ -12,28 +12,52 @@
   "date": "2026-12-28"
  },
  "/blog/": {
-  "hash": "a1fae30018ef4c8c",
-  "date": "2026-12-14"
+  "hash": "bb6c83a976c69bcb",
+  "date": "2027-01-01"
  },
  "/blog/page/2/": {
-  "hash": "50a1240eebc14187",
-  "date": "2026-12-14"
+  "hash": "b5bae8128783cd16",
+  "date": "2027-01-01"
  },
  "/blog/page/3/": {
-  "hash": "8d14a9cdddcccd3d",
-  "date": "2026-12-14"
+  "hash": "6d48510e16a600a2",
+  "date": "2027-01-01"
  },
  "/blog/page/4/": {
-  "hash": "809430f2b31655f1",
-  "date": "2026-12-14"
+  "hash": "830630c810633f83",
+  "date": "2027-01-01"
  },
  "/blog/page/5/": {
-  "hash": "c85b91436888878c",
-  "date": "2026-12-14"
+  "hash": "a114f03ed808ef4b",
+  "date": "2027-01-01"
+ },
+ "/blog/page/6/": {
+  "hash": "178cd83305d2c9a0",
+  "date": "2027-01-01"
+ },
+ "/blog/page/7/": {
+  "hash": "7e1ea22d445ec08f",
+  "date": "2027-01-01"
+ },
+ "/blog/page/8/": {
+  "hash": "c883e852770cfd8d",
+  "date": "2027-01-01"
+ },
+ "/blog/page/9/": {
+  "hash": "0937f0fdcb6e3b55",
+  "date": "2027-01-01"
  },
  "/blog/tag/agents/": {
   "hash": "2aa0195cdc6383af",
   "date": "2026-12-14"
+ },
+ "/blog/tag/animation/": {
+  "hash": "6bffd1f8b40adbea",
+  "date": "2027-01-01"
+ },
+ "/blog/tag/assets/": {
+  "hash": "03bcd3bcc0178a6d",
+  "date": "2027-01-01"
  },
  "/blog/tag/claude-code/": {
   "hash": "f3ed22e96577c999",
@@ -107,6 +131,10 @@
   "hash": "ef021d259cc96406",
   "date": "2026-12-14"
  },
+ "/blog/tag/tutorial/": {
+  "hash": "2061ee161c6b6d22",
+  "date": "2027-01-01"
+ },
  "/blog/tag/wasm/": {
   "hash": "5ac92c8d4330c53a",
   "date": "2026-12-14"
@@ -120,12 +148,12 @@
   "date": "2026-12-14"
  },
  "/claude-code.html": {
-  "hash": "37c5bb4c500b3729",
-  "date": "2026-12-26"
+  "hash": "14170ec79ad677c9",
+  "date": "2027-01-01"
  },
  "/cli/": {
-  "hash": "27d4ee32cc345fa6",
-  "date": "2026-12-28"
+  "hash": "0b9cb24c11daa7cc",
+  "date": "2027-01-01"
  },
  "/contact/": {
   "hash": "e22b2eca6cafc193",

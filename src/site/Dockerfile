@@ -23,6 +23,7 @@ RUN corepack enable
 WORKDIR /repo
 COPY README.md ./
 COPY src/docs ./src/docs
+COPY src/crates/space3d-cli/src/commands/assets/catalog.tsv ./src/crates/space3d-cli/src/commands/assets/catalog.tsv
 COPY src/integrations ./src/integrations
 COPY src/site ./src/site
 COPY --from=wasm /repo/src/site/public/play ./src/site/public/play
