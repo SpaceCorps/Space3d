@@ -48,7 +48,7 @@ git --version
 <li class="rv"><h3>Install the CLI</h3><p>Builds the <code>space3d</code> tool from source. This takes a few minutes the first time.</p><pre><code>cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli
 space3d --version</code></pre></li>
 <li class="rv"><h3>Check the machine</h3><p>Lists what is installed for each platform (desktop, web, Android, iOS) and prints the exact command for anything missing, such as the wasm target.</p><pre><code>space3d doctor</code></pre></li>
-<li class="rv"><h3>Install the plugin (optional)</h3><p>Adds the <code>space3d-game</code> skill: scaffold, the edit → test → screenshot loop, and the engine's hard rules (fixed tick, never block the frame, wasm-clean). The <code>AGENTS.md</code> in step 5 carries the same rules without it.</p><pre><code>/plugin marketplace add SpaceCorps/Space3d
+<li class="rv"><h3>Install the plugin (optional)</h3><p>The <code>space3d-game</code> skill shows Claude how to find <a href="/#catalog">models and sounds</a>, check licence evidence, verify imports and review screenshot differences. Step 5 includes the project rules you can use without the plugin.</p><pre><code>/plugin marketplace add SpaceCorps/Space3d
 /plugin install space3d@space3d</code></pre></li>
 <li class="rv"><h3>Scaffold a game</h3><p>Templates: <code>basic</code>, <code>3d</code>, <code>multiplayer</code>. Then give Claude the rules: <a href="/claude/AGENTS.md">the template</a> · <a href="/claude/SKILL.md">the skill</a>.</p><pre><code>space3d new asteroids --template 3d
 cd asteroids
