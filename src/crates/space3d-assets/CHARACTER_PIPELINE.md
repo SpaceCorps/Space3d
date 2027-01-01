@@ -164,6 +164,32 @@ it is not a screenshot of a human or an assertion of AAA quality.
    strategies, with an explicit CPU reference comparison. No per-frame
    duplicated topology or mesh recreation.
 
+## Focused validation and actual original artist export
+
+The isolated exact locked assets build (no default features, no renderer) passed
+18 existing library tests and seven new character tests. An opt-in ignored test
+also sampled an original CC0-derived custom human authored in Blender and supplied
+privately by the character tooling collaborator. The verified GLB SHA-256 was
+cb316034cc024f30b4b8a143330876b13d56fbf25a29e12efc26be8ad6e8da70 (3,248,148 bytes).
+The asset imported as 63 nodes, 11 meshes, one 51-joint skin and one 0.8-second
+run animation. Actual CPU deformation at 0.0, 0.2, 0.4, 0.6 and 0.8 seconds
+preserved 56,923 vertices and 110,124 triangles with finite positions, normals,
+and authored tangents, and changed geometry across phases. This is actual importer
+and reference pose compatibility; not a renderer frame, a GPU benchmark, visual
+photorealism sign-off or a claim that the model is integrated into a game.
+
+Reproduce the original minimal tests with:
+
+    cargo test --locked -p space3d-assets --no-default-features --lib --test character
+
+To check a rights-verified original external GLB, set SPACE3D_CHARACTER_REFERENCE_GLB
+to the local file and explicitly run:
+
+    cargo test --locked -p space3d-assets --no-default-features --test character external_artist_glb_samples_actual_animated_geometry -- --ignored --nocapture
+
+No external human mesh, textures, private file location or proprietary assets are
+committed by this draft.
+
 ## Acceptance and measured quality gate (proposed, not achieved)
 
 - Exact bind/reference pose and CPU/GPU agreement within a chosen epsilon

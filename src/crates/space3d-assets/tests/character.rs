@@ -315,6 +315,27 @@ fn declared_unreadable_indices_and_lossy_rest_matrix_never_become_static_fallbac
     let ctx = LoadContext::new("invalid_indices.glb");
     let err = load_character_gltf(&glb(&doc, &bin), &ctx, false).unwrap_err();
     assert!(err.to_string().contains("accessor") || err.to_string().contains("span"));
+    // Valid dense byte span, invalid semantic format: gltf's util reader can use
+    // unreachable!() for this, so assert that the companion returns Err instead.
+    for attr in ["indices", "TEXCOORD_0"] {
+        let (mut doc, bin) = fixture("");
+        let primitive = &doc["meshes"][0]["primitives"][0];
+        let index = if attr == "indices" {
+            primitive["indices"].as_u64().unwrap()
+        } else {
+            primitive["attributes"][attr].as_u64().unwrap()
+        } as usize;
+        let pos = primitive["attributes"]["POSITION"].as_u64().unwrap() as usize;
+        doc["accessors"][index]["bufferView"] = doc["accessors"][pos]["bufferView"].clone();
+        doc["accessors"][index]["componentType"] = json!(if attr == "indices" { 5126 } else { 5125 });
+        let bytes = glb(&doc, &bin);
+        let got =
+            std::panic::catch_unwind(|| load_character_gltf(&bytes, &LoadContext::new("invalid_semantic.glb"), false));
+        assert!(
+            matches!(got, Ok(Err(_))),
+            "declared {attr} format entered reader or panicked"
+        );
+    }
     let (mut doc, bin) = fixture("");
     doc["nodes"][2].as_object_mut().unwrap().remove("translation");
     doc["nodes"][2]["matrix"] = json!([
@@ -359,4 +380,67 @@ fn typed_asset_server_resolves_character_without_changing_static_loader() {
         .get(&handle)
         .expect("typed character asset");
     assert_eq!(character.skins()[0].joints, [1, 2]);
+}
+
+/// Opt-in artist export compatibility check. The file remains outside this repository.
+/// SPACE3D_CHARACTER_REFERENCE_GLB points to a locally authorized GLB, with rights/digest
+/// verified by the caller. This does not claim that reference CPU pose evaluation is rendered.
+#[test]
+#[ignore = "requires an explicitly supplied original character GLB"]
+fn external_artist_glb_samples_actual_animated_geometry() {
+    let path = std::env::var("SPACE3D_CHARACTER_REFERENCE_GLB").expect("explicit artist GLB path");
+    let bytes = std::fs::read(&path).unwrap();
+    let model = load_character_gltf(&bytes, &LoadContext::new("artist_reference.glb"), true).unwrap();
+    assert!(!model.clips().is_empty());
+    let duration = model.clips()[0].duration();
+    assert!(duration > 0.);
+    let skinned_nodes: Vec<_> = model
+        .model()
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| model.skin_for_node(i).and_then(|_| n.mesh).map(|m| (i, m)))
+        .collect();
+    assert!(!skinned_nodes.is_empty());
+    let mut samples = Vec::new();
+    for frame in 0..=4 {
+        let t = f64::from(duration) * f64::from(frame) / 4.;
+        let pose = model.sample(0, t, PlayMode::Clamp).unwrap();
+        let mut positions = Vec::new();
+        let mut triangles = 0usize;
+        for &(node, mesh) in &skinned_nodes {
+            for i in 0..model.model().meshes[mesh].primitives.len() {
+                let p = model.posed_primitive(node, i, &pose).unwrap();
+                triangles += p.mesh.indices.len() / 3;
+                for (&v, &n) in p.mesh.positions.iter().zip(&p.mesh.normals) {
+                    let v = p.model_from_mesh.transform_point3(Vec3::from_array(v));
+                    assert!(v.is_finite() && Vec3::from_array(n).is_finite());
+                    positions.push(v);
+                }
+                assert!(p.extras.tangents.iter().flatten().all(|v| v.is_finite()));
+            }
+        }
+        assert!(!positions.is_empty());
+        println!(
+            "artist sample {frame}: {t:.3}s, {} vertices, {triangles} triangles",
+            positions.len()
+        );
+        samples.push(positions);
+    }
+    assert!(
+        samples
+            .iter()
+            .skip(1)
+            .any(|p| p.iter().zip(&samples[0]).any(|(a, b)| a.distance_squared(*b) > 1e-8)),
+        "clip never changes actual posed geometry"
+    );
+    println!(
+        "artist GLB actual: {} nodes, {} meshes, {} skins, {} joints, {} clips, duration {:.3}s",
+        model.model().nodes.len(),
+        model.model().meshes.len(),
+        model.skins().len(),
+        model.skins().iter().map(|s| s.joints.len()).sum::<usize>(),
+        model.clips().len(),
+        duration
+    );
 }

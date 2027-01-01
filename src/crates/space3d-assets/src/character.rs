@@ -577,7 +577,74 @@ fn validate_dense_accessor(a: &gltf::Accessor<'_>) -> Result<()> {
     Ok(())
 }
 
+fn float_or_normalized_unsigned(a: &gltf::Accessor<'_>) -> bool {
+    use gltf::accessor::DataType;
+    match a.data_type() {
+        DataType::F32 => !a.normalized(),
+        DataType::U8 | DataType::U16 => a.normalized(),
+        _ => false,
+    }
+}
+
+fn validate_attribute_format(semantic: &Semantic, a: &gltf::Accessor<'_>) -> Result<()> {
+    use gltf::accessor::{DataType, Dimensions};
+    let float = a.data_type() == DataType::F32 && !a.normalized();
+    let valid = match semantic {
+        Semantic::Positions | Semantic::Normals => float && a.dimensions() == Dimensions::Vec3,
+        Semantic::Tangents => float && a.dimensions() == Dimensions::Vec4,
+        Semantic::TexCoords(n) => *n <= 1 && float_or_normalized_unsigned(a) && a.dimensions() == Dimensions::Vec2,
+        Semantic::Colors(n) => {
+            *n == 0 && float_or_normalized_unsigned(a) && matches!(a.dimensions(), Dimensions::Vec3 | Dimensions::Vec4)
+        }
+        Semantic::Joints(n) => {
+            *n <= 1
+                && !a.normalized()
+                && matches!(a.data_type(), DataType::U8 | DataType::U16)
+                && a.dimensions() == Dimensions::Vec4
+        }
+        Semantic::Weights(n) => *n <= 1 && float_or_normalized_unsigned(a) && a.dimensions() == Dimensions::Vec4,
+        #[allow(unreachable_patterns)]
+        _ => false,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(invalid(format!("unsupported character attribute format {semantic:?}")))
+    }
+}
+
+fn validate_animation_formats(channel: &gltf::animation::Channel<'_>) -> Result<()> {
+    use gltf::accessor::{DataType, Dimensions};
+    let sampler = channel.sampler();
+    let a = sampler.input();
+    let b = sampler.output();
+    if a.data_type() != DataType::F32 || a.dimensions() != Dimensions::Scalar || a.normalized() {
+        return Err(invalid("animation input must be float SCALAR"));
+    }
+    let valid = match channel.target().property() {
+        Property::Translation | Property::Scale => {
+            b.data_type() == DataType::F32 && b.dimensions() == Dimensions::Vec3 && !b.normalized()
+        }
+        Property::Rotation => {
+            b.dimensions() == Dimensions::Vec4
+                && match b.data_type() {
+                    DataType::F32 => !b.normalized(),
+                    DataType::I8 | DataType::I16 | DataType::U8 | DataType::U16 => b.normalized(),
+                    _ => false,
+                }
+        }
+        Property::MorphTargetWeights => return Err(invalid("animated morph weights unsupported")),
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(invalid("unsupported animation output accessor format"))
+    }
+}
 fn preflight_geometry(doc: &gltf::Document, buffers: &[std::borrow::Cow<'_, [u8]>]) -> Result<()> {
+    if doc.extensions_used().any(|e| e == "KHR_mesh_quantization") {
+        return Err(invalid("KHR_mesh_quantization unsupported by character loader"));
+    }
     let get = |b: gltf::Buffer<'_>| buffers.get(b.index()).map(|x| &x[..]);
     let mut total_indices = 0usize;
     let mut total_primitives = 0usize;
@@ -593,6 +660,7 @@ fn preflight_geometry(doc: &gltf::Document, buffers: &[std::borrow::Cow<'_, [u8]
                 .count();
             for (semantic, a) in p.attributes() {
                 validate_dense_accessor(&a)?;
+                validate_attribute_format(&semantic, &a)?;
                 if a.count() != n {
                     return Err(invalid(format!(
                         "character attribute {semantic:?} count does not match POSITION"
@@ -607,6 +675,13 @@ fn preflight_geometry(doc: &gltf::Document, buffers: &[std::borrow::Cow<'_, [u8]
                 }
             }
             if let Some(a) = p.indices() {
+                use gltf::accessor::{DataType, Dimensions};
+                if !matches!(a.data_type(), DataType::U8 | DataType::U16 | DataType::U32)
+                    || a.dimensions() != Dimensions::Scalar
+                    || a.normalized()
+                {
+                    return Err(invalid("unsupported declared indices accessor format"));
+                }
                 validate_dense_accessor(&a)?;
             }
             let count = p.indices().map_or(n, |a| a.count());
@@ -690,6 +765,10 @@ fn preflight_geometry(doc: &gltf::Document, buffers: &[std::borrow::Cow<'_, [u8]
     }
     for skin in doc.skins() {
         if let Some(a) = skin.inverse_bind_matrices() {
+            use gltf::accessor::{DataType, Dimensions};
+            if a.data_type() != DataType::F32 || a.dimensions() != Dimensions::Mat4 || a.normalized() {
+                return Err(invalid("inverse bind accessor must be float MAT4"));
+            }
             validate_dense_accessor(&a)?;
         }
     }
@@ -697,6 +776,7 @@ fn preflight_geometry(doc: &gltf::Document, buffers: &[std::borrow::Cow<'_, [u8]
         for channel in anim.channels() {
             validate_dense_accessor(&channel.sampler().input())?;
             validate_dense_accessor(&channel.sampler().output())?;
+            validate_animation_formats(&channel)?;
         }
     }
     // A matrix must round-trip to the local TRS representation we retain; never let a
