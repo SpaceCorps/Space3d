@@ -8,9 +8,10 @@ use crate::effect::{
 };
 use space3d_core::glam::{Vec3, Vec4};
 
-/// `t^exponent` for a throttle `t` ≥ 0 (1 for a zero exponent, including at `t = 0`: sizes
+/// `t^exponent` for a scale or throttle `t` ≥ 0 (1 for a zero exponent, including at `t = 0`: sizes
 /// and brightness of layers that do not respond stay put).
-fn throttle_factor(t: f32, exponent: f32) -> f32 {
+#[inline]
+pub(crate) fn power_factor(t: f32, exponent: f32) -> f32 {
     if exponent == 0.0 {
         1.0
     } else if exponent == 1.0 {
@@ -209,7 +210,7 @@ impl LayerSim {
     /// Initial speed multiplier of the throttle `rate_scale` (`ThrottleResponse::speed`).
     #[inline]
     pub fn speed_throttle(&self, rate_scale: f32) -> f32 {
-        throttle_factor(self.throttle_of(rate_scale), self.throttle.speed)
+        power_factor(self.throttle_of(rate_scale), self.throttle.speed)
     }
 
     /// `(size, brightness)` multipliers of the throttle `rate_scale`.
@@ -217,8 +218,8 @@ impl LayerSim {
     pub fn draw_throttle(&self, rate_scale: f32) -> (f32, f32) {
         let t = self.throttle_of(rate_scale);
         (
-            throttle_factor(t, self.throttle.size),
-            throttle_factor(t, self.throttle.intensity),
+            power_factor(t, self.throttle.size),
+            power_factor(t, self.throttle.intensity),
         )
     }
 }
@@ -280,7 +281,7 @@ impl Reach {
             0.5 * accel * t * t
         };
         // The throttle may speed particles up (`ThrottleResponse::speed` above a throttle of 1).
-        let throttle = throttle_factor(l.spawn.max_rate_scale.max(1.0), l.throttle.speed).max(1.0);
+        let throttle = power_factor(l.spawn.max_rate_scale.max(1.0), l.throttle.speed).max(1.0);
         Self {
             shape,
             speed: l.speed.min.abs().max(l.speed.max.abs()) * throttle,
@@ -358,7 +359,7 @@ pub fn capacity_for(l: &ParticleLayer, q: f32, speed: f32) -> u32 {
     let win = window_secs(l);
     let s = &l.spawn;
     // The rates at the largest throttle (`ThrottleResponse::rate`), never below 1×.
-    let scale = throttle_factor(s.max_rate_scale.max(1.0), l.throttle.rate).max(1.0) * q;
+    let scale = power_factor(s.max_rate_scale.max(1.0), l.throttle.rate).max(1.0) * q;
     let mut n = 0.0f64;
     if s.rate > 0.0 && scale > 0.0 {
         n += (s.rate as f64 * scale as f64 * win as f64 * 1.05).ceil() + 1.0;
