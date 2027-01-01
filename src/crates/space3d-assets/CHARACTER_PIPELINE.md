@@ -240,7 +240,7 @@ SPACE3D_CHARACTER_REFERENCE_GLB=/your/licensed/model.glb cargo run -p space3d --
 SPACE3D_HEADLESS=640x640 SPACE3D_SCREENSHOT=preview.png SPACE3D_SCREENSHOT_AT_FRAME=30 SPACE3D_CHARACTER_REFERENCE_GLB=/your/licensed/model.glb cargo run -p space3d --features test --example character_preview
 ```
 
-The preview loads one rig, creates real Mesh3d children, submits async CPU poses at up to 20 Hz and actual materials/light/camera. The explicit local GLB path never goes into version control. The original Arena reference revised captured loop passed typed CPU import at 0/.1875/.375/.5625/.75 seconds (51 joints, 56,923 vertices, 110,124 triangles; finite normals/tangents); capture output and performance remain separate gates.
+The preview loads one rig, creates real Mesh3d children, submits async CPU poses at up to 20 Hz and actual materials/light/camera. The explicit local GLB path never goes into version control. The original Aren reference revised captured loop passed typed CPU import at 0/.1875/.375/.5625/.75 seconds (51 joints, 56,923 vertices, 110,124 triangles; finite normals/tangents); capture output and performance remain separate gates.
 
 ## Reusable capture conversion
 

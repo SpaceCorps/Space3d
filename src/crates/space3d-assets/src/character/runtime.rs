@@ -150,7 +150,7 @@ fn bake_model_space(p: &mut PosedPrimitive) -> Result<()> {
     }
     // Reflection in model-space changes triangle winding, so compensate exactly once.
     if det < 0. {
-        for tri in p.mesh.indices.chunks_exact_mut(3) {
+        for tri in p.mesh.indices.as_chunks_mut::<3>().0 {
             tri.swap(1, 2);
         }
     }
