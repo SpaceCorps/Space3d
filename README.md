@@ -8,7 +8,7 @@ Space3d is an open-source Rust game engine for **Windows, macOS, Linux, the web,
 Build a scene in the editor, render it with **wgpu**, and test gameplay one tick at a time with
 `cargo test`. The same Rust game code runs natively and in the browser through WebAssembly.
 
-**[Try the 3D editor](https://space3d.dev/play/editor/)** · [Play the examples](https://space3d.dev/examples.html) · [Quickstart](#quickstart) · [Documentation](https://space3d.dev/docs/) · [CLI reference](https://space3d.dev/cli/)
+**[Try the 3D editor](https://space3d.dev/play/editor/)** · [Play the examples](https://space3d.dev/examples.html) · [Quickstart](#quickstart) · [Engine tools](#engine-tools) · [Documentation](https://space3d.dev/docs/) · [CLI reference](https://space3d.dev/cli/)
 
 [![Eleven survivors fire from behind a barricade as a horde of zombies advances across a suspension bridge](src/site/public/video/bridge-defense.webp)](https://space3d.dev/video/bridge-defense.mp4)
 
@@ -65,6 +65,34 @@ in [`src/lib.rs`](src/crates/space3d-cli/templates/basic/src/lib.rs) from `3.0` 
 For a physics game, start with `space3d new arena --template 3d`. For a client and an
 authoritative server, use `space3d new party --template multiplayer`.
 The [getting started guide](src/docs/getting-started.md) walks through the generated files.
+
+## Engine tools
+
+The [scene editor](src/docs/editor.md) and the game share `assets/scene.ron`. In a basic or 3D
+Rust project, try adding a tree beside a path and a footstep sound for the player.
+
+```sh
+space3d assets search "tree oak" --kind model
+space3d assets show nature-tree-oak
+space3d assets show sfx-oga-footsteps-wood01
+space3d assets fetch nature-tree-oak
+space3d assets fetch sfx-oga-footsteps-wood01
+space3d assets verify
+space3d assets credits
+```
+
+[Search the catalog online](https://space3d.dev/#catalog) or use the CLI's offline index.
+Review the licence evidence in `show` before fetching. The CLI downloads selected files from
+pinned GitHub revisions. Keep the [import receipts](src/docs/open-assets.md) in `space3d-assets/`.
+
+| Task | How the tools fit together |
+| --- | --- |
+| Place a prop | Set a [level model](src/docs/level-assets.md) to `assets/models/nature-tree-oak.glb`. Move it with `space3d editor` and give it a [collider](src/crates/space3d-physics) if it should block the player. |
+| Animate a character | Use a rigged GLB with clips, or [retarget a BVH recording in Blender](src/scripts/character/README.md). Check it in [character_preview](src/crates/space3d/examples/character_preview.rs), then blend idle and walk with [CharacterAnimator](src/crates/space3d-assets/src/character/animator.rs). The level model loader is for static geometry. |
+| Add sound and behaviour | Play `assets/sounds/sfx-oga-footsteps-wood01.ogg` through a [spatial emitter](src/crates/space3d-audio) when game logic detects a footfall. Use [visual scripts](src/docs/visual-scripting.md) for scene interactions. |
+| Check the result | The [Claude Code plugin](https://space3d.dev/claude-code.html) supplies the [space3d-game skill](src/integrations/claude-code/skills/space3d-game/SKILL.md) and an [AGENTS.md template](src/integrations/claude-code/AGENTS.template.md). Ask the agent to verify imports, test a fixed number of ticks and show the screenshot diff. |
+
+[Walk through motion capture, clip blending and footsteps](https://space3d.dev/blog/character-animation-bvh-to-glb/)
 
 ## Use the same release across projects
 

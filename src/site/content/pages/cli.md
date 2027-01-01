@@ -65,7 +65,7 @@ Read the [For agents](/agents/) page for when to reach for Space3d and how to ca
 
 ## Find a model or sound effect
 
-The catalog works offline. Fetch needs a connection only for a missing asset. Use `--json` on any assets command to integrate it with an agent or a build.
+Try the [interactive asset search](/#catalog) to get commands for a specific file. The CLI catalog works offline. Fetch needs a connection only for a missing asset. Use `--json` on any assets command to integrate it with an agent or a build.
 
 ```sh
 space3d assets sources

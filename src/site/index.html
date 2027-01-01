@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en" class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Space3d — Open-source Rust 3D game engine for Claude Code</title><meta name="description" content="Space3d is a cross-platform 3D game engine in Rust (desktop, web, Android, iOS) with testing built in, made to be driven by Claude Code."><meta property="og:title" content="Space3d — Open-source Rust 3D game engine for Claude Code"><meta property="og:description" content="A cross-platform 3D game engine in Rust with deterministic simulation, headless rendering and golden-screenshot tests: a loop an AI agent can verify."><meta property="og:image" content="https://space3d.dev/img/og.png"><meta name="twitter:card" content="summary_large_image"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#04070a">
+<title>Space3d — Open-source Rust game engine with animation, assets and AI tools</title><meta name="description" content="Build games in Rust with a 3D editor, skeletal animation, open models and sound effects, a Claude Code skill and headless tests for desktop, web and mobile."><meta property="og:title" content="Space3d — Open-source Rust game engine with animation, assets and AI tools"><meta property="og:description" content="Explore the editor, animate rigged characters and search the Space3d catalog for models and sounds. Test your Rust game headlessly with Claude Code."><meta property="og:image" content="https://space3d.dev/img/og.png"><meta name="twitter:card" content="summary_large_image"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#04070a">
 <link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <script>try{var t=localStorage.getItem("s3d-theme");document.documentElement.classList.toggle("dark",t?t==="dark":!matchMedia("(prefers-color-scheme: light)").matches)}catch(e){document.documentElement.classList.add("dark")}</script>
 <link rel="stylesheet" href="/src/site.css"><script type="module" src="/src/site.js"></script></head><body><a class="skip" href="#main">Skip to content</a>
@@ -21,9 +21,9 @@
 <div class="hero-inner">
 <div class="hero-copy">
 <p class="eyebrow"><span class="dot"></span>Rust · wgpu · desktop, web, Android, iOS</p>
-<h1 id="h1">Build games with <span class="grad">Claude Code.</span></h1>
-<p class="lead">Space3d is a cross-platform 3D game engine in Rust — one codebase for desktop, the web, Android and iOS. Deterministic simulation, headless rendering and golden-screenshot tests make it a loop an AI agent can actually verify.</p>
-<div class="cta"><a class="btn" href="/downloads/">Download</a><a class="btn o" href="#quickstart">Quickstart</a><a class="btn o" href="/play/editor/">Try the editor</a><a class="btn o" href="@STUDIO_URL@">Make a game with AI</a><a class="btn o" href="/claude-code.html">Claude Code setup</a><a class="btn o" href="/docs/">Docs</a></div>
+<h1 id="h1">Build games with <span class="grad">Space3d.</span></h1>
+<p class="lead">An open-source 3D engine for Rust. Build a scene with open models and sounds, animate characters with motion capture, and let Claude Code check your changes with headless tests.</p>
+<div class="cta"><a class="btn" href="/downloads/">Download</a><a class="btn o" href="#quickstart">Quickstart</a><a class="btn o" href="#tools">Engine tools</a><a class="btn o" href="/play/editor/">Try the editor</a><a class="btn o" href="@STUDIO_URL@">AI game studio</a><a class="btn o" href="/claude-code.html">Claude Code</a></div>
 <div class="install" data-copy="cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli"><span class="p">$</span><code>cargo install --git https://github.com/SpaceCorps/Space3d space3d-cli</code><button class="copy" type="button" aria-label="Copy install command"></button></div>
 </div>
 <div class="hero-side">
@@ -49,7 +49,47 @@ space3d serve        # web, http://localhost:8080
 space3d test         # input simulation + golden screenshots</code></pre></li>
 </ol></section>
 
-<section class="s" id="why"><div class="s-head rv"><p class="eyebrow">Why it works with agents</p><h2>An engine an agent can check its own work on.</h2></div>
+<section class="s" id="tools" aria-labelledby="tools-title">
+<div class="s-head rv"><p class="eyebrow">Engine tools</p><h2 id="tools-title">From a scene to a moving character.</h2></div>
+<div class="tool-tour rv">
+<figure>
+<video controls playsinline preload="none" poster="/video/bridge-defense.webp" width="800" height="450" aria-label="Bridge defense in Space3d" src="/video/bridge-defense.mp4"><a href="/video/bridge-defense.mp4">Watch the bridge defense</a></video>
+<figcaption><strong>Bridge defense</strong> · 20 seconds with sound<br>Eleven survivors hold a bridge against 10,000 zombies in a scripted Space3d scene.</figcaption>
+</figure>
+<div class="tool-list">
+<div><h3>Scene editor and built-in modules</h3>
+<p>Fetch a prop from the <a href="#catalog">asset catalog</a> and place it in the <a href="/docs/editor/">desktop editor</a>. Your game reads the same scene file. Add colliders for physics, spatial audio for footsteps and <a href="/docs/visual-scripting/">visual scripts</a> for interactions.</p></div>
+<div><h3>Character animation</h3>
+<p>Map a motion capture recording to your rig in Blender. In Rust, blend from idle to a walk and interrupt the stride when the player stops. <a href="/blog/character-animation-bvh-to-glb/">Follow the animation guide</a>.</p></div>
+<div><h3>Claude Code skill</h3>
+<p>The <a href="/claude/SKILL.md"><code>space3d-game</code> skill</a> teaches Claude to check asset licences, run the game headlessly and review screenshot differences. <a href="/claude-code.html">Install the plugin</a> or use the <a href="/claude/AGENTS.md">project instructions</a>.</p></div>
+</div>
+</div>
+
+<div id="catalog" class="catalog rv">
+<h3>Open models and sound effects</h3>
+<p>Search models and sounds from Kenney, Quaternius and OpenGameArt. The CLI includes the index for offline search. Fetch only the files you need from pinned GitHub revisions. <a href="/docs/open-assets/">How imports and credits work</a></p>
+<div class="catalog-body">
+<div>
+<label for="asset-query">Search the catalog</label>
+<input id="asset-query" disabled type="search" value="nature-tree-oak" placeholder="Search by name, creator or format" autocomplete="off">
+<div class="asset-samples" hidden>Try <button type="button">tree oak</button><button type="button">footsteps</button><button type="button">lantern</button></div>
+<label for="asset-choice">Asset <span id="asset-count" role="status"></span></label>
+<select id="asset-choice" disabled><option>nature-tree-oak</option></select>
+</div>
+<div id="asset-result">
+<h4>Run in your game directory</h4>
+<pre><code>space3d assets show nature-tree-oak
+space3d assets fetch nature-tree-oak
+space3d assets verify</code></pre>
+<p>Review the <a id="asset-evidence" href="/docs/open-assets/#catalog-coverage">licence evidence</a> before fetching. Keep the receipt with your project.</p>
+</div>
+</div>
+</div>
+</section>
+<script type="module" src="/src/catalog.js"></script>
+
+<section class="s" id="why"><div class="s-head rv"><p class="eyebrow">Engine architecture</p><h2>Rendering, simulation and testing.</h2></div>
 <div class="grid">
 <div class="card rv"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><h3>Verifiable</h3><p>Tests drive time with <code>step_ticks(n)</code> and input by simulation; visuals are checked against golden screenshots, headless.</p></div>
 <div class="card rv"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="m3 3 18 18"/></svg></span><h3>Never steals focus</h3><p>Agent and CI runs go to background/headless mode automatically — your desktop stays yours.</p></div>
@@ -72,8 +112,8 @@ space3d test         # input simulation + golden screenshots</code></pre></li>
 <ul class="doc-list rv">
 <li><a href="/blog/space3d-vs-game-engines-comparison-2026/#rust-engines-bevy-and-fyrox">Compare Space3d, Bevy and Fyrox</a> or <a href="/docs/testing/">run a headless game test in Rust</a>.</li>
 <li><a href="/docs/">Documentation</a>: getting started, platforms, graphics, networking, the game server, testing and the API reference, one page per topic.</li>
-<li><a href="/cli/">The <code>space3d</code> CLI</a>: install it with cargo, then <code>new</code>, <code>run</code>, <code>test</code>, <code>build</code>, <code>serve</code> and <code>publish</code>.</li>
-<li><a href="/examples.html">Playable examples</a>: thirteen demos that run in your browser, from a rotating cube to a rain-soaked city.</li>
+<li><a href="/cli/">The <code>space3d</code> CLI</a>: install it with cargo, then <code>new</code>, <code>run</code>, <code>test</code>, <code>assets</code>, <code>build</code>, <code>serve</code> and <code>publish</code>.</li>
+<li><a href="/examples.html">Playable examples</a>: demos that run in your browser, from a rotating cube to a rain-soaked city.</li>
 <li><a href="/agents/">For agents</a>: when to choose Space3d, when not to, and how an agent calls it.</li>
 <li><a href="https://github.com/SpaceCorps/Space3d">Source on GitHub</a> and <a href="https://github.com/SpaceCorps">the SpaceCorps organisation</a>; the company is <a href="https://spacecorps.tech">SpaceCorps</a>. See <a href="/about/">About</a> and <a href="/contact/">Contact</a>.</li>
 </ul></section>
