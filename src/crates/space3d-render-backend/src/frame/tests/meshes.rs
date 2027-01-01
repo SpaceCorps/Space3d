@@ -174,13 +174,17 @@ fn arena_growth_and_mesh_updates_render_like_fresh_uploads() {
     };
     let white = Material::unlit(Vec4::ONE);
     let red = Material::unlit(Vec4::new(1.0, 0.0, 0.0, 1.0));
+    // Every mesh has two (coincident) instances: a lone one in full view is drawn directly
+    // on the multi-draw paths, without the culling job and indirect args checked here.
     let fresh = |path, base_vertex, a: Option<MeshData>, b: Option<MeshData>| {
         let mut app = setup(path, base_vertex);
         for (mesh, x, m) in [(a, -2.0, &white), (b, 2.0, &red)] {
             if let Some(mesh) = mesh {
                 let h = app.resources.expect_mut::<RenderAssets>().add_mesh(mesh);
-                app.world
-                    .spawn((Transform::from_xyz(x, 0.0, 0.0), Mesh3d(h), m.clone()));
+                for _ in 0..2 {
+                    app.world
+                        .spawn((Transform::from_xyz(x, 0.0, 0.0), Mesh3d(h), m.clone()));
+                }
             }
         }
         crate::render_to_image(&mut app).expect("capture")
@@ -196,8 +200,10 @@ fn arena_growth_and_mesh_updates_render_like_fresh_uploads() {
         let ctx = format!("{path:?}, base_vertex {base_vertex}");
         let mut app = setup(path, base_vertex);
         let a = app.resources.expect_mut::<RenderAssets>().add_mesh(MeshData::cube(1.0));
-        app.world
-            .spawn((Transform::from_xyz(-2.0, 0.0, 0.0), Mesh3d(a), white.clone()));
+        for _ in 0..2 {
+            app.world
+                .spawn((Transform::from_xyz(-2.0, 0.0, 0.0), Mesh3d(a), white.clone()));
+        }
         let img = crate::render_to_image(&mut app).expect("capture");
         assert_eq!(
             differing_px(&img, &fresh(path, base_vertex, Some(MeshData::cube(1.0)), None)),
@@ -209,12 +215,16 @@ fn arena_growth_and_mesh_updates_render_like_fresh_uploads() {
         // 4096-vertex capacity.
         let big = || MeshData::sphere(1.0, 128, 64);
         let b = app.resources.expect_mut::<RenderAssets>().add_mesh(big());
-        app.world
-            .spawn((Transform::from_xyz(2.0, 0.0, 0.0), Mesh3d(b), red.clone()));
+        for _ in 0..2 {
+            app.world
+                .spawn((Transform::from_xyz(2.0, 0.0, 0.0), Mesh3d(b), red.clone()));
+        }
         let img = crate::render_to_image(&mut app).expect("capture");
+        let stats = app.resources.expect::<RenderStats>();
+        assert!(stats.buffer_reallocations > 0, "{ctx}: arena grew");
         assert!(
-            app.resources.expect::<RenderStats>().buffer_reallocations > 0,
-            "{ctx}: arena grew"
+            !path.gpu_culling() || stats.indirect_draw_calls > 0,
+            "{ctx}: drawn from culling args"
         );
         let reference = fresh(path, base_vertex, Some(MeshData::cube(1.0)), Some(big()));
         assert_eq!(differing_px(&img, &reference), 0, "{ctx}: after growth");
