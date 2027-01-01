@@ -729,7 +729,11 @@ fn trying_again_keeps_saying_why_the_last_try_failed() {
     player.sign_in(&server.url, "", folder.path(), "duel");
     run_until(&mut [&mut player], "given up", SOON, given_up);
     player.sign_in(&server.url, "", folder.path(), "duel");
-    run_until(&mut [&mut player], "trying again", SOON, connecting);
+    // Looked at while the second try waits for its room, not while it waits to start.
+    let rooms_asked = || server.asked().iter().filter(|path| *path == "/v1/play/quick").count();
+    run_until(&mut [&mut player], "trying again", SOON, |g| {
+        rooms_asked() == 2 && connecting(g)
+    });
     assert_eq!(player.game().why, "the server has no mode 'duel'");
     answer.send(()).unwrap();
     run_until(&mut [&mut player], "given up again", SOON, given_up);
