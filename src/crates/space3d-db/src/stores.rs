@@ -71,6 +71,17 @@ impl KvStore {
         self.db.store(move |s| s.kv_set(&ns, &key, &json, now)).into_task()
     }
 
+    /// Serialize and store `value` under `key` where there is none; resolves to `true` if it was stored. Of two
+    /// connections to one file that do this at once, one stores its value and the other is told that one is there.
+    pub fn set_if_absent<T: Serialize + ?Sized>(&self, key: impl Into<String>, value: &T) -> Task<Result<bool>> {
+        let json = match serde_json::to_string(value) {
+            Ok(j) => j,
+            Err(e) => return ready(Err(e.into())),
+        };
+        let (ns, key, now) = (self.namespace.clone(), key.into(), crate::now_ms());
+        self.db.store(move |s| s.kv_insert(&ns, &key, &json, now)).into_task()
+    }
+
     /// Remove `key`; resolves to `true` if it existed.
     pub fn delete(&self, key: impl Into<String>) -> Task<Result<bool>> {
         let (ns, key) = (self.namespace.clone(), key.into());

@@ -24,9 +24,10 @@ pub struct DbConfig {
     pub busy_timeout: Duration,
     /// Enable write-ahead logging (native, file databases only).
     pub wal: bool,
-    /// If the database could not be opened because another connection held it, try again for a later call (native).
-    /// Off by default: every call then fails, and nothing runs on a database that lacks what was queued for its
-    /// opening, such as migrations.
+    /// If the database could not be opened because another connection held it, try again for a call made more than a
+    /// busy timeout after that try (native). A call made sooner fails at once, so that calls that wait their turn do
+    /// not each wait as long again. Off by default: every call then fails, and nothing runs on a database that lacks
+    /// what was queued for its opening, such as migrations.
     pub reopen_when_busy: bool,
 }
 

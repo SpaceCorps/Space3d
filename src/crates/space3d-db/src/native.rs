@@ -35,9 +35,13 @@ impl Worker {
                 let mut conn = open_or_log(&config);
                 let mut tried = Instant::now();
                 while let Ok((queued, job)) = rx.recv() {
-                    // A job that waited for the last try to open gets what that brought, so that the jobs of a queue
-                    // do not each wait as long again. One queued after it tries anew, where that is asked for.
-                    if config.reopen_when_busy && queued > tried && matches!(&conn, Err(e) if e.is_busy()) {
+                    // A job queued less than a busy timeout after the last try to open, or before it ended, gets what
+                    // that try brought: jobs that wait their turn, here or with their caller, would else each wait as
+                    // long again. A later one tries anew, where that is asked for.
+                    if config.reopen_when_busy
+                        && queued.saturating_duration_since(tried) > config.busy_timeout
+                        && matches!(&conn, Err(e) if e.is_busy())
+                    {
                         conn = open_or_log(&config);
                         tried = Instant::now();
                     }
