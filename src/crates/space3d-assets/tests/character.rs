@@ -15,7 +15,7 @@ struct Fixture {
 }
 impl Fixture {
     fn accessor(&mut self, data: &[u8], ty: &str, component: u32, count: usize, normalized: bool) -> usize {
-        while self.bin.len() % 4 != 0 {
+        while !self.bin.len().is_multiple_of(4) {
             self.bin.push(0);
         }
         let offset = self.bin.len();
@@ -175,11 +175,11 @@ fn fixture(variant: &str) -> (Value, Vec<u8>) {
 }
 fn glb(doc: &Value, bin: &[u8]) -> Vec<u8> {
     let mut json = serde_json::to_vec(doc).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let mut bin = bin.to_vec();
-    while bin.len() % 4 != 0 {
+    while !bin.len().is_multiple_of(4) {
         bin.push(0);
     }
     let mut out = Vec::new();
@@ -399,7 +399,7 @@ fn external_artist_glb_samples_actual_animated_geometry() {
         .nodes
         .iter()
         .enumerate()
-        .filter_map(|(i, n)| model.skin_for_node(i).and_then(|_| n.mesh).map(|m| (i, m)))
+        .filter_map(|(i, n)| model.skin_for_node(i).and(n.mesh).map(|m| (i, m)))
         .collect();
     assert!(!skinned_nodes.is_empty());
     let mut samples = Vec::new();

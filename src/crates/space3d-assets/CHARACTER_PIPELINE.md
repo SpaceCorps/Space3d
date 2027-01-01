@@ -167,7 +167,7 @@ it is not a screenshot of a human or an assertion of AAA quality.
 ## Focused validation and actual original artist export
 
 The isolated exact locked assets build (no default features, no renderer) passed
-18 existing library tests and seven new character tests. An opt-in ignored test
+18 existing library tests, 24 existing integration tests and seven new character tests (49 automated). Scoped strict Clippy and formatting passed. An opt-in ignored test
 also sampled an original CC0-derived custom human authored in Blender and supplied
 privately by the character tooling collaborator. The verified GLB SHA-256 was
 cb316034cc024f30b4b8a143330876b13d56fbf25a29e12efc26be8ad6e8da70 (3,248,148 bytes).

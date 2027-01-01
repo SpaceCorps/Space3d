@@ -901,10 +901,10 @@ fn decode_character(
             return Err(invalid("skin joints do not share a common hierarchy root"));
         }
         let skeleton = skin.skeleton().map(|n| n.index());
-        if let Some(root) = skeleton {
-            if joints.iter().any(|&j| !ancestor(&model, root, j)) {
-                return Err(invalid("skin skeleton root is not ancestor of all joints"));
-            }
+        if let Some(root) = skeleton
+            && joints.iter().any(|&j| !ancestor(&model, root, j))
+        {
+            return Err(invalid("skin skeleton root is not ancestor of all joints"));
         }
         let inverse_bind = if let Some(accessor) = skin.inverse_bind_matrices() {
             if accessor.count() < joints.len() || accessor.count() > MAX_JOINTS {
