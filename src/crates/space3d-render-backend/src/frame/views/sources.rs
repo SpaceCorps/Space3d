@@ -1,10 +1,10 @@
 //! Record per-view GPU culling jobs, indirect runs and CPU fallback draws.
 
-use super::visibility::{cull_job_encoding, cull_mask, outside_view};
+use super::visibility::{EarlyVisibility, cull_job_encoding, cull_mask, early_visibility};
 use crate::culling::{Aabb, Frustum};
 use crate::frame::FrameState;
 use crate::frame::draws::{DrawCmd, DrawKind, VertexSource};
-use crate::frame::extract::{SourceBuffer, source_casts, visible_indices};
+use crate::frame::extract::{Source, SourceBuffer, source_casts, visible_indices};
 use crate::gpu::align_up;
 use crate::instance::{CULL_BLOCK, CullBounds, CullSource, InstanceBuffers};
 use crate::pipeline::{GpuCullJob, GpuFrustum};
@@ -38,6 +38,21 @@ fn binding_preserves_addresses_across_strides_and_runs() {
         }
     }
     assert_eq!(instance_binding(256, 64, 1 << 40), 256);
+}
+
+/// Keep meshes of the same material together. Switching from cull output
+/// to the ECS buffer for one draw and straight back costs more than it saves.
+/// After an indirect draw, look for a second candidate before switching.
+fn prefer_direct(sources: &[Source], after_indirect: bool) -> bool {
+    let [current, next, rest @ ..] = sources else {
+        return true;
+    };
+    current.material != next.material
+        && (!after_indirect
+            || (next.count == 1
+                && matches!(next.buffer, SourceBuffer::Ecs)
+                && !next.blend
+                && rest.first().is_none_or(|other| other.material != next.material)))
 }
 
 /// Instance counts of one view's sources (see [`FrameState::record_sources`]).
@@ -113,7 +128,7 @@ impl FrameState {
                 base_vertex: alloc.base_vertex as i32,
                 vb: VertexSource::Ecs,
                 vb_offset: 0,
-                kind: DrawKind::Direct { instances: 0 },
+                kind: DrawKind::Direct { first: 0, instances: 0 },
             };
 
             // GPU culling writes the visible instances into this view's region of
@@ -148,9 +163,36 @@ impl FrameState {
                         &f.scene.ecs_order
                     };
                     let range = s.first as usize..(s.first + s.count) as usize;
-                    if outside_view(&f.scene.ecs_matrices, &order[range], s.mesh.sphere, frustum) {
-                        counts.culled += u64::from(s.count);
-                        continue;
+                    match early_visibility(&f.scene.ecs_matrices, &order[range], s.mesh.sphere, frustum) {
+                        EarlyVisibility::Outside => {
+                            counts.culled += u64::from(s.count);
+                            continue;
+                        }
+                        // A single fully visible matrix needs neither compaction nor
+                        // a count buffer. Keep adjacent material runs intact. Select
+                        // the source matrix with first_instance so successive draws
+                        // share the ECS vertex binding.
+                        EarlyVisibility::SingleInside
+                            if multi
+                                && !depth
+                                && !same_run
+                                && !s.blend
+                                && prefer_direct(&f.scene.sources[si..], run.is_some())
+                                && f.scene.materials.shader(s.material).is_none() =>
+                        {
+                            run = None;
+                            f.draws.push(DrawCmd {
+                                kind: DrawKind::Direct {
+                                    instances: 1,
+                                    first: s.first,
+                                },
+                                ..base_cmd
+                            });
+                            counts.drawn += 1;
+                            counts.triangles += tris;
+                            continue;
+                        }
+                        _ => {}
                     }
                 }
                 // GPU culling: reserve an output region, emit a job and an indirect draw.
@@ -296,14 +338,20 @@ impl FrameState {
                         f.draws.push(DrawCmd {
                             vb: VertexSource::CpuVisible,
                             vb_offset: at as u64,
-                            kind: DrawKind::Direct { instances: visible },
+                            kind: DrawKind::Direct {
+                                first: 0,
+                                instances: visible,
+                            },
                             ..base_cmd
                         });
                     } else if visible == s.count {
                         f.draws.push(DrawCmd {
                             vb: VertexSource::Ecs,
                             vb_offset: s.first as u64 * 64,
-                            kind: DrawKind::Direct { instances: visible },
+                            kind: DrawKind::Direct {
+                                first: 0,
+                                instances: visible,
+                            },
                             ..base_cmd
                         });
                     } else if visible > 0 {
@@ -320,7 +368,10 @@ impl FrameState {
                         f.draws.push(DrawCmd {
                             vb: VertexSource::CpuVisible,
                             vb_offset: at as u64,
-                            kind: DrawKind::Direct { instances: visible },
+                            kind: DrawKind::Direct {
+                                first: 0,
+                                instances: visible,
+                            },
                             ..base_cmd
                         });
                     }
@@ -342,6 +393,7 @@ impl FrameState {
                             vb,
                             vb_offset: offset + (start * s.stride as usize) as u64,
                             kind: DrawKind::Direct {
+                                first: 0,
                                 instances: (end - start) as u32,
                             },
                             ..base_cmd

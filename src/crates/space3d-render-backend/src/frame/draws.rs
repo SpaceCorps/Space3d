@@ -22,7 +22,7 @@ pub(crate) enum VertexSource {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DrawKind {
-    Direct { instances: u32 },
+    Direct { instances: u32, first: u32 },
     Indirect { args: u32 },
     Multi { args_first: u32, count: u32 },
     MultiCount { args_first: u32, count: u32, run: u32 },
@@ -485,12 +485,12 @@ impl Renderer {
             }
             let indices = cmd.first_index..cmd.first_index + cmd.index_count;
             match cmd.kind {
-                DrawKind::Direct { instances } => {
+                DrawKind::Direct { instances, first } => {
                     #[cfg(test)]
                     {
                         max_direct_base_vertex = max_direct_base_vertex.max(base_vertex);
                     }
-                    pass.draw_indexed(indices, base_vertex, 0..instances);
+                    pass.draw_indexed(indices, base_vertex, first..first + instances);
                 }
                 DrawKind::Indirect { args } => {
                     pass.draw_indexed_indirect(f.args.get(), args as u64 * ARGS_SIZE);
