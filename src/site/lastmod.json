@@ -1,7 +1,7 @@
 {
  "/": {
-  "hash": "8760ffa10cd3823f",
-  "date": "2026-12-28"
+  "hash": "c1a9be278138956b",
+  "date": "2027-01-01"
  },
  "/about/": {
   "hash": "4a7e493b85af1269",
@@ -240,8 +240,8 @@
   "date": "2026-12-26"
  },
  "/docs/platforms/": {
-  "hash": "167ea57cb828e855",
-  "date": "2026-12-26"
+  "hash": "8e56f4cd5973099a",
+  "date": "2027-01-01"
  },
  "/docs/server/": {
   "hash": "43adc49b1e420f96",
@@ -252,8 +252,8 @@
   "date": "2026-12-26"
  },
  "/docs/testing/": {
-  "hash": "1b4b47d0a00f6b35",
-  "date": "2026-12-26"
+  "hash": "25af1a074a1e7a2f",
+  "date": "2027-01-01"
  },
  "/docs/ui/": {
   "hash": "45ff68ab44bfa76d",

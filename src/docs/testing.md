@@ -1,4 +1,4 @@
-# Testing
+# Headless Rust game tests in CI and golden screenshots
 
 Space3d games are tested with plain `cargo test` (or `space3d test`, which adds a report). The
 harness is `space3d-test`, available through the facade's `test` feature:
@@ -12,6 +12,28 @@ space3d = { …, features = ["test"] }
 use space3d::prelude::*;
 use space3d::test::prelude::*;
 ```
+
+## Run the sample game in CI
+
+From the engine checkout, run these as separate CI steps. Both use the
+[mini game](https://github.com/SpaceCorps/Space3d/blob/main/src/crates/space3d-test/tests/game.rs)
+that ships with the test harness. You do not need to create a project first.
+
+```sh
+cargo test --locked -p space3d-test --test game arrow_keys_move_the_player_on_exact_ticks -- --exact
+cargo test --locked -p space3d-test --test game scripted_session_matches_golden_screenshot -- --exact --nocapture
+```
+
+The first test runs without a renderer. It holds Right for 30 ticks, plays
+20 ticks of Up and checks the player's position. Run it on every worker.
+The second replays a session at 160 × 120 and compares the frame with
+`mini_game/after_session`. Use a worker with a graphics adapter and check
+the log for a skip before counting the image as verified. A simulation
+can pass even when the worker cannot draw a frame.
+
+If the position is wrong, check input timing first. If only pixels differ,
+inspect the [golden screenshot](#golden-screenshots) and the captured frame
+before accepting an updated baseline.
 
 ## `TestApp`: deterministic and headless
 

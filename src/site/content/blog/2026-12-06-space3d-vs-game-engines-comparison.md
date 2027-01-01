@@ -2,6 +2,7 @@
 title: Space3d vs Every Major Game Engine: 2026 Comparison
 description: Space3d compared with Bevy, Fyrox, Godot, Unity, Unreal, three.js, Babylon.js, PlayCanvas, Defold, Stride and O3DE: licenses, languages, platforms, web and testing.
 date: 2026-12-06
+updated: 2027-01-01
 slug: space3d-vs-game-engines-comparison-2026
 tags: [comparison, engines, rust, webgpu]
 image: /img/blog/2026-12-05-graphics-showcase.webp
@@ -10,19 +11,19 @@ image_height: 1080
 alt: The Space3d graphics_showcase Battle scene, with 300 ships, 100,000 particles, bloom and a nebula skybox
 ---
 
-Choosing a game engine in 2026 means choosing between a dozen serious options, from Unreal Engine 5 to JavaScript libraries that load in a fraction of a second. This article puts Space3d, our open source Rust engine, next to eleven of them and tries to answer one question for each: when is that engine the better choice, and when might Space3d be? Each engine also has its own detailed one-on-one article, linked below. Everything here was checked against each project's own release notes, repositories and pricing pages in December 2026, and we say where Space3d is behind.
+Choosing a game engine in 2026 means choosing between a dozen serious options, from Unreal Engine 5 to JavaScript libraries that load in a fraction of a second. This article puts Space3d, our open source Rust engine, next to eleven of them and tries to answer one question for each: when is that engine the better choice, and when might Space3d be? Each engine also has its own detailed one-on-one article, linked below. The other engines' versions and pricing reflect the December 2026 comparison. We updated the Space3d entry on 1 January 2027 for [v0.5.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.5.0).
 
 The picture above is Space3d's Battle reference scene from `graphics_showcase`: 300 ships with PBR maps, 100,000 particles, image-based lighting, shadows, bloom and MSAA, which the README measures at about 1.5 ms of GPU time per 1080p frame on an Apple M4 Max.
 
 ## What is Space3d, in one paragraph?
 
-Space3d is a cross-platform 3D game engine in Rust, built on wgpu and winit. It runs on Windows, macOS, Linux, the web (WebGPU and WebGL2), Android and iOS from one codebase. Its core ideas are an ECS with simulation on a deterministic fixed tick, a frame that never blocks on I/O, a GPU-driven renderer, and a test harness with headless runs, input simulation and golden screenshots built into the engine. It includes physics (rapier), audio (kira), UI (egui), an editor, HTTP and WebSocket networking, a dedicated game server, SQLite saves and a CLI that builds and publishes every platform. It is Apache-2.0, at version 0.1.0, published in November 2026, and designed so that coding agents such as Claude Code can build games with it ([setup guide](/blog/claude-code-setup-from-zero/)).
+Space3d is a cross-platform 3D game engine in Rust, built on wgpu and winit. It runs on Windows, macOS, Linux, the web (WebGPU and WebGL2), Android and iOS from one codebase. Its core ideas are an ECS with simulation on a deterministic fixed tick, a frame that never blocks on I/O, a GPU-driven renderer, and a test harness with headless runs, input simulation and golden screenshots built into the engine. It includes physics (rapier), audio (kira), UI (egui), an editor, HTTP and WebSocket networking, a dedicated game server, SQLite saves and a CLI that builds and publishes every platform. It is Apache-2.0, at version 0.5.0, and designed so that coding agents such as Claude Code can build games with it ([setup guide](/blog/claude-code-setup-from-zero/)).
 
 ## The comparison table
 
 | Engine | Version (Dec 2026) | License | Language | Web | Consoles | Editor |
 |---|---|---|---|---|---|---|
-| **Space3d** | 0.1.0 | Apache-2.0 | Rust | WebGPU, WebGL2 | No | Yes, code-first |
+| **Space3d** | 0.5.0 | Apache-2.0 | Rust | WebGPU, WebGL2 | No | Yes, code-first |
 | [Bevy](/blog/space3d-vs-bevy-rust-game-engine-comparison/) | 0.20.1 | MIT or Apache-2.0 | Rust | WebGPU, WebGL2 | No official support | Not yet |
 | [Fyrox](/blog/space3d-vs-fyrox-rust-game-engine-comparison/) | 1.0.1 | MIT | Rust | WebGL2 | No | Yes |
 | [Godot](/blog/space3d-vs-godot-game-engine-comparison/) | 4.7.2 | MIT | GDScript, C#, GDExtension | WebGL 2 | Through third parties | Yes |
@@ -65,6 +66,8 @@ Both were rendered in headless Chrome on a software WebGL renderer, with lightin
 
 ## How to choose
 
+For a small Rust 3D game, prototype one room in two engines. Move the camera, load one textured model and fire at a target. If you plan to ship in a browser, [build the same scene for desktop and web](/docs/platforms/) before committing to an asset pipeline. If a coding agent will change the game, see whether it can [replay the shot and check the rendered frame in CI](/docs/testing/) without anyone opening a window. Those two tests expose porting and debugging costs that a feature table misses.
+
 - **You want the biggest community and the safest bet:** Godot, Unity or Unreal, depending on budget, language and graphics ambition.
 - **You want Rust and maturity:** Bevy. **Rust and a stable editor:** Fyrox.
 - **You want Rust, determinism, built-in tests and networking, the web and mobile from one codebase:** Space3d.
@@ -74,7 +77,7 @@ Both were rendered in headless Chrome on a software WebGL renderer, with lightin
 
 ## What Space3d does not have yet
 
-To be fair to the others: Space3d has no console support, no XR, no prebuilt binaries, no visual scripting, a much smaller editor than Godot, Unity or Unreal, and a community that is just starting. It is a 0.1 engine. What it does have, you can try right now in your browser on the [examples page](/examples.html), or read in the [documentation](/docs/).
+To be fair to the others: Space3d has no console support, no XR, no visual scripting, a much smaller editor than Godot, Unity or Unreal, and a community that is just starting. What it does have, you can try right now in your browser on the [examples page](/examples.html), or read in the [documentation](/docs/).
 
 ## Videos and links
 

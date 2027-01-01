@@ -2,6 +2,7 @@
 title: Build a Rust game with Claude Code: the Space3d setup from zero
 description: How to set up Claude Code to build games with the Space3d Rust engine: a paste-in prompt, a plain-text SETUP.md, the CLI install, and the plugin for the Claude Code directory.
 date: 2026-11-21
+updated: 2027-01-01
 slug: claude-code-setup-from-zero
 tags: [claude-code, agents, cli, release-notes]
 ---
@@ -23,5 +24,7 @@ The Claude Code plugin ships the engine's rules as a skill, plus the `AGENTS.md`
 The CLI installed with `cargo install --git` on a clean cargo home, with an empty registry and no lockfile, in about three minutes on a Windows machine. `space3d --version`, `space3d doctor` (which reported the missing wasm target with the exact fix) and `space3d new asteroids --template 3d` worked. The page was checked in a browser at desktop width and at 375 px. Linux and macOS installs were not checked then.
 
 ## Next
+
+Once the build succeeds, give the agent a visual task. [Capture the same eight views before and after a lighting change](/blog/procedural-jungle-shooter-rust-engine-overgrowth/) and ask which objects changed. For repeat runs, use a [fixed-tick test with a reference image](/docs/testing/).
 
 Read the [CLI reference](/cli/), the [For agents page](/agents/), or the [getting-started guide](/docs/getting-started/). That first install also uncovered a real build bug: see [the glam mint fix and the CI guard](/blog/fresh-resolve-glam-mint-fix-and-ci-guard/).
