@@ -18,9 +18,11 @@ Build a scene in the editor, render it with **wgpu**, and test gameplay one tick
 
 ## Quickstart
 
-For desktop games, download the **Rust runtime SDK** and CLI for your platform from
-[Space3D 0.4.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.4.0).
-Verify the archive checksum and, on Windows, the publisher signature on the engine.
+Download the [Rust runtime SDK and CLI](https://space3d.dev/downloads/#rust) for your desktop platform.
+Use both archives from [Space3D 0.5.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.5.0).
+Compare each archive’s SHA-256 hash with its matching checksum. On Windows, choose the
+`-signed.zip` files and check that the engine DLL and CLI list **SpaceCorps Technology AB**
+as the publisher in Properties → Digital Signatures. Add the extracted CLI to your PATH.
 Extract the SDK, set `SPACE3D_SDK` to its absolute path and install Rust with rustup and Python 3.11+.
 
 ```sh
@@ -33,16 +35,17 @@ python build.py --run
 Change `game.rs` and run the test again. Add `--release` to optimize gameplay.
 The engine stays optimized in both modes. The [runtime guide](src/runtime/README.md)
 also covers native Rust extensions, which require the SDK's exact compiler.
-For C#, use the [.NET SDK](src/dotnet/README.md) from the same release.
+For C#, download the [.NET starter kit](https://space3d.dev/downloads/#dotnet) from the same release
+and follow the [C# setup guide](src/dotnet/README.md).
 
 ### Build from source
 
 Install [Rust](https://rustup.rs/) 1.98 or newer. On Linux, install the [native development libraries](src/docs/platforms.md#desktop) first.
-Use a [prebuilt CLI](https://github.com/SpaceCorps/Space3d/releases/latest) or build it from source with Cargo.
+Use a [prebuilt CLI](https://space3d.dev/downloads/#rust) or build it from source with Cargo.
 
 ```sh
-cargo install --locked --git https://github.com/SpaceCorps/Space3d --tag v0.4.0 space3d-cli
-space3d new my_game --rev v0.4.0
+cargo install --locked --git https://github.com/SpaceCorps/Space3d --tag v0.5.0 space3d-cli
+space3d new my_game --rev v0.5.0
 cd my_game
 space3d run
 ```
@@ -66,7 +69,7 @@ The [getting started guide](src/docs/getting-started.md) walks through the gener
 ## Use the same release across projects
 
 The CLI and the engine are separate dependencies. The source example pins both to
-[v0.4.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.4.0). Pass `--rev v0.4.0`
+[v0.5.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.5.0). Pass `--rev v0.5.0`
 to `space3d new` with any template to pin the engine and its text layout patch together.
 
 For an existing Rust workspace, keep your feature selections and use the same Git URL
@@ -75,10 +78,10 @@ default engine features can use the following entries in its root `Cargo.toml`.
 
 ```toml
 [workspace.dependencies]
-space3d = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.4.0" }
+space3d = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.5.0" }
 
 [patch.crates-io]
-epaint = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.4.0" }
+epaint = { git = "https://github.com/SpaceCorps/Space3d", rev = "v0.5.0" }
 ```
 
 Member crates can then use `space3d.workspace = true` in `[dependencies]`.

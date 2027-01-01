@@ -100,6 +100,15 @@ test("the release switches atomically without waiting for old CLI names", () => 
   for (const name of pair) assert.ok(html.includes("download/v0.4.0/" + name + '"'));
 });
 
+test("stale or partial API data cannot replace the published downloads", () => {
+  const arm = "space3d-runtime-win-arm64-signed.zip";
+  const snapshot = { tag: "v0.5.0", names: [...pair, arm, arm + ".sha256"] };
+  assert.equal(publishedRelease(snapshot, { tag: "v0.4.0", names: pair }), snapshot);
+  assert.equal(publishedRelease(snapshot, { tag: snapshot.tag, names: pair }), snapshot);
+  const next = { ...snapshot, tag: "v0.10.0" };
+  assert.equal(publishedRelease(snapshot, next), next);
+});
+
 test("matching runtime takes precedence over CLI, without guessing CPU or signing", () => {
   const names = [
     ...pair,
