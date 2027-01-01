@@ -392,56 +392,59 @@ fn external_artist_glb_samples_actual_animated_geometry() {
     let bytes = std::fs::read(&path).unwrap();
     let model = load_character_gltf(&bytes, &LoadContext::new("artist_reference.glb"), true).unwrap();
     assert!(!model.clips().is_empty());
-    let duration = model.clips()[0].duration();
-    assert!(duration > 0.);
-    let skinned_nodes: Vec<_> = model
-        .model()
-        .nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(i, n)| model.skin_for_node(i).and(n.mesh).map(|m| (i, m)))
-        .collect();
-    assert!(!skinned_nodes.is_empty());
-    let mut samples = Vec::new();
-    for frame in 0..=4 {
-        let t = f64::from(duration) * f64::from(frame) / 4.;
-        let pose = model.sample(0, t, PlayMode::Clamp).unwrap();
-        let mut positions = Vec::new();
-        let mut triangles = 0usize;
-        for &(node, mesh) in &skinned_nodes {
-            for i in 0..model.model().meshes[mesh].primitives.len() {
-                let p = model.posed_primitive(node, i, &pose).unwrap();
+    for (clip_index, clip) in model.clips().iter().enumerate() {
+        let duration = clip.duration();
+        assert!(duration > 0.);
+        let mut samples = Vec::new();
+        for frame in 0..=4 {
+            let t = f64::from(duration) * f64::from(frame) / 4.;
+            let pose = model.sample(clip_index, t, PlayMode::Clamp).unwrap();
+            let prepared = model.prepare_frame(&pose, Default::default()).unwrap();
+            let mut positions = Vec::new();
+            let mut triangles = 0usize;
+            for part in prepared.parts() {
+                let p = &part.posed;
                 triangles += p.mesh.indices.len() / 3;
+                assert_eq!(p.model_from_mesh, Mat4::IDENTITY);
                 for (&v, &n) in p.mesh.positions.iter().zip(&p.mesh.normals) {
-                    let v = p.model_from_mesh.transform_point3(Vec3::from_array(v));
+                    let v = Vec3::from_array(v);
                     assert!(v.is_finite() && Vec3::from_array(n).is_finite());
                     positions.push(v);
                 }
                 assert!(p.extras.tangents.iter().flatten().all(|v| v.is_finite()));
             }
+            assert!(!positions.is_empty());
+            println!(
+                "artist clip {:?} sample {frame}: {t:.3}s, {} vertices, {triangles} triangles",
+                clip.name(),
+                positions.len()
+            );
+            samples.push(positions);
         }
-        assert!(!positions.is_empty());
-        println!(
-            "artist sample {frame}: {t:.3}s, {} vertices, {triangles} triangles",
-            positions.len()
+        assert!(
+            samples
+                .iter()
+                .skip(1)
+                .any(|p| p.iter().zip(&samples[0]).any(|(a, b)| a.distance_squared(*b) > 1e-8)),
+            "clip never changes actual posed geometry"
         );
-        samples.push(positions);
-    }
-    assert!(
-        samples
+        let endpoint = samples[0]
             .iter()
-            .skip(1)
-            .any(|p| p.iter().zip(&samples[0]).any(|(a, b)| a.distance_squared(*b) > 1e-8)),
-        "clip never changes actual posed geometry"
-    );
+            .zip(samples.last().unwrap())
+            .map(|(a, b)| a.distance(*b))
+            .fold(0., f32::max);
+        println!(
+            "artist clip {:?} endpoint max vertex displacement {endpoint:.6}, duration {duration:.3}s",
+            clip.name()
+        );
+    }
     println!(
-        "artist GLB actual: {} nodes, {} meshes, {} skins, {} joints, {} clips, duration {:.3}s",
+        "artist GLB actual: {} nodes, {} meshes, {} skins, {} joints, {} clips",
         model.model().nodes.len(),
         model.model().meshes.len(),
         model.skins().len(),
         model.skins().iter().map(|s| s.joints.len()).sum::<usize>(),
-        model.clips().len(),
-        duration
+        model.clips().len()
     );
 }
 
@@ -518,7 +521,7 @@ fn render_instance_stable_handles_real_materials_update_and_destroy() {
         render::{CharacterRenderError, CharacterRenderInstance, ModelUploadOptions},
     };
     use space3d_core::{Transform, World};
-    use space3d_render::RenderAssets;
+    use space3d_render::{RenderAssets, Visibility};
     let (doc, bin) = fixture("");
     let model = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("reference.glb"), false).unwrap();
     let frame = model
@@ -539,6 +542,8 @@ fn render_instance_stable_handles_real_materials_update_and_destroy() {
     let handles: Vec<_> = instance.meshes().collect();
     assert_eq!(handles.len(), 1);
     assert_eq!(assets.mesh_count(), 1);
+    assert!(world.query::<&Visibility>().iter().all(|v| *v == Visibility::Hidden));
+    assert!(!instance.show_when_ready(&mut world, &assets).unwrap());
     let before = assets.mesh_aabb(handles[0]).unwrap();
     for tick in 1..=12 {
         let pose = model.sample_fixed(0, tick, 20, 0., PlayMode::Clamp).unwrap();
@@ -553,7 +558,7 @@ fn render_instance_stable_handles_real_materials_update_and_destroy() {
         assert_eq!(assets.mesh_count(), 1);
     }
     let after = assets.mesh_aabb(handles[0]).unwrap();
-    assert_ne!(format!("{before:?}"), format!("{after:?}"));
+    assert_ne!(before, after);
     assert_eq!(world.get::<&Transform>(root).unwrap().translation.y, 2.);
     let other = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("different.glb"), false).unwrap();
     assert_eq!(
@@ -602,4 +607,28 @@ fn animator_transitions_at_fixed_ticks_without_jumps_or_restarts() {
         player.sample(&model, 31, 0.).unwrap().local(),
         model.sample_fixed(0, 0, 20, 0., PlayMode::Loop).unwrap().local()
     );
+}
+
+#[test]
+fn reflected_skin_mesh_node_cancels_without_reversing_winding() {
+    let (mut doc, bin) = fixture("");
+    let ordinary = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("ordinary.glb"), false).unwrap();
+    doc["nodes"][0]["scale"] = json!([-1., 1., 1.]);
+    let mirrored = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("mirrored.glb"), false).unwrap();
+    let a = ordinary
+        .prepare_frame(&ordinary.sample(0, 0.6, PlayMode::Clamp).unwrap(), Default::default())
+        .unwrap();
+    let b = mirrored
+        .prepare_frame(&mirrored.sample(0, 0.6, PlayMode::Clamp).unwrap(), Default::default())
+        .unwrap();
+    let a = &a.parts()[0].posed;
+    let b = &b.parts()[0].posed;
+    assert_eq!(a.mesh.indices, b.mesh.indices);
+    for (x, y) in a.mesh.positions.iter().zip(&b.mesh.positions) {
+        near(*x, Vec3::from_array(*y));
+    }
+    for (x, y) in a.mesh.normals.iter().zip(&b.mesh.normals) {
+        near(*x, Vec3::from_array(*y));
+    }
+    assert_eq!(a.extras.tangents, b.extras.tangents);
 }

@@ -39,6 +39,7 @@ Frame Time: 0.0333333333333
     profile.write_text(json.dumps(p)); retarget_bvh.bake(argparse.Namespace(bvh=source,profile=profile,rig=rig.name,output=out))
     raw=out.read_bytes(); length=struct.unpack_from('<I',raw,12)[0]; gltf=json.loads(raw[20:20+length]); assert len(gltf['skins']) == 1 and len(gltf['skins'][0]['joints'])==2
     assert len(gltf['animations']) == 1 and len(gltf['animations'][0]['channels'])>=2
+    assert gltf['animations'][0]['name']=='original-synthetic-test'
     assert rig.animation_data.action.name=='original-synthetic-test'
     bpy.context.scene.frame_set(3); q=rig.pose.bones['leg'].rotation_quaternion.copy(); assert abs(q.angle)>.1, 'capture has no motion'
     bpy.context.scene.frame_set(1); first=rig.pose.bones['leg'].rotation_quaternion.copy(); bpy.context.scene.frame_set(5); last=rig.pose.bones['leg'].rotation_quaternion.copy(); assert abs(first.dot(last))>.99999

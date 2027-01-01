@@ -109,7 +109,7 @@ impl CharacterModelData {
         let mut parts = Vec::with_capacity(selected.len());
         for (node, primitive) in selected {
             let mut posed = self.posed_primitive_from_global(node, primitive, &global)?;
-            bake_model_space(&mut posed)?;
+            bake_model_space(&mut posed, self.skin_for_node(node).is_some())?;
             parts.push(CharacterFramePart { node, primitive, posed });
         }
         Ok(CharacterFrame {
@@ -119,7 +119,7 @@ impl CharacterModelData {
     }
 }
 
-fn bake_model_space(p: &mut PosedPrimitive) -> Result<()> {
+fn bake_model_space(p: &mut PosedPrimitive, skinned: bool) -> Result<()> {
     let matrix = p.model_from_mesh;
     if !valid_inverse(matrix) {
         return Err(invalid("singular character mesh transform"));
@@ -148,8 +148,11 @@ fn bake_model_space(p: &mut PosedPrimitive) -> Result<()> {
             *t = [tangent.x, tangent.y, tangent.z, t[3] * det.signum()];
         }
     }
-    // Reflection in model-space changes triangle winding, so compensate exactly once.
-    if det < 0. {
+    // An unskinned reflected node flips the object winding. For a skinned node, the
+    // mesh-node transform cancels its inverse in the skin palette, so its determinant
+    // must not flip indices a second time (the actual joint-driven geometry decides
+    // winding). Keep the source skin topology even under a mirrored mesh node.
+    if det < 0. && !skinned {
         for tri in p.mesh.indices.as_chunks_mut::<3>().0 {
             tri.swap(1, 2);
         }

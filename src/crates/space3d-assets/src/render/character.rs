@@ -2,7 +2,7 @@
 use super::{ModelUploadOptions, upload_materials};
 use crate::{CharacterModelData, character::CharacterFrame};
 use space3d_core::{Entity, Parent, Transform, World};
-use space3d_render::{Mesh3d, MeshExtras, MeshHandle, RenderAssets, TextureHandle};
+use space3d_render::{Material, Mesh3d, MeshExtras, MeshHandle, RenderAssets, TextureHandle, Visibility};
 use std::sync::Arc;
 
 /// A failed submission is explicit; an incompatible frame never replaces live geometry.
@@ -30,6 +30,7 @@ pub struct CharacterRenderInstance {
     root: Entity,
     parts: Vec<(usize, usize, Entity, MeshHandle)>,
     textures: Vec<TextureHandle>,
+    shown: bool,
 }
 
 impl CharacterRenderInstance {
@@ -37,7 +38,8 @@ impl CharacterRenderInstance {
     /// run on the compute pool; this upload must run on the renderer owner thread. Authored
     /// tangents are retained; missing tangent frames use the renderer's existing per-pixel fallback
     /// rather than statically splitting the rig topology. Each instance owns and releases its
-    /// textures (shared image/material caching for large crowds is future work).
+    /// textures (shared image/material caching for large crowds is future work). Children start
+    /// hidden: call [`Self::show_when_ready`] after renderer uploads to avoid a partial body.
     pub fn spawn(
         world: &mut World,
         assets: &mut RenderAssets,
@@ -66,7 +68,13 @@ impl CharacterRenderInstance {
                 .and_then(|i| materials.get(i))
                 .cloned()
                 .unwrap_or_default();
-            let entity = world.spawn((Transform::IDENTITY, Parent(root), Mesh3d(mesh), material));
+            let entity = world.spawn((
+                Transform::IDENTITY,
+                Parent(root),
+                Mesh3d(mesh),
+                material,
+                Visibility::Hidden,
+            ));
             parts.push((p.node, p.primitive, entity, mesh));
         }
         Ok(Self {
@@ -74,6 +82,7 @@ impl CharacterRenderInstance {
             root,
             parts,
             textures,
+            shown: false,
         })
     }
 
@@ -85,6 +94,62 @@ impl CharacterRenderInstance {
     /// Mesh handles remain stable for the entire instance life. Draw passes all see Mesh3d.
     pub fn meshes(&self) -> impl ExactSizeIterator<Item = MeshHandle> + '_ {
         self.parts.iter().map(|p| p.3)
+    }
+
+    fn validate_live(&self, world: &World, assets: &RenderAssets) -> Result<(), CharacterRenderError> {
+        if world.get::<&Transform>(self.root).is_err()
+            || self.textures.iter().any(|&t| !assets.contains_texture(t))
+            || self.parts.iter().any(|p| {
+                !assets.contains_mesh(p.3)
+                    || world.get::<&Mesh3d>(p.2).map_or(true, |m| m.0 != p.3)
+                    || world.get::<&Parent>(p.2).map_or(true, |parent| parent.0 != self.root)
+                    || world.get::<&Transform>(p.2).is_err()
+                    || world.get::<&Material>(p.2).is_err()
+                    || world.get::<&Visibility>(p.2).is_err()
+            })
+        {
+            return Err(CharacterRenderError::Removed);
+        }
+        Ok(())
+    }
+
+    /// Reveal all parts together after every initial mesh and texture upload finishes. While
+    /// false, keep the game's proxy visible and avoid submitting new CPU frames. Once visible,
+    /// normal mesh replacement keeps the last resident data until the next render pass. This
+    /// is an asset-readiness gate, not a promise that asynchronous pipelines have compiled.
+    pub fn show_when_ready(&mut self, world: &mut World, assets: &RenderAssets) -> Result<bool, CharacterRenderError> {
+        self.validate_live(world, assets)?;
+        if self.shown {
+            return Ok(true);
+        }
+        if !self.parts.iter().all(|p| assets.is_mesh_uploaded(p.3))
+            || !self.textures.iter().all(|&t| assets.is_texture_uploaded(t))
+        {
+            return Ok(false);
+        }
+        self.update_visibility(world, Visibility::Visible)?;
+        self.shown = true;
+        Ok(true)
+    }
+
+    /// Hide all parts together, leaving owned assets available for another readiness check.
+    pub fn hide(&mut self, world: &mut World, assets: &RenderAssets) -> Result<(), CharacterRenderError> {
+        self.validate_live(world, assets)?;
+        self.update_visibility(world, Visibility::Hidden)?;
+        self.shown = false;
+        Ok(())
+    }
+
+    fn update_visibility(&self, world: &mut World, value: Visibility) -> Result<(), CharacterRenderError> {
+        // Under exclusive world ownership, every child and visibility component was checked
+        // before any mutation. Use one column borrow at a time (hecs may borrow an entire
+        // archetype column, not only a row). Renderer extraction cannot interleave here.
+        for p in &self.parts {
+            *world
+                .get::<&mut Visibility>(p.2)
+                .map_err(|_| CharacterRenderError::Removed)? = value;
+        }
+        Ok(())
     }
 
     /// Replace all geometry after checking rig, exact part order and handle/entity liveness.
@@ -109,14 +174,7 @@ impl CharacterRenderInstance {
         {
             return Err(CharacterRenderError::WrongParts);
         }
-        if !world.contains(self.root)
-            || self
-                .parts
-                .iter()
-                .any(|p| !assets.contains_mesh(p.3) || world.get::<&Mesh3d>(p.2).map_or(true, |m| m.0 != p.3))
-        {
-            return Err(CharacterRenderError::Removed);
-        }
+        self.validate_live(world, assets)?;
         for (part, old) in parts.into_iter().zip(&self.parts) {
             let posed = part.posed;
             // Every live handle was validated under exclusive RenderAssets ownership above.

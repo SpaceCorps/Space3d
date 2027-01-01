@@ -106,6 +106,13 @@ fn setup(ctx: &mut SystemCtx) {
 fn animate(ctx: &mut SystemCtx) {
     let tick = ctx.time().tick;
     ctx.resources.scope::<Preview, _>(|resources, preview| {
+        if !preview
+            .visual
+            .show_when_ready(ctx.world, resources.expect::<RenderAssets>())
+            .expect("complete initial character assets")
+        {
+            return;
+        }
         if let Some(task) = preview.pending.as_mut()
             && let Some(result) = task.poll()
         {

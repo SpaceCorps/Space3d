@@ -6,6 +6,9 @@ selects a reference pose, axis basis, motion interval, root policy and mapped ta
 import argparse
 import json
 import math
+import os
+import struct
+import tempfile
 from pathlib import Path
 import re
 import sys
@@ -117,6 +120,7 @@ def profile_checked(profile, rig, bones, frame_count, dt):
     require(1 <= steps <= 7200 and abs(steps / fps - (end - start) * dt) < dt * 0.51, "clip interval not representable at bake FPS")
     basis = Matrix(profile["source_to_target_basis"])
     require(len(basis) == 3 and len(basis[0]) == 3 and abs(basis.determinant() - 1) < 1e-5 and max(abs(v) for row in (basis @ basis.transposed() - Matrix.Identity(3)) for v in row) < 1e-5, "basis must be a proper orthonormal rotation")
+    require(steps * len(rig.pose.bones) <= 1_000_000, "target bake work budget exceeded")
     mapping = profile["mapping"]
     require(isinstance(mapping, dict) and 1 <= len(mapping) <= 1024, "invalid bone mapping")
     for target, rule in mapping.items():
@@ -136,6 +140,30 @@ def profile_checked(profile, rig, bones, frame_count, dt):
     contact = profile.get("contacts", [])
     require(all(c["target"] in rig.pose.bones and c["source"] in bones for c in contact), "invalid contact pair")
     return fps, start, end, rest, steps, basis, mapping, root, scale, loop, contact
+
+
+def label_single_clip(exported, output, clip_name):
+    """Blender ACTIVE_ACTIONS may emit a generic 'Animation' name. Preserve all motion/mesh
+    bytes; validate the single authored clip and set its explicit profile identifier."""
+    raw = exported.read_bytes()
+    require(len(raw) >= 20 and raw[:4] == b"glTF" and struct.unpack_from("<II", raw, 4) == (2, len(raw)), "invalid exported GLB header")
+    size, kind = struct.unpack_from("<I4s", raw, 12)
+    require(kind == b"JSON" and 20 + size <= len(raw), "invalid exported GLB JSON chunk")
+    doc = json.loads(raw[20:20 + size])
+    clips = doc.get("animations", [])
+    require(len(clips) == 1, "expected exactly one exported active clip")
+    channels = [(c["target"]["node"], c["target"]["path"]) for c in clips[0]["channels"]]
+    require(channels and len(channels) == len(set(channels)), "export produced empty or duplicate animation channels")
+    clips[0]["name"] = clip_name
+    payload = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    payload += b" " * (-len(payload) % 4)
+    tail = raw[20 + size:]
+    result = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(payload) + len(tail), len(payload), b"JSON") + payload + tail
+    # The temporary file is complete before publishing. Hard-link fails on an existing path,
+    # rather than silently replacing any file made after the initial check.
+    normalized = exported.with_name("named.glb")
+    normalized.write_bytes(result)
+    os.link(normalized, output)
 
 
 def bake(args):
@@ -206,7 +234,8 @@ def bake(args):
     scene.render.fps = fps; scene.render.fps_base = 1.; scene.frame_start = 1; scene.frame_end = steps + 1
     first, last = poses[0], poses[-1]
     max_location_error = max((first[n][0] - last[n][0]).length for n in first)
-    max_rotation_error = max(first[n][1].rotation_difference(last[n][1]).angle for n in first)
+    max_rotation_error = max(2 * math.acos(min(1., abs(first[n][1].dot(last[n][1])))) for n in first)
+    previous_quats = {}
     for i, pose in enumerate(poses):
         scene.frame_set(i + 1)
         blend = max(0., (i / steps - (1 - loop)) / loop) if loop else 0.
@@ -216,7 +245,10 @@ def bake(args):
             correction = lq.inverted() @ fq
             if correction.w < 0: correction.negate()
             p.location = l + (fl - ll) * blend
-            p.rotation_quaternion = q @ Quaternion().slerp(correction, blend)
+            baked = (q @ Quaternion().slerp(correction, blend)).normalized()
+            if p.name in previous_quats and previous_quats[p.name].dot(baked) < 0: baked.negate()
+            previous_quats[p.name] = baked.copy()
+            p.rotation_quaternion = baked
             p.keyframe_insert("location", frame=i + 1, group=p.name)
             p.keyframe_insert("rotation_quaternion", frame=i + 1, group=p.name)
     action = rig.animation_data.action
@@ -239,8 +271,12 @@ def bake(args):
             obj.select_set(True)
     bpy.context.view_layer.objects.active = rig
     require(not args.output.exists(), "refusing to overwrite an existing output")
-    bpy.ops.export_scene.gltf(filepath=str(args.output), export_format="GLB", use_selection=True, export_animations=True, export_animation_mode="ACTIVE_ACTIONS", export_frame_range=True, export_anim_slide_to_zero=True, export_force_sampling=True, export_apply=True)
-    require(args.output.is_file(), "GLB export failed")
+    with tempfile.TemporaryDirectory(prefix="space3d-retarget-", dir=args.output.parent) as temp:
+        exported = Path(temp) / "export.glb"
+        bpy.ops.export_scene.gltf(filepath=str(exported), export_format="GLB", use_selection=True, export_animations=True, export_animation_mode="ACTIVE_ACTIONS", export_frame_range=True, export_anim_slide_to_zero=True, export_force_sampling=True, export_apply=True)
+        require(exported.is_file(), "GLB export failed")
+        label_single_clip(exported, args.output, str(profile["clip_name"]))
+    require(args.output.is_file(), "GLB output was not published")
     print(json.dumps({"clip": action.name, "frames": steps + 1, "fps": fps, "duration_s": steps / fps, "source_travel_target_units": list(travel * scale), "raw_endpoint_location_error": max_location_error, "raw_endpoint_rotation_radians": max_rotation_error, "loop_correction_fraction": loop, "contacts": len(contacts)}))
 
 
