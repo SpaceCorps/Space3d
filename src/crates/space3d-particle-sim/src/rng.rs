@@ -19,7 +19,13 @@ pub fn pcg(v: u32) -> u32 {
 /// every backend).
 #[inline]
 pub fn rnd(seed: u32, stream: u32) -> f32 {
-    (pcg(seed.wrapping_add(stream.wrapping_mul(GOLDEN))) >> 8) as f32 * (1.0 / 16_777_216.0)
+    sample24(seed, stream) as f32 * (1.0 / 16_777_216.0)
+}
+
+/// The same 24 bits as `rnd`, before converting to a fraction.
+#[inline]
+pub(crate) fn sample24(seed: u32, stream: u32) -> u32 {
+    pcg(seed.wrapping_add(stream.wrapping_mul(GOLDEN))) >> 8
 }
 
 /// `lo + (hi − lo) · rnd(seed, stream)`.

@@ -3,7 +3,7 @@
 
 use crate::effect::{EmitDirection, EmitShape, Facing};
 use crate::pack::oct_encode;
-use crate::rng::{particle_seed, range, range_exact, rnd, stream};
+use crate::rng::{particle_seed, range, range_exact, rnd, sample24, stream};
 use crate::{
     Entry,
     layer::LayerSim,
@@ -83,13 +83,31 @@ pub fn sin_cos_turns(t: f32) -> (f32, f32) {
     let x = 4.0 * t;
     let q = x.round();
     let r = (x - q) * std::f32::consts::FRAC_PI_2;
+    quadrant_sin_cos(q as i32 as u32, r)
+}
+
+// A random turn has exactly 24 fractional bits. Each quarter has 2^22
+// steps. Adding half a quarter before shifting gives round-to-nearest
+// with ties up, just like (4 * t).round() on these nonnegative samples.
+// The signed remainder fits exactly in f32. Scaling by a power of two
+// before or after conversion gives the same reduced angle, including +0.
+#[inline(always)]
+fn sample_sin_cos(bits: u32) -> (f32, f32) {
+    const QUARTER: u32 = 1 << 22;
+    let q = (bits + QUARTER / 2) >> 22;
+    let offset = bits as i32 - (q * QUARTER) as i32;
+    quadrant_sin_cos(q, offset as f32 * (std::f32::consts::FRAC_PI_2 / QUARTER as f32))
+}
+
+#[inline(always)]
+fn quadrant_sin_cos(q: u32, r: f32) -> (f32, f32) {
     let r2 = r * r;
     let s = r + r * r2 * (-1.666_665_5e-1 + r2 * (8.332_161e-3 + r2 * -1.951_529_6e-4));
     let c = 1.0 - 0.5 * r2 + r2 * r2 * (4.166_664_6e-2 + r2 * (-1.388_731_6e-3 + r2 * 2.443_315_7e-5));
     // Spawn angles are random. Swap on odd quarter turns. Bit 1 of
     // the quarter turn controls the sine sign, one turn step ahead for
     // cosine. XOR preserves the sign of zero at the quadrant boundaries.
-    let quadrant = (q as i32 as u32) & 3;
+    let quadrant = q & 3;
     let (sin, cos) = if quadrant & 1 == 0 { (s, c) } else { (c, s) };
     let signed = |v: f32, quarter: u32| f32::from_bits(v.to_bits() ^ ((quarter & 2) << 30));
     (signed(sin, quadrant), signed(cos, quadrant + 1))
@@ -97,27 +115,104 @@ pub fn sin_cos_turns(t: f32) -> (f32, f32) {
 
 /// A uniformly distributed unit vector from two uniforms.
 #[inline(always)]
-fn uniform_dir(u: f32, v: f32) -> Vec3 {
+fn uniform_dir(u: f32, angle: u32) -> Vec3 {
     let z = 1.0 - 2.0 * u;
     let r = (1.0 - z * z).max(0.0).sqrt();
-    let (sin, cos) = sin_cos_turns(v);
+    let (sin, cos) = sample_sin_cos(angle);
     Vec3::new(r * cos, r * sin, z)
 }
 
 /// A direction in the cone around the unit `axis` whose half-angle has the cosine `cos_half`
 /// ([`LayerSim`] keeps it per layer).
-fn cone_dir(axis: Vec3, cos_half: f32, u: f32, v: f32) -> Vec3 {
+fn cone_dir(axis: Vec3, cos_half: f32, u: f32, angle: u32) -> Vec3 {
     let (bx, by) = axis.any_orthonormal_pair();
-    cone_dir_in(axis, (bx, by), cos_half, u, v)
+    cone_dir_in(axis, (bx, by), cos_half, u, angle)
 }
 
 /// [`cone_dir`] with the basis `(bx, by)` of the axis' normal plane given.
 #[inline(always)]
-fn cone_dir_in(axis: Vec3, (bx, by): (Vec3, Vec3), cos_half: f32, u: f32, v: f32) -> Vec3 {
+fn cone_dir_in(axis: Vec3, (bx, by): (Vec3, Vec3), cos_half: f32, u: f32, angle: u32) -> Vec3 {
     let cos_t = 1.0 - u * (1.0 - cos_half);
     let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
-    let (sin, cos) = sin_cos_turns(v);
+    let (sin, cos) = sample_sin_cos(angle);
     (axis * cos_t + (bx * cos + by * sin) * sin_t).normalize_or(axis)
+}
+
+#[inline(always)]
+fn flatten(s: &LayerSim, v: Vec3) -> Vec3 {
+    v - s.flatten_axis * (v.dot(s.flatten_axis) * s.flatten)
+}
+
+#[inline(always)]
+fn cone_offset(seed: u32, radius: f32, scale: f32) -> Vec3 {
+    let (sin, cos) = sample_sin_cos(sample24(seed, stream::SHAPE_A));
+    let r = radius * rnd(seed, stream::SHAPE_B).sqrt() * scale;
+    Vec3::new(r * cos, r * sin, 0.0)
+}
+
+#[inline(always)]
+fn fixed_spread(s: &LayerSim, seed: u32) -> Vec3 {
+    let (dir, x, y) = s.fixed_dir;
+    cone_dir_in(
+        dir,
+        (x, y),
+        s.spread_cos,
+        rnd(seed, stream::SPREAD_A),
+        sample24(seed, stream::SPREAD_B),
+    )
+}
+
+// A fixed direction and cone are common for jets. Sample the disk and the
+// independent spread together, without constructing an outward direction.
+#[inline(always)]
+fn emission(s: &LayerSim, seed: u32, scale: f32, moving: bool) -> (Vec3, Vec3) {
+    if let EmitShape::Cone { radius, .. } = s.shape
+        && matches!(s.direction, EmitDirection::Fixed(_))
+        && s.flatten == 0.0
+        && s.spread > 0.0
+        && moving
+    {
+        return (cone_offset(seed, radius, scale), fixed_spread(s, seed));
+    }
+    general_emission(s, seed, scale, moving)
+}
+
+#[inline(always)]
+fn general_emission(s: &LayerSim, seed: u32, scale: f32, moving: bool) -> (Vec3, Vec3) {
+    let needs_outward = moving
+        && matches!(
+            s.direction,
+            EmitDirection::Shape | EmitDirection::Inward | EmitDirection::Tangent
+        );
+    let (offset, outward) = sample_shape(s, seed, scale, needs_outward);
+    if !moving {
+        return (offset, Vec3::ZERO);
+    }
+    let fixed = matches!(s.direction, EmitDirection::Fixed(_));
+    let mut dir = match s.direction {
+        EmitDirection::Fixed(_) => s.fixed_dir.0,
+        EmitDirection::Random => uniform_dir(rnd(seed, stream::DIR_A), sample24(seed, stream::DIR_B)),
+        EmitDirection::Inward => -outward,
+        EmitDirection::Tangent => Vec3::Y.cross(outward).try_normalize().unwrap_or(Vec3::X),
+        _ => outward,
+    };
+    if s.flatten > 0.0 {
+        dir = flatten(s, dir).try_normalize().unwrap_or(dir);
+    }
+    if s.spread > 0.0 {
+        dir = if fixed && s.flatten == 0.0 {
+            // The layer's fixed direction: its basis is computed once.
+            fixed_spread(s, seed)
+        } else {
+            cone_dir(
+                dir,
+                s.spread_cos,
+                rnd(seed, stream::SPREAD_A),
+                sample24(seed, stream::SPREAD_B),
+            )
+        };
+    }
+    (offset, dir)
 }
 
 /// Emitter-local offset and "outward" direction of a spawn point of layer `s`'s shape at
@@ -132,19 +227,17 @@ fn sample_shape(s: &LayerSim, seed: u32, scale: f32, outward: bool) -> (Vec3, Ve
     );
     match s.shape {
         EmitShape::Sphere { radius, inner } => {
-            let d = uniform_dir(u, v);
+            let d = uniform_dir(u, sample24(seed, stream::SHAPE_B));
             let i3 = inner.clamp(0.0, 1.0).powi(3);
             (d * radius * (i3 + (1.0 - i3) * w).cbrt() * scale, d)
         }
         EmitShape::Cone { radius, .. } => {
-            let (sin, cos) = sin_cos_turns(u);
-            let r = radius * v.sqrt() * scale;
             let dir = if outward {
-                cone_dir(Vec3::NEG_Z, s.cone_cos, w, rnd(seed, stream::DIR_B))
+                cone_dir(Vec3::NEG_Z, s.cone_cos, w, sample24(seed, stream::DIR_B))
             } else {
                 Vec3::NEG_Z
             };
-            (Vec3::new(r * cos, r * sin, 0.0), dir)
+            (cone_offset(seed, radius, scale), dir)
         }
         EmitShape::Ring { radius, width, arc } => {
             let arc = if arc > 0.0 { arc } else { TAU };
@@ -157,13 +250,13 @@ fn sample_shape(s: &LayerSim, seed: u32, scale: f32, outward: bool) -> (Vec3, Ve
             let p = Vec3::new(u * 2.0 - 1.0, v * 2.0 - 1.0, w * 2.0 - 1.0) * half_extents * scale;
             let out = p
                 .try_normalize()
-                .unwrap_or_else(|| uniform_dir(rnd(seed, stream::DIR_A), rnd(seed, stream::DIR_B)));
+                .unwrap_or_else(|| uniform_dir(rnd(seed, stream::DIR_A), sample24(seed, stream::DIR_B)));
             (p, out)
         }
         EmitShape::Line { length } => (Vec3::new((u - 0.5) * length * scale, 0.0, 0.0), Vec3::NEG_Z),
         // Point emission is also the GPU fallback for a shape unknown to this runtime.
         _ if !outward => (Vec3::ZERO, Vec3::NEG_Z),
-        _ => (Vec3::ZERO, uniform_dir(u, v)),
+        _ => (Vec3::ZERO, uniform_dir(u, sample24(seed, stream::SHAPE_B))),
     }
 }
 
@@ -420,7 +513,6 @@ pub fn spawn_particle<H>(
     extra_age: f32,
 ) -> Particle {
     let s = &e.sim;
-    let flat = |v: Vec3| v - s.flatten_axis * (v.dot(s.flatten_axis) * s.flatten);
     let seed = particle_seed(e.seed, index);
     let f = fq as f32 * (1.0 / SUBTICKS as f32);
     let (origin, rot) = if s.local {
@@ -435,41 +527,11 @@ pub fn spawn_particle<H>(
     // random streams are its own, nothing else changes (the render-time bridges spawn
     // thousands of trail glows a frame).
     let moving = s.speed != (0.0, 0.0);
-    let needs_outward = moving
-        && matches!(
-            s.direction,
-            EmitDirection::Shape | EmitDirection::Inward | EmitDirection::Tangent
-        );
-    let (offset, outward) = sample_shape(s, seed, scale, needs_outward);
-    let offset = flat(offset + s.offset * scale);
+    let (offset, dir) = emission(s, seed, scale, moving);
+    let offset = flatten(s, offset + s.offset * scale);
     let mut vel = Vec3::ZERO;
     if moving {
-        let fixed = matches!(s.direction, EmitDirection::Fixed(_));
-        let mut dir = match s.direction {
-            EmitDirection::Fixed(_) => s.fixed_dir.0,
-            EmitDirection::Random => uniform_dir(rnd(seed, stream::DIR_A), rnd(seed, stream::DIR_B)),
-            EmitDirection::Inward => -outward,
-            EmitDirection::Tangent => Vec3::Y.cross(outward).try_normalize().unwrap_or(Vec3::X),
-            _ => outward,
-        };
-        if s.flatten > 0.0 {
-            dir = flat(dir).try_normalize().unwrap_or(dir);
-        }
-        if s.spread > 0.0 {
-            let (u, v) = (rnd(seed, stream::SPREAD_A), rnd(seed, stream::SPREAD_B));
-            dir = if fixed && s.flatten == 0.0 {
-                // The layer's fixed direction: its basis is computed once.
-                cone_dir_in(dir, (s.fixed_dir.1, s.fixed_dir.2), s.spread_cos, u, v)
-            } else {
-                cone_dir(dir, s.spread_cos, u, v)
-            };
-        }
-        // `pow` only for a non-zero exponent (`x⁰` is 1 anyway), like the GPU kernel.
-        let mut speed_mul = if s.speed_exponent != 0.0 {
-            scale.max(0.0).powf(s.speed_exponent)
-        } else {
-            1.0
-        };
+        let mut speed_mul = crate::layer::power_factor(scale, s.speed_exponent);
         if s.throttle.speed != 0.0 {
             speed_mul *= s.speed_throttle(row.throttle);
         }
@@ -622,6 +684,54 @@ mod tests {
         }
         assert!(curl < plain * 0.2, "curl {curl}, the plain noise {plain}");
         assert!(largest > 0.5 && largest <= 3.0, "{largest}");
+    }
+
+    #[test]
+    fn fixed_cones_match_general_emission() {
+        let mut layer = ParticleLayer::continuous(120.0, 0.3);
+        layer.shape = EmitShape::Cone {
+            radius: 0.6,
+            angle: 0.06,
+        };
+        for axis in [Vec3::Z, Vec3::NEG_Y, Vec3::new(0.1, -0.5, 0.4)] {
+            layer.direction = EmitDirection::Fixed(axis);
+            for (spread, flatten) in [(0.06, 0.0), (0.1, 0.0), (0.0, 0.0), (0.3, 0.5)] {
+                layer.spread = spread;
+                layer.flatten = flatten;
+                let sim = LayerSim::new(&layer);
+                for i in 0..2048 {
+                    let seed = particle_seed(7, i);
+                    let scale = (i % 31) as f32 * 0.125;
+                    let moving = i % 4 != 0;
+                    let bits = |(offset, dir): (Vec3, Vec3)| [offset, dir].map(|v| v.to_array().map(f32::to_bits));
+                    assert_eq!(
+                        bits(emission(&sim, seed, scale, moving)),
+                        bits(general_emission(&sim, seed, scale, moving))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn random_angles_match_float_reduction_bit_for_bit() {
+        // Cover every representable random turn in release, including the
+        // samples immediately on either side of all four rounding boundaries.
+        let stride = if cfg!(debug_assertions) { 4096 } else { 1 };
+        let check = |bits: u32| {
+            let t = bits as f32 * (1.0 / 16_777_216.0);
+            let (s, c) = sin_cos_turns(t);
+            let (a, b) = sample_sin_cos(bits);
+            assert_eq!([a.to_bits(), b.to_bits()], [s.to_bits(), c.to_bits()], "{bits}");
+        };
+        for bits in (0..1 << 24).step_by(stride) {
+            check(bits);
+        }
+        for eighth in 0..8 {
+            let bits = eighth << 21;
+            check(bits + 1);
+            check((bits + 0xff_ffff) & 0xff_ffff);
+        }
     }
 
     /// `sin_cos_turns` agrees with the f64 reference within 2.5e-7 (2 ulp of 1) over the turn,
