@@ -3,7 +3,7 @@
 // so it is made from structured data here instead of from markdown like the other content pages.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BAND, CREDITS, FAQ, FAQ_HEAD, FEATURES, PAGE, PLANS, SALES, SEATS, UI, num, usd } from "../content/pricing.mjs";
+import { BAND, CREDITS, FAQ, FAQ_HEAD, FEATURES, PAGE, PACKS, PACK_HEAD, PLANS, SALES, SEATS, UI, num, usd } from "../content/pricing.mjs";
 import { esc, loadChrome, page, renderMarkdown, site } from "./lib/render.mjs";
 
 // Every call to action goes to the sign-up of Studio. @STUDIO_URL@ is swapped for its address by the build.
@@ -39,7 +39,7 @@ ${
     ? `<p class="credits-pill">${ICON.spark}<span><strong>${num(plan.credits)}</strong> ${UI.creditsPerMonth}</span></p>`
     : `<p class="credits-pill none">${ICON.spark}<span>${UI.noCredits}</span></p>`
 }
-<a class="btn plan-cta${plan.popular ? "" : " o"}" href="${SIGNUP}" aria-label="${UI.cta} with ${plan.name}">${UI.cta}</a>
+<a class="btn plan-cta${plan.popular ? "" : " o"}" href="${SIGNUP}" aria-label="${UI.cta} in Studio from ${plan.name}">${UI.cta}</a>
 </div>
 </div>
 <ul class="plan-list">
@@ -67,10 +67,17 @@ ${CREDITS.cards.map((c) => `<article class="pr-card"><span class="ico">${ICON[c.
 </div>
 </section>
 
+<section class="s" id="packs" aria-labelledby="packs-title">
+${head("packs-title", PACK_HEAD)}
+<dl class="packs">
+${PACKS.map(([credits, price]) => `<div><dt>${credits} credits</dt><dd>${usd(price)}</dd><dd>${credits === price ? "Base price" : "Save " + Math.round(100 * (1 - price / credits)) + "%"}</dd></div>`).join("\n")}
+</dl>
+</section>
+
 <section class="s" id="sales" aria-labelledby="sales-title">
 ${head("sales-title", SALES)}
 <dl class="sales">
-${PLANS.map((p) => `<div><dt>${p.name}</dt><dd>${p.cut}%</dd></div>`).join("\n")}
+${PLANS.filter((p) => p.cut).map((p) => `<div><dt>${p.name}</dt><dd>${p.cut}%</dd></div>`).join("\n")}
 </dl>
 </section>
 
