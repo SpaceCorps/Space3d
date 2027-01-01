@@ -9,6 +9,9 @@
 //! glTF samplers and `KHR_texture_transform` (one transform per material). Primitives with a
 //! normal map but no `TANGENT` get MikkTSpace tangents in [`prepare_model`].
 
+mod character;
+pub use character::{CharacterRenderError, CharacterRenderInstance};
+
 use crate::loaders::{CubeConvention, CubemapData};
 use crate::model::{AlphaMode, MaterialData, ModelData, PrimitiveExtras, SamplerData, TextureInfo, WrapMode};
 use glam::{Mat4, Vec2, Vec3, Vec4};
@@ -101,33 +104,7 @@ impl PreparedModel {
     /// frame).
     pub fn upload(self, assets: &mut RenderAssets) -> RenderModel {
         let model = &self.model;
-        let mut textures = Vec::new();
-        // One texture per (image, color space, sampler).
-        let mut cache: HashMap<(usize, bool, SamplerSettings), TextureHandle> = HashMap::new();
-        let sampler_override = self.options.sampler_override;
-        let materials: Vec<Material> = model
-            .materials
-            .iter()
-            .map(|data| {
-                let mut texture = |index: usize, role: TextureRole| -> Option<TextureHandle> {
-                    let image = model.images.get(index)?;
-                    let srgb = role.is_srgb();
-                    let sampler = sampler_override.unwrap_or_else(|| sampler_settings(&slot(data, role).sampler));
-                    Some(*cache.entry((index, srgb, sampler)).or_insert_with(|| {
-                        let mut source = if srgb {
-                            TextureSource::from_image(image.clone())
-                        } else {
-                            TextureSource::from_image_linear(image.clone())
-                        };
-                        source.sampler = sampler;
-                        let h = assets.add_texture(source);
-                        textures.push(h);
-                        h
-                    }))
-                };
-                material_from_data(data, &mut texture)
-            })
-            .collect();
+        let (materials, textures) = upload_materials(model, &self.options, assets);
         let mut meshes: HashMap<(usize, usize), MeshHandle> = HashMap::new();
         let mut parts = Vec::new();
         for (node_index, node) in model.nodes.iter().enumerate() {
@@ -158,6 +135,41 @@ impl PreparedModel {
         }
         RenderModel { parts, textures }
     }
+}
+
+fn upload_materials(
+    model: &ModelData,
+    options: &ModelUploadOptions,
+    assets: &mut RenderAssets,
+) -> (Vec<Material>, Vec<TextureHandle>) {
+    let mut textures = Vec::new();
+    // One texture per (image, color space, sampler).
+    let mut cache: HashMap<(usize, bool, SamplerSettings), TextureHandle> = HashMap::new();
+    let sampler_override = options.sampler_override;
+    let materials: Vec<Material> = model
+        .materials
+        .iter()
+        .map(|data| {
+            let mut texture = |index: usize, role: TextureRole| -> Option<TextureHandle> {
+                let image = model.images.get(index)?;
+                let srgb = role.is_srgb();
+                let sampler = sampler_override.unwrap_or_else(|| sampler_settings(&slot(data, role).sampler));
+                Some(*cache.entry((index, srgb, sampler)).or_insert_with(|| {
+                    let mut source = if srgb {
+                        TextureSource::from_image(image.clone())
+                    } else {
+                        TextureSource::from_image_linear(image.clone())
+                    };
+                    source.sampler = sampler;
+                    let h = assets.add_texture(source);
+                    textures.push(h);
+                    h
+                }))
+            };
+            material_from_data(data, &mut texture)
+        })
+        .collect();
+    (materials, textures)
 }
 
 /// [`prepare_model`] then [`PreparedModel::upload`], on the calling thread (tools and tests).

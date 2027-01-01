@@ -2,6 +2,11 @@
 //! compatible. This path retains a rig and TRS clips, or rejects unsupported animated data.
 //! It does not claim GPU skinning, facial morphs, automatic retargeting or a production crowd renderer.
 
+mod animator;
+pub use animator::CharacterAnimator;
+mod runtime;
+pub use runtime::{CharacterFrame, CharacterFrameBudget, CharacterFramePart};
+
 use crate::{
     AssetError, AssetLoader, LoadContext, ModelData, PrimitiveExtras,
     loaders::{
@@ -417,6 +422,10 @@ impl CharacterModelData {
     /// inverse transpose/linear blend respectively and are re-orthogonalized.
     pub fn posed_primitive(&self, node: usize, primitive: usize, pose: &CharacterPose) -> Result<PosedPrimitive> {
         let global = self.global_pose(pose)?;
+        self.posed_primitive_from_global(node, primitive, &global)
+    }
+
+    fn posed_primitive_from_global(&self, node: usize, primitive: usize, global: &[Mat4]) -> Result<PosedPrimitive> {
         let mesh_index = self
             .model
             .nodes
@@ -440,7 +449,7 @@ impl CharacterModelData {
         let weights = self
             .influences(mesh_index, primitive)
             .ok_or_else(|| invalid("missing skin influences"))?;
-        let palette = self.palette_from_global(node, &global)?;
+        let palette = self.palette_from_global(node, global)?;
         for (i, weights) in weights.iter().enumerate() {
             let mut m = Mat4::ZERO;
             for (&j, &w) in weights.joints.iter().zip(&weights.weights) {

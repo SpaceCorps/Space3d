@@ -213,3 +213,35 @@ References: [Khronos glTF 2.0 sections 3.7.3 and 3.11](https://registry.khronos.
 [Blender glTF export manual](https://docs.blender.org/manual/en/latest/addons/scene_gltf2.html).
 Only original test data is in this draft; no commercial-game assets or
 unlicensed human scans.
+
+## Reference runtime and authoring vertical
+
+The CPU-reference `CharacterFrame` and `render::CharacterRenderInstance` connect the rig to actual renderer assets. `prepare_frame` evaluates the active scene once, bounds duplicated mesh instances before allocating (default 150k vertices, 900k indices, 128 parts), and bakes full mesh-node affine transforms into model space with inverse-transpose normals, orthogonal tangents and mirrored winding. Each visible part has an independent stable `MeshHandle`, real material and texture conversion; `submit` updates the existing `RenderAssets::update_mesh_with` handle rather than creating a new mesh per frame. `destroy` removes all owned entities/assets explicitly. The root transform remains game-controlled and never receives animation root displacement from this API. Authored tangents transfer intact; missing tangents use the existing renderer fallback, never static MikkTSpace topology splits on rig weights. Done on a compute pool, one pending job per visible reference actor and at most one new frame per committed tick; drop obsolete results by generation/tick, keep the last valid frame and do not backlog jobs. `CharacterAnimator` chooses real imported clips at host-supplied ticks, supports smooth blend/interruption/explicit one-shot restart and presentation alpha; there is no second simulation or implicit root-motion authority.
+
+```rust,ignore
+let mut anim = CharacterAnimator::new(&model, run_clip, PlayMode::Loop, committed_tick, 20)?;
+let pose = anim.sample(&model, committed_tick, alpha)?;
+let frame = model.prepare_frame(&pose, CharacterFrameBudget::default())?; // compute worker
+let mut visual = CharacterRenderInstance::spawn(world, render_assets, &model, frame,
+    Transform::IDENTITY, &ModelUploadOptions::default())?; // renderer owner
+// New state event only (not each render frame):
+anim.transition_to(&model, another_real_clip, PlayMode::Clamp, next_tick, 4)?;
+let frame = model.prepare_frame(&anim.sample(&model, next_tick, 0.)?, CharacterFrameBudget::default())?;
+visual.submit(world, render_assets, frame)?;
+visual.destroy(world, render_assets);
+```
+
+This path draws normal Mesh3d geometry for forward/depth/shadow passes. The backend can reuse equal-sized arena allocations but still converts and uploads all vertex/index/extra bytes and invalidates geometry epochs/RT data. This is intentionally a bounded one-actor correctness/authoring bridge, **not crowd GPU skinning**. For production GPU skinning add an opt-in skin stream, typed palette-index instance data, one shared deformation helper used by forward/GBuffer/GBufferSun/depth/depth-mask/shadow and other geometry passes, conservative animated bounds, previous pose motion vectors, resident shared material/texture cache and rigged LOD. Existing custom forward-only hooks cannot supply shadow/depth parity. Neither existing static decimator nor generic static batching can be treated as skin-aware.
+
+Run the actual native preview with a locally authorized self-contained GLB (no asset bundled):
+
+```sh
+SPACE3D_CHARACTER_REFERENCE_GLB=/your/licensed/model.glb cargo run -p space3d --example character_preview
+SPACE3D_HEADLESS=640x640 SPACE3D_SCREENSHOT=preview.png SPACE3D_SCREENSHOT_AT_FRAME=30 SPACE3D_CHARACTER_REFERENCE_GLB=/your/licensed/model.glb cargo run -p space3d --features test --example character_preview
+```
+
+The preview loads one rig, creates real Mesh3d children, submits async CPU poses at up to 20 Hz and actual materials/light/camera. The explicit local GLB path never goes into version control. The original Arena reference revised captured loop passed typed CPU import at 0/.1875/.375/.5625/.75 seconds (51 joints, 56,923 vertices, 110,124 triangles; finite normals/tangents); capture output and performance remain separate gates.
+
+## Reusable capture conversion
+
+See `src/scripts/character/README.md` for a generic BVH→export-rig→GLB workflow using Blender's background Python APIs, an explicit source/target mapping and per-clip author profile. The default does not infer a people's motion style from population labels. Record your own captures or obtain rights for intended deployment. No raw public dataset/converted motion or private model is bundled. Source capture licensing, original attribution, per-clip name/source/range/checksum and export review belong to the game asset pipeline. For a future native `space3d-mocap` library/CLI, use the same explicit profile contract, no implicit downloads or static fallback.

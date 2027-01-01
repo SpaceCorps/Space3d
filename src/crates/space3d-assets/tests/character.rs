@@ -444,3 +444,162 @@ fn external_artist_glb_samples_actual_animated_geometry() {
         duration
     );
 }
+
+#[test]
+fn prepared_frame_is_model_space_bounded_and_changes_without_mutating_source() {
+    use space3d_assets::character::CharacterFrameBudget;
+    let (doc, bin) = fixture("");
+    let model = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("reference.glb"), false).unwrap();
+    let start = model
+        .prepare_frame(&model.rest_pose(), CharacterFrameBudget::default())
+        .unwrap();
+    let end = model
+        .prepare_frame(
+            &model.sample(0, 0.6, PlayMode::Clamp).unwrap(),
+            CharacterFrameBudget::default(),
+        )
+        .unwrap();
+    assert!(start.same_rig(&end));
+    assert_eq!(start.parts().len(), 1);
+    let a = &start.parts()[0].posed;
+    let b = &end.parts()[0].posed;
+    assert_eq!(a.model_from_mesh, Mat4::IDENTITY);
+    assert_eq!(b.model_from_mesh, Mat4::IDENTITY);
+    near(a.mesh.positions[0], Vec3::new(3., 0., 0.));
+    assert_ne!(a.mesh.positions, b.mesh.positions);
+    assert_eq!(a.mesh.indices, b.mesh.indices);
+    assert_eq!(a.extras.uvs1, b.extras.uvs1);
+    assert_eq!(a.material, b.material);
+    assert!(
+        model
+            .prepare_frame(
+                &model.rest_pose(),
+                CharacterFrameBudget {
+                    vertices: 3,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(
+        model
+            .prepare_frame(
+                &model.rest_pose(),
+                CharacterFrameBudget {
+                    indices: 5,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(
+        model
+            .prepare_frame(
+                &model.rest_pose(),
+                CharacterFrameBudget {
+                    parts: 0,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    let other = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("same-file.glb"), false).unwrap();
+    let other_frame = other
+        .prepare_frame(&other.rest_pose(), CharacterFrameBudget::default())
+        .unwrap();
+    assert!(!start.same_rig(&other_frame));
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn render_instance_stable_handles_real_materials_update_and_destroy() {
+    use space3d_assets::{
+        character::CharacterFrameBudget,
+        render::{CharacterRenderError, CharacterRenderInstance, ModelUploadOptions},
+    };
+    use space3d_core::{Transform, World};
+    use space3d_render::RenderAssets;
+    let (doc, bin) = fixture("");
+    let model = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("reference.glb"), false).unwrap();
+    let frame = model
+        .prepare_frame(&model.rest_pose(), CharacterFrameBudget::default())
+        .unwrap();
+    let mut world = World::new();
+    let mut assets = RenderAssets::default();
+    let mut instance = CharacterRenderInstance::spawn(
+        &mut world,
+        &mut assets,
+        &model,
+        frame,
+        Transform::from_xyz(0., 2., 0.),
+        &ModelUploadOptions::default(),
+    )
+    .unwrap();
+    let root = instance.root();
+    let handles: Vec<_> = instance.meshes().collect();
+    assert_eq!(handles.len(), 1);
+    assert_eq!(assets.mesh_count(), 1);
+    let before = assets.mesh_aabb(handles[0]).unwrap();
+    for tick in 1..=12 {
+        let pose = model.sample_fixed(0, tick, 20, 0., PlayMode::Clamp).unwrap();
+        instance
+            .submit(
+                &world,
+                &mut assets,
+                model.prepare_frame(&pose, CharacterFrameBudget::default()).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(instance.meshes().collect::<Vec<_>>(), handles);
+        assert_eq!(assets.mesh_count(), 1);
+    }
+    let after = assets.mesh_aabb(handles[0]).unwrap();
+    assert_ne!(format!("{before:?}"), format!("{after:?}"));
+    assert_eq!(world.get::<&Transform>(root).unwrap().translation.y, 2.);
+    let other = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("different.glb"), false).unwrap();
+    assert_eq!(
+        instance.submit(
+            &world,
+            &mut assets,
+            other
+                .prepare_frame(&other.rest_pose(), CharacterFrameBudget::default())
+                .unwrap()
+        ),
+        Err(CharacterRenderError::WrongRig)
+    );
+    instance.destroy(&mut world, &mut assets);
+    assert!(!world.contains(root));
+    assert_eq!(assets.mesh_count(), 0);
+}
+
+#[test]
+fn animator_transitions_at_fixed_ticks_without_jumps_or_restarts() {
+    use space3d_assets::character::CharacterAnimator;
+    let (mut doc, bin) = fixture("");
+    let mut second = doc["animations"][0].clone();
+    second["name"] = json!("other");
+    second["channels"].as_array_mut().unwrap().remove(0);
+    doc["animations"].as_array_mut().unwrap().push(second);
+    let model = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("reference.glb"), false).unwrap();
+    let mut player = CharacterAnimator::new(&model, 0, PlayMode::Loop, 10, 20).unwrap();
+    let previous = player.sample(&model, 20, 0.).unwrap();
+    player.transition_to(&model, 1, PlayMode::Clamp, 20, 8).unwrap();
+    assert_eq!(previous.local(), player.sample(&model, 20, 0.).unwrap().local());
+    let mid = player.sample(&model, 24, 0.).unwrap();
+    // Repeated same input is not a restart, arbitrary render sampling is not a clock.
+    player.transition_to(&model, 1, PlayMode::Clamp, 24, 8).unwrap();
+    let _ = player.sample(&model, 27, 0.73).unwrap();
+    assert_eq!(mid.local(), player.sample(&model, 24, 0.).unwrap().local());
+    player.transition_to(&model, 0, PlayMode::Loop, 24, 6).unwrap();
+    assert_eq!(mid.local(), player.sample(&model, 24, 0.).unwrap().local());
+    assert_eq!(
+        player.sample(&model, 30, 0.).unwrap().local(),
+        model.sample_fixed(0, 6, 20, 0., PlayMode::Loop).unwrap().local()
+    );
+    assert!(player.sample(&model, 23, 0.).is_err());
+    assert!(player.transition_to(&model, 99, PlayMode::Loop, 30, 8).is_err());
+    player.restart_at(&model, 31, 0).unwrap();
+    assert_eq!(
+        player.sample(&model, 31, 0.).unwrap().local(),
+        model.sample_fixed(0, 0, 20, 0., PlayMode::Loop).unwrap().local()
+    );
+}
