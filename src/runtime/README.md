@@ -1,10 +1,10 @@
-# Space3D 0.4 desktop runtime
+# Space3D 0.5.0 desktop runtime
 
 The engine is compiled once with optimizations. Both the .NET player and native Rust extensions load the same engine. Keep the files in `bin` together. The standard library paired with the compiler is part of the runtime.
 
 ## Build the Rust starter
 
-Set `SPACE3D_SDK` to the verified extracted SDK directory. With the 0.4 CLI, run `space3d new pilot --runtime`. Alternatively copy `starter` to a new directory. Inside the project run `python build.py --test` with Python 3.11 or later. This checks 61 engine ticks and the final position. Use `--run` for a window or `--release` to optimize gameplay. The engine is already optimized in both modes. Edit `game.rs` to change the simulation and `scene.ron` to change the level.
+Set `SPACE3D_SDK` to the verified extracted SDK directory. With the 0.5.0 CLI, run `space3d new pilot --runtime`. Alternatively copy `starter` to a new directory. Inside the project run `python build.py --test` with Python 3.11 or later. This checks 61 engine ticks and the final position. Use `--run` for a window or `--release` to optimize gameplay. The engine is already optimized in both modes. Edit `game.rs` to change the simulation and `scene.ron` to change the level.
 
 ## Native Rust extensions
 
