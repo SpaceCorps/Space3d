@@ -39,6 +39,7 @@
 #![warn(missing_docs)]
 
 mod assets;
+pub mod character;
 pub mod edit;
 mod error;
 mod handle;
@@ -55,6 +56,7 @@ mod server;
 mod source;
 
 pub use assets::{Asset, AssetEvent, Assets};
+pub use character::{CharacterError, CharacterGltfLoader, CharacterModelData, CharacterPose, PlayMode};
 pub use error::AssetError;
 pub use handle::{AssetId, AssetIndex, Handle, UntypedAssetId};
 #[cfg(all(feature = "hot-reload", not(target_arch = "wasm32")))]
@@ -81,8 +83,8 @@ use std::marker::PhantomData;
 /// Common imports.
 pub mod prelude {
     pub use crate::{
-        AssetApp, AssetEvent, AssetId, AssetLoader, AssetPath, AssetServer, Assets, AssetsPlugin, Handle, LoadState,
-        ModelData,
+        AssetApp, AssetEvent, AssetId, AssetLoader, AssetPath, AssetServer, Assets, AssetsPlugin, CharacterGltfLoader,
+        CharacterModelData, CharacterPose, Handle, LoadState, ModelData, PlayMode,
     };
 }
 
@@ -145,6 +147,7 @@ impl Plugin for AssetsPlugin {
         app.init_asset::<ImageData>()
             .init_asset::<MeshData>()
             .init_asset::<ModelData>()
+            .init_asset::<CharacterModelData>()
             .init_asset::<space3d_core::HdrImageData>()
             .init_asset::<CubemapData>();
     }

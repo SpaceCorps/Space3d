@@ -1,6 +1,6 @@
 //! Built-in loaders: images (`image` crate), glTF 2.0 (`gltf`), Wavefront OBJ (`tobj`).
 
-mod gltf;
+pub(crate) mod gltf;
 mod hdr;
 mod image;
 mod obj;
@@ -47,6 +47,7 @@ pub fn register_builtin_loaders(server: &mut AssetServer) {
     server.register_loader(HdrImageLoader);
     server.register_loader(SkyboxLoader);
     server.register_loader(GltfLoader::default());
+    server.register_loader(crate::character::CharacterGltfLoader::default());
     server.register_loader(ObjLoader::default());
     server.register_loader(MeshLoader(GltfLoader { load_images: false }));
     server.register_loader(MeshLoader(ObjLoader { load_materials: false }));

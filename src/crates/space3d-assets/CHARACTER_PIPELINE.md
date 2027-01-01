@@ -1,0 +1,189 @@
+# Character pipeline foundation (draft)
+
+## Diagnosis from engine main 12ac1435
+
+The quality problem is not only the number of polygons. The ordinary glTF loader
+([source](src/loaders/gltf.rs)) imports triangles, scene-node TRS, metallic/roughness
+materials, normal and other texture maps, tangents and UV1. The existing
+[ModelData](src/model.rs) schema has no skin palettes, inverse-bind matrices,
+JOINTS/WEIGHTS streams or animation clips. A rigged human loaded through that
+static API is rendered in its base geometry, with no deformation. The city demo
+[animation](../../examples/city_demo/src/animation.rs) picks a pre-baked mesh
+frame and swaps Mesh3d handles instead of evaluating a continuous skeleton.
+Adding vertices to that path cannot fix knee/elbow deformation, transitions,
+foot contact, or facial expressions.
+
+Coordinated with the independent asset tooling owner (#334): their CLI inspection reports skins/animations/morph targets/triangles/UV sets, and optional Blender measurement refuses animated or shape-key assets. Keep that tooling independent. The editor parse_model currently calls load_gltf then merged_mesh, before static decimate_to_grid. That is a lossy boundary: future editor import must inspect/reject rig or morph input before merged_mesh, or route it through CharacterModelData; it must not report successful rig-aware simplification. MeshData is deformed render output, not the authoritative rigged authoring format.
+
+The existing [model editor](../space3d-editor-model/src/lib.rs) previews static
+meshes with an orbit camera, runs mesh edits on a compute pool, and has undo
+and decimation. [Mesh LOD](../space3d-mesh-lod/src/lib.rs) handles static
+topology, UV/normal seams and progressive collapse. It has no skin or facial
+stream remapping contract; **do not** pass rigged characters to that static
+simplifier and assume their skeleton still works. This PR intentionally leaves
+the ongoing model-catalog/mesh optimization work independent.
+
+The existing
+[render material/geometry pipeline](../space3d-render-resources/src/assets.rs)
+already supports ordinary metallic-roughness PBR maps and mesh extras;
+the standard forward shading uses GGX/IBL. This is a credible baseline for
+authoring detailed skin, eyes, hair cards and clothes, not yet a specialized
+photorealistic character shader.
+
+## This draft: actual typed skin/pose reference
+
+Request CharacterModelData instead of ModelData, using CharacterGltfLoader.
+Both use the existing typed AssetServer, external dependency resolver and
+static mesh/material/texture decode. The ordinary static loader and serialized
+ModelData/Primitive/MeshData schemas are unchanged.
+
+The opt-in loader retains node hierarchy, each skin's ordered joint palette,
+inverse binds, paired JOINTS_0/WEIGHTS_0 and optional pair 1 (up to 8 influences),
+and local translation, rotation and scale channels. Normalized integer skin
+weights are converted and renormalized once. It rejects missing/unpaired
+streams, invalid palette indices, cyclic/multi-parent graphs, nonfinite keys,
+bad timestamps, duplicate channels and mismatched vertex streams. Authored
+NORMAL is required for skinning because the static loader can duplicate
+vertices when recalculating flat normals. Unsupported CUBICSPLINE, sparse rig
+streams, and morph targets/weight channels return a diagnostic, never a
+pretend static/facial animation. This is an explicit STEP/LINEAR subset of
+glTF 2.0, not a fully compliant character importer.
+
+Sampling is independent from the renderer. From the authoritative 20 Hz
+simulation, use tick_rate=20 and sample_fixed at tick with alpha=0.
+For presentation, use the same interval and 0<=alpha<=1. Sample idle and walk
+clips, blend local TRS with blend, then propagate parent-first. Quaternion
+slerp uses the shortest hemisphere. Do not interpolate two already-skinned
+meshes or matrices. For a character's unrelated gameplay state, network the
+authoritative state/transition start tick and deterministic clip identity/phase,
+not a new simulation clock or 60 Hz simulation. Root motion, IK and collision
+are not silently added by this loader.
+
+The reference CPU skin path computes inv(meshGlobal)*jointGlobal*inverseBind
+per joint, then a weighted affine matrix per vertex. It returns existing
+MeshData, tangent/UV1 extras, material index, and model_from_mesh; apply that
+mesh transform exactly once (it cancels the inverse in skinning, leaving the
+joint transforms as required by glTF). Normals use the inverse transpose of
+the blended linear transform, tangents are transformed and re-orthogonalized
+against the normal. Singular matrices fail closed. Depth, shadow, forward and
+picking must all use the same pose. This is a diagnostic/authoring reference,
+**not** the final real-time crowd implementation. It allocates a mesh per
+call. The renderer can retain a stable per-instance dynamic mesh handle and
+use existing RenderAssets::update_mesh_with(handle,data,extras), as defined in
+[render assets](../space3d-render-resources/src/assets.rs); do not allocate a
+new mesh handle every render frame. A production GPU path must use the same
+palette and vertex stream contract in all geometry passes.
+
+### Native game or editor reference entry
+
+    use space3d_assets::{AssetServer, Assets, CharacterModelData, PlayMode};
+    // AssetsPlugin installed, typed asset requested asynchronously.
+    // let handle = asset_server.load::<CharacterModelData>("character.glb");
+    // When loaded:
+    fn sample(character: &CharacterModelData, clip: usize, tick: u64) {
+        let pose = character.sample_fixed(clip, tick, 20, 0.0, PlayMode::Loop).unwrap();
+        let geometry = character.posed_primitive(0, 0, &pose).unwrap();
+        // Inspect geometry.mesh, geometry.extras, material, model_from_mesh.
+        // On GPU: update one stable mesh handle; preserve the same pose across passes.
+    }
+
+The tests generate an original four-vertex/two-joint glTF/GLB with translated
+mesh node, nontrivial inverse bind, normalized u8 weights, actual mixed skinning,
+authored tangents/UV1/PBR and STEP/LINEAR animation. This deliberately minimal
+mathematical fixture reproduces the lost information and checks deformation;
+it is not a screenshot of a human or an assertion of AAA quality.
+
+## Authoring/profile workflow for realistic humans
+
+1. **Rights and realistic source.** Create an owned anatomically proportioned
+   human sculpt/scan, retopologized mesh with neutral pose, defined units and
+   handedness; use owned or explicitly licensed scans/mocap/clothing/hair
+   textures. Record source/provenance, license and artist authoring file, not
+   assets copied from a commercial game. A contemporary AAA human is a quality
+   bar (facial expression, silhouette, material/light response), not a source
+   asset. Use physically plausible references at consented/authorized scope.
+2. **Skinning/retargeting.** In Blender, author a standard deforming rig and
+   verify influence regions at shoulder, neck, elbow, knee and hip through
+   the complete joint range. Normalize bone weights, retain explicit inverse
+   bind, stable joint names, reference pose, authored normals/tangents and UV
+   islands. Keep nondeforming rig controls outside the exported skeletal
+   definition. Export selected rig+mesh and named actions as glTF/GLB. Bake
+   unsupported constraints/curves to LINEAR channels for this draft. Export
+   material channels individually or packed according to glTF. The strict
+   named joint map validator verifies matching names and joint ancestry;
+   artist-specified rest axes and length correction, semantic humanoid roles,
+   basis transforms and a proper retargeter are a later deliverable.
+3. **Body performance.** Author idle, walk/run, turn, crouch, sit, recover,
+   transitions and additive upper-body actions; record root motion separately
+   and use in-place variants for authoritative movement. Build a deterministic
+   animation graph with speed-driven blend spaces, phase alignment, contact
+   curves, upper/lower body masks, and explicit interrupt/transition rules.
+   Foot/hand IK and pelvis correction should use sampled geometry at the
+   corresponding fixed tick with smoothing at presentation; gameplay
+   collision remains authoritative and does not infer a body state from
+   rendered skeletal motion. Remote interpolation should not resurrect a
+   downed pose or advance its state machine twice.
+4. **Faces.** Author neutral face, facial joint rig or named blendshapes,
+   expression calibration, phoneme/viseme timing, eye blink/lid/brow/jaw
+   channels. Extend the importer to retain facial delta POSITION/NORMAL/TANGENT
+   and default/animated morph weights; morph in bind space before skinning.
+   Implement expression mixing/limits, lip-sync, eye direction and correctives
+   for extreme expressions. Facial shape keys are *not* available in this
+   draft: reject them rather than claim facial animation.
+5. **Appearance.** Existing PBR path first: color-managed base-color texture,
+   nonmetal skin, calibrated roughness/specular, normal/AO, wrinkle detail,
+   separate eye/hair/teeth/clothing materials, consistent HDR environment.
+   Use actual alpha-tested hair cards with authored normals/tangents and
+   correct transparency ordering; physically based eye iris/cornea/moisture
+   and later transmission. Dedicated skin subsurface scattering, eye refraction
+   and anisotropic hair scattering, cloth simulation/correctives, and higher
+   resolution texture streaming are separate renderer milestones. Never
+   market a gloss slider or vertex count as subsurface scattering.
+6. **Rig-aware LOD.** Start with separately authored low/medium/high LODs
+   bound to the same skeleton. Explicitly validate palette/name/hierarchy
+   and transfer weights, facial shape deltas, UV/tangent/normal seams,
+   and material IDs. Static simplification can be used on isolated rigid
+   accessories, not a deforming body without remapping every stream. A future
+   skinned simplifier must evaluate a representative range of posed shapes,
+   normalize merged weights, maintain seams and measure *posed* geometric
+   and shading error. Use cross-fade/hysteresis and reduce update rate at
+   distance only after validating contact and expression changes.
+7. **Editor/tooling.** A separate rig-aware character inspector (bone hierarchy,
+   selected joint heatmap, timeline/pose scrub, blend preview, inspector of
+   invalid weights and clips, retarget map and LOD compatibility) should extend
+   existing model editor without breaking static undo/mesh operations.
+   Refuse topology edits until complete skin/morph remap. Preserve asset-source
+   checksums and artist .blend/project metadata; stable import manifests and
+   automated validation for release. Existing external asset catalog owner
+   continues static polygon budgeting independently; do not make catalog
+   mesh decimation imply skin-safe processing.
+8. **GPU/scale.** Upload immutable per-character bind meshes/influence data,
+   dynamic per-instance palette buffers and previous/current pose, and
+   introduce a shared skinning vertex path for depth/shadows/forward/picking
+   and previous pose for motion vectors. Use measured batch/cull and LOD
+   strategies, with an explicit CPU reference comparison. No per-frame
+   duplicated topology or mesh recreation.
+
+## Acceptance and measured quality gate (proposed, not achieved)
+
+- Exact bind/reference pose and CPU/GPU agreement within a chosen epsilon
+  under translation, nonuniform scaling, opposite-quaternion keys and
+  normalization. Real pose/silhouette comparison, no collision/state jumps.
+- Original artist-authored full human fixture, same rig and three LODs,
+  motion clips and face expressions, source rights verified; at identical
+  key/fill/HDR lighting and camera compare neutral/expressive close-ups,
+  hands, hair, elbows/knees and gait. Save real renderer captures, not generated
+  mockups. Inspect normal/tangent seams, contact slip and shadow consistency.
+- Profile per-character pose sampling, skinning, draw passes, GPU buffers,
+  memory/texture residency, LOD switch and frame-time p50/p95 using a measured
+  target workload (e.g. 1 close-up actor, 10 midrange, 100 distant). Initial
+  budgets should be selected from actual hardware/scene traces, not a generic
+  promise of AAA speed or a universal target polygon count. Preserve the
+  50 ms authoritative tick budget independently from render frame time.
+- Use actual asset-validator errors and expected appearance review as a
+  developer/artist sign-off; a passing minimal unit test is not a beauty bar.
+
+References: [Khronos glTF 2.0 sections 3.7.3 and 3.11](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html),
+[Blender glTF export manual](https://docs.blender.org/manual/en/latest/addons/scene_gltf2.html).
+Only original test data is in this draft; no commercial-game assets or
+unlicensed human scans.

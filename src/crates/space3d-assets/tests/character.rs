@@ -1,0 +1,326 @@
+//! Original tiny articulated mesh authored in glTF for deterministic importer/pose tests.
+//! No external model, copyrighted likeness, game asset or renderer dependency.
+use glam::{Mat4, Vec3};
+use serde_json::{Value, json};
+use space3d_assets::{
+    AssetLoader, CharacterGltfLoader, CharacterModelData, LoadContext, PlayMode, character::load_character_gltf,
+    loaders::load_gltf,
+};
+
+#[derive(Default)]
+struct Fixture {
+    bin: Vec<u8>,
+    views: Vec<Value>,
+    accessors: Vec<Value>,
+}
+impl Fixture {
+    fn accessor(&mut self, data: &[u8], ty: &str, component: u32, count: usize, normalized: bool) -> usize {
+        while self.bin.len() % 4 != 0 {
+            self.bin.push(0);
+        }
+        let offset = self.bin.len();
+        self.bin.extend_from_slice(data);
+        let view = self.views.len();
+        self.views
+            .push(json!({"buffer":0,"byteOffset":offset,"byteLength":data.len()}));
+        let i = self.accessors.len();
+        let mut a = json!({"bufferView":view,"componentType":component,"count":count,"type":ty});
+        if normalized {
+            a["normalized"] = json!(true);
+        }
+        self.accessors.push(a);
+        i
+    }
+    fn floats<const N: usize>(&mut self, values: &[[f32; N]], ty: &str, bounds: bool) -> usize {
+        let data: Vec<_> = values.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
+        let a = self.accessor(&data, ty, 5126, values.len(), false);
+        if bounds {
+            self.accessors[a]["min"] = json!(
+                (0..N)
+                    .map(|i| values.iter().map(|v| v[i]).fold(f32::INFINITY, f32::min))
+                    .collect::<Vec<_>>()
+            );
+            self.accessors[a]["max"] = json!(
+                (0..N)
+                    .map(|i| values.iter().map(|v| v[i]).fold(f32::NEG_INFINITY, f32::max))
+                    .collect::<Vec<_>>()
+            );
+        }
+        a
+    }
+    fn u8<const N: usize>(&mut self, values: &[[u8; N]], ty: &str, normalized: bool) -> usize {
+        self.accessor(
+            &values.iter().flatten().copied().collect::<Vec<_>>(),
+            ty,
+            5121,
+            values.len(),
+            normalized,
+        )
+    }
+}
+
+/// Creates a four-vertex original strip with two bones in a translated mesh instance.
+/// Child rotates around its local bind pivot and moves only at the next STEP timestamp.
+/// A mixed vertex uses explicitly normalized integer weights; other vertices exercise rigid
+/// influences. Optional malformed variants still form valid glTF containers.
+fn fixture(variant: &str) -> (Value, Vec<u8>) {
+    let mut f = Fixture::default();
+    let pos = f.floats(&[[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [2., 1., 0.]], "VEC3", true);
+    let norm = f.floats(&[[0., 0., 1.]; 4], "VEC3", false);
+    let tangent = f.floats(&[[1., 0., 0., 1.]; 4], "VEC4", false);
+    let uv = f.floats(&[[0., 0.], [0.5, 0.], [0.5, 1.], [1., 1.]], "VEC2", false);
+    let indices = f.u8(&[[0], [1], [2], [1], [3], [2]], "SCALAR", false);
+    let j = f.u8(
+        &[
+            [0, 0, 0, 0],
+            [1, 0, 0, 0],
+            [0, 1, 0, 0],
+            [if variant == "bad_joint" { 2 } else { 1 }, 0, 0, 0],
+        ],
+        "VEC4",
+        false,
+    );
+    let w = f.u8(
+        &[
+            [255, 0, 0, 0],
+            [255, 0, 0, 0],
+            [128, 127, 0, 0],
+            [if variant == "zero_weight" { 0 } else { 255 }, 0, 0, 0],
+        ],
+        "VEC4",
+        true,
+    );
+    let mut attrs = json!({"POSITION":pos,"NORMAL":norm,"TANGENT":tangent,"TEXCOORD_0":uv,"TEXCOORD_1":uv,"JOINTS_0":j,"WEIGHTS_0":w});
+    if variant == "missing_normal" {
+        attrs.as_object_mut().unwrap().remove("NORMAL");
+    }
+    if variant == "unpaired" {
+        attrs.as_object_mut().unwrap().remove("WEIGHTS_0");
+    }
+    if variant == "eight_weights" {
+        let j1 = f.u8(&[[1, 0, 0, 0]; 4], "VEC4", false);
+        let w1 = f.u8(&[[255, 0, 0, 0]; 4], "VEC4", true);
+        attrs["JOINTS_1"] = json!(j1);
+        attrs["WEIGHTS_1"] = json!(w1);
+    }
+    let bind = f.floats(
+        &[
+            Mat4::IDENTITY.to_cols_array(),
+            Mat4::from_translation(Vec3::NEG_X).to_cols_array(),
+        ],
+        "MAT4",
+        false,
+    );
+    let times = f.floats(&[[0.], [1.]], "SCALAR", true);
+    let translation = f.floats(&[[1., 0., 0.], [2., 0., 0.]], "VEC3", false);
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let rotation = if variant == "cubic" {
+        f.floats(
+            &[
+                [0.; 4],
+                [0., 0., 0., 1.],
+                [0.; 4],
+                [0.; 4],
+                [0., 0., half, half],
+                [0.; 4],
+            ],
+            "VEC4",
+            false,
+        )
+    } else {
+        // Intentionally opposite quaternion hemisphere: must still rotate +90°, not via -270°.
+        f.floats(&[[0., 0., 0., 1.], [0., 0., -half, -half]], "VEC4", false)
+    };
+    let mut primitive = json!({"attributes":attrs,"indices":indices,"material":0});
+    if variant == "morph" {
+        primitive["targets"] = json!([{"POSITION":pos}]);
+    }
+    let d = json!({
+        "asset":{"version":"2.0","generator":"Space3d original reference test rig"},
+        "scene":0, "scenes":[{"nodes":[0,1]}],
+        "nodes":[
+            {"name":"body","mesh":0,"skin":0,"translation":[3,0,0]},
+            {"name":"pelvis","translation":[3,0,0],"children":[2]},
+            {"name":if variant=="renamed_joint"{"other"}else{"leg"},"translation":[1,0,0]},
+        ],
+        "meshes":[{"name":"reference body","primitives":[primitive]}],
+        "skins":[{"skeleton":1,"joints":[1,2],"inverseBindMatrices":bind}],
+        "animations":[{"name":"stride","samplers":[
+            {"input":times,"output":rotation,"interpolation":if variant=="cubic"{"CUBICSPLINE"}else{"LINEAR"}},
+            {"input":times,"output":translation,"interpolation":"STEP"}],
+            "channels":[{"sampler":0,"target":{"node":2,"path":"rotation"}},{"sampler":1,"target":{"node":2,"path":"translation"}}]}],
+        "materials":[{"name":"skin reference swatch","pbrMetallicRoughness":{"baseColorFactor":[0.7,0.4,0.25,1.0],"metallicFactor":0.0,"roughnessFactor":0.55}}],
+        "buffers":[{"byteLength":f.bin.len()}],"bufferViews":f.views,"accessors":f.accessors
+    });
+    (d, f.bin)
+}
+fn glb(doc: &Value, bin: &[u8]) -> Vec<u8> {
+    let mut json = serde_json::to_vec(doc).unwrap();
+    while json.len() % 4 != 0 {
+        json.push(b' ');
+    }
+    let mut bin = bin.to_vec();
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let mut out = Vec::new();
+    out.extend(b"glTF");
+    out.extend(2u32.to_le_bytes());
+    out.extend(((12 + 8 + json.len() + 8 + bin.len()) as u32).to_le_bytes());
+    out.extend((json.len() as u32).to_le_bytes());
+    out.extend(b"JSON");
+    out.extend(json);
+    out.extend((bin.len() as u32).to_le_bytes());
+    out.extend(b"BIN\0");
+    out.extend(bin);
+    out
+}
+fn read(variant: &str) -> CharacterModelData {
+    let (doc, bin) = fixture(variant);
+    load_character_gltf(&glb(&doc, &bin), &LoadContext::new("reference.glb"), false).unwrap()
+}
+fn near(a: [f32; 3], b: Vec3) {
+    assert!((Vec3::from_array(a) - b).length() < 1e-4, "{a:?} != {b:?}");
+}
+
+#[test]
+fn actual_glb_import_preserves_static_geometry_pbr_skin_palette_and_linear_step_channels() {
+    let (doc, bin) = fixture("");
+    let bytes = glb(&doc, &bin);
+    let context = LoadContext::new("reference.glb");
+    let static_model = load_gltf(&bytes, &context, false).unwrap();
+    let model = load_character_gltf(&bytes, &context, false).unwrap();
+    assert_eq!(model.model(), &static_model);
+    assert_eq!(model.model().materials[0].roughness, 0.55);
+    assert_eq!(model.skins()[0].joints, [1, 2]);
+    assert_eq!(model.skin_for_node(0), Some(0));
+    assert_eq!(model.clips()[0].name(), Some("stride"));
+    assert_eq!(model.clips()[0].duration(), 1.);
+    let weights = model.influences(0, 0).unwrap();
+    assert!((weights[2].weights[0] - 128.0 / 255.0).abs() < 1e-5);
+    assert!((weights[2].weights.iter().sum::<f32>() - 1.).abs() < 1e-6);
+    let rest = model.rest_pose();
+    let p = model.posed_primitive(0, 0, &rest).unwrap();
+    assert_eq!(p.mesh, static_model.meshes[0].primitives[0].mesh);
+    assert_eq!(p.model_from_mesh, Mat4::from_translation(Vec3::new(3., 0., 0.)));
+    assert_eq!(model.skin_palette(0, &rest).unwrap(), vec![Mat4::IDENTITY; 2]);
+    let pose = model.sample_fixed(0, 10, 20, 0., PlayMode::Clamp).unwrap();
+    near(pose.local()[2].translation.to_array(), Vec3::X);
+    let p = model.posed_primitive(0, 0, &pose).unwrap();
+    near(p.mesh.positions[0], Vec3::ZERO);
+    near(p.mesh.positions[1], Vec3::X);
+    let f = std::f32::consts::FRAC_1_SQRT_2;
+    let mix = 127.0 / 255.0;
+    near(p.mesh.positions[2], Vec3::new(1. - f * mix, 1. - (1. - f) * mix, 0.));
+    near(p.mesh.positions[3], Vec3::new(1., std::f32::consts::SQRT_2, 0.));
+    near(p.mesh.normals[1], Vec3::Z);
+    near(
+        [
+            p.extras.tangents[1][0],
+            p.extras.tangents[1][1],
+            p.extras.tangents[1][2],
+        ],
+        Vec3::new(f, f, 0.),
+    );
+    assert_eq!(p.extras.tangents[1][3], 1.);
+    assert_eq!(p.extras.uvs1, static_model.meshes[0].extras[0].uvs1);
+    assert_eq!(p.mesh.indices, static_model.meshes[0].primitives[0].mesh.indices);
+    near(
+        p.model_from_mesh
+            .transform_point3(Vec3::from_array(p.mesh.positions[3]))
+            .to_array(),
+        Vec3::new(4., std::f32::consts::SQRT_2, 0.),
+    );
+    let end = model.sample(0, 1., PlayMode::Clamp).unwrap();
+    near(end.local()[2].translation.to_array(), Vec3::new(2., 0., 0.));
+    let looped = model.sample(0, 1.5, PlayMode::Loop).unwrap();
+    assert_eq!(looped.local(), pose.local());
+}
+#[test]
+fn actual_blend_is_local_and_fixed_sample_is_clock_invariant() {
+    let model = read("");
+    let a = model.rest_pose();
+    let b = model.sample(0, 1., PlayMode::Clamp).unwrap();
+    let blend = model.blend(&a, &b, 0.5).unwrap();
+    near(blend.local()[2].translation.to_array(), Vec3::new(1.5, 0., 0.));
+    near(
+        (blend.local()[2].rotation * Vec3::X).to_array(),
+        Vec3::new(std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2, 0.),
+    );
+    let first = model.sample_fixed(0, 5, 20, 0.5, PlayMode::Clamp).unwrap();
+    let second = model.sample_fixed(0, 11, 40, 0., PlayMode::Clamp).unwrap();
+    assert_eq!(first.local(), second.local());
+    assert!(model.sample_fixed(0, 1, 0, 0., PlayMode::Clamp).is_err());
+    assert!(model.blend(&a, &b, f32::NAN).is_err());
+    assert!(model.blend(&a, &read("").rest_pose(), 0.5).is_err());
+    assert!(model.clone().blend(&a, &b, 0.5).is_ok());
+}
+#[test]
+fn external_gltf_dependencies_and_eight_normalized_influences_are_actual() {
+    let (mut doc, bin) = fixture("eight_weights");
+    doc["buffers"][0]["uri"] = json!("rig%20data.bin");
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    let loader = CharacterGltfLoader { load_images: false };
+    let missing = LoadContext::new("characters/body.gltf");
+    assert_eq!(loader.dependencies(&bytes, &missing).unwrap(), vec!["rig data.bin"]);
+    assert!(loader.load(&bytes, &missing).is_err());
+    let ctx = missing.with_dependency("rig data.bin", bin);
+    let asset = loader.load(&bytes, &ctx).unwrap();
+    let row = asset.influences(0, 0).unwrap()[0];
+    assert_eq!(row.joints[4], 1);
+    assert!((row.weights[0] - 0.5).abs() < 1e-6);
+    assert!((row.weights[4] - 0.5).abs() < 1e-6);
+}
+#[test]
+fn malformed_or_unsupported_art_rejected_with_diagnostics_not_static_fallback() {
+    for (variant, expected) in [
+        ("bad_joint", "palette"),
+        ("zero_weight", "zero"),
+        ("missing_normal", "NORMAL"),
+        ("unpaired", ""),
+        ("cubic", "CUBICSPLINE"),
+        ("morph", "morph"),
+    ] {
+        let (doc, bin) = fixture(variant);
+        let err = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("invalid.glb"), false).unwrap_err();
+        assert!(err.to_string().contains(expected), "{variant}: {err}");
+    }
+}
+#[test]
+fn retarget_preflight_checks_named_mapping_not_mesh_order() {
+    let a = read("");
+    let b = read("eight_weights");
+    let bad = read("renamed_joint");
+    assert_eq!(a.validate_named_joint_map(0, &b, 0).unwrap(), vec![(1, 1), (2, 2)]);
+    assert!(a.validate_named_joint_map(0, &bad, 0).is_err());
+}
+#[test]
+fn typed_asset_server_resolves_character_without_changing_static_loader() {
+    use space3d_assets::{AssetServer, Assets, AssetsPlugin, MemorySource};
+    use space3d_core::App;
+    use std::time::{Duration, Instant};
+    let (doc, bin) = fixture("");
+    let source = MemorySource::new();
+    source.insert("rig.glb", glb(&doc, &bin));
+    let mut app = App::new();
+    app.add_plugin(AssetsPlugin {
+        root: "unused".into(),
+        hot_reload: false,
+    });
+    app.resources.expect_mut::<AssetServer>().add_source("mem", source);
+    let handle = app
+        .resources
+        .expect_mut::<AssetServer>()
+        .load::<CharacterModelData>("mem://rig.glb");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.resources.expect::<AssetServer>().is_loaded(&handle) && Instant::now() < deadline {
+        app.step_ticks(1);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let character = app
+        .resources
+        .expect::<Assets<CharacterModelData>>()
+        .get(&handle)
+        .expect("typed character asset");
+    assert_eq!(character.skins()[0].joints, [1, 2]);
+}
