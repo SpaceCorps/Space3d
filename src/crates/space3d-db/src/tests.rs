@@ -38,6 +38,13 @@ fn kv_roundtrip() {
         assert!(get(kv.contains("zeta")), "{backend}");
         assert_eq!(get(kv.keys()), vec!["audio", "zeta"], "{backend}");
 
+        // only where there is none
+        assert!(!get(kv.set_if_absent("zeta", &2u32)), "{backend}");
+        assert_eq!(get(kv.get::<u32>("zeta")), Some(1), "{backend}");
+        assert!(get(kv.set_if_absent("eta", &2u32)), "{backend}");
+        assert_eq!(get(kv.get::<u32>("eta")), Some(2), "{backend}");
+        assert!(get(kv.delete("eta")), "{backend}");
+
         // overwrite
         let s2 = Settings { volume: 1.0, ..s };
         get(kv.set("audio", &s2));

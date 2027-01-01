@@ -226,10 +226,18 @@ fn a_store_that_was_busy_is_opened_by_a_later_call() {
     let soon = store.set("kept", &4).block().expect("an answer");
     assert!(matches!(soon, Err(DbError::Open(_))), "{soon:?}");
     assert!(asked.elapsed() < Duration::from_secs(3), "{:?}", asked.elapsed());
-    drop(holder);
-    // A busy timeout after that try, a call tries anew.
+    // A busy timeout after that try, a call tries anew, and the file is held still: the calls right after this try
+    // get what it brought too.
     std::thread::sleep(Duration::from_millis(1_500));
-    store.set("kept", &5).block().expect("an answer").unwrap();
+    let again = store.set("kept", &5).block().expect("an answer");
+    assert!(matches!(again, Err(DbError::Open(_))), "{again:?}");
+    let asked = Instant::now();
+    let soon = store.set("kept", &6).block().expect("an answer");
+    assert!(matches!(soon, Err(DbError::Open(_))), "{soon:?}");
+    assert!(asked.elapsed() < Duration::from_secs(3), "{:?}", asked.elapsed());
+    drop(holder);
+    std::thread::sleep(Duration::from_millis(1_500));
+    store.set("kept", &7).block().expect("an answer").unwrap();
     close(db);
 }
 
@@ -311,14 +319,17 @@ fn a_secret_is_read_although_the_store_is_held_for_longer_than_the_busy_timeout(
 fn a_secret_that_another_copy_keeps_meanwhile_is_used_and_not_replaced() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("online.db");
-    let db = store_at(&path, 250, false);
+    let db = store_at(&path, 500, false);
     let store = db.kv("test");
     // Open, and with no secret yet, before the other copy writes its own.
     let kept = store.get::<DeviceCredentials>(DeviceCredentials::KEY).block();
     assert_eq!(kept.expect("an answer").unwrap(), None);
     let theirs = DeviceCredentials::generate();
     let other = rusqlite::Connection::open(&path).unwrap();
-    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // Its COMMIT is to take no time: the other one waits only so long.
+    other
+        .execute_batch("PRAGMA synchronous = OFF; BEGIN IMMEDIATE")
+        .unwrap();
     other
         .execute(
             "INSERT INTO space3d_kv (namespace, key, value, updated_at) VALUES ('test', ?1, ?2, 0)",
@@ -330,6 +341,45 @@ fn a_secret_that_another_copy_keeps_meanwhile_is_used_and_not_replaced() {
     std::thread::sleep(Duration::from_millis(600));
     other.execute_batch("COMMIT").unwrap();
     assert_eq!(secret.block().expect("an answer").unwrap(), theirs);
+    close(db);
+}
+
+#[test]
+fn a_store_that_stays_held_is_given_up_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let db = store_at(&path, 50, false);
+    let store = db.kv("test");
+    let kept = store.get::<DeviceCredentials>(DeviceCredentials::KEY).block();
+    assert_eq!(kept.expect("an answer").unwrap(), None);
+    let holder = hold(&path);
+    let secret = DeviceCredentials::load_or_create(&store).block().expect("an answer");
+    assert!(
+        matches!(&secret, Err(OnlineError::Storage(why)) if why.contains("locked")),
+        "{secret:?}"
+    );
+    drop(holder);
+    close(db);
+}
+
+#[test]
+fn a_damaged_secret_is_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let db = store_at(&folder.path().join("online.db"), 1_000, false);
+    let store = db.kv("test");
+    let damaged = DeviceCredentials {
+        device_id: "x".into(),
+        device_secret: "y".into(),
+    };
+    let set = store.set(DeviceCredentials::KEY, &damaged).block();
+    set.expect("an answer").unwrap();
+    let fresh = DeviceCredentials::load_or_create(&store)
+        .block()
+        .expect("an answer")
+        .unwrap();
+    assert!(fresh.is_well_formed());
+    let kept = store.get::<DeviceCredentials>(DeviceCredentials::KEY).block();
+    assert_eq!(kept.expect("an answer").unwrap(), Some(fresh));
     close(db);
 }
 
