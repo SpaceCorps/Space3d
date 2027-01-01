@@ -282,7 +282,7 @@ fn entry_bounds_case(
         paths.begin();
         for (i, entry) in h.rt.entries.iter().enumerate().filter(|(_, e)| e.live) {
             let (pp, pr) = poses[entry.instance as usize];
-            let (lo, hi) =
+            let (lo, hi, _) =
                 h.rt.entry_bounds(&mut paths, entry, pp, 0.0, h.rt.draw_tint_scale(entry).1);
             prop_assert_eq!(
                 h.rt.draw_center(&mut paths, entry, &poses),

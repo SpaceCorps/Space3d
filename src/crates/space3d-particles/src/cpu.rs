@@ -172,6 +172,7 @@ fn spawn_order<T>(pool: &[T], base: u32, capacity: u32, spawned: u64) -> impl It
 #[inline(always)]
 fn pack_particle(
     s: &LayerSim,
+    plain: bool,
     p: &Particle,
     dt: f32,
     tint: Vec4,
@@ -198,46 +199,51 @@ fn pack_particle(
     }
     let mut size = range(seed, stream::SIZE, s.size.0, s.size.1) * scale;
     bounds.radius = bounds.radius.max(size.abs());
-    if s.mirror && rnd(seed, stream::MIRROR) < 0.5 {
-        size = -size;
-    }
-    let mut rot = range(seed, stream::ROTATION, s.rotation.0, s.rotation.1)
-        + range(seed, stream::ANGULAR, s.angular.0, s.angular.1) * age;
-    let dir = match s.facing {
-        Facing::Plane { normal } => {
-            if s.local {
-                pose_rot * normal
-            } else {
-                normal
-            }
-        }
-        Facing::EmitterPlane => {
-            let (mut x, mut n) = (oct_decode(p.misc[0]), oct_decode(p.misc[3]));
-            if s.local {
-                x = pose_rot * x;
-                n = pose_rot * n;
-            }
-            let (bx, by) = plane_basis(n);
-            rot += x.dot(by).atan2(x.dot(bx));
-            n
-        }
-        _ => vel,
-    };
-    let start = s.color_a.lerp(s.color_b, rnd(seed, stream::COLOR));
-    let mut rgb = tint.truncate() * start.truncate();
-    if let Some(fl) = s.flicker {
-        let phase = rnd(seed, stream::FLICKER);
-        let wave = 0.5 + 0.5 * (TAU * (fl.frequency * age + phase)).sin();
-        rgb *= 1.0 - fl.amplitude.clamp(0.0, 1.0) * wave;
-    }
-    let alpha = tint.w * start.w;
-    let a = if s.blend == ParticleBlend::Premultiplied {
-        rgb *= alpha;
-        range(seed, stream::COVERAGE, s.coverage.0, s.coverage.1) * alpha
+    let (rot, dir, color) = if plain {
+        (0.0, vel, tint)
     } else {
-        alpha
+        if s.mirror && rnd(seed, stream::MIRROR) < 0.5 {
+            size = -size;
+        }
+        let mut rot = range(seed, stream::ROTATION, s.rotation.0, s.rotation.1)
+            + range(seed, stream::ANGULAR, s.angular.0, s.angular.1) * age;
+        let dir = match s.facing {
+            Facing::Plane { normal } => {
+                if s.local {
+                    pose_rot * normal
+                } else {
+                    normal
+                }
+            }
+            Facing::EmitterPlane => {
+                let (mut x, mut n) = (oct_decode(p.misc[0]), oct_decode(p.misc[3]));
+                if s.local {
+                    x = pose_rot * x;
+                    n = pose_rot * n;
+                }
+                let (bx, by) = plane_basis(n);
+                rot += x.dot(by).atan2(x.dot(bx));
+                n
+            }
+            _ => vel,
+        };
+        let start = s.color_a.lerp(s.color_b, rnd(seed, stream::COLOR));
+        let mut rgb = tint.truncate() * start.truncate();
+        if let Some(fl) = s.flicker {
+            let phase = rnd(seed, stream::FLICKER);
+            let wave = 0.5 + 0.5 * (TAU * (fl.frequency * age + phase)).sin();
+            rgb *= 1.0 - fl.amplitude.clamp(0.0, 1.0) * wave;
+        }
+        let alpha = tint.w * start.w;
+        let a = if s.blend == ParticleBlend::Premultiplied {
+            rgb *= alpha;
+            range(seed, stream::COVERAGE, s.coverage.0, s.coverage.1) * alpha
+        } else {
+            alpha
+        };
+        rot -= TAU * (rot / TAU).round();
+        (rot, dir, rgb.extend(a))
     };
-    rot -= TAU * (rot / TAU).round();
     bounds.min = bounds.min.min(pos);
     bounds.max = bounds.max.max(pos);
     // Flipbooks at frames per second need the age in seconds: rotation and age as halves.
@@ -246,7 +252,7 @@ fn pack_particle(
     } else {
         rot.to_bits()
     };
-    let (vel_age, tint) = halves([dir.x, dir.y, dir.z, t], [rgb.x, rgb.y, rgb.z, a]);
+    let (vel_age, tint) = halves([dir.x, dir.y, dir.z, t], color.to_array());
     out.push(ParticleInstance {
         pos_size: [pos.x, pos.y, pos.z, size],
         vel_age,
@@ -422,13 +428,27 @@ fn supports_fast_pack() -> bool {
 }
 
 impl Batch<'_> {
+    // With plain camera-facing glows, lerping white to white returns exactly
+    // white and both angles are zero. Random streams are independently keyed.
+    fn plain(&self) -> bool {
+        let s = &self.e.sim;
+        matches!(s.facing, Facing::Camera)
+            && !s.mirror
+            && s.flicker.is_none()
+            && s.blend != ParticleBlend::Premultiplied
+            && s.rotation == (0.0, 0.0)
+            && s.angular == (0.0, 0.0)
+            && s.color_a == Vec4::ONE
+            && s.color_b == Vec4::ONE
+    }
+
     fn pack(&self, out: &mut Vec<ParticleInstance>, bounds: &mut Bounds) {
         #[cfg(target_arch = "x86_64")]
         if supports_fast_pack() {
             // SAFETY: the CPU and OS support all three features.
             return unsafe { self.pack_x86(out, bounds) };
         }
-        self.pack_inner(out, bounds, pack_halves);
+        self.pack_inner(out, bounds, self.plain(), pack_halves);
     }
 
     // Specialize the whole loop so explicit mul_add operations can use
@@ -438,7 +458,7 @@ impl Batch<'_> {
     unsafe fn pack_x86(&self, out: &mut Vec<ParticleInstance>, bounds: &mut Bounds) {
         // This whole batch has F16C and AVX. Avoid feature checks on every sprite.
         // SAFETY: this method requires both features and the closure runs synchronously here.
-        self.pack_inner(out, bounds, |v, tint| unsafe { pack_f16c(v, tint) });
+        self.pack_inner(out, bounds, self.plain(), |v, tint| unsafe { pack_f16c(v, tint) });
     }
 
     #[inline(always)]
@@ -446,6 +466,7 @@ impl Batch<'_> {
         &self,
         out: &mut Vec<ParticleInstance>,
         bounds: &mut Bounds,
+        plain: bool,
         halves: impl Fn([f32; 4], [f32; 4]) -> ([u16; 4], [u16; 4]) + Copy,
     ) {
         let Self {
@@ -460,7 +481,7 @@ impl Batch<'_> {
                 for p in spawn_order(pool, e.base, e.capacity, e.spawned) {
                     // Ignore dead slots and the range's previous owner.
                     if p.vel_life[3] != 0.0 && p.misc[2] == ei {
-                        pack_particle(&e.sim, p, dt, tint, scale, pose, out, bounds, halves);
+                        pack_particle(&e.sim, plain, p, dt, tint, scale, pose, out, bounds, halves);
                     }
                 }
             }
@@ -471,6 +492,7 @@ impl Batch<'_> {
                     let p = spawn_particle(e, ei, &b.row, b.first + j as u64, fq, age_step, 0.0);
                     pack_particle(
                         &e.sim,
+                        plain,
                         &p,
                         0.0,
                         tint,
@@ -502,13 +524,9 @@ fn spawn_order_matches_wrapped_slots_for_partial_pools() {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 #[test]
 fn specialized_packing_preserves_instances_and_bounds() {
     use crate::{registry::builtin, runtime::XformRow};
-    if !supports_fast_pack() {
-        return;
-    }
     let exhaust = builtin::effect(builtin::ENGINE_EXHAUST).unwrap();
     let row = XformRow {
         prev_pos: Vec3::new(0.125, -5.0, 3.0),
@@ -565,7 +583,8 @@ fn specialized_packing_preserves_instances_and_bounds() {
             };
             let (mut reference, mut actual) = (Vec::new(), Vec::new());
             let (mut a, mut b) = (Bounds::EMPTY, Bounds::EMPTY);
-            batch.pack_inner(&mut reference, &mut a, pack_halves);
+            assert!(batch.plain());
+            batch.pack_inner(&mut reference, &mut a, false, pack_halves);
             batch.pack(&mut actual, &mut b);
             assert!(!reference.is_empty());
             assert_eq!(
