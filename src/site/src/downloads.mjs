@@ -30,7 +30,11 @@ export function releaseData({ tag_name: tag, assets, draft, prerelease }) {
 // Only promote a new runtime after both languages have the signed Windows
 // package and checksums. CLI and other platform uploads can arrive separately.
 export function publishedRelease(snapshot, release) {
-  if (!release) return snapshot;
+  // A stale or incomplete API response must not roll back the published page.
+  if (!release || release.tag.localeCompare(snapshot.tag, "en", { numeric: true }) < 0)
+    return snapshot;
+  if (release.tag === snapshot.tag && !snapshot.names.every((name) => release.names.includes(name)))
+    return snapshot;
   const [major, minor] = release.tag.slice(1).split(".").map(Number);
   if (major > 0 || minor >= 4) {
     const ready = ["runtime", "dotnet"].every((part) => {
@@ -39,10 +43,7 @@ export function publishedRelease(snapshot, release) {
     });
     return ready ? release : snapshot;
   }
-  return release.tag === snapshot.tag &&
-    snapshot.names.every((name) => release.names.includes(name))
-    ? release
-    : snapshot;
+  return release.tag === snapshot.tag ? release : snapshot;
 }
 
 export function desktop(ua, hints = {}) {
@@ -216,7 +217,7 @@ dotnet run --project tests -c Release</pre>`
     <p>${available.has("space3d-dotnet-web.tar.zst") ? "For browser games, use Web and its matching bundles. Desktop starter kits have their own references." : "Use bundles from the same release."} <a href="${notes}">See all available files ↗</a></p>
   </section>
   <details class="dl-verify"><summary>Signatures and SHA-256 checksums</summary>
-    <p>Windows downloads on this page include binaries signed by SpaceCorps Technology AB. Check the publisher in the file’s Digital Signatures tab. Compare each archive’s SHA-256 hash with its matching checksum.</p>
+    <p>Windows downloads on this page include binaries signed by SpaceCorps Technology AB. Check the publisher in the file’s Digital Signatures tab. Compare each archive’s SHA-256 hash with its matching checksum. For Windows, use the .sha256 file for the exact signed archive.</p>
     ${[...verification, ...sums, "SHA256SUMS", "space3d-dotnet-SHA256SUMS"]
       .filter((n) => available.has(n))
       .map((n) => `<a href="${url(n)}">${n}</a>`)
