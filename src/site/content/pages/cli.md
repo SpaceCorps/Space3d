@@ -41,6 +41,7 @@ There are no npm, PyPI or Homebrew packages yet. `space3d doctor` lists what is 
 | `space3d stories` | Run the storybook viewer of the project's UI and scenes |
 | `space3d publish` | Build release artifacts and publish them as a GitHub release (`--tag vX.Y.Z`) |
 | `space3d ci` | Continuous-integration helpers |
+| `space3d assets` | Browse open models and effects, verify downloads, export credits and check asset budgets |
 | `space3d doctor` | Check the toolchain and platform SDKs and print fixes |
 | `space3d bench` | Run the project's benchmarks |
 
@@ -61,3 +62,22 @@ space3d serve
 ## For agents
 
 Read the [For agents](/agents/) page for when to reach for Space3d and how to call the CLI, the [setup text](/claude/SETUP.md) for the paste-in prompt, and the [documentation](/docs/) for the engine itself. The source of the tool is the `space3d-cli` crate in the [repository](https://github.com/SpaceCorps/Space3d/tree/main/src/crates/space3d-cli).
+
+## Find a model or sound effect
+
+The catalog works offline. Fetch needs a connection only for a missing asset. Use `--json` on any assets command to integrate it with an agent or a build.
+
+```sh
+space3d assets sources
+space3d assets search "tree oak" --kind model
+space3d assets search "wood" --kind sound --format ogg
+space3d assets show nature-tree-oak
+space3d assets fetch nature-tree-oak
+space3d assets fetch sfx-oga-footsteps-wood01
+space3d assets inspect assets/models/nature-tree-oak.glb --max-triangles 10000
+space3d assets verify
+space3d assets credits
+space3d assets guide
+```
+
+Keep the JSON receipts in `space3d-assets/` with the project. Make optimized copies under new names. See the [catalog, licenses and Blender example](https://github.com/SpaceCorps/Space3d/blob/main/src/docs/open-assets.md).

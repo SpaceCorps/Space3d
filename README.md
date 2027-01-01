@@ -56,6 +56,7 @@ in [`src/lib.rs`](src/crates/space3d-cli/templates/basic/src/lib.rs) from `3.0` 
 | `space3d editor` | Edit the objects, lights and camera in `assets/scene.ron`. |
 | `space3d test` | Run gameplay tests and generate a screenshot comparison report. |
 | `space3d serve --watch` | Play at [localhost:8080](http://localhost:8080) and rebuild on save. |
+| [`space3d assets`](src/docs/open-assets.md) | Search open models and sound effects, fetch pinned files, verify imports and check triangle budgets. |
 | `space3d doctor` | Check your toolchain and get commands for missing platform dependencies. |
 
 For a physics game, start with `space3d new arena --template 3d`. For a client and an

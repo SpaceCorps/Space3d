@@ -33,5 +33,6 @@ brotli.workspace = true
 flate2.workspace = true
 sha2.workspace = true
 
-[dev-dependencies]
+# Read embedded mesh metadata without the image decoder or filesystem importer.
+gltf = { version = "1.4.1", default-features = false }
 tempfile.workspace = true
