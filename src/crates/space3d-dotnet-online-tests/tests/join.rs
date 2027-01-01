@@ -173,6 +173,8 @@ struct Game {
     name: String,
     /// How long the search for a match has been, as `Net.Waited` has it.
     waited: f32,
+    /// The ticks of the game so far: what is here is what the engine said at the last one.
+    ticks: u64,
     /// The number that the lobby had when it was last asked about, and what it said, as `Net.Lobby` has it.
     lobby_number: u32,
     lobby: Option<Roster>,
@@ -277,6 +279,7 @@ impl Csharp {
             game.answers.push((id, outcome, text));
         }
         (game.status, game.why) = (status, why);
+        game.ticks += 1;
         if game.statuses.last() != Some(&status) {
             game.statuses.push(status);
         }
@@ -729,10 +732,13 @@ fn trying_again_keeps_saying_why_the_last_try_failed() {
     player.sign_in(&server.url, "", folder.path(), "duel");
     run_until(&mut [&mut player], "given up", SOON, given_up);
     player.sign_in(&server.url, "", folder.path(), "duel");
-    // Looked at while the second try waits for its room, not while it waits to start.
+    // Looked at while the second try waits for its room, not while it waits to start. The game hears of the sign-in
+    // only at its ticks, so one has to come after the request.
     let rooms_asked = || server.asked().iter().filter(|path| *path == "/v1/play/quick").count();
+    run_until(&mut [&mut player], "asking again", SOON, |_| rooms_asked() == 2);
+    let ticks = player.game().ticks;
     run_until(&mut [&mut player], "trying again", SOON, |g| {
-        rooms_asked() == 2 && connecting(g)
+        g[0].ticks > ticks && connecting(g)
     });
     assert_eq!(player.game().why, "the server has no mode 'duel'");
     answer.send(()).unwrap();
