@@ -33,6 +33,60 @@ pub(super) fn dispatch_dims(n: u32) -> (u32, u32) {
     }
 }
 
+type CullJob = (SourceBuffer, GpuCullJob);
+
+/// Jobs arrive in view order, with increasing draw indices. Within each frustum window,
+/// bring the shared buffer's jobs to the front in draw order. Only the remaining jobs
+/// need sorting by buffer and draw after the swaps.
+fn dispatch_groups(jobs: &mut [CullJob]) -> impl Iterator<Item = &mut [CullJob]> {
+    jobs.chunk_by_mut(|a, b| a.1.view as usize / CULL_VIEWS == b.1.view as usize / CULL_VIEWS)
+        .flat_map(|window| {
+            if let Some(mut out) = window.iter().position(|(b, _)| *b != SourceBuffer::Ecs) {
+                for i in out + 1..window.len() {
+                    if window[i].0 == SourceBuffer::Ecs {
+                        window.swap(out, i);
+                        out += 1;
+                    }
+                }
+                window[out..].sort_unstable_by_key(|(b, job)| (*b, job.draw));
+            }
+            window.chunk_by_mut(|a, b| a.0 == b.0)
+        })
+}
+
+#[test]
+fn dispatch_groups_preserve_buffer_window_and_draw_order() {
+    use SourceBuffer::{Ecs, Explicit};
+    // Include empty views, interleaved buffers, repeated slots and the first view of
+    // the next window. Draws of one buffer must keep their order after partitioning.
+    let mut jobs = Vec::new();
+    for (view, buffers) in [
+        (0, vec![Explicit(8), Ecs, Explicit(3), Ecs, Explicit(8)]),
+        (CULL_VIEWS - 1, vec![Ecs, Explicit(3), Ecs]),
+        (CULL_VIEWS, vec![Explicit(3), Explicit(0), Explicit(3)]),
+        (2 * CULL_VIEWS, vec![Ecs, Ecs]),
+    ] {
+        for buffer in buffers {
+            let draw = jobs.len() as u32;
+            jobs.push((
+                buffer,
+                GpuCullJob {
+                    view: view as u32,
+                    draw,
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    let mut expected = jobs.clone();
+    let key = |(b, job): &CullJob| (job.view as usize / CULL_VIEWS, *b, job.draw);
+    expected.sort_unstable_by_key(key);
+    let groups: Vec<_> = dispatch_groups(&mut jobs).map(|g| g.len()).collect();
+    assert_eq!(groups, [4, 2, 2, 1, 2, 2]);
+    assert!(jobs.iter().map(key).eq(expected.iter().map(key)));
+    assert!(dispatch_groups(&mut []).next().is_none());
+}
+
 impl FrameState {
     /// Group the culling jobs of all views into dispatches (one mark and one scatter per
     /// source buffer and window of frustums), the compaction and the scan, and write their
@@ -46,28 +100,22 @@ impl FrameState {
         // windows of CULL_VIEWS frustums), is one mark and one scatter dispatch — the dispatch
         // count depends on the number of source buffers, not on buffers × views. Jobs keep
         // their output regions and draws, so their order here does not change the image.
-        f.jobs
-            .sort_unstable_by_key(|(b, j)| (j.view as usize / CULL_VIEWS, *b, j.draw));
-        let mut j = 0;
-        while j < f.jobs.len() {
-            let buffer = f.jobs[j].0;
-            let window = f.jobs[j].1.view as usize / CULL_VIEWS;
-            let job_start = (f.cull_jobs.len() / std::mem::size_of::<GpuCullJob>()) as u32;
+        for jobs in dispatch_groups(&mut f.jobs) {
+            let buffer = jobs[0].0;
+            let window = jobs[0].1.view as usize / CULL_VIEWS;
+            let offset = f.cull_jobs.len();
+            let job_start = (offset / std::mem::size_of::<GpuCullJob>()) as u32;
             let mut wg = 0u32;
-            let mut n = 0u32;
-            while j < f.jobs.len() && f.jobs[j].0 == buffer && f.jobs[j].1.view as usize / CULL_VIEWS == window {
-                let job = &mut f.jobs[j].1;
-                // Frame-global record index: jobs of all dispatches share the records.
+            let count = jobs.len();
+            // Assign workgroups while comparing records with the last frame in one pass.
+            let records = jobs.iter_mut().map(|(_, job)| {
                 job.wg_start = f.wg_total + wg;
                 wg += job.count.div_ceil(WORKGROUP);
-                let gpu_job = GpuCullJob {
-                    view: job.view % CULL_VIEWS as u32,
-                    ..*job
-                };
-                f.cull_jobs.push(bytemuck::bytes_of(&gpu_job), &mut cpu_reallocs);
-                n += 1;
-                j += 1;
-            }
+                // After grouping, the shader only needs the slot within this window.
+                job.view %= CULL_VIEWS as u32;
+                &*job
+            });
+            f.cull_jobs.write_all(offset, count, records, &mut cpu_reallocs);
             f.wg_total += wg;
             let wgs = dispatch_dims(wg);
             f.dispatches.push(Dispatch {
@@ -75,7 +123,7 @@ impl FrameState {
                 // `wg_word` is set below, once the record offset is known.
                 params: GpuCullParams {
                     job_start,
-                    job_count: n,
+                    job_count: count as u32,
                     total_workgroups: wg,
                     workgroups_x: wgs.0,
                     wg_word: 0,
