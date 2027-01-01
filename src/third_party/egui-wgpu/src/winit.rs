@@ -14,8 +14,9 @@ cfg_select! {
         use topmost_visual::TopmostVisual;
     }
     _ => {
-        /// Only exists on Windows, with the `windows-present-above-child-windows` feature.
-        type TopmostVisual = core::convert::Infallible;
+        // This backend always returns None. Keep the placeholder inhabited so
+        // constructing Some in the shared surface code is reachable to rustc.
+        struct TopmostVisual;
     }
 }
 

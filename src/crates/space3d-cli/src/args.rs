@@ -28,6 +28,8 @@ pub struct Cli {
 /// Subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Browse and fetch open models and sound effects, audit files and get agent guidance.
+    Assets(AssetArgs),
     /// Scaffold a new game project.
     New(NewArgs),
     /// Run the game on this desktop (`cargo run`).
@@ -362,6 +364,69 @@ pub struct BenchArgs {
     /// Arguments passed through to `cargo bench` (after `--`).
     #[arg(last = true)]
     pub args: Vec<String>,
+}
+
+/// Open asset catalogs and local quality checks.
+#[derive(Debug, Args)]
+pub struct AssetArgs {
+    /// Emit JSON on stdout (diagnostics go to stderr).
+    #[arg(long, global = true)]
+    pub(crate) json: bool,
+    #[command(subcommand)]
+    pub(crate) command: AssetCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum AssetCommand {
+    /// List indexed repositories, revision pins and coverage.
+    Sources,
+    /// Browse offline. All words must match the name, collection, author or path.
+    #[command(visible_alias = "browse")]
+    Search {
+        /// For example "tree pine", "click" or "Quaternius".
+        query: Option<String>,
+        /// Filter by asset type.
+        #[arg(long, value_parser = ["model", "sound"])]
+        kind: Option<String>,
+        /// Collection key from 'assets sources'.
+        #[arg(long)]
+        source: Option<String>,
+        /// File extension without a dot.
+        #[arg(long, value_parser = ["glb", "ogg", "wav", "flac"])]
+        format: Option<String>,
+        /// Largest download in bytes.
+        #[arg(long)]
+        max_bytes: Option<u64>,
+        /// Skip this many matches.
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        /// Page size.
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
+    },
+    /// Print file details, exact source URL and license evidence.
+    Show { id: String },
+    /// Add a pinned file and a SHA-256 receipt, preserving existing files.
+    Fetch { id: String },
+    /// Check all receipts against local files offline. Report changes and missing files.
+    Verify,
+    /// Print a credit list for all recorded assets.
+    Credits,
+    /// Check a local GLB or effect file. Exit 1 on a budget violation.
+    Inspect {
+        file: PathBuf,
+        #[arg(long)]
+        max_bytes: Option<u64>,
+        /// Triangle budget for the stored meshes of a GLB.
+        #[arg(long)]
+        max_triangles: Option<u64>,
+    },
+    /// Get the built-in agent workflow for reducing triangles and checking visuals.
+    Guide {
+        /// Print a Blender background script for a static mesh trial instead of instructions.
+        #[arg(long)]
+        blender_script: bool,
+    },
 }
 
 #[cfg(test)]

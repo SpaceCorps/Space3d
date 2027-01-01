@@ -55,12 +55,23 @@ class MetadataTests(unittest.TestCase):
                     artifact("custom-build", host.parent / "build" / "build-script"),
                 ]
                 _, _, _, search = driver["runtime_artifacts"]("\n".join(lines))
-                expected = [target] if directory == target else [target, host]
+                expected = sorted({target, target.parent, directory})
                 self.assertEqual(search, expected)
-                flags = ["-L", f"dependency={target}"]
-                if directory == host:
-                    flags.extend(["-L", f"dependency={host}"])
+                flags = [arg for path in expected for arg in ("-L", f"dependency={path}")]
                 self.assertEqual(driver["dependency_flags"](search), flags)
+
+        core = target / "build/space3d-core/123/out"
+        ui = target / "build/space3d-ui/456/out"
+        derive = host / "build/derive/789/out"
+        lines = [
+            artifact("lib", core / "libspace3d_core-123.rlib"),
+            artifact("lib", ui / "libspace3d_ui-456.rlib"),
+            artifact("lib", target / "libspace3d_dotnet_native.rlib"),
+            artifact("proc-macro", derive / "libderive-789.so"),
+            artifact("custom-build", host / "other/build-script"),
+        ]
+        _, _, _, search = driver["runtime_artifacts"]("\n".join(lines))
+        self.assertEqual(search, sorted({core, ui, derive, target}))
 
     def test_isolated_metadata(self):
         for name, prefix in [("lib.rmeta/", b""), ("#1/12", b"lib.rmeta\0\0\0")]:

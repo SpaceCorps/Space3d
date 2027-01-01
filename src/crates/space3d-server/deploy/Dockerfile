@@ -21,7 +21,7 @@
 #   toolchain (a cross gcc as linker) instead of emulating the compiler, which is slow and
 #   crashes intermittently (`cc` segfaults under qemu). The final stage is not executed, so it
 #   needs no emulation either.
-ARG RUST_VERSION=1.98.1
+ARG RUST_VERSION=1.101.0
 ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12:nonroot
 # Names the BuildKit cache mounts (cargo registry, target/): change it for a private / cold cache.
 ARG CACHE_ID=space3d

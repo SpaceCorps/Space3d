@@ -5336,6 +5336,7 @@ dependencies = [
  "brotli",
  "clap",
  "flate2",
+ "gltf",
  "include_dir",
  "serde",
  "serde_json",

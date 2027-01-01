@@ -1,6 +1,6 @@
 # Space3d — contributor & agent guide
 
-Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspace, edition 2024, Rust 1.98.1.
+Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspace, edition 2024, Rust 1.101.0.
 
 ## Rules
 1. **Latest stable versions only.** Every dependency is pinned to its newest stable release

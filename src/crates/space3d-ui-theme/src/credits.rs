@@ -1,5 +1,5 @@
 //! A game's end credits, also usable from Settings → About.
-//! Copyright 2026 SpaceCorps. SPDX-License-Identifier: Apache-2.0.
+//! Copyright 2027 SpaceCorps. SPDX-License-Identifier: Apache-2.0.
 //! Source: SpaceCorps/Space3d, src/crates/space3d-ui-theme/src/credits.rs.
 //! Keep this file self-contained for games pinned to older SDKs.
 use super::egui;

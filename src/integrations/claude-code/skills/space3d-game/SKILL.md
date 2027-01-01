@@ -25,3 +25,7 @@ Docs: https://space3d.dev/docs — full text: https://space3d.dev/llms-full.txt
 
 ## Ship
 `space3d build --target web|desktop --release`; `space3d publish --tag vX.Y.Z` makes a GitHub release (ask the user before publishing).
+
+## Models and effects
+
+Use `space3d assets search "tree" --kind model --json` or `--kind sound`. Check the license evidence with `space3d assets show <id>`, then `space3d assets fetch <id>`. Keep the receipt and run `space3d assets verify`. Before reducing triangles, read `space3d assets guide`, inspect both GLBs with `space3d assets inspect <file> --json` and compare fixed-camera screenshots. Preserve the original.

@@ -468,6 +468,7 @@ fn tick_500_layer_instances_within_budget() {
 
 mod entry_table;
 mod poses;
+mod replay_window;
 mod visibility;
 
 /// The render-time bridges' CPU cost: 20 bolts (a sprite trail: glows per unit of distance) at

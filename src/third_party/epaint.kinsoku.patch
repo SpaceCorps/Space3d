@@ -6,13 +6,313 @@ crate with `git apply -p1` from its root (src/scripts/update-epaint.py does it);
 `src/scripts/update-epaint.py --refresh`.
 
 diff --git a/src/tessellator.rs b/src/tessellator.rs
-index fcb6006..255f99e 100644
+index fcb6006..8661ddb 100644
 --- a/src/tessellator.rs
 +++ b/src/tessellator.rs
-@@ -1435,6 +1435,34 @@ pub struct Tessellator {
+@@ -862,13 +862,13 @@ fn triangulate_band_outline(
+ 
+ /// Fan-triangulate a convex path.
+ fn triangulate_convex_path(out: &mut Mesh, first_index: u32, stride: u32, num_points: u32) {
+-    for i in 2..num_points {
+-        out.add_triangle(
++    out.indices.extend((2..num_points).flat_map(|i| {
++        [
+             first_index,
+             first_index + stride * (i - 1),
+             first_index + stride * i,
+-        );
+-    }
++        ]
++    }));
+ }
+ 
+ /// Tessellate the given convex area into a polygon.
+@@ -904,7 +904,6 @@ fn fill_closed_path(
+         out.reserve_triangles(3 * n as usize);
+         out.reserve_vertices(2 * n as usize);
+         let idx_inner = out.vertices.len() as u32;
+-        let idx_outer = idx_inner + 1;
+ 
+         // The feathering:
+         let mut i0 = n - 1;
+@@ -915,10 +914,15 @@ fn fill_closed_path(
+             let pos_inner = p1.pos - dm;
+             let pos_outer = p1.pos + dm;
+ 
+-            out.colored_vertex(pos_inner, fill_color);
+-            out.colored_vertex(pos_outer, Color32::TRANSPARENT);
+-            out.add_triangle(idx_inner + i1 * 2, idx_inner + i0 * 2, idx_outer + 2 * i0);
+-            out.add_triangle(idx_outer + i0 * 2, idx_outer + i1 * 2, idx_inner + 2 * i1);
++            debug_assert_eq!(out.texture_id, TextureId::default());
++            out.vertices.extend_from_slice(&[
++                Vertex::untextured(pos_inner, fill_color),
++                Vertex::untextured(pos_outer, Color32::TRANSPARENT),
++            ]);
++            let a = idx_inner + 2 * i0;
++            let b = idx_inner + 2 * i1;
++            out.indices
++                .extend_from_slice(&[b, a, a + 1, a + 1, b + 1, b]);
+             i0 = i1;
+         }
+ 
+@@ -971,7 +975,6 @@ fn fill_closed_path_with_uv(
+         out.reserve_vertices(2 * n as usize);
+         let color_outer = Color32::TRANSPARENT;
+         let idx_inner = out.vertices.len() as u32;
+-        let idx_outer = idx_inner + 1;
+ 
+         // The fill:
+         for i in 2..n {
+@@ -998,8 +1001,10 @@ fn fill_closed_path_with_uv(
+                 color: color_outer,
+             });
+ 
+-            out.add_triangle(idx_inner + i1 * 2, idx_inner + i0 * 2, idx_outer + 2 * i0);
+-            out.add_triangle(idx_outer + i0 * 2, idx_outer + i1 * 2, idx_inner + 2 * i1);
++            let a = idx_inner + 2 * i0;
++            let b = idx_inner + 2 * i1;
++            out.indices
++                .extend_from_slice(&[b, a, a + 1, a + 1, b + 1, b]);
+             i0 = i1;
+         }
+     } else {
+@@ -1016,6 +1021,18 @@ fn fill_closed_path_with_uv(
+     }
+ }
+ 
++// Connect the three strips (outer feather, stroke and inner feather) with one
++// index append per segment. The closing segment wraps to the first point.
++#[inline]
++fn connect_thick_stroke(out: &mut Mesh, a: u32, b: u32) {
++    #[rustfmt::skip]
++    out.indices.extend_from_slice(&[
++        a, a + 1, b, a + 1, b, b + 1,
++        a + 1, a + 2, b + 1, a + 2, b + 1, b + 2,
++        a + 2, a + 3, b + 2, a + 3, b + 2, b + 3,
++    ]);
++}
++
+ /// Tessellate the given path as a stroke with thickness.
+ fn stroke_path(
+     feathering: f32,
+@@ -1129,6 +1146,13 @@ fn stroke_and_fill_path(
+         // And it's better to err on the side of the nicer rendering with line caps
+         // (the thin-line optimization has no line caps).
+         let thin_line = stroke.width <= 0.9 * feathering;
++        // Reserve the entire outline and fill up front. Reserving just the
++        // outline can force the index buffer to grow again for the fill.
++        let fill_triangles = if color_fill == Color32::TRANSPARENT {
++            0
++        } else {
++            n as usize - 2
++        };
+         if thin_line {
+             // If the stroke is painted smaller than the pixel width (=feathering width),
+             // then we risk severe aliasing.
+@@ -1154,7 +1178,7 @@ fn stroke_and_fill_path(
+             .       |---|          feathering (pixel width)
+             */
+ 
+-            out.reserve_triangles(4 * n as usize);
++            out.reserve_triangles(4 * n as usize + fill_triangles);
+             out.reserve_vertices(3 * n as usize);
+ 
+             let mut i0 = n - 1;
+@@ -1163,23 +1187,27 @@ fn stroke_and_fill_path(
+                 let p1 = path[i1 as usize];
+                 let p = p1.pos;
+                 let n = p1.normal;
+-                out.colored_vertex(p + n * feathering, color_outer);
+-                out.colored_vertex(p, mul_color(get_color(color_middle, p), opacity));
+-                out.colored_vertex(p - n * feathering, color_fill);
++                debug_assert_eq!(out.texture_id, TextureId::default());
++                out.vertices.extend_from_slice(&[
++                    Vertex::untextured(p + n * feathering, color_outer),
++                    Vertex::untextured(p, mul_color(get_color(color_middle, p), opacity)),
++                    Vertex::untextured(p - n * feathering, color_fill),
++                ]);
+ 
+                 if connect_with_previous {
+-                    out.add_triangle(idx + 3 * i0 + 0, idx + 3 * i0 + 1, idx + 3 * i1 + 0);
+-                    out.add_triangle(idx + 3 * i0 + 1, idx + 3 * i1 + 0, idx + 3 * i1 + 1);
+-
+-                    out.add_triangle(idx + 3 * i0 + 1, idx + 3 * i0 + 2, idx + 3 * i1 + 1);
+-                    out.add_triangle(idx + 3 * i0 + 2, idx + 3 * i1 + 1, idx + 3 * i1 + 2);
++                    let a = idx + 3 * i0;
++                    let b = idx + 3 * i1;
++                    #[rustfmt::skip]
++                    out.indices.extend_from_slice(&[
++                        a, a + 1, b, a + 1, b, b + 1,
++                        a + 1, a + 2, b + 1, a + 2, b + 1, b + 2,
++                    ]);
+                 }
+ 
+                 i0 = i1;
+             }
+ 
+             if color_fill != Color32::TRANSPARENT {
+-                out.reserve_triangles(n as usize - 2);
+                 triangulate(out, idx + 2, 3, n);
+             }
+         } else {
+@@ -1200,7 +1228,7 @@ fn stroke_and_fill_path(
+ 
+             match path_type {
+                 PathType::Closed => {
+-                    out.reserve_triangles(6 * n as usize);
++                    out.reserve_triangles(6 * n as usize + fill_triangles);
+                     out.reserve_vertices(4 * n as usize);
+ 
+                     let mut i0 = n - 1;
+@@ -1208,31 +1236,22 @@ fn stroke_and_fill_path(
+                         let p1 = path[i1 as usize];
+                         let p = p1.pos;
+                         let n = p1.normal;
+-                        out.colored_vertex(p + n * outer_rad, color_outer);
+-                        out.colored_vertex(
+-                            p + n * inner_rad,
+-                            get_color(color_middle, p + n * inner_rad),
+-                        );
+-                        out.colored_vertex(
+-                            p - n * inner_rad,
+-                            get_color(color_middle, p - n * inner_rad),
+-                        );
+-                        out.colored_vertex(p - n * outer_rad, color_fill);
+-
+-                        out.add_triangle(idx + 4 * i0 + 0, idx + 4 * i0 + 1, idx + 4 * i1 + 0);
+-                        out.add_triangle(idx + 4 * i0 + 1, idx + 4 * i1 + 0, idx + 4 * i1 + 1);
+-
+-                        out.add_triangle(idx + 4 * i0 + 1, idx + 4 * i0 + 2, idx + 4 * i1 + 1);
+-                        out.add_triangle(idx + 4 * i0 + 2, idx + 4 * i1 + 1, idx + 4 * i1 + 2);
+-
+-                        out.add_triangle(idx + 4 * i0 + 2, idx + 4 * i0 + 3, idx + 4 * i1 + 2);
+-                        out.add_triangle(idx + 4 * i0 + 3, idx + 4 * i1 + 2, idx + 4 * i1 + 3);
++                        let inner = n * inner_rad;
++                        let outer = n * outer_rad;
++                        debug_assert_eq!(out.texture_id, TextureId::default());
++                        out.vertices.extend_from_slice(&[
++                            Vertex::untextured(p + outer, color_outer),
++                            Vertex::untextured(p + inner, get_color(color_middle, p + inner)),
++                            Vertex::untextured(p - inner, get_color(color_middle, p - inner)),
++                            Vertex::untextured(p - outer, color_fill),
++                        ]);
++
++                        connect_thick_stroke(out, idx + 4 * i0, idx + 4 * i1);
+ 
+                         i0 = i1;
+                     }
+ 
+                     if color_fill != Color32::TRANSPARENT {
+-                        out.reserve_triangles(n as usize - 2);
+                         triangulate(out, idx + 3, 4, n);
+                     }
+                 }
+@@ -1283,25 +1302,17 @@ fn stroke_and_fill_path(
+                         let point = path[i1 as usize];
+                         let p = point.pos;
+                         let n = point.normal;
+-                        out.colored_vertex(p + n * outer_rad, color_outer);
+-                        out.colored_vertex(
+-                            p + n * inner_rad,
+-                            get_color(color_middle, p + n * inner_rad),
+-                        );
+-                        out.colored_vertex(
+-                            p - n * inner_rad,
+-                            get_color(color_middle, p - n * inner_rad),
+-                        );
+-                        out.colored_vertex(p - n * outer_rad, color_outer);
+-
+-                        out.add_triangle(idx + 4 * i0 + 0, idx + 4 * i0 + 1, idx + 4 * i1 + 0);
+-                        out.add_triangle(idx + 4 * i0 + 1, idx + 4 * i1 + 0, idx + 4 * i1 + 1);
+-
+-                        out.add_triangle(idx + 4 * i0 + 1, idx + 4 * i0 + 2, idx + 4 * i1 + 1);
+-                        out.add_triangle(idx + 4 * i0 + 2, idx + 4 * i1 + 1, idx + 4 * i1 + 2);
+-
+-                        out.add_triangle(idx + 4 * i0 + 2, idx + 4 * i0 + 3, idx + 4 * i1 + 2);
+-                        out.add_triangle(idx + 4 * i0 + 3, idx + 4 * i1 + 2, idx + 4 * i1 + 3);
++                        let inner = n * inner_rad;
++                        let outer = n * outer_rad;
++                        debug_assert_eq!(out.texture_id, TextureId::default());
++                        out.vertices.extend_from_slice(&[
++                            Vertex::untextured(p + outer, color_outer),
++                            Vertex::untextured(p + inner, get_color(color_middle, p + inner)),
++                            Vertex::untextured(p - inner, get_color(color_middle, p - inner)),
++                            Vertex::untextured(p - outer, color_outer),
++                        ]);
++
++                        connect_thick_stroke(out, idx + 4 * i0, idx + 4 * i1);
+ 
+                         i0 = i1;
+                     }
+@@ -1323,14 +1334,7 @@ fn stroke_and_fill_path(
+                         );
+                         out.colored_vertex(p - n * outer_rad + back_extrude, color_outer);
+ 
+-                        out.add_triangle(idx + 4 * i0 + 0, idx + 4 * i0 + 1, idx + 4 * i1 + 0);
+-                        out.add_triangle(idx + 4 * i0 + 1, idx + 4 * i1 + 0, idx + 4 * i1 + 1);
+-
+-                        out.add_triangle(idx + 4 * i0 + 1, idx + 4 * i0 + 2, idx + 4 * i1 + 1);
+-                        out.add_triangle(idx + 4 * i0 + 2, idx + 4 * i1 + 1, idx + 4 * i1 + 2);
+-
+-                        out.add_triangle(idx + 4 * i0 + 2, idx + 4 * i0 + 3, idx + 4 * i1 + 2);
+-                        out.add_triangle(idx + 4 * i0 + 3, idx + 4 * i1 + 2, idx + 4 * i1 + 3);
++                        connect_thick_stroke(out, idx + 4 * i0, idx + 4 * i1);
+ 
+                         // The extension:
+                         out.add_triangle(idx + 4 * i1 + 0, idx + 4 * i1 + 1, idx + 4 * i1 + 2);
+@@ -1435,6 +1439,84 @@ pub struct Tessellator {
      scratchpad_path: Path,
  }
  
++// egui constructs the tessellator inside Context::tessellate. Offer a retired
++// mesh only for the duration of that call, on the calling thread.
++std::thread_local! {
++    static LABEL_SCRATCH: core::cell::Cell<Option<Mesh>> = const { core::cell::Cell::new(None) };
++}
++
++impl Tessellator {
++    /// Offer storage for one large single-line text run. The old geometry is
++    /// discarded. Restore the caller's slot even on nested calls or unwinding.
++    pub fn with_label_scratch<R>(mesh: Mesh, draw: impl FnOnce() -> R) -> R {
++        struct Restore(Option<Mesh>);
++
++        impl Drop for Restore {
++            fn drop(&mut self) {
++                LABEL_SCRATCH.set(self.0.take());
++            }
++        }
++
++        let _restore = Restore(LABEL_SCRATCH.replace(Some(mesh)));
++        draw()
++    }
++}
++
++fn reuse_label_storage(mesh: &mut Mesh, vertices: usize, indices: usize) {
++    // The first label has already gone through the regular dispatcher.
++    // Avoid copying a large prefix or growing an undersized spare.
++    if vertices < 4096
++        || mesh.vertices.len() > 256
++        || mesh.indices.len() > 384
++        || mesh.vertices.capacity() >= mesh.vertices.len() + vertices
++    {
++        return;
++    }
++    let Some(mut spare) = LABEL_SCRATCH.take() else {
++        return;
++    };
++    if spare.vertices.capacity() < mesh.vertices.len() + vertices
++        || spare.indices.capacity() < mesh.indices.len() + indices
++    {
++        return;
++    }
++    spare.texture_id = mesh.texture_id;
++    spare.vertices.clear();
++    spare.indices.clear();
++    spare.vertices.extend_from_slice(&mesh.vertices);
++    spare.indices.extend_from_slice(&mesh.indices);
++    *mesh = spare;
++}
++
 +// Space3d: outlined labels arrive in long runs on one layer. Estimate storage
 +// once per run instead of repeatedly reallocating and copying the growing mesh.
 +// Only capacity changes. Each shape still gets its own transform and clip test.
@@ -35,6 +335,7 @@ index fcb6006..255f99e 100644
 +        count += 1;
 +    }
 +    if count >= 16 {
++        reuse_label_storage(mesh, vertices, indices);
 +        mesh.vertices.reserve(vertices);
 +        mesh.indices.reserve(indices);
 +    }
@@ -44,7 +345,7 @@ index fcb6006..255f99e 100644
  impl Tessellator {
      /// Create a new [`Tessellator`].
      ///
-@@ -2330,6 +2358,49 @@ impl Tessellator {
+@@ -2330,6 +2412,49 @@ impl Tessellator {
                      .map(|index| index + index_offset),
              );
  
@@ -94,7 +395,7 @@ index fcb6006..255f99e 100644
              out.vertices.extend(
                  row.visuals
                      .mesh
-@@ -2501,8 +2572,46 @@ impl Tessellator {
+@@ -2501,8 +2626,46 @@ impl Tessellator {
  
          {
              profiling::scope!("tessellate");

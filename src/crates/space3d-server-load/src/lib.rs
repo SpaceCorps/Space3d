@@ -303,7 +303,7 @@ fn server_sample(before: &str, after: &str, secs: f64) -> ServerSample {
     ServerSample {
         secs,
         ticks: ticks as u64,
-        tick_mean_ms: (ticks > 0.0).then(|| sum / ticks * 1000.0),
+        tick_mean_ms: if ticks > 0.0 { Some(sum / ticks * 1000.0) } else { None },
         tick_p50_ms: histogram_quantile(&hb, &ha, 0.5).map(|s| s * 1000.0),
         tick_p99_ms: histogram_quantile(&hb, &ha, 0.99).map(|s| s * 1000.0),
         ticks_skipped: delta("space3d_ticks_skipped_total", &[]) as u64,

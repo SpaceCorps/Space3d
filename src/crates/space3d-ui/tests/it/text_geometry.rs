@@ -262,3 +262,85 @@ fn compare_with_individual_shapes(shapes: Vec<ClippedShape>, debug_paint_text_re
         check(a, b);
     }
 }
+
+// Populate the spare with unrelated data. Only its allocations can survive.
+#[test]
+fn recycled_labels_rebuild_the_entire_mesh_including_the_prefix() {
+    use egui::epaint::TextureId;
+    for scale in [1.0, 1.25, 2.0] {
+        let input = label_batch(64, true, false, scale, true);
+        let reference = mesh(input.clone(), scale);
+        let mut spare = mesh(labels(120, true, false, scale), scale);
+        spare.texture_id = TextureId::Managed(99);
+        let vertices = spare.vertices.as_ptr();
+        let indices = spare.indices.as_ptr();
+        let actual = Tessellator::with_label_scratch(spare, || mesh(input, scale));
+        assert_eq!(actual.vertices.as_ptr(), vertices);
+        assert_eq!(actual.indices.as_ptr(), indices);
+        check(actual, reference);
+    }
+}
+
+#[test]
+fn a_small_or_nested_spare_cannot_displace_the_outer_buffer() {
+    let labels_now = labels(80, true, false, 1.);
+    let outer = mesh(labels(96, true, false, 1.), 1.);
+    let reference = mesh(labels_now.clone(), 1.);
+    let buffer = outer.vertices.as_ptr();
+    let actual = Tessellator::with_label_scratch(outer, || {
+        let small = mesh(labels(1, false, false, 1.), 1.);
+        let inner = Tessellator::with_label_scratch(small, || mesh(labels_now.clone(), 1.));
+        check(inner, reference.clone());
+        mesh(labels_now, 1.)
+    });
+    assert_eq!(actual.vertices.as_ptr(), buffer);
+    check(actual, reference);
+}
+
+#[test]
+#[ignore = "manual CPU comparison for large label runs"]
+fn retired_label_cpu() {
+    use std::{hint::black_box, time::Instant};
+
+    for count in [30, 100, 150, 200] {
+        let input = labels(count, true, false, 1.);
+        let mut current = [Mesh::default(), Mesh::default()];
+        let mut spare = Mesh::default();
+        let mut times = [Vec::new(), Vec::new()];
+        for frame in 0..1032 {
+            let first = (frame ^ (frame >> 1)) & 1;
+            for i in [first, 1 - first] {
+                let batch = black_box(input.clone());
+                let start = Instant::now();
+                let next = if i == 1 && spare.vertices.capacity() > 0 {
+                    Tessellator::with_label_scratch(std::mem::take(&mut spare), || mesh(batch, 1.))
+                } else {
+                    mesh(batch, 1.)
+                };
+                let mut retired = std::mem::replace(&mut current[i], next);
+                if i == 1 {
+                    retired.vertices.clear();
+                    retired.indices.clear();
+                    spare = retired;
+                } else {
+                    drop(retired);
+                }
+                let elapsed = start.elapsed();
+                if frame >= 72 {
+                    times[i].push(elapsed);
+                }
+            }
+            assert!(current[0] == current[1]);
+        }
+        for (i, t) in times.iter_mut().enumerate() {
+            t.sort_unstable();
+            eprintln!(
+                "{count} labels reuse={} p50 {:?} p95 {:?} p99 {:?}",
+                i == 1,
+                t[479],
+                t[911],
+                t[950]
+            );
+        }
+    }
+}

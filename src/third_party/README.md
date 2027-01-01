@@ -8,7 +8,7 @@ through `[patch.crates-io]` in the root `Cargo.toml`. They are not workspace mem
 
 | crate | what Space3d changes | patch |
 |---|---|---|
-| [`epaint`](epaint) | kinsoku (禁則処理) line breaking for Chinese and Japanese, and three rules of Unicode line breaking (UAX #14) for every script: no break before a no-break space, none after an ASCII opening bracket, none on either side of a word joiner. Also reserves mesh storage for adjacent labels, draws them directly into the shared mesh and resolves opacity once per shadow or consecutive run of matching glyph colors. Applications authored for legacy fallback baselines can call `epaint::text::use_legacy_font_metrics()` before creating their first context. This also uses line boxes for decorations and limits glyph atlas width to 2048 pixels | [`epaint.kinsoku.patch`](epaint.kinsoku.patch) |
+| [`epaint`](epaint) | kinsoku (禁則処理) line breaking for Chinese and Japanese, and three rules of Unicode line breaking (UAX #14) for every script: no break before a no-break space, none after an ASCII opening bracket, none on either side of a word joiner. Batches vertices and indices for feathered paths. Also reserves mesh storage for adjacent labels, draws them directly into the shared mesh and resolves opacity once per shadow or consecutive run of matching glyph colors. Applications authored for legacy fallback baselines can call `epaint::text::use_legacy_font_metrics()` before creating their first context. This also uses line boxes for decorations and limits glyph atlas width to 2048 pixels | [`epaint.kinsoku.patch`](epaint.kinsoku.patch) |
 
 ## epaint: kinsoku line breaking (and three UAX #14 rules)
 
@@ -92,6 +92,24 @@ UVs, clipping, indices and draw order stay the same. Decorated rows and color
 glyphs still use the per-vertex path. Run the mesh comparisons with
 `cargo test -p space3d-ui --test it -- text_geometry::`. The ignored
 `text_geometry::label_cpu` benchmark measures plain and outlined labels.
+
+For large label runs, Space3d keeps at most one retired mesh per UI context,
+bounded to 100,000 vertices and 150,000 indices (2.6 MB at most). It offers
+the empty buffers to the next synchronous egui tessellation on the current
+thread. A nested call or unwind restores the previous slot. The previous
+frame stays intact for upload comparisons. The tessellator uses the spare
+only if it fits the run, including any prefix already drawn. It regenerates
+every vertex and index from the current shapes. With upstream epaint the
+engine uses the regular allocation path.
+
+### Path meshes
+
+For feathered paths the tessellator reserves the stroke and fill indices together
+and appends adjacent vertices and triangles in groups. The mesh keeps the same
+vertex positions, colors, UVs and index order, including the closing edge and
+open stroke caps. Check the index order with
+`cargo test -p space3d-ui --test it -- shape_geometry::` and measure CPU time with
+`cargo test --release -p space3d-ui --test it -- shape_geometry::hud_shape_cpu --ignored --nocapture`.
 
 ### The rules
 
@@ -293,6 +311,8 @@ without its standalone lockfile, with the egui licenses included. The published
 crate uses wgpu 30. Space3d uses this path dependency for wgpu 31 across the
 renderer, UI and optional DLSS. Local changes cover the dependency version,
 texture descriptors, sRGB format query and optional queue submission index.
+Backends without Windows composition use a unit struct for the unused visual.
+Rust 1.101 diagnoses calls with an uninhabited argument in shared surface code.
 The renderer also reuses packed index and vertex bindings, texture bindings and
 clip rectangles between meshes. Space3d enables base vertex offsets only on
 supporting adapters. Recheck the overlay pixel test and encoder benchmark in

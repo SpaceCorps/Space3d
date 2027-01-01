@@ -1,5 +1,6 @@
 //! One module per subcommand.
 
+pub(crate) mod assets;
 pub mod build;
 pub mod ci;
 pub mod doctor;
