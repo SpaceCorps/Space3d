@@ -1280,6 +1280,46 @@
    "capture": "jungle_shooter JUNGLE_SHOTS=above,stream,bank"
   },
   {
+     "id": "procedural-ruins",
+     "example": "jungle_shooter",
+     "frame": 900,
+     "size": "1920x1080",
+     "title": "Procedural ruins in Rust: temple and towers",
+     "tags": [
+        "procedural",
+        "level-design",
+        "mesh",
+        "examples"
+     ],
+     "blurb": "jungle_shooter/src/ruins.rs builds a stepped temple, five tower skeletons, plaza, bridge and supplies, with meshes, colliders and lamps from one pass.",
+     "sources": [
+        "src/examples/jungle_shooter/src/ruins.rs",
+        "src/examples/jungle_shooter/src/mesh.rs",
+        "src/examples/jungle-world/src/collide.rs"
+     ],
+     "capture": "jungle_shooter JUNGLE_SHOTS=temple,plaza,tower"
+  },
+  {
+     "id": "automated-playtesting",
+     "example": "jungle_shooter",
+     "frame": 900,
+     "size": "1920x1080",
+     "title": "Automated playtesting in Rust: an FPS bot",
+     "tags": [
+        "testing",
+        "headless",
+        "shooter",
+        "examples"
+     ],
+     "blurb": "jungle_shooter/src/autoplay.rs is a stand-in player; shots.rs takes pictures at given seconds and prints frame reports.",
+     "sources": [
+        "src/examples/jungle_shooter/src/autoplay.rs",
+        "src/examples/jungle_shooter/src/shots.rs",
+        "src/examples/jungle_shooter/src/main.rs"
+     ],
+     "capture": "jungle_shooter JUNGLE_AUTOPLAY=1 JUNGLE_PLAY_SHOTS"
+  },
+  {
      "id": "enemy-ai",
      "example": "jungle_shooter",
      "frame": 900,
