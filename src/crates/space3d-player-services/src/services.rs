@@ -140,13 +140,13 @@ impl DeviceCredentials {
 
     /// Load from `kv`, or generate and store new ones. A value that is read and is not a
     /// credential is replaced. A value that cannot be read is an error and is never replaced:
-    /// that would lose the account.
+    /// that would lose the account. A store that another connection holds is asked again.
     pub fn load_or_create(kv: &space3d_db::KvStore) -> Task<Result<Self, OnlineError>> {
         let kv = kv.clone();
         spawn(async move {
             let lost = || OnlineError::Storage("storage task lost".into());
-            let stored = kv.get::<DeviceCredentials>(Self::KEY).wait().await.ok_or_else(lost)?;
-            match stored {
+            let stored = while_busy(|| kv.get::<DeviceCredentials>(Self::KEY)).await;
+            match stored.ok_or_else(lost)? {
                 Ok(Some(creds)) if creds.is_well_formed() => return Ok(creds),
                 Ok(_) => {}
                 Err(space3d_db::DbError::Serde(e)) => {
@@ -155,14 +155,29 @@ impl DeviceCredentials {
                 Err(e) => return Err(OnlineError::Storage(e.to_string())),
             }
             let creds = Self::generate();
-            kv.set(Self::KEY, &creds)
-                .wait()
+            while_busy(|| kv.set(Self::KEY, &creds))
                 .await
                 .ok_or_else(lost)?
                 .map_err(|e| OnlineError::Storage(e.to_string()))?;
             Ok(creds)
         })
     }
+}
+
+/// How often a call of the credentials' store is made while another connection holds it. Each time, the store's busy
+/// timeout is waited.
+const BUSY_TRIES: u32 = 6;
+
+/// `call`, made again while the store is only busy: another copy of the game that writes to a new store holds it for
+/// as long as its disk takes, which can be longer than one busy timeout.
+async fn while_busy<T>(call: impl Fn() -> Task<space3d_db::Result<T>>) -> Option<space3d_db::Result<T>> {
+    for _ in 1..BUSY_TRIES {
+        match call().wait().await {
+            Some(Err(err)) if err.is_busy() => {}
+            answer => return answer,
+        }
+    }
+    call().wait().await
 }
 
 /// HTTP client for the player service (clone = shared session).

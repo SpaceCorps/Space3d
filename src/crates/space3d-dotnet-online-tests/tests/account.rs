@@ -255,6 +255,24 @@ fn a_store_that_failed_for_another_reason_is_not_opened_again() {
 }
 
 #[test]
+fn a_secret_is_written_although_the_store_is_held_for_longer_than_the_busy_timeout() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let db = store_at(&path, 250, false);
+    let store = db.kv("test");
+    // Open, and with no secret yet, before the other one holds it.
+    let kept = store.get::<DeviceCredentials>(DeviceCredentials::KEY).block();
+    assert_eq!(kept.expect("an answer").unwrap(), None);
+    let holder = hold(&path);
+    let secret = DeviceCredentials::load_or_create(&store);
+    // More than two busy timeouts.
+    std::thread::sleep(Duration::from_millis(600));
+    holder.execute_batch("COMMIT").unwrap();
+    secret.block().expect("an answer").unwrap();
+    close(db);
+}
+
+#[test]
 fn a_secret_that_cannot_be_read_is_not_replaced() {
     let folder = tempfile::tempdir().unwrap();
     let db = Db::open(folder.path().join("online.db"));
