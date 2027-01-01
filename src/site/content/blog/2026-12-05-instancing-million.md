@@ -2,6 +2,7 @@
 title: Render a Million Cubes in Rust with wgpu Instancing
 description: How Space3d draws 1,000,000 cubes in one indirect draw call from a Rust wgpu renderer: explicit instance buffers, GPU culling and 512 KiB dirty-range uploads.
 date: 2026-12-05
+updated: 2027-01-01
 slug: instancing-million-cubes-rust-wgpu
 tags: [daily, rendering, performance, examples]
 image: /img/blog/2026-12-05-instancing-million.webp
@@ -102,6 +103,12 @@ SPACE3D_HEADLESS=1920x1080 SPACE3D_SCREENSHOT=cubes.png SPACE3D_SCREENSHOT_AT_FR
 ```
 
 The same engine runs in the browser: see [every example now runs in your browser](/blog/examples-run-in-your-browser/) for the WebGPU and WebGL2 paths, where the CPU culling path takes over.
+
+## What if the frame stalls as new assets arrive?
+
+Keep the camera, resolution and instance count fixed. Record CPU and GPU frame times for a warm run with all assets resident, then repeat while loading a batch of textures. Compare the slowest frames around each upload as well as the average. At 60 Hz a frame has about 16.7 ms. If spikes line up with asset arrival even when the visible count stays flat, inspect decoding and uploads before changing the culling pass.
+
+The [async loading example](/blog/async-asset-loading-rust-game-engine/) lets you introduce network delay with generated textures and an OBJ model. Use it to isolate the loading path from the million-instance benchmark.
 
 ## Watch it
 

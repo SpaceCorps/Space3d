@@ -3,6 +3,7 @@ title: Rust FPS built with Claude Code: Space3d OVERGROWTH
 description: Gameplay video of OVERGROWTH, a Rust first-person shooter built with Claude Code on the Space3d engine: play it in your browser and read how it works.
 date: 2026-12-09
 updated: 2026-12-14
+updated: 2027-01-01
 slug: procedural-jungle-shooter-rust-engine-overgrowth
 tags: [daily, rendering, procedural, shooter, examples, claude-code]
 video: /video/overgrowth-gameplay.mp4
@@ -115,6 +116,15 @@ JUNGLE_SHOTS=all JUNGLE_SHOT_DIR=shots SPACE3D_QUALITY=high SPACE3D_HEADLESS=192
 The run ended with `gpu errors: 0`. The example also has a test, `the_jungle_renders_and_plays_headless`: at Medium it waits for the level, renders a 480 by 270 frame, checks there are no GPU errors and enough lit pixels, then lets the stand-in player fight until the first wave is under way and something is shot down. That is the [golden-screenshot and determinism approach](/blog/deterministic-simulation-and-golden-screenshot-tests/) applied to a game.
 
 ![The tops of the jungle seen from above, with the steel frames of tall overgrown towers rising out of a green canopy, in the Space3d jungle_shooter example](/img/blog/2026-12-09-jungle-shooter-3.webp)
+
+## How can a coding agent check what it rendered?
+
+1. Run the command above on a clean checkout with `JUNGLE_SHOT_DIR=before`. Keep the GPU, resolution, quality and camera list fixed.
+2. Ask the agent to change just one visible detail, such as the glow on the leaves. Capture the eight views again with `JUNGLE_SHOT_DIR=after`.
+3. Compare matching views side by side. Zoom in on the leaves in the jungle view, then check the tower view for unintended changes to the sky or terrain. Have the agent name the files it inspected and describe any differences.
+4. Undo the trial change and capture again. If the scene varies between identical runs, isolate that movement before setting a pixel tolerance.
+
+These PNGs are for inspection. For an automated pass or fail, run the [sample game's golden screenshot test](/docs/testing/#golden-screenshots) and use the same pattern for a fixed scene in your game. Review the diff before replacing a reference image.
 
 ## Does it run in a browser?
 
