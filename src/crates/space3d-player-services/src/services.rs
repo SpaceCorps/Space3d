@@ -140,30 +140,52 @@ impl DeviceCredentials {
 
     /// Load from `kv`, or generate and store new ones. A value that is read and is not a
     /// credential is replaced. A value that cannot be read is an error and is never replaced:
-    /// that would lose the account.
+    /// that would lose the account. A store that another connection holds is asked again. A new secret is kept only
+    /// where there is none: of two copies of a game that make one at once, one keeps its own and the other takes that.
     pub fn load_or_create(kv: &space3d_db::KvStore) -> Task<Result<Self, OnlineError>> {
         let kv = kv.clone();
         spawn(async move {
             let lost = || OnlineError::Storage("storage task lost".into());
-            let stored = kv.get::<DeviceCredentials>(Self::KEY).wait().await.ok_or_else(lost)?;
-            match stored {
-                Ok(Some(creds)) if creds.is_well_formed() => return Ok(creds),
-                Ok(_) => {}
-                Err(space3d_db::DbError::Serde(e)) => {
-                    tracing::warn!(target: "space3d_replication::services", error = %e, "damaged device credentials; generating new ones");
+            let mut tries = 1;
+            loop {
+                let damaged = match kv.get::<DeviceCredentials>(Self::KEY).wait().await.ok_or_else(lost)? {
+                    Ok(Some(creds)) if creds.is_well_formed() => return Ok(creds),
+                    Ok(found) => found.is_some(),
+                    Err(space3d_db::DbError::Serde(e)) => {
+                        tracing::warn!(target: "space3d_replication::services", error = %e, "damaged device credentials; generating new ones");
+                        true
+                    }
+                    Err(e) if e.is_busy() && tries < BUSY_TRIES => {
+                        tries += 1;
+                        continue;
+                    }
+                    Err(e) => return Err(OnlineError::Storage(e.to_string())),
+                };
+                let creds = Self::generate();
+                // A damaged one is replaced. A new one goes only where there is still none: another copy of the game
+                // may be keeping one just now, and writing over that would lose its account.
+                let written = if damaged {
+                    let replaced = kv.set(Self::KEY, &creds).wait().await;
+                    replaced.map(|set| set.map(|()| true))
+                } else {
+                    kv.set_if_absent(Self::KEY, &creds).wait().await
+                };
+                match written.ok_or_else(lost)? {
+                    Ok(true) => return Ok(creds),
+                    // The other copy's is there: it is read in the next turn.
+                    Ok(false) => {}
+                    Err(e) if e.is_busy() && tries < BUSY_TRIES => tries += 1,
+                    Err(e) => return Err(OnlineError::Storage(e.to_string())),
                 }
-                Err(e) => return Err(OnlineError::Storage(e.to_string())),
             }
-            let creds = Self::generate();
-            kv.set(Self::KEY, &creds)
-                .wait()
-                .await
-                .ok_or_else(lost)?
-                .map_err(|e| OnlineError::Storage(e.to_string()))?;
-            Ok(creds)
         })
     }
 }
+
+/// How often the credentials' store is asked while another connection holds it, which it can do for longer than one
+/// busy timeout: another copy of the game that writes to a new store holds it for as long as its disk takes. Each try
+/// waits the store's busy timeout.
+const BUSY_TRIES: u32 = 6;
 
 /// HTTP client for the player service (clone = shared session).
 #[derive(Clone)]

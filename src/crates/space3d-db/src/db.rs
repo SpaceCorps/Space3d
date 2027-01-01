@@ -20,10 +20,15 @@ pub struct DbConfig {
     pub path: PathBuf,
     /// Maximum number of cached prepared statements (native).
     pub statement_cache_capacity: usize,
-    /// How long SQLite waits on a locked database before failing (native).
+    /// How long SQLite waits on a locked database before failing (native). Opening is tried for six times as long.
     pub busy_timeout: Duration,
     /// Enable write-ahead logging (native, file databases only).
     pub wal: bool,
+    /// If the database could not be opened because another connection held it, try again for a call made more than a
+    /// busy timeout after that try (native). A call made sooner fails at once, so that calls that wait their turn do
+    /// not each wait as long again. Off by default: every call then fails, and nothing runs on a database that lacks
+    /// what was queued for its opening, such as migrations.
+    pub reopen_when_busy: bool,
 }
 
 impl DbConfig {
@@ -34,6 +39,7 @@ impl DbConfig {
             statement_cache_capacity: 128,
             busy_timeout: Duration::from_secs(5),
             wal: true,
+            reopen_when_busy: false,
         }
     }
 
@@ -103,7 +109,8 @@ const WEB_SQL: &str = "raw SQL is not available on the web backend; use KvStore 
 impl Db {
     /// Open (or create) the database at `path` with default [`DbConfig`].
     /// Returns immediately; opening happens on the worker, and an open failure
-    /// is reported as [`DbError::Open`] by every subsequent call.
+    /// is reported as [`DbError::Open`] by every subsequent call (but see
+    /// [`DbConfig::reopen_when_busy`]).
     pub fn open(path: impl AsRef<Path>) -> Self {
         Self::open_with(DbConfig::new(path))
     }

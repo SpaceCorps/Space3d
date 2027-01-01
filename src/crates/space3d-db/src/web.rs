@@ -235,6 +235,13 @@ impl Store for WebBackend {
         self.storage.set(&format!("{}{key}", self.kv_prefix(ns)), json)
     }
 
+    fn kv_insert(&self, ns: &str, key: &str, json: &str, now: i64) -> Result<bool> {
+        if self.kv_get(ns, key)?.is_some() {
+            return Ok(false);
+        }
+        self.kv_set(ns, key, json, now).map(|()| true)
+    }
+
     fn kv_delete(&self, ns: &str, key: &str) -> Result<bool> {
         let full = format!("{}{key}", self.kv_prefix(ns));
         let existed = self.storage.get(&full)?.is_some();

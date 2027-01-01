@@ -12,27 +12,39 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-type Job = Box<dyn FnOnce(&mut std::result::Result<Connection, String>) + Send>;
+type Job = Box<dyn FnOnce(&mut Result<Connection>) + Send>;
+
+/// How many busy timeouts long the set-up of a connection is tried while the database is held.
+const SETUP_TIMEOUTS: u32 = 6;
 
 /// Owns the sending side of the job queue; the thread owns the connection.
 pub(crate) struct Worker {
-    tx: mpsc::Sender<Job>,
+    /// Each job with the time it was queued.
+    tx: mpsc::Sender<(Instant, Job)>,
     /// Jobs submitted and not finished yet.
     depth: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Worker {
     pub(crate) fn spawn(config: &DbConfig) -> Self {
-        let (tx, rx) = mpsc::channel::<Job>();
+        let (tx, rx) = mpsc::channel::<(Instant, Job)>();
         let config = config.clone();
         std::thread::Builder::new()
             .name("space3d-db".into())
             .spawn(move || {
-                let mut conn = open(&config).map_err(|e| {
-                    tracing::error!(path = %config.path.display(), error = %e, "failed to open database");
-                    e.to_string()
-                });
-                while let Ok(job) = rx.recv() {
+                let mut conn = open_or_log(&config);
+                let mut tried = Instant::now();
+                while let Ok((queued, job)) = rx.recv() {
+                    // A job queued less than a busy timeout after the last try to open, or before it ended, gets what
+                    // that try brought: jobs that wait their turn, here or with their caller, would else each wait as
+                    // long again. A later one tries anew, where that is asked for.
+                    if config.reopen_when_busy
+                        && queued.saturating_duration_since(tried) > config.busy_timeout
+                        && matches!(&conn, Err(e) if e.is_busy())
+                    {
+                        conn = open_or_log(&config);
+                        tried = Instant::now();
+                    }
                     job(&mut conn);
                 }
                 tracing::debug!(path = %config.path.display(), "db worker shutting down");
@@ -70,7 +82,7 @@ impl Worker {
                         .unwrap_or_else(|| "unknown panic".into());
                     Err(DbError::Panicked(msg))
                 }),
-                Err(msg) => Err(DbError::Open(msg.clone())),
+                Err(e) => Err(DbError::Open(e.to_string())),
             };
             // Count the job as finished before its result is observable: whoever sees the result
             // must also see the queue depth without this job.
@@ -78,7 +90,7 @@ impl Worker {
             let _ = otx.send(result);
         });
         // If the worker is gone the job (and `otx`) is dropped: the receiver reports WorkerGone.
-        let _ = self.tx.send(job);
+        let _ = self.tx.send((Instant::now(), job));
         orx
     }
 }
@@ -122,6 +134,12 @@ CREATE TABLE IF NOT EXISTS space3d_leaderboard (
 CREATE INDEX IF NOT EXISTS space3d_leaderboard_by_score ON space3d_leaderboard(board, score);
 ";
 
+fn open_or_log(config: &DbConfig) -> Result<Connection> {
+    open(config).inspect_err(|e| {
+        tracing::error!(path = %config.path.display(), error = %e, "failed to open database");
+    })
+}
+
 fn open(config: &DbConfig) -> Result<Connection> {
     let conn = if config.is_in_memory() {
         Connection::open_in_memory()?
@@ -133,15 +151,13 @@ fn open(config: &DbConfig) -> Result<Connection> {
     };
     conn.set_prepared_statement_cache_capacity(config.statement_cache_capacity);
     conn.busy_timeout(config.busy_timeout)?;
-    // Two connections can set up a new file at the same moment: SQLite then refuses one of them at once, without its
-    // busy handler (waiting could deadlock). So the setup is tried again until the busy timeout has passed.
-    let until = Instant::now() + config.busy_timeout;
+    // Another connection can hold the file while it sets a new one up, or while it closes and writes its log back, for
+    // as long as the disk takes. SQLite refuses this set-up then: at once where waiting could deadlock, else once its
+    // busy handler has waited a whole busy timeout. So it is tried again, for several busy timeouts.
+    let until = Instant::now() + config.busy_timeout * SETUP_TIMEOUTS;
     loop {
         match set_up(&conn, config) {
-            // SQLITE_BUSY (5) in its extended forms too.
-            Err(DbError::Sqlite { code: Some(code), .. }) if code & 0xff == 5 && Instant::now() < until => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            Err(e) if e.is_busy() && Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
             result => return result.map(|()| conn),
         }
     }

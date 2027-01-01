@@ -4,15 +4,16 @@
 
 mod common;
 
-use common::{Answer, Fake, Server, free_port};
+use common::{Answer, Fake, Server, free_port, tokens};
 use space3d_core::App;
-use space3d_db::Db;
+use space3d_db::{Db, DbConfig, DbError, rusqlite};
 use space3d_dotnet_online::{Account, Address, Device, Trouble, clean_name, sign_in};
 use space3d_net::{Http, HttpConfig, RetryPolicy};
 use space3d_replication::PlayerId;
 use space3d_replication::api::{AccountKind, RegisterRequest, SessionTokens};
 use space3d_replication::services::{DeviceCredentials, OnlineError, PlayerServiceClient};
 use space3d_server::game::{GameDefinition, RoomSpec};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
@@ -95,13 +96,6 @@ fn no_name_takes_over_the_account_of_a_copy_without_one() {
     assert_eq!(sign(&mut Device::open(path(&folder)), ""), first);
 }
 
-/// What a server answers a sign-in with: an account of this name, whose tokens end at `expires` (unix ms).
-fn tokens(name: &str, expires: i64) -> String {
-    format!(
-        r#"{{"access_token":"a","access_expires_ms":{expires},"refresh_token":"r","refresh_expires_ms":{expires},"profile":{{"player_id":"0000000000000001","display_name":"{name}","kind":"guest","rating":1000.0,"created_ms":0}}}}"#
-    )
-}
-
 #[test]
 fn a_name_that_a_server_answers_is_kept_to_what_a_name_can_be() {
     let long = tokens(&format!("a\\u0007\\n{}", "b".repeat(100_000)), 0);
@@ -166,6 +160,227 @@ fn a_database_that_cannot_be_opened_is_an_error() {
         matches!(&trouble, Trouble::Final(why) if why.starts_with("cannot keep an account on this device: ")),
         "{trouble:?}"
     );
+}
+
+/// Holds the database at `path` for writing, as another copy of the game does while it sets it up or writes to it,
+/// until it commits or is dropped. SQLite refuses to set a connection up then at once, without its busy handler, so
+/// that only the clock of `space3d-db` says how long that is tried. A write of a connection that is set up waits in
+/// the busy handler first.
+fn hold(path: &Path) -> rusqlite::Connection {
+    let holder = rusqlite::Connection::open(path).unwrap();
+    // A table first, so that the COMMIT has nothing to write.
+    holder.execute_batch("CREATE TABLE holder(x); BEGIN IMMEDIATE").unwrap();
+    holder
+}
+
+/// The store at `path` with a busy timeout of `millis`.
+fn store_at(path: &Path, millis: u64, reopen_when_busy: bool) -> Db {
+    Db::open_with(DbConfig {
+        busy_timeout: Duration::from_millis(millis),
+        reopen_when_busy,
+        ..DbConfig::new(path)
+    })
+}
+
+/// Closes the file of `db`, so that its folder can be removed: dropping a `Db` does not wait for its worker.
+fn close(db: Db) {
+    let closed = db.with_connection(|connection| {
+        *connection = rusqlite::Connection::open_in_memory()?;
+        Ok(())
+    });
+    closed.block().expect("an answer").unwrap();
+}
+
+#[test]
+fn a_store_that_is_held_longer_than_the_busy_timeout_is_waited_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let holder = hold(&path);
+    let db = store_at(&path, 1_000, false);
+    let kept = db.kv("test").set("kept", &1);
+    // Two busy timeouts, as when the disk is slow for the one that holds it.
+    std::thread::sleep(Duration::from_secs(2));
+    holder.execute_batch("COMMIT").unwrap();
+    kept.block().expect("an answer").unwrap();
+    close(db);
+}
+
+#[test]
+fn a_store_that_was_busy_is_opened_by_a_later_call() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let holder = hold(&path);
+    let db = store_at(&path, 1_000, true);
+    let store = db.kv("test");
+    // Held for as long as the first try to open takes.
+    let mut waiting = [1, 2, 3].map(|number| store.set("kept", &number)).into_iter();
+    let mut answer = || waiting.next().unwrap().block().expect("an answer");
+    let first = answer();
+    assert!(matches!(first, Err(DbError::Open(_))), "{first:?}");
+    // The calls that waited for the same try get what it brought, and so does one that is asked right after: they
+    // do not each try, and wait, for themselves.
+    for next in [answer(), answer()] {
+        assert!(matches!(next, Err(DbError::Open(_))), "{next:?}");
+    }
+    let asked = Instant::now();
+    let soon = store.set("kept", &4).block().expect("an answer");
+    assert!(matches!(soon, Err(DbError::Open(_))), "{soon:?}");
+    assert!(asked.elapsed() < Duration::from_secs(3), "{:?}", asked.elapsed());
+    // A busy timeout after that try, a call tries anew, and the file is held still: the calls right after this try
+    // get what it brought too.
+    std::thread::sleep(Duration::from_millis(1_500));
+    let again = store.set("kept", &5).block().expect("an answer");
+    assert!(matches!(again, Err(DbError::Open(_))), "{again:?}");
+    let asked = Instant::now();
+    let soon = store.set("kept", &6).block().expect("an answer");
+    assert!(matches!(soon, Err(DbError::Open(_))), "{soon:?}");
+    assert!(asked.elapsed() < Duration::from_secs(3), "{:?}", asked.elapsed());
+    drop(holder);
+    std::thread::sleep(Duration::from_millis(1_500));
+    store.set("kept", &7).block().expect("an answer").unwrap();
+    close(db);
+}
+
+#[test]
+fn a_store_that_was_busy_stays_closed_unless_it_is_to_be_opened_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let holder = hold(&path);
+    let db = store_at(&path, 10, false);
+    let set = || db.kv("test").set("kept", &1).block().expect("an answer");
+    let refused = set();
+    assert!(matches!(refused, Err(DbError::Open(_))), "{refused:?}");
+    drop(holder);
+    // Long enough that one which is to be opened again would be.
+    std::thread::sleep(Duration::from_millis(100));
+    let still = set();
+    assert!(matches!(still, Err(DbError::Open(_))), "{still:?}");
+}
+
+#[test]
+fn a_store_that_failed_for_another_reason_is_not_opened_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    std::fs::create_dir(&path).unwrap();
+    let db = store_at(&path, 10, true);
+    let set = || db.kv("test").set("kept", &1).block().expect("an answer");
+    let refused = set();
+    assert!(matches!(refused, Err(DbError::Open(_))), "{refused:?}");
+    std::fs::remove_dir(&path).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let still = set();
+    assert!(matches!(still, Err(DbError::Open(_))), "{still:?}");
+}
+
+#[test]
+fn a_secret_is_written_although_the_store_is_held_for_longer_than_the_busy_timeout() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let db = store_at(&path, 250, false);
+    let store = db.kv("test");
+    // Open, and with no secret yet, before the other one holds it.
+    let kept = store.get::<DeviceCredentials>(DeviceCredentials::KEY).block();
+    assert_eq!(kept.expect("an answer").unwrap(), None);
+    let holder = hold(&path);
+    let secret = DeviceCredentials::load_or_create(&store);
+    // More than two busy timeouts.
+    std::thread::sleep(Duration::from_millis(600));
+    holder.execute_batch("COMMIT").unwrap();
+    secret.block().expect("an answer").unwrap();
+    close(db);
+}
+
+#[test]
+fn a_secret_is_read_although_the_store_is_held_for_longer_than_the_busy_timeout() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    // Without a write-ahead log, a reader waits for one that holds the file.
+    let db = Db::open_with(DbConfig {
+        busy_timeout: Duration::from_millis(250),
+        wal: false,
+        ..DbConfig::new(&path)
+    });
+    let store = db.kv("test");
+    let first = DeviceCredentials::load_or_create(&store)
+        .block()
+        .expect("an answer")
+        .unwrap();
+    let holder = rusqlite::Connection::open(&path).unwrap();
+    holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let again = DeviceCredentials::load_or_create(&store);
+    // More than two busy timeouts.
+    std::thread::sleep(Duration::from_millis(600));
+    holder.execute_batch("COMMIT").unwrap();
+    assert_eq!(again.block().expect("an answer").unwrap(), first);
+    close(db);
+}
+
+#[test]
+fn a_secret_that_another_copy_keeps_meanwhile_is_used_and_not_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let db = store_at(&path, 500, false);
+    let store = db.kv("test");
+    // Open, and with no secret yet, before the other copy writes its own.
+    let kept = store.get::<DeviceCredentials>(DeviceCredentials::KEY).block();
+    assert_eq!(kept.expect("an answer").unwrap(), None);
+    let theirs = DeviceCredentials::generate();
+    let other = rusqlite::Connection::open(&path).unwrap();
+    // Its COMMIT is to take no time: the other one waits only so long.
+    other
+        .execute_batch("PRAGMA synchronous = OFF; BEGIN IMMEDIATE")
+        .unwrap();
+    other
+        .execute(
+            "INSERT INTO space3d_kv (namespace, key, value, updated_at) VALUES ('test', ?1, ?2, 0)",
+            [DeviceCredentials::KEY, &serde_json::to_string(&theirs).unwrap()],
+        )
+        .unwrap();
+    // It finds none, since that one is not committed, and makes its own.
+    let secret = DeviceCredentials::load_or_create(&store);
+    std::thread::sleep(Duration::from_millis(600));
+    other.execute_batch("COMMIT").unwrap();
+    assert_eq!(secret.block().expect("an answer").unwrap(), theirs);
+    close(db);
+}
+
+#[test]
+fn a_store_that_stays_held_is_given_up_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("online.db");
+    let db = store_at(&path, 50, false);
+    let store = db.kv("test");
+    let kept = store.get::<DeviceCredentials>(DeviceCredentials::KEY).block();
+    assert_eq!(kept.expect("an answer").unwrap(), None);
+    let holder = hold(&path);
+    let secret = DeviceCredentials::load_or_create(&store).block().expect("an answer");
+    assert!(
+        matches!(&secret, Err(OnlineError::Storage(why)) if why.contains("locked")),
+        "{secret:?}"
+    );
+    drop(holder);
+    close(db);
+}
+
+#[test]
+fn a_damaged_secret_is_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let db = store_at(&folder.path().join("online.db"), 1_000, false);
+    let store = db.kv("test");
+    let damaged = DeviceCredentials {
+        device_id: "x".into(),
+        device_secret: "y".into(),
+    };
+    let set = store.set(DeviceCredentials::KEY, &damaged).block();
+    set.expect("an answer").unwrap();
+    let fresh = DeviceCredentials::load_or_create(&store)
+        .block()
+        .expect("an answer")
+        .unwrap();
+    assert!(fresh.is_well_formed());
+    let kept = store.get::<DeviceCredentials>(DeviceCredentials::KEY).block();
+    assert_eq!(kept.expect("an answer").unwrap(), Some(fresh));
+    close(db);
 }
 
 #[test]

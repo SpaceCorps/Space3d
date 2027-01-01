@@ -191,6 +191,13 @@ fn pass(client: TcpStream, upstream: &str, hold: &AtomicBool) -> std::io::Result
     (&client).write_all(&answer)
 }
 
+/// What a server answers a sign-in with: an account of this name, whose tokens end at `expires` (unix ms).
+pub fn tokens(name: &str, expires: i64) -> String {
+    format!(
+        r#"{{"access_token":"a","access_expires_ms":{expires},"refresh_token":"r","refresh_expires_ms":{expires},"profile":{{"player_id":"0000000000000001","display_name":"{name}","kind":"guest","rating":1000.0,"created_ms":0}}}}"#
+    )
+}
+
 /// What a [`Fake`] server answers.
 pub struct Answer {
     pub status: u16,

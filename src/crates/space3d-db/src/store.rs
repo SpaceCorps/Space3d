@@ -8,6 +8,8 @@ use crate::stores::{LeaderboardEntry, NewSave, SaveGame, SaveMeta, ScoreOrder, S
 pub(crate) trait Store {
     fn kv_get(&self, ns: &str, key: &str) -> Result<Option<String>>;
     fn kv_set(&self, ns: &str, key: &str, json: &str, now: i64) -> Result<()>;
+    /// Store only where there is no value; `true` if it was stored.
+    fn kv_insert(&self, ns: &str, key: &str, json: &str, now: i64) -> Result<bool>;
     fn kv_delete(&self, ns: &str, key: &str) -> Result<bool>;
     /// Sorted keys of `ns`.
     fn kv_keys(&self, ns: &str) -> Result<Vec<String>>;
@@ -88,6 +90,16 @@ mod sqlite {
             )?
             .execute(params![ns, key, json, now])?;
             Ok(())
+        }
+
+        fn kv_insert(&self, ns: &str, key: &str, json: &str, now: i64) -> Result<bool> {
+            Ok(self
+                .prepare_cached(
+                    "INSERT INTO space3d_kv (namespace, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (namespace, key) DO NOTHING",
+                )?
+                .execute(params![ns, key, json, now])?
+                > 0)
         }
 
         fn kv_delete(&self, ns: &str, key: &str) -> Result<bool> {
