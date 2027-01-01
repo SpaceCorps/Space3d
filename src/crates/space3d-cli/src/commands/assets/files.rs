@@ -242,7 +242,7 @@ mod tests {
     fn install_pin_restore_audit_and_preserve_local_changes() {
         let (_temp, ctx, item, mut r, data) = fixture();
         assert_eq!(install(&ctx, item, &mut r, |_, _| Ok(data.clone())).unwrap(), "saved");
-        assert_eq!(receipts(&ctx.cwd).unwrap(), vec![r.clone()]);
+        assert_eq!(receipts(&ctx.cwd).unwrap(), std::slice::from_ref(&r));
         assert_eq!(install(&ctx, item, &mut r, |_, _| panic!()).unwrap(), "verified");
         let file = ctx.cwd.join(&r.file);
         fs::remove_file(&file).unwrap();

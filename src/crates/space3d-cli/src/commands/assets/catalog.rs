@@ -98,6 +98,9 @@ mod tests {
     #[test]
     fn catalog_is_unambiguous_and_downloads_are_bounded() {
         let catalog = Catalog::load().unwrap();
+        // This GLB points at a missing Textures/colormap.png.
+        assert!(catalog.lookup("kits-k-mini-forest-tree-high").is_err());
+        assert!(catalog.lookup("kits-q-downtown-brick-90angle-l").is_ok());
         let mut ids = HashSet::new();
         for source in &catalog.sources {
             assert!(source.count > 0);

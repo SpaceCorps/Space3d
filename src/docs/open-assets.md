@@ -36,7 +36,7 @@ The selection below uses [CC0 1.0](https://creativecommons.org/publicdomain/zero
 
 | Key | Files | Selection and evidence |
 | --- | ---: | --- |
-| kits | 3,309 | [Kenney and Quaternius packs](https://github.com/Touhid-HZ/shooter-asset-library/blob/1009454e3be1490de7e25a14191a3f3248b06a6d/ATTRIBUTION.md) including buildings, characters, props, nature and vehicles |
+| kits | 1,542 | [Kenney and Quaternius packs](https://github.com/Touhid-HZ/shooter-asset-library/blob/1009454e3be1490de7e25a14191a3f3248b06a6d/ATTRIBUTION.md) including buildings, characters, props, nature and vehicles |
 | nature | 8 | [Environment GLBs](https://github.com/syuhei176/ai-game-assets/tree/ebfd758dea8db5793c765cc72564efadb36a4ed0) |
 | khronos | 4 | [glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models) with individual evidence for Avocado, BoomBox, Lantern and WaterBottle. Other models can carry different terms |
 | ui | 100 | [Kenney interface sounds](https://github.com/hipdiscovery/Free-Sound-Effects/tree/ccf4e003cecb43b020e2b03a685a3f76cd732d9f) |
@@ -56,7 +56,7 @@ Counts are indexed files. Different collections may contain identical content. N
 
 ## Updating the index
 
-From `src/crates/space3d-cli/src/commands/assets`, run `python refresh.py` with Python 3.10+ and network access to GitHub. It reads pinned Git trees only. To add a pack, verify the license of the actual assets separately from that of the code, pin a commit and evidence path in `SOURCES`, then add an explicit credit and file selection rule. Keep one asset kind per key. Check ID changes and removals, run `cargo test --locked -p space3d-cli`, and fetch representative files from a scratch project before shipping. Never assume a repository-wide software license applies to every file.
+From `src/crates/space3d-cli/src/commands/assets`, run `python refresh.py` with Python 3.10+ and network access to GitHub. It reads pinned Git trees and streams the kits archive (about 373 MB) to a temporary file. It checks GLB JSON chunks without extracting the archive. This excludes 1,767 kits with missing sidecars. To add a pack, verify the license of the actual assets separately from that of the code, pin a commit and evidence path in `SOURCES`, then add an explicit credit and file selection rule. Keep one asset kind per key. Check ID changes and removals, run `cargo test --locked -p space3d-cli`, and fetch representative files from a scratch project before shipping. Never assume a repository-wide software license applies to every file.
 
 ## Reducing triangles
 

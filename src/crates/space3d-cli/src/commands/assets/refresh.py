@@ -1,6 +1,9 @@
 """Regenerate the offline CC0 file index from reviewed, pinned Git trees (Python 3.10+)."""
 import json
 import re
+import struct
+import tempfile
+import zipfile
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
@@ -40,7 +43,42 @@ def credit(source, path):
         return "Ben Burnes"
 
 
-def generate(read_tree):
+def standalone_models(archive, rev):
+    """Report only self-contained kits. Never extract files into the working tree."""
+    allowed = set()
+    with zipfile.ZipFile(archive) as kit:
+        for entry in kit.infolist():
+            if not entry.filename.endswith(".glb"):
+                continue
+            root, path = entry.filename.split("/", 1)
+            if not root.endswith("-" + rev) or entry.file_size > 32 * 1024**2:
+                raise ValueError(entry.filename)
+            with kit.open(entry) as model:
+                magic, version, length, size, chunk = struct.unpack("<4sIII4s", model.read(20))
+                if (magic, version, length, chunk) != (b"glTF", 2, entry.file_size, b"JSON") or size > length:
+                    raise ValueError(path)
+                doc = json.loads(model.read(size))
+            if not doc.get("meshes") or doc.get("extensionsRequired"):
+                continue
+            if any("uri" in ref for field in ("images", "buffers") for ref in doc.get(field, [])):
+                continue
+            allowed.add(path)
+    return allowed
+
+
+def kits(repo, rev):
+    # The upstream collection omits sidecars referenced by some of the GLBs.
+    url = f"https://codeload.github.com/{repo}/zip/{rev}"
+    with tempfile.TemporaryFile() as archive, urlopen(url, timeout=180) as response:
+        while chunk := response.read(1024**2):
+            archive.write(chunk)
+            if archive.tell() > 512 * 1024**2:
+                raise ValueError("Unexpected kit archive size")
+        return standalone_models(archive, rev)
+
+
+
+def generate(read_tree, read_kits=kits):
     ids = set()
     lines = []
     for source, repo, rev, evidence in SOURCES:
@@ -48,9 +86,12 @@ def generate(read_tree):
         if tree["truncated"] or tree["sha"] != rev:
             raise ValueError(f"Incomplete or unpinned tree for {repo}")
         lines.append(f"@{source}\t{repo}\t{rev}\t{evidence}")
+        allowed = read_kits(repo, rev) if source == "kits" else None
         count = 0
         for item in sorted(tree["tree"], key=lambda entry: entry["path"]):
             path = item["path"]
+            if allowed is not None and path not in allowed:
+                continue
             author = credit(source, path)
             if not author or item["mode"] != "100644" or Path(path).name.startswith("."):
                 continue
