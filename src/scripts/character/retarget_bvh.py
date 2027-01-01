@@ -142,19 +142,77 @@ def profile_checked(profile, rig, bones, frame_count, dt):
     return fps, start, end, rest, steps, basis, mapping, root, scale, loop, contact
 
 
-def label_single_clip(exported, output, clip_name):
-    """Blender ACTIVE_ACTIONS may emit a generic 'Animation' name. Preserve all motion/mesh
-    bytes; validate the single authored clip and set its explicit profile identifier."""
+def label_single_clip(exported, output, clip_name, fps, steps, root_name, expected_root):
+    """Publish exactly the new baked action. Blender versions can otherwise merge stale
+    datablocks into ACTIVE_ACTIONS even after an object's previous action was unlinked.
+    Validate actual binary sampler times/values and root motion before naming the clip.
+    """
     raw = exported.read_bytes()
     require(len(raw) >= 20 and raw[:4] == b"glTF" and struct.unpack_from("<II", raw, 4) == (2, len(raw)), "invalid exported GLB header")
     size, kind = struct.unpack_from("<I4s", raw, 12)
-    require(kind == b"JSON" and 20 + size <= len(raw), "invalid exported GLB JSON chunk")
+    require(kind == b"JSON" and 20 + size + 8 <= len(raw), "invalid exported GLB JSON chunk")
     doc = json.loads(raw[20:20 + size])
+    bin_size, bin_kind = struct.unpack_from("<I4s", raw, 20 + size)
+    require(bin_kind == b"BIN\0" and 28 + size + bin_size == len(raw), "invalid exported GLB binary chunk")
+    binary = memoryview(raw)[28 + size:]
     clips = doc.get("animations", [])
     require(len(clips) == 1, "expected exactly one exported active clip")
-    channels = [(c["target"]["node"], c["target"]["path"]) for c in clips[0]["channels"]]
+    clip = clips[0]
+    channels = [(c["target"]["node"], c["target"]["path"]) for c in clip["channels"]]
     require(channels and len(channels) == len(set(channels)), "export produced empty or duplicate animation channels")
-    clips[0]["name"] = clip_name
+    require(len(expected_root) == steps + 1 and steps > 0 and fps > 0, "invalid expected bake range")
+    duration = steps / fps
+    tolerance = 0.00005
+
+    def floats(index, shape, width):
+        a = doc["accessors"][index]
+        require(a["componentType"] == 5126 and a["type"] == shape and not a.get("sparse") and not a.get("normalized"), "unsupported exported animation accessor")
+        count = a["count"]
+        require(isinstance(count, int) and 2 <= count <= steps + 1, "exported animation has an invalid key count")
+        v = doc["bufferViews"][a["bufferView"]]
+        require(v["buffer"] == 0, "external animation buffer in exported GLB")
+        offset, length = v.get("byteOffset", 0), v["byteLength"]
+        local, stride = a.get("byteOffset",0), v.get("byteStride",width*4)
+        require(offset >= 0 and local >= 0 and stride >= width*4 and offset + length <= len(binary) and local + (count-1)*stride + width*4 <= length, "exported animation accessor outside its buffer view")
+        values = [struct.unpack_from("<" + "f"*width, binary, offset+local+i*stride) for i in range(count)]
+        require(all(math.isfinite(x) for value in values for x in value), "non-finite exported animation values")
+        return values
+
+    root_nodes = [i for i,n in enumerate(doc.get("nodes",[])) if n.get("name") == root_name]
+    require(len(root_nodes) == 1, "exported root joint name is absent or ambiguous")
+    root_track = None
+    for channel in clip["channels"]:
+        sampler = clip["samplers"][channel["sampler"]]
+        path = channel["target"]["path"]
+        require(path in ("translation","rotation","scale"), "unsupported exported animation channel")
+        mode = sampler.get("interpolation","LINEAR")
+        require(mode in ("LINEAR","STEP"), "unsupported exported animation interpolation")
+        times = [value[0] for value in floats(sampler["input"], "SCALAR", 1)]
+        values = floats(sampler["output"], "VEC4" if path == "rotation" else "VEC3", 4 if path == "rotation" else 3)
+        require(len(times) == len(values), "exported animation input/output count mismatch")
+        label = f"{doc['nodes'][channel['target']['node']].get('name')} {path}"
+        require(abs(times[0]) <= tolerance and abs(times[-1]-duration) <= tolerance, f"stale or truncated exported {label}: {times[0]}..{times[-1]}, expected 0..{duration}")
+        require(all(b > a for a,b in zip(times,times[1:])) and all(abs(t-round(t*fps)/fps)<=tolerance for t in times), f"invalid exported frame times in {label}")
+        if channel["target"]["node"] == root_nodes[0] and path == "translation":
+            root_track = times,values,mode
+    require(root_track is not None, "no explicit root translation in exported clip")
+    times, values, mode = root_track
+    first = Vector(values[0]); j = 0
+    origin = expected_root[0]
+    for i, expected in enumerate(expected_root):
+        t = i/fps
+        while j+1 < len(times) and times[j+1] <= t+tolerance:
+            j += 1
+        value = Vector(values[j])
+        if mode == "LINEAR" and j+1 < len(times):
+            alpha = max(0.,min(1.,(t-times[j])/(times[j+1]-times[j])))
+            value = value.lerp(Vector(values[j+1]), alpha)
+        delta = expected-origin
+        # Blender armature Z-up to glTF Y-up, identity export armature, root bone has no parent.
+        expected_delta = Vector((delta.x,delta.z,-delta.y))
+        require((value-first-expected_delta).length <= 0.0002 + expected_delta.length*0.0001, f"exported root translation disagrees with newly baked motion at frame {i}")
+
+    clip["name"] = clip_name
     payload = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     payload += b" " * (-len(payload) % 4)
     tail = raw[20 + size:]
@@ -167,16 +225,19 @@ def label_single_clip(exported, output, clip_name):
 
 
 def bake(args):
+    require(bpy.app.background, "run retargeting in an isolated Blender background process; do not modify an interactive scene")
     require(args.output.suffix.lower() == ".glb" and not args.output.exists(), "refusing to overwrite an existing output or non-GLB destination")
     profile = json.loads(args.profile.read_text(encoding="utf-8"))
     bones, data, dt = parse_bvh(args.bvh)
     rig = bpy.data.objects.get(args.rig)
     require(rig is not None and rig.type == "ARMATURE", "target armature does not exist")
-    require(rig.matrix_world.is_identity, "apply the target armature object transforms before retargeting")
+    require(rig.matrix_world.is_identity and rig.parent is None and not rig.constraints, "apply target armature transforms and use an unparented unconstrained export rig")
     require(not any(p.constraints for p in rig.pose.bones), "bake target must be an unconstrained export rig")
-    require(not rig.animation_data or not rig.animation_data.nla_tracks, "target export rig has NLA tracks")
+    require(not rig.animation_data or not (rig.animation_data.nla_tracks or rig.animation_data.drivers), "target export rig has NLA tracks or drivers")
+    require(not rig.data.animation_data, "target armature data must not have animation or drivers")
     meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH" and any(m.type == "ARMATURE" and m.object == rig for m in obj.modifiers)]
     require(bool(meshes) and all(obj.data.shape_keys is None for obj in meshes), "export requires skinned meshes without unsupported shape keys")
+    require(all(not obj.animation_data and not obj.data.animation_data and not obj.constraints and obj.parent in (None, rig) for obj in meshes), "export meshes must not have their own animation, drivers, constraints or external parent")
     fps, start, end, rest, steps, basis, mapping, root, scale, loop, contacts = profile_checked(profile, rig, bones, len(data), dt)
     initial_p, initial_q = evaluate(bones, data[rest], basis)
     start_p, _ = evaluate(bones, data[start], basis)
@@ -185,6 +246,13 @@ def bake(args):
     # Blender authoring profile uses Z up. Exact evaluated source travel is reported, not invented.
     horizontal_travel = Vector((travel.x, travel.y, 0))
     rig.animation_data_clear()
+    # ACTIVE_ACTIONS in Blender 4.3 can gather old fake-user actions even after this
+    # rig unlinks them. Remove every pre-existing action in the isolated background
+    # session only (source .blend is never saved). No other prior animation can export.
+    retired_actions = len(bpy.data.actions)
+    for previous_action in list(bpy.data.actions):
+        bpy.data.actions.remove(previous_action, do_unlink=True)
+    require(len(bpy.data.actions) == 0, "could not isolate old animation datablocks")
     rig.animation_data_create()
     for p in rig.pose.bones:
         p.rotation_mode = "QUATERNION"
@@ -232,10 +300,13 @@ def bake(args):
         poses.append({p.name: (p.location.copy(), p.rotation_quaternion.copy()) for p in parent_order})
     scene = bpy.context.scene
     scene.render.fps = fps; scene.render.fps_base = 1.; scene.frame_start = 1; scene.frame_end = steps + 1
+    scene.use_preview_range = False
     first, last = poses[0], poses[-1]
     max_location_error = max((first[n][0] - last[n][0]).length for n in first)
     max_rotation_error = max(2 * math.acos(min(1., abs(first[n][1].dot(last[n][1])))) for n in first)
     previous_quats = {}
+    expected_root = []
+    root_bind = rig.pose.bones[root["target"]].bone.matrix_local.to_3x3()
     for i, pose in enumerate(poses):
         scene.frame_set(i + 1)
         blend = max(0., (i / steps - (1 - loop)) / loop) if loop else 0.
@@ -245,6 +316,7 @@ def bake(args):
             correction = lq.inverted() @ fq
             if correction.w < 0: correction.negate()
             p.location = l + (fl - ll) * blend
+            if p.name == root["target"]: expected_root.append(root_bind @ p.location)
             baked = (q @ Quaternion().slerp(correction, blend)).normalized()
             if p.name in previous_quats and previous_quats[p.name].dot(baked) < 0: baked.negate()
             previous_quats[p.name] = baked.copy()
@@ -252,7 +324,8 @@ def bake(args):
             p.keyframe_insert("location", frame=i + 1, group=p.name)
             p.keyframe_insert("rotation_quaternion", frame=i + 1, group=p.name)
     action = rig.animation_data.action
-    action.name = str(profile["clip_name"]); action.use_fake_user = True
+    require(action is not None and len(bpy.data.actions) == 1 and bpy.data.actions[0] == action, "new capture action is not isolated")
+    action.name = str(profile["clip_name"]); action.use_fake_user = False
     # Layered action API (Blender 4.4+), legacy fallback for older supported builds.
     if hasattr(action, "layers") and action.layers:
         for layer in action.layers:
@@ -275,9 +348,9 @@ def bake(args):
         exported = Path(temp) / "export.glb"
         bpy.ops.export_scene.gltf(filepath=str(exported), export_format="GLB", use_selection=True, export_animations=True, export_animation_mode="ACTIVE_ACTIONS", export_frame_range=True, export_anim_slide_to_zero=True, export_force_sampling=True, export_apply=True)
         require(exported.is_file(), "GLB export failed")
-        label_single_clip(exported, args.output, str(profile["clip_name"]))
+        label_single_clip(exported, args.output, str(profile["clip_name"]), fps, steps, root["target"], expected_root)
     require(args.output.is_file(), "GLB output was not published")
-    print(json.dumps({"clip": action.name, "frames": steps + 1, "fps": fps, "duration_s": steps / fps, "source_travel_target_units": list(travel * scale), "raw_endpoint_location_error": max_location_error, "raw_endpoint_rotation_radians": max_rotation_error, "loop_correction_fraction": loop, "contacts": len(contacts)}))
+    print(json.dumps({"clip": action.name, "frames": steps + 1, "fps": fps, "duration_s": steps / fps, "source_travel_target_units": list(travel * scale), "raw_endpoint_location_error": max_location_error, "raw_endpoint_rotation_radians": max_rotation_error, "loop_correction_fraction": loop, "contacts": len(contacts), "isolated_prior_actions": retired_actions}))
 
 
 def main():
