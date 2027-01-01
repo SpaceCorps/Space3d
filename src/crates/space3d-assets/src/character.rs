@@ -25,6 +25,9 @@ use std::{
 const MAX_NODES: usize = 4096;
 const MAX_JOINTS: usize = 1024;
 const MAX_VERTICES: usize = 2_000_000;
+const MAX_PRIMITIVES: usize = 8192;
+const MAX_INDICES: usize = 12_000_000;
+const MAX_SCENES: usize = 256;
 const MAX_CLIPS: usize = 256;
 const MAX_SKINS: usize = 256;
 const MAX_KEYS: usize = 2_000_000;
@@ -543,6 +546,182 @@ fn sample_interval(times: &[f32], step: bool, t: f32) -> (usize, usize, f32) {
     (lo, hi, ((t - times[lo]) / (times[hi] - times[lo])).clamp(0.0, 1.0))
 }
 
+// Character path only: the static loader intentionally tolerates missing attributes;
+// here a *declared* unreadable stream would silently alter topology/skin alignment.
+// Validate exact dense accessor span relative to its view before constructing any reader.
+fn validate_dense_accessor(a: &gltf::Accessor<'_>) -> Result<()> {
+    if a.sparse().is_some() {
+        return Err(invalid(format!(
+            "accessor {}: sparse character accessor unsupported",
+            a.index()
+        )));
+    }
+    let view = a
+        .view()
+        .ok_or_else(|| invalid(format!("accessor {}: missing buffer view", a.index())))?;
+    let size = a.size();
+    let stride = view.stride().unwrap_or(size);
+    if size == 0 || stride < size || a.count() == 0 {
+        return Err(invalid(format!(
+            "accessor {}: invalid element count or stride",
+            a.index()
+        )));
+    }
+    let end = (a.count() - 1)
+        .checked_mul(stride)
+        .and_then(|len| a.offset().checked_add(len))
+        .and_then(|end| end.checked_add(size));
+    if end.is_none_or(|end| end > view.length()) {
+        return Err(invalid(format!("accessor {}: byte span out of buffer view", a.index())));
+    }
+    Ok(())
+}
+
+fn preflight_geometry(doc: &gltf::Document, buffers: &[std::borrow::Cow<'_, [u8]>]) -> Result<()> {
+    let get = |b: gltf::Buffer<'_>| buffers.get(b.index()).map(|x| &x[..]);
+    let mut total_indices = 0usize;
+    let mut total_primitives = 0usize;
+    for mesh in doc.meshes() {
+        for p in mesh.primitives() {
+            total_primitives += 1;
+            if total_primitives > MAX_PRIMITIVES {
+                return Err(invalid("character primitive budget exceeded"));
+            }
+            let n = p
+                .get(&Semantic::Positions)
+                .ok_or_else(|| invalid("missing POSITION"))?
+                .count();
+            for (semantic, a) in p.attributes() {
+                validate_dense_accessor(&a)?;
+                if a.count() != n {
+                    return Err(invalid(format!(
+                        "character attribute {semantic:?} count does not match POSITION"
+                    )));
+                }
+                if matches!(semantic,Semantic::TexCoords(set) if set>1)
+                    || matches!(semantic,Semantic::Colors(set) if set>0)
+                {
+                    return Err(invalid(
+                        "character primitive uses unsupported additional UV or color stream",
+                    ));
+                }
+            }
+            if let Some(a) = p.indices() {
+                validate_dense_accessor(&a)?;
+            }
+            let count = p.indices().map_or(n, |a| a.count());
+            let triangles = match p.mode() {
+                Mode::Triangles if count >= 3 && count % 3 == 0 => count,
+                Mode::TriangleStrip | Mode::TriangleFan if count >= 3 => (count - 2)
+                    .checked_mul(3)
+                    .ok_or_else(|| invalid("character index count overflow"))?,
+                _ => return Err(invalid("character primitive invalid triangle topology")),
+            };
+            total_indices = total_indices
+                .checked_add(triangles)
+                .ok_or_else(|| invalid("character index count overflow"))?;
+            if total_indices > MAX_INDICES {
+                return Err(invalid("character index budget exceeded"));
+            }
+            let reader = p.reader(get);
+            let positions = reader
+                .read_positions()
+                .ok_or_else(|| invalid("declared POSITION unreadable"))?;
+            if positions.len() != n || positions.into_iter().any(|v| !Vec3::from_array(v).is_finite()) {
+                return Err(invalid("invalid POSITION stream"));
+            }
+            if p.get(&Semantic::Normals).is_some() {
+                let v = reader
+                    .read_normals()
+                    .ok_or_else(|| invalid("declared NORMAL unreadable"))?;
+                if v.len() != n
+                    || v.into_iter().any(|v| {
+                        let v = Vec3::from_array(v);
+                        !v.is_finite() || v.length_squared() <= EPS
+                    })
+                {
+                    return Err(invalid("invalid NORMAL stream"));
+                }
+            }
+            if p.get(&Semantic::Tangents).is_some() {
+                let v = reader
+                    .read_tangents()
+                    .ok_or_else(|| invalid("declared TANGENT unreadable"))?;
+                if v.len() != n
+                    || v.into_iter().any(|v| {
+                        v.iter().any(|f| !f.is_finite())
+                            || Vec3::new(v[0], v[1], v[2]).length_squared() <= EPS
+                            || (v[3].abs() - 1.0).abs() > 1e-4
+                    })
+                {
+                    return Err(invalid("invalid TANGENT stream"));
+                }
+            }
+            for set in 0..=1 {
+                if p.get(&Semantic::TexCoords(set)).is_some() {
+                    let v = reader
+                        .read_tex_coords(set)
+                        .ok_or_else(|| invalid("declared TEXCOORD unreadable"))?
+                        .into_f32();
+                    if v.len() != n || v.into_iter().any(|v| v.iter().any(|f| !f.is_finite())) {
+                        return Err(invalid("invalid TEXCOORD stream"));
+                    }
+                }
+            }
+            if p.get(&Semantic::Colors(0)).is_some() {
+                let v = reader
+                    .read_colors(0)
+                    .ok_or_else(|| invalid("declared COLOR unreadable"))?
+                    .into_rgba_f32();
+                if v.len() != n || v.into_iter().any(|v| v.iter().any(|f| !f.is_finite())) {
+                    return Err(invalid("invalid COLOR stream"));
+                }
+            }
+            if p.indices().is_some() {
+                let v = reader
+                    .read_indices()
+                    .ok_or_else(|| invalid("declared indices unreadable"))?
+                    .into_u32();
+                if v.len() != count || v.into_iter().any(|i| i as usize >= n) {
+                    return Err(invalid("invalid declared index stream"));
+                }
+            }
+        }
+    }
+    for skin in doc.skins() {
+        if let Some(a) = skin.inverse_bind_matrices() {
+            validate_dense_accessor(&a)?;
+        }
+    }
+    for anim in doc.animations() {
+        for channel in anim.channels() {
+            validate_dense_accessor(&channel.sampler().input())?;
+            validate_dense_accessor(&channel.sampler().output())?;
+        }
+    }
+    // A matrix must round-trip to the local TRS representation we retain; never let a
+    // shear or invalid rest rotation silently become a different character rig.
+    for node in doc.nodes() {
+        let authored = Mat4::from_cols_array_2d(&node.transform().matrix());
+        let (t, q, s) = node.transform().decomposed();
+        let q = Quat::from_array(q);
+        if !q.is_finite() || (q.length_squared() - 1.0).abs() > 1e-3 {
+            return Err(invalid("invalid authored rest quaternion"));
+        }
+        let rebuilt = Mat4::from_scale_rotation_translation(Vec3::from_array(s), q, Vec3::from_array(t));
+        if !authored.is_finite()
+            || !rebuilt.is_finite()
+            || authored
+                .to_cols_array()
+                .iter()
+                .zip(rebuilt.to_cols_array())
+                .any(|(&a, b)| (a - b).abs() > 1e-4 * (1.0 + a.abs().max(b.abs())))
+        {
+            return Err(invalid("authored node matrix does not preserve local TRS"));
+        }
+    }
+    Ok(())
+}
 /// Decode an authored glTF/GLB using the same dependency/texture path as ModelData,
 /// while retaining and validating actual skinning/animation. Unsupported character features
 /// (morph targets, cubic spline channels, sparse rig streams, >8 influences) return a diagnostic.
@@ -554,7 +733,11 @@ pub fn load_character_gltf(
     let gltf = Gltf::from_slice(bytes).map_err(|e| AssetError::decode(ctx.path(), e))?;
     let doc = &gltf.document;
     let err = |e: CharacterError| AssetError::decode(ctx.path(), e);
-    if doc.nodes().count() > MAX_NODES || doc.animations().count() > MAX_CLIPS || doc.skins().count() > MAX_SKINS {
+    if doc.nodes().count() > MAX_NODES
+        || doc.animations().count() > MAX_CLIPS
+        || doc.skins().count() > MAX_SKINS
+        || doc.scenes().count() > MAX_SCENES
+    {
         return Err(err(invalid("character node/clip/skin budget exceeded")));
     }
     let mut vertices = 0usize;
@@ -605,6 +788,7 @@ pub fn load_character_gltf(
             return Err(err(invalid("character buffer view out of bounds")));
         }
     }
+    preflight_geometry(doc, &buffers).map_err(err)?;
     let model = decode_static(&gltf, &buffers, ctx, load_images)?;
     decode_character(&gltf, &buffers, model).map_err(err)
 }
@@ -689,6 +873,33 @@ fn decode_character(
             for (semantic, accessor) in p.attributes() {
                 if matches!(semantic, Semantic::Joints(n) | Semantic::Weights(n) if n>1) {
                     return Err(invalid("more than eight skin influences unsupported"));
+                }
+                use gltf::accessor::{DataType, Dimensions};
+                match &semantic {
+                    Semantic::Joints(_) => {
+                        if !matches!(accessor.data_type(), DataType::U8 | DataType::U16)
+                            || accessor.dimensions() != Dimensions::Vec4
+                            || accessor.normalized()
+                        {
+                            return Err(invalid("JOINTS must be unnormalized unsigned byte/short VEC4"));
+                        }
+                    }
+                    Semantic::Weights(_) => {
+                        let valid = match accessor.data_type() {
+                            DataType::U8 | DataType::U16 => accessor.normalized(),
+                            DataType::F32 => !accessor.normalized(),
+                            _ => false,
+                        };
+                        if !valid || accessor.dimensions() != Dimensions::Vec4 {
+                            return Err(invalid("WEIGHTS must be normalized integer or float VEC4"));
+                        }
+                    }
+                    _ => {}
+                }
+                if matches!(semantic, Semantic::Joints(_) | Semantic::Weights(_))
+                    && accessor.count() != p.get(&Semantic::Positions).unwrap().count()
+                {
+                    return Err(invalid("skin stream vertex count mismatch"));
                 }
                 if matches!(semantic, Semantic::Joints(_) | Semantic::Weights(_)) && accessor.sparse().is_some() {
                     return Err(invalid("sparse skin accessor unsupported"));
@@ -777,12 +988,23 @@ fn decode_character(
                 }
             }
             for row in &mut rows {
-                if row.weights.iter().any(|&w| !w.is_finite() || w < 0.0) {
+                if row.weights.iter().any(|&w| !w.is_finite() || !(0.0..=1.0).contains(&w)) {
                     return Err(invalid("invalid skin weight"));
+                }
+                let mut nonzero = BTreeSet::new();
+                for (&joint, &weight) in row.joints.iter().zip(&row.weights) {
+                    if weight > 0.0 && !nonzero.insert(joint) {
+                        return Err(invalid("duplicate nonzero skin joint influence"));
+                    }
                 }
                 let sum: f32 = row.weights.iter().sum();
                 if !sum.is_finite() || sum <= EPS {
                     return Err(invalid("all-zero skin weight"));
+                }
+
+                // Permit normal quantization error, but reject grossly malformed weights.
+                if (sum - 1.0).abs() > 0.04 {
+                    return Err(invalid("skin weights do not sum near one"));
                 }
                 for w in &mut row.weights {
                     *w /= sum;
@@ -885,8 +1107,9 @@ fn decode_character(
                     let mut v: Vec<_> = v.into_f32().map(Quat::from_array).collect();
                     if v.len() != times.len()
                         || property != 1
-                        || v.iter()
-                            .any(|q| !q.is_finite() || !q.length_squared().is_finite() || q.length_squared() <= EPS)
+                        || v.iter().any(|q| {
+                            !q.is_finite() || !q.length_squared().is_finite() || (q.length_squared() - 1.0).abs() > 0.02
+                        })
                     {
                         return Err(invalid("invalid rotation keys"));
                     }

@@ -44,10 +44,10 @@ weights are converted and renormalized once. It rejects missing/unpaired
 streams, invalid palette indices, cyclic/multi-parent graphs, nonfinite keys,
 bad timestamps, duplicate channels and mismatched vertex streams. Authored
 NORMAL is required for skinning because the static loader can duplicate
-vertices when recalculating flat normals. Unsupported CUBICSPLINE, sparse rig
+vertices when recalculating flat normals. Unsupported CUBICSPLINE, sparse character geometry/rig
 streams, and morph targets/weight channels return a diagnostic, never a
 pretend static/facial animation. This is an explicit STEP/LINEAR subset of
-glTF 2.0, not a fully compliant character importer.
+glTF 2.0, not a fully compliant character importer. The companion bounds nodes, skins, scenes, vertices, triangle indices, primitives and keys, checks dense accessor stride/offset/range and authored rest matrix TRS round-trip before the shared static decode, and rejects unreadable declared attributes/indices. Image decoding retains the existing asset loader path; the draft is for trusted artist/verified asset-authoring inputs, not an untrusted file sandbox or a claim that arbitrary decoded texture allocation is bounded.
 
 Sampling is independent from the renderer. From the authoritative 20 Hz
 simulation, use tick_rate=20 and sample_fixed at tick with alpha=0.

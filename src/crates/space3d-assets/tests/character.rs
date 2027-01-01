@@ -70,26 +70,45 @@ fn fixture(variant: &str) -> (Value, Vec<u8>) {
     let tangent = f.floats(&[[1., 0., 0., 1.]; 4], "VEC4", false);
     let uv = f.floats(&[[0., 0.], [0.5, 0.], [0.5, 1.], [1., 1.]], "VEC2", false);
     let indices = f.u8(&[[0], [1], [2], [1], [3], [2]], "SCALAR", false);
-    let j = f.u8(
-        &[
-            [0, 0, 0, 0],
-            [1, 0, 0, 0],
-            [0, 1, 0, 0],
-            [if variant == "bad_joint" { 2 } else { 1 }, 0, 0, 0],
-        ],
-        "VEC4",
-        false,
-    );
-    let w = f.u8(
-        &[
-            [255, 0, 0, 0],
-            [255, 0, 0, 0],
-            [128, 127, 0, 0],
-            [if variant == "zero_weight" { 0 } else { 255 }, 0, 0, 0],
-        ],
-        "VEC4",
-        true,
-    );
+    let j = if variant == "eight_weights" {
+        f.u8(&[[0, 0, 0, 0]; 4], "VEC4", false)
+    } else {
+        f.u8(
+            &[
+                [0, 0, 0, 0],
+                [1, 0, 0, 0],
+                [0, 1, 0, 0],
+                [if variant == "bad_joint" { 2 } else { 1 }, 0, 0, 0],
+            ],
+            "VEC4",
+            false,
+        )
+    };
+    let w = if variant == "eight_weights" {
+        f.u8(&[[128, 0, 0, 0]; 4], "VEC4", true)
+    } else {
+        f.u8(
+            &[
+                [255, 0, 0, 0],
+                [255, 0, 0, 0],
+                [128, 127, 0, 0],
+                [
+                    if variant == "zero_weight" {
+                        0
+                    } else if variant == "bad_sum" {
+                        100
+                    } else {
+                        255
+                    },
+                    0,
+                    0,
+                    0,
+                ],
+            ],
+            "VEC4",
+            variant != "unnormalized_weight",
+        )
+    };
     let mut attrs = json!({"POSITION":pos,"NORMAL":norm,"TANGENT":tangent,"TEXCOORD_0":uv,"TEXCOORD_1":uv,"JOINTS_0":j,"WEIGHTS_0":w});
     if variant == "missing_normal" {
         attrs.as_object_mut().unwrap().remove("NORMAL");
@@ -99,7 +118,7 @@ fn fixture(variant: &str) -> (Value, Vec<u8>) {
     }
     if variant == "eight_weights" {
         let j1 = f.u8(&[[1, 0, 0, 0]; 4], "VEC4", false);
-        let w1 = f.u8(&[[255, 0, 0, 0]; 4], "VEC4", true);
+        let w1 = f.u8(&[[127, 0, 0, 0]; 4], "VEC4", true);
         attrs["JOINTS_1"] = json!(j1);
         attrs["WEIGHTS_1"] = json!(w1);
     }
@@ -268,14 +287,16 @@ fn external_gltf_dependencies_and_eight_normalized_influences_are_actual() {
     let asset = loader.load(&bytes, &ctx).unwrap();
     let row = asset.influences(0, 0).unwrap()[0];
     assert_eq!(row.joints[4], 1);
-    assert!((row.weights[0] - 0.5).abs() < 1e-6);
-    assert!((row.weights[4] - 0.5).abs() < 1e-6);
+    assert!((row.weights[0] - 128.0 / 255.0).abs() < 1e-6);
+    assert!((row.weights[4] - 127.0 / 255.0).abs() < 1e-6);
 }
 #[test]
 fn malformed_or_unsupported_art_rejected_with_diagnostics_not_static_fallback() {
     for (variant, expected) in [
         ("bad_joint", "palette"),
         ("zero_weight", "zero"),
+        ("bad_sum", "sum"),
+        ("unnormalized_weight", ""),
         ("missing_normal", "NORMAL"),
         ("unpaired", ""),
         ("cubic", "CUBICSPLINE"),
@@ -285,6 +306,21 @@ fn malformed_or_unsupported_art_rejected_with_diagnostics_not_static_fallback() 
         let err = load_character_gltf(&glb(&doc, &bin), &LoadContext::new("invalid.glb"), false).unwrap_err();
         assert!(err.to_string().contains(expected), "{variant}: {err}");
     }
+}
+#[test]
+fn declared_unreadable_indices_and_lossy_rest_matrix_never_become_static_fallback() {
+    let (mut doc, bin) = fixture("");
+    let idx = doc["meshes"][0]["primitives"][0]["indices"].as_u64().unwrap() as usize;
+    doc["accessors"][idx]["byteOffset"] = json!(4096);
+    let ctx = LoadContext::new("invalid_indices.glb");
+    let err = load_character_gltf(&glb(&doc, &bin), &ctx, false).unwrap_err();
+    assert!(err.to_string().contains("accessor") || err.to_string().contains("span"));
+    let (mut doc, bin) = fixture("");
+    doc["nodes"][2].as_object_mut().unwrap().remove("translation");
+    doc["nodes"][2]["matrix"] = json!([
+        1.0, 0.0, 0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0
+    ]);
+    assert!(load_character_gltf(&glb(&doc, &bin), &LoadContext::new("shear.glb"), false).is_err());
 }
 #[test]
 fn retarget_preflight_checks_named_mapping_not_mesh_order() {
