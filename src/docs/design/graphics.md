@@ -44,7 +44,7 @@ post camera's 1×1 exposure texture and `L` the LDR intermediate before FXAA.
 | D13 | **Infrastructure consolidated:** one caps struct (`GraphicsCaps`), one texture pool (frame), one timestamp system (`GpuTimings`), one stats struct (`RenderStats` + particles' own `ParticleStats`), one HDR image type (`space3d_core::HdrImageData`). | 2.2 |
 | D14 | **Overlays:** `stage()` provided method. `AfterTonemap` (default) behaves exactly as today. `HdrScene` draws into `S` after all scene views and before post, and is distorted, metered, bloomed and tonemapped. In Direct mode it draws into `D` before the AfterTonemap overlays. | 1.5 |
 | D15 | **Capture:** Direct groups replay as today. Intermediate groups do not re-render scenes: `S`/`DB`/`E` persist, so the replay re-runs only post (with no adaptation), display views and AfterTonemap overlays. | 1.10 |
-| D16 | **HDR render targets** render in Direct mode into `Rgba16Float` (linear, unclamped). Post on cameras targeting them is ignored (warned once). No passthrough composite variant. | 1.3 |
+| D16 | **HDR render targets** preserve unclamped linear radiance. Scene effects run through a linear composite. Display effects belong to the consuming camera. Without scene effects, use Direct mode. | 1.3 |
 | D17 | **Shadows and environment plumbing** (depth-only views in culling, view bind groups keyed by environment) are built by F. The content (fit, PCF, bake, sky) is P-MAT's. Skybox is a built-in node written against the public node API. | 2.6, 5 |
 | D18 | **`PostEffect` public trait deferred.** v1 extension points are `RenderNode`, `RenderOverlay` stages and the WGSL grading hooks. | 6 |
 | D19 | **Point lights:** with ≤ 16 point lights, today's query order (bit-identical). With > 16, the 16 nearest to each view, kept in query order. | 1.12 |
@@ -89,8 +89,8 @@ grading, LUT, FXAA, grain, dither) still run in the composite.
 
 Definitions (per frame; views are active `Camera3d`s sorted by `(order, entity)` as today):
 
-* **Post camera.** A view whose camera has `PostProcess { enabled: true, .. }`, while `FrameSettings::post` is true
-  and its target is not an HDR render target (D16).
+* **Post camera.** A view whose camera has `PostProcess { enabled: true, .. }`, while `FrameSettings::post` is true.
+  On HDR render targets only scene effects qualify (D16, [frame guide](../graphics/frame.md)).
 * **Target group `G`.** All views with the same `RenderTarget`. They share the storage parameters: mode, scene
   format, sample count and render scale.
 * **Lead camera of `G`.** The highest-order post camera of `G`, else `G`'s first view. Its `CameraFrame` sets
@@ -492,7 +492,7 @@ pub enum RenderTargetFormat {
     /// `Rgba8UnormSrgb` (= `add_render_target`): display-referred.
     #[default]
     Ldr,
-    /// `GraphicsCaps::hdr_format` (else LDR): linear radiance, rendered Direct (D16); `render_target_view`
+    /// `GraphicsCaps::hdr_format` (else LDR): linear radiance after optional scene effects (D16); `render_target_view`
     /// returns the float view (egui shows it unclamped: documented).
     Hdr,
 }
@@ -2185,7 +2185,7 @@ F-core (F0–F6) gates Phase P. F7 is due before P-MAT PM5; F8 before Phase I.
 * The finish order of §1.4.
 * The Ldr fallback: `Tonemapped` encoding and CPU-tonemapped clears.
 * Passthrough render scale.
-* HDR RTs (Direct into `Rgba16Float`) and RT MSAA (`RenderTargetDesc::samples`).
+* HDR RTs (linear output into `Rgba16Float`) and RT MSAA (`RenderTargetDesc::samples`).
 * Windowed-capture replay for intermediate groups (§1.10); `capture_scene_hdr`.
 * `FrameSettings::post`, `CameraFrame`, and the new `RenderStats` counters.
 * Stories:
@@ -2635,7 +2635,7 @@ lands during PM3/PM4 → PM5; PA4 after PO5 → I.
 
 | finding | resolution | § |
 |---|---|---|
-| P0-1 two composite passes | one composite; post shader/params, frame slot; alpha preserved; bloom in exposed units; grain/dither last; no passthrough variant needed (D16); `OutputInputs` dropped | D1, 1.9 |
+| P0-1 two composite passes | one composite; post shader/params, frame slot; alpha preserved; bloom in exposed units; grain/dither last; linear output for HDR targets (D16); `OutputInputs` dropped | D1, 1.9 |
 | P0-2 two HDR/tonemap/exposure APIs | `PostProcess` is the opt-in; one `Tonemapper`; `CameraFrame {hdr, render_scale}`; two switches with a defined rule | D2, 1.2–1.3, 2.2.1 |
 | P0-3 multi-camera grouping | target groups (storage) + post groups `(target, rect)`; settings camera = highest-order post camera; display views LDR on top; the "all scenes, then posts" order and the PiP rule | D3, 1.3–1.4 |
 | P0-4 three distortion systems | post's half-res `Rgba8Unorm` DB, fused apply; a frame-provided writer `PassTarget`; camera-state trigger; particles drop `Rg16Float`; `DistortionMaterial` = built-in node (P-POST) | D4, 1.8 |
@@ -2654,7 +2654,7 @@ lands during PM3/PM4 → PM5; PA4 after PO5 → I.
 | P1-11 histogram workgroup size | `GraphicsCaps::compute_histogram` (≥ 256 invocations, ≥ 1 KiB) else render-pass path | 2.2.2, PO2 |
 | P1-12 glTF maps in the game | `apply_material_maps` + migration note | 2.4, I5 |
 | P1-13 inconsistent LDR colors | `Tonemapped` encoding shared by meshes, particles (`s3d_output`) and HdrScene overlays (`OverlayScene::output`); particles' soft clip only in Direct | 1.2, 1.5, 2.5 |
-| P1-14 alpha / compact / HDR RT in post | alpha always preserved; transparent-group rules; compact only for opaque primaries; HDR RTs Direct | 1.9, D16 |
+| P1-14 alpha / compact / HDR RT in post | alpha always preserved; transparent-group rules; compact only for opaque primaries; HDR RTs keep linear radiance | 1.9, D16 |
 | P1-15 merge hotspots / baseline | F0 re-golden; F1 split; ownership map; exactness gates F1–F3; sequencing F-core → P | 3.6, 5.1 |
 | P2-1 point-light cap | nearest 16 per view when > 16; unchanged ≤ 16 | D19 |
 | P2-2 no prewarm plan | `RenderNode::prewarm`, `Renderer::prewarm(PrewarmRequest)`, pipeline budget per preset | 3.5 |

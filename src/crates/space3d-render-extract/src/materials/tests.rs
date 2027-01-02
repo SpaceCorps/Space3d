@@ -75,6 +75,9 @@ fn material_key_covers_new_fields() {
         base.clone().with_clear_coat(0.9, 0.3),
         base.clone().with_clear_coat(0.7, 0.3),
         base.clone().with_parallax(0.04),
+        base.clone().with_reflectance(0.25),
+        base.clone()
+            .with_character_shading(space3d_render_data::components::CharacterShading::Skin),
         base.clone().with_lightmap(t, 0.5),
         base.clone().with_lightmap(t, 1.0),
     ];

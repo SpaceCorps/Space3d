@@ -5341,6 +5341,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "space3d-assets",
+ "space3d-core",
  "space3d-github",
  "space3d-net",
  "space3d-tasks",

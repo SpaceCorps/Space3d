@@ -388,3 +388,21 @@ fn pipelines_of_a_removed_custom_shader_are_not_compiled() {
     assert_eq!(p.custom_counts(), (0, 0));
     assert_eq!(r.gpu_error_count(), 0);
 }
+
+/// Exercise the combined MRT layout even on adapters without ray queries.
+#[test]
+fn ambient_and_sun_attachments_compile_together() {
+    let Ok(mut r) = pollster::block_on(crate::Renderer::new_headless(4, 4)) else {
+        return;
+    };
+    if r.graphics_caps().hdr_format.is_none() {
+        return;
+    }
+    let mut key = some_keys(&mut r, None)[0];
+    key.format = crate::post::GBUFFER_FORMAT;
+    for pass in [PassKind::GBufferAo, PassKind::GBufferSun, PassKind::GBufferSunAo] {
+        key.pass = pass;
+        r.pipelines.forward(&r.device, key);
+        assert_eq!(r.gpu_error_count(), 0, "{pass:?}");
+    }
+}

@@ -106,6 +106,10 @@ pub enum PassKind {
     /// The G-buffer pass with a second target (`fs_gbuffer_sun`, `Rgba16Float`): the sun's
     /// unshadowed radiance and its shadow-map visibility, for the ray-traced shadows.
     GBufferSun,
+    /// G-buffer with indirect radiance for ambient occlusion.
+    GBufferAo,
+    /// Both the sun and indirect lighting in one depth-tested geometry pass.
+    GBufferSunAo,
 }
 
 /// `PipelineKey::kinds` bit: the color maps (base color, emissive) are multi-layer arrays

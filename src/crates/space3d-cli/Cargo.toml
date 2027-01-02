@@ -21,6 +21,8 @@ doc = false
 
 [dependencies]
 space3d-tasks.workspace = true
+space3d-assets.workspace = true
+space3d-core.workspace = true
 space3d-net.workspace = true
 space3d-github.workspace = true
 clap.workspace = true

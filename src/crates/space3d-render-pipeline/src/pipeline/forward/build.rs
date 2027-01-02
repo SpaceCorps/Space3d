@@ -98,8 +98,9 @@ impl Job {
         let inst_attrs = instance_attributes(layout);
         let ext_attrs = ext_attributes(ext_location(layout));
         let mode = BlendMode::from_class(key.class);
-        let sun = key.pass == PassKind::GBufferSun;
-        let gbuffer = sun || key.pass == PassKind::GBuffer;
+        let sun = matches!(key.pass, PassKind::GBufferSun | PassKind::GBufferSunAo);
+        let indirect = matches!(key.pass, PassKind::GBufferAo | PassKind::GBufferSunAo);
+        let gbuffer = sun || indirect || key.pass == PassKind::GBuffer;
         // (Transparent classes without mode bits are the legacy alpha-blended class.)
         let blend = if key.class & CLASS_BLEND != 0 {
             mode.blend_state().or(Some(wgpu::BlendState::ALPHA_BLENDING))
@@ -164,7 +165,9 @@ impl Job {
             fragment: Some(wgpu::FragmentState {
                 module,
                 entry_point: Some(match (gbuffer, sun) {
+                    (_, true) if indirect => "fs_gbuffer_sun_ao",
                     (_, true) => "fs_gbuffer_sun",
+                    (true, false) if indirect => "fs_gbuffer_ao",
                     (true, false) => "fs_gbuffer",
                     _ => "fs_main",
                 }),
@@ -178,12 +181,17 @@ impl Job {
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
-                    sun.then_some(wgpu::ColorTargetState {
+                    (sun || indirect).then_some(wgpu::ColorTargetState {
                         format: SUN_FORMAT,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
-                ][..if sun { 2 } else { 1 }],
+                    (sun || indirect).then_some(wgpu::ColorTargetState {
+                        format: SUN_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ][..1 + usize::from(sun) + usize::from(indirect)],
             }),
             multiview_mask: None,
             cache: cache.as_ref(),

@@ -13,11 +13,24 @@ pub struct SamplerCache {
 
 impl SamplerCache {
     pub fn get(&mut self, device: &wgpu::Device, s: SamplerSettings) -> wgpu::Sampler {
+        let mut s = s;
+        let anisotropy_clamp = if let FilterMode::Anisotropic(n) = s.filter {
+            n.clamp(1, 16)
+        } else {
+            1
+        };
+        if s.filter != FilterMode::Nearest {
+            s.filter = if anisotropy_clamp == 1 {
+                FilterMode::Linear
+            } else {
+                FilterMode::Anisotropic(anisotropy_clamp)
+            };
+        }
         self.map
             .entry(s)
             .or_insert_with(|| {
                 let filter = match s.filter {
-                    FilterMode::Linear => wgpu::FilterMode::Linear,
+                    FilterMode::Linear | FilterMode::Anisotropic(_) => wgpu::FilterMode::Linear,
                     FilterMode::Nearest => wgpu::FilterMode::Nearest,
                 };
                 let address = match s.address {
@@ -29,10 +42,11 @@ impl SamplerCache {
                     address_mode_u: address,
                     address_mode_v: address,
                     address_mode_w: address,
+                    anisotropy_clamp,
                     mag_filter: filter,
                     min_filter: filter,
                     mipmap_filter: match s.filter {
-                        FilterMode::Linear => wgpu::MipmapFilterMode::Linear,
+                        FilterMode::Linear | FilterMode::Anisotropic(_) => wgpu::MipmapFilterMode::Linear,
                         FilterMode::Nearest => wgpu::MipmapFilterMode::Nearest,
                     },
                     ..Default::default()

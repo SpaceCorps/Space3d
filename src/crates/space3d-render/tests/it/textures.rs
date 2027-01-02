@@ -265,3 +265,15 @@ fn atlas_rects_select_sub_images_per_instance() {
         );
     }
 }
+
+#[test]
+fn anisotropic_samplers_are_valid_even_at_limits() {
+    for n in [0, 1, 2, 4, 8, 16, u16::MAX] {
+        let mut src = TextureSource::from_image(columns(16));
+        src.sampler.filter = FilterMode::Anisotropic(n);
+        let Some((_, _, errors)) = draw_texture(src, 0.4) else {
+            return;
+        };
+        assert_eq!(errors, 0);
+    }
+}

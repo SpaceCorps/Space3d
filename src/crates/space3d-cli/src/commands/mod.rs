@@ -4,6 +4,7 @@ pub(crate) mod assets;
 pub mod build;
 pub mod ci;
 pub mod doctor;
+pub(crate) mod mesh;
 pub mod new;
 pub mod publish;
 pub mod run;

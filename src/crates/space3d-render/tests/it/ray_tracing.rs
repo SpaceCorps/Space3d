@@ -613,3 +613,103 @@ fn traced_passes_report_gpu_timing_scopes() {
         );
     }
 }
+
+/// Check actual target pixels as well as dispatch counts. The primary camera is
+/// deliberately left without scene effects, as in a temporal smoothing setup.
+#[test]
+fn hdr_texture_receives_screen_and_traced_occlusion() {
+    let Some(mut app) = headless_app(W, H) else { return };
+    if app.resources.expect::<Renderer>().graphics_caps().hdr_format.is_none() {
+        return;
+    }
+    app.insert_resource(AmbientLight {
+        color: Vec3::ONE,
+        intensity: 0.8,
+    });
+    floor(&mut app, Material::color(Vec4::splat(1.0)));
+    cuboid(
+        &mut app,
+        Material::color(Vec4::ONE),
+        Vec3::new(0., 1., -3.),
+        Vec3::splat(2.),
+    );
+    let rt = app
+        .resources
+        .expect_mut::<RenderAssets>()
+        .add_render_target_with(W, H, RenderTargetDesc::hdr());
+    let cam = camera(&mut app, plain());
+    app.world.get::<&mut Camera3d>(cam).unwrap().target = RenderTarget::Texture(rt);
+    camera(&mut app, plain());
+    let capture = |app: &mut App| {
+        render(app);
+        let view = app.resources.expect::<RenderAssets>().render_target_view(rt).unwrap();
+        common::read_texture(app.resources.expect::<Renderer>(), view.texture())
+    };
+    let base = capture(&mut app);
+    let darkened = |image: &[[f32; 4]]| image.iter().zip(&base).filter(|(p, q)| p[0] + 0.05 < q[0]).count();
+    set_post(&mut app, cam, plain().with_ssao(Ssao::on().with_radius(1.5)));
+    let n = darkened(&capture(&mut app));
+    eprintln!("SSAO on HDR texture darkened {n} pixels");
+    assert!(n > 100);
+    if has_rt(&app) {
+        set_post(
+            &mut app,
+            cam,
+            plain().with_ray_tracing(RayTracing {
+                enabled: true,
+                ..RayTracing::default().with_ao(RtAo::on().with_rays(4).with_radius(1.5))
+            }),
+        );
+        let n = darkened(&capture(&mut app));
+        eprintln!("Ray-traced AO on HDR texture darkened {n} pixels");
+        assert!(stats(&app).rt_passes > 0 && n > 100);
+    }
+}
+
+#[test]
+fn traced_hit_reflectance_updates_without_rebuilding_geometry() {
+    let Some(mut app) = headless_app(W, H) else { return };
+    if !has_rt(&app) {
+        return;
+    }
+    app.insert_resource(AmbientLight {
+        color: Vec3::ZERO,
+        intensity: 0.,
+    });
+    floor(&mut app, Material::color(Vec4::ONE).with_metallic_roughness(1., 0.));
+    // Grazing light reaches the panel without directly lighting the mirror.
+    app.world.spawn((
+        Transform::IDENTITY,
+        DirectionalLight {
+            color: Vec3::ONE,
+            intensity: 1.,
+        },
+    ));
+    let panel = cuboid(
+        &mut app,
+        Material::color(Vec4::W)
+            .with_metallic_roughness(0., 0.65)
+            .with_reflectance(0.),
+        Vec3::new(0., 1.5, -4.),
+        Vec3::new(3., 3., 0.2),
+    );
+    camera(
+        &mut app,
+        plain().with_ray_tracing(RayTracing {
+            enabled: true,
+            ..RayTracing::default().with_reflections(RtReflections::on())
+        }),
+    );
+    let dark = frames(&mut app, 4);
+    app.world.get::<&mut Material>(panel).unwrap().reflectance = 1.;
+    render(&mut app);
+    assert_eq!(stats(&app).rt_tlas_builds, 0);
+    let bright = frames(&mut app, 3);
+    // Only measure the reflection, below the base of the panel.
+    let count = (H * 2 / 3..H)
+        .flat_map(|y| (0..W).map(move |x| (x, y)))
+        .filter(|&(x, y)| bright.get(x, y)[0] > dark.get(x, y)[0].saturating_add(30))
+        .count();
+    eprintln!("{count} reflected pixels brightened");
+    assert!(count > 100, "only {count} reflected pixels brightened");
+}

@@ -30,9 +30,11 @@ public surface is in `ray-tracing-api.md`; this page says how it works and what 
   acceleration structure has no texture to test, they would be solid quads). Foliage cards
   therefore cast no traced shadow and no AO and are not reflected; the shadow map still shadows
   from them.
-* Tables for hit shading (storage buffers, rewritten with the TLAS): per instance the arena
+* Tables for hit shading (storage buffers): per instance the arena
   placement and a material index, per distinct material the constant base colour, emissive,
-  metallic, roughness, unlit and blended flags. Instance mask 1 opaque, 2 blended (shadow and AO
+  metallic, roughness, reflectance, unlit and blended flags. Changes to values at
+  the same material indices refresh the table without rebuilding the TLAS.
+  Instance mask 1 opaque, 2 blended (shadow and AO
   rays see only opaque).
 * The arena buffers get `BLAS_INPUT | STORAGE` usage only on devices with the feature.
 
@@ -51,12 +53,13 @@ wgpu_ray_query;`), before bloom and exposure, GPU scopes `post.rt_shadow`, `post
 * **AO** replaces the SSAO march: cosine-weighted rays of length `radius` around the G-buffer's true
   normal (depth-derived only where there is none), back faces skipped, never below 0.08, closest hit gives a
   squared-distance falloff, written into the AO target at full resolution and blurred and applied
-  by the existing AO passes.
+  by the existing AO passes. Both AO paths read indirect lighting from a separate attachment
+  and remove its occluded fraction. Direct light and emission stay intact. The same passes
+  run on cameras rendering to linear HDR textures.
 * **Shadows** are a screen-space resolve. When active the G-buffer pass writes a second target
   (`PassKind::GBufferSun`, `fs_gbuffer_sun`): the sun's lit radiance computed with the forward
   shader's own BRDF (rgb) and the shadow map's visibility (a). A shadow pass traces `rays` cone
-  rays toward the sun disc, a depth-aware blur removes noise, and the apply pass adds
-  the apply pass takes `min(traced, shadow map)` of the sun term only: `sun.rgb * (sun.a - vis)`
+  rays toward the sun disc, a depth-aware blur removes noise, and the apply pass takes `min(traced, shadow map)` of the sun term only: `sun.rgb * (sun.a - vis)`
   is removed, never ambient, IBL or point lights, and at most `1 - min_light` of the pixel's colour.
   The traced shadow adds contact, thin and far-occluder shadow to the map's, softened by the cone
   (`sun_angle`) and the blur; beyond `range` and wherever the rays cannot see (alpha-masked foliage)

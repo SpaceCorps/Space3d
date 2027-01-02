@@ -125,9 +125,8 @@ impl Fog {
 
 /// Screen-space ambient occlusion (ground-truth style horizon search over a few direction
 /// slices, at half resolution by default, then a depth-aware blur). The blurred occlusion `ao`
-/// multiplies the HDR scene color by `mix(1, ao, intensity)`: a forward renderer has no
-/// separate ambient buffer, so direct light is darkened in creases too (keep `intensity`
-/// moderate on strongly lit scenes).
+/// attenuates the indirect lighting of opaque surfaces. This adds a depth-tested
+/// geometry pass (shared with SSR) and a floating-point indirect lighting attachment.
 ///
 /// Needs scene depth (Hdr mode); view-space normals are reconstructed from it. Off in the Ldr
 /// fallback and in Direct mode.

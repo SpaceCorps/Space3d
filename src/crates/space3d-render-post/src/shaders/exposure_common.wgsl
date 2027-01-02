@@ -11,7 +11,7 @@ struct ExposureParams {
     sampling: vec4<u32>,
     // log2 luminance of the first bin, 1 / (log2 range), low and high percentile.
     range: vec4<f32>,
-    // Metered exposure clamp: min EV, max EV; -, -.
+    // Metered exposure clamp: min EV, max EV, half-precision history flag, -.
     adapt: vec4<f32>,
     // Fraction of the gap to the target closed this frame when the scene got brighter (the
     // exposure goes down) and darker; 1 = snap (no history: first frame, cuts, re-enabled); -.

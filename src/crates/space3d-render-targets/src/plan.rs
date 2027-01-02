@@ -176,7 +176,6 @@ pub struct CameraPlan {
 /// Warnings logged once per renderer.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlanWarnings {
-    hdr_target_post: bool,
     camera_frame_ignored: bool,
     hdr_msaa: bool,
     screen_fx_mode: bool,
@@ -280,16 +279,23 @@ impl FramePlan {
                     f.groups.len() - 1
                 }
             };
-            // Post on cameras rendering into HDR render targets is ignored (graphics spec D16).
-            if hdr && f.cameras[ci].post.is_some() {
-                if !warnings.hdr_target_post {
-                    warnings.hdr_target_post = true;
-                    tracing::warn!(target: "space3d_render_backend::frame::plan",
-                        "PostProcess on a camera rendering into an HDR render target is ignored: HDR \
-                         targets keep linear radiance (post runs in the camera that samples them)"
-                    );
-                }
-                f.cameras[ci].post = None;
+            // Keep the HDR target in scene-linear units. Only depth-dependent scene
+            // effects run here. The consuming camera owns exposure and the display transform.
+            if hdr {
+                f.cameras[ci].post =
+                    f.cameras[ci]
+                        .post
+                        .filter(|p| p.enabled && p.screen_effects())
+                        .map(|p| PostProcess {
+                            fog: p.fog,
+                            motion_blur: p.motion_blur,
+                            focus_distance: p.focus_distance,
+                            defocus_radius: p.defocus_radius,
+                            ssao: p.ssao,
+                            ssr: p.ssr,
+                            rt: p.rt,
+                            ..PostProcess::passthrough()
+                        });
             }
             if !settings.post {
                 f.cameras[ci].post = None;
@@ -349,7 +355,7 @@ impl FramePlan {
                 (FrameMode::Direct, group.display_format)
             } else if !has_post {
                 (FrameMode::Ldr, wgpu::TextureFormat::Rgba8UnormSrgb)
-            } else if hdr_mode != HdrMode::Ldr
+            } else if (hdr_target || hdr_mode != HdrMode::Ldr)
                 && let Some(hdr) = graphics.hdr_format
             {
                 if samples > 1 && !graphics.hdr_msaa {

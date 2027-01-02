@@ -366,6 +366,7 @@ impl Renderer {
                 transparent: g.transparent,
                 passthrough: pg.passthrough,
                 distortion: pg.distortion,
+                linear_target: g.target != GroupTarget::Primary && g.display_format == wgpu::TextureFormat::Rgba16Float,
                 headroom: if g.target == GroupTarget::Primary {
                     headroom
                 } else {

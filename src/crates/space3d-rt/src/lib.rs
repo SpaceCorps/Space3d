@@ -33,7 +33,7 @@ pub struct GpuRtInstance {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct GpuRtMaterial {
-    /// Linear base color (rgb) and alpha.
+    /// Linear base color (rgb) and normalized dielectric reflectance (w).
     pub base: [f32; 4],
     /// Emissive radiance (rgb), w: 1 for unlit.
     pub emissive: [f32; 4],
@@ -260,7 +260,7 @@ impl RtReflections {
 }
 
 /// Ray-traced ambient occlusion: `rays` cosine-weighted rays of length `radius` per pixel, the
-/// visible fraction (with a distance falloff) multiplies the HDR scene like `space3d_render::Ssao`
+/// visible fraction (with a distance falloff) attenuates indirect lighting like `space3d_render::Ssao`
 /// (same blur and apply pass). Replaces `Ssao` where active.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RtAo {

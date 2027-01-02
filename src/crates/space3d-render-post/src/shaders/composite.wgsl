@@ -34,6 +34,7 @@ const S3D_POST_EXACT: u32 = 2048u;
 const S3D_POST_GRADE_LDR: u32 = 4096u;
 const S3D_POST_BLOOM_BILINEAR: u32 = 8192u;
 const S3D_POST_DISPLAY_GAMMA: u32 = 16384u;
+const S3D_POST_LINEAR_TARGET: u32 = 32768u;
 
 // Matches `GpuPost` (post/chain.rs): one 256-byte slot per post group.
 struct PostParams {
@@ -368,6 +369,7 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
         c = post_chromatic(s0, ds, c);
     }
     let a = select(1.0, c.a, post_has(S3D_POST_SCENE_ALPHA));
+    if (post_has(S3D_POST_LINEAR_TARGET)) { return vec4<f32>(c.rgb, a); }
     var rgb = c.rgb;
     let transparent = post_has(S3D_POST_TRANSPARENT);
     if (transparent && a > 1.0 / 255.0) {

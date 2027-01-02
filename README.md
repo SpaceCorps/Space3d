@@ -139,6 +139,7 @@ from the repository root, for example `cargo run --locked -p hello_cube`.
 ## How Space3d works
 
 - **Game logic** runs in systems that operate on a [hecs entity component system](src/crates/space3d-core). Put simulation in `Stage::FixedUpdate` (60 Hz by default) and frame-dependent work in `Stage::Update`. Plugins group related systems and resources.
+- **[Offline mesh tools](src/docs/character-assets.md)** drape cloth, remesh bodies, bake normal and occlusion maps and render transparent PNG cards with `space3d mesh`.
 - **3D rendering** uses [wgpu](src/docs/graphics.md) for physically based materials, shadows, HDR, GPU instancing and [particles](src/docs/graphics/particles.md). Import glTF models, tune lighting in the [scene editor](src/docs/editor.md) and add custom render passes with [render nodes](src/docs/graphics/frame.md).
 - **Game assets and simulation** include [asynchronous asset loading](src/crates/space3d-assets), [Rapier physics](src/crates/space3d-physics), [spatial audio](src/crates/space3d-audio) and [visual scripting](src/docs/visual-scripting.md). The editor and game share the same scene file.
 - **Multiplayer** clients send input to a [dedicated Rust game server](src/docs/server.md). The [arena example](src/examples/multiplayer_arena) shows how to share simulation code, predict movement on the client and reconcile it with server snapshots.

@@ -82,5 +82,12 @@ fn fs_adapt(in: FullscreenOut) -> @location(0) vec4<f32> {
         let k = select(exposure.step.y, exposure.step.x, target_ev < previous);
         ev = previous + (target_ev - previous) * k;
     }
+    // Some GL drivers truncate float writes to R16F. Repeated truncation stalls
+    // adaptation a full ULP / k below the target. Round this one texel to the
+    // closest binary16 value before storing. R32F retains its full precision.
+    if (exposure.adapt.z > 0.5) {
+        let unit = exp2(max(-14.0, floor(log2(max(abs(ev), 0.00006103515625)))) - 10.0);
+        ev = round(ev / unit) * unit;
+    }
     return vec4<f32>(ev, 0.0, 0.0, 1.0);
 }

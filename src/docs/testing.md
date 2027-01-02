@@ -13,6 +13,15 @@ use space3d::prelude::*;
 use space3d::test::prelude::*;
 ```
 
+## Fail on shader fallback
+
+Use `TestApp::builder().strict_shaders().build()` to fail when a rendered frame
+reports a material or colour-grading shader error. The panic includes the shader
+name, handle and compiler diagnostic, even without a tracing subscriber. The
+default still permits fallback. Unused shaders are checked when first drawn.
+Combine with `.render(RenderMode::Required)` for CI that must have an adapter.
+With `.render_on_demand()`, call `screenshot()` or `render_frame()` to exercise the shaders.
+
 ## Run the sample game in CI
 
 From the engine checkout, run these as separate CI steps. Both use the

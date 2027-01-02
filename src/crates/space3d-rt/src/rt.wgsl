@@ -17,7 +17,7 @@ struct RtInstance {
 }
 
 struct RtMaterial {
-    base: vec4<f32>,
+    base: vec4<f32>,        // w: normalized dielectric reflectance
     emissive: vec4<f32>,    // w: unlit
     params: vec4<f32>,      // x metallic, y roughness, z blended
 }
@@ -122,7 +122,7 @@ fn rt_vertex_color(v: u32) -> vec3<f32> {
 
 // Blinn-Phong with Schlick Fresnel, the forward shader's default `brdf` (scaled by pi: a white
 // Lambert surface facing the light reflects the light's color).
-fn rt_brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
+fn rt_brdf(base: vec3<f32>, f0: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
     let ndl = max(dot(n, l), 0.0);
     if (ndl <= 0.0) {
         return vec3<f32>(0.0);
@@ -132,7 +132,6 @@ fn rt_brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3
     let vdh = max(dot(v, h), 0.0);
     let r = clamp(roughness, 0.02, 1.0);
     let shininess = exp2(12.0 * (1.0 - r) + 1.0);
-    let f0 = mix(vec3<f32>(0.04), base, metallic);
     let f = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vdh, 5.0);
     let spec = f * pow(ndh, shininess) * (shininess + 8.0) / 8.0;
     let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
@@ -173,6 +172,7 @@ fn rt_shade(h: RtHit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     let v = -dir;
     let metallic = mat.params.x;
     let roughness = mat.params.y;
+    let f0 = mix(vec3<f32>(0.16 * mat.base.w * mat.base.w), albedo, metallic);
     let eps = 0.002 * h.t + 0.01;
     var acc = view.ambient.rgb * albedo;
     if (view.counts.x > 0u) {
@@ -184,7 +184,7 @@ fn rt_shade(h: RtHit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
             if (fx.rt_refl2.y > 0.5) {
                 vis = select(1.0, 0.0, rt_occluded(pos + n * eps, l, 2000.0));
             }
-            acc += rt_brdf(albedo, metallic, roughness, n, v, l) * light.color.rgb * vis;
+            acc += rt_brdf(albedo, f0, metallic, roughness, n, v, l) * light.color.rgb * vis;
         }
     }
     for (var i = 0u; i < min(view.counts.y, 16u); i++) {
@@ -205,11 +205,10 @@ fn rt_shade(h: RtHit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
                 continue;
             }
         }
-        acc += rt_brdf(albedo, metallic, roughness, n, v, to_light / max(d, 1e-4)) * light.color.rgb * atten;
+        acc += rt_brdf(albedo, f0, metallic, roughness, n, v, to_light / max(d, 1e-4)) * light.color.rgb * atten;
     }
     if (view.env_params.w > 0.5) {
         let irradiance = textureSampleLevel(rt_env_irradiance, fx_env_sampler, view.env_rotation * n, 0.0).rgb;
-        let f0 = mix(vec3<f32>(0.04), albedo, metallic);
         let spec = rt_env_specular(reflect(dir, n), roughness) * f0;
         acc += albedo * (1.0 - metallic) * irradiance * view.env_params.x + spec;
     }
