@@ -55,8 +55,8 @@ def main():
     if game.is_relative_to(sdk):
         parser.error("Keep the game outside the verified SDK")
     info = json.loads((sdk / "manifest.json").read_text(encoding="utf-8"))
-    if info["version"] != "0.5.0" or info["abi"] != 65536:
-        parser.error("Requires Space3D 0.5.0 with ABI 1")
+    if info["version"] != "0.5.1" or info["abi"] != 65536:
+        parser.error("Requires Space3D 0.5.1 with ABI 1")
     env = os.environ.copy()
     # Ask rustup to use the exact paired compiler, even from another project's directory.
     env["RUSTUP_TOOLCHAIN"] = info["rustc"].split()[1]

@@ -21,8 +21,8 @@ if not args.sdk:
 sdk = Path(args.sdk).resolve()
 os.chdir(Path(__file__).parent)
 info = json.loads((sdk / "manifest.json").read_text(encoding="utf-8"))
-if info["version"] != "0.5.0" or info["abi"] != 65536:
-    sys.exit("This starter requires the 0.5.0 SDK with ABI 1")
+if info["version"] != "0.5.1" or info["abi"] != 65536:
+    sys.exit("This starter requires the 0.5.1 SDK with ABI 1")
 if subprocess.check_output(["rustc", "-vV"], text=True).strip() != info["rustc"]:
     sys.exit("Use the matching Rust toolchain from manifest.json")
 win = sys.platform == "win32"
