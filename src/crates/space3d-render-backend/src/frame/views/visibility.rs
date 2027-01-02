@@ -8,44 +8,48 @@ use glam::Vec3;
 #[cfg(target_arch = "x86_64")]
 use glam::Vec4;
 
-/// Early test of a tiny ECS batch. Reject only if every transformed sphere
-/// is clearly out. A single sphere safely inside can be drawn directly.
+/// Early test of a tiny matrix batch. Reject only if every transformed sphere
+/// is clearly out. Draw directly only if every sphere is safely inside.
 /// Leave edge cases, size thresholds and mixed batches to the GPU.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EarlyVisibility {
     Outside,
-    SingleInside,
+    Inside,
     Uncertain,
 }
 
 pub(super) fn early_visibility(
-    matrices: &[[f32; 16]],
-    order: &[u32],
+    matrices: impl Iterator<Item = Mat4>,
+    allow_direct: bool,
     sphere: Sphere,
     frustum: &Frustum,
 ) -> EarlyVisibility {
-    for &index in order {
-        let m = Mat4::from_cols_array(&matrices[index as usize]);
+    let mut result = None;
+    for m in matrices {
         let s = sphere.transformed(&m);
         let point = s.center.extend(1.0);
         // Include transform and plane magnitudes in the margin for large translated worlds.
         let scale = m.w_axis.abs().max_element() + s.center.abs().max_element() + s.radius + 1.0;
-        let mut inside = order.len() == 1 && frustum.small.w == 0.0;
+        let mut inside = allow_direct && frustum.small.w == 0.0;
         let outside = frustum.planes.iter().any(|plane| {
             let margin = 32.0 * f32::EPSILON * (scale + plane.w.abs());
             let distance = plane.dot(point);
             inside &= distance > s.radius + margin;
             distance < -s.radius - margin
         });
-        if !outside {
-            return if inside {
-                EarlyVisibility::SingleInside
-            } else {
-                EarlyVisibility::Uncertain
-            };
+        let visibility = if outside {
+            EarlyVisibility::Outside
+        } else if inside {
+            EarlyVisibility::Inside
+        } else {
+            return EarlyVisibility::Uncertain;
+        };
+        if result.is_some_and(|previous| previous != visibility) {
+            return EarlyVisibility::Uncertain;
         }
+        result = Some(visibility);
     }
-    EarlyVisibility::Outside
+    result.unwrap_or(EarlyVisibility::Uncertain)
 }
 
 /// ECS batches at or above this many instances are frustum-tested on all rayon workers.

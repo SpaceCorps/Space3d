@@ -9,6 +9,11 @@ use crate::gpu::align_up;
 use crate::instance::{CULL_BLOCK, CullBounds, CullSource, InstanceBuffers};
 use crate::pipeline::{GpuCullJob, GpuFrustum};
 use crate::stats::DrawPath;
+use crate::{InstanceBufferHandle, InstanceTransform};
+use glam::Mat4;
+
+const MATRIX_BYTES: u32 = std::mem::size_of::<InstanceTransform>() as u32;
+const MAX_TINY_BATCH: u32 = 4;
 
 /// Multi-draw supports nonzero first_instance. Bind the entire output stream
 /// when every record in the run has a whole-instance address from byte zero.
@@ -49,10 +54,61 @@ fn prefer_direct(sources: &[Source], after_indirect: bool) -> bool {
     };
     current.material != next.material
         && (!after_indirect
-            || (next.count == 1
-                && matches!(next.buffer, SourceBuffer::Ecs)
+            || ((1..=MAX_TINY_BATCH).contains(&next.count)
+                && matches!(next.cull, CullSource::Matrix { offset: 0 })
+                && next.stride == MATRIX_BYTES
                 && !next.blend
                 && rest.first().is_none_or(|other| other.material != next.material)))
+}
+
+/// Return the visibility and first matrix in the shared vertex buffer.
+/// Stream offsets are bytes and can follow an unrelated packed layout.
+/// Never round a misaligned offset to a neighbouring transform.
+fn matrix_batch(
+    f: &FrameState,
+    s: &Source,
+    buffers: &InstanceBuffers,
+    frustum: &Frustum,
+    direct: bool,
+) -> (EarlyVisibility, u32) {
+    let range = s.first as usize..(s.first + s.count) as usize;
+    let sphere = s.mesh.sphere;
+    match s.buffer {
+        SourceBuffer::Ecs => {
+            let order = if f.scene.ecs_overflow {
+                &f.scene.ecs_cut
+            } else {
+                &f.scene.ecs_order
+            };
+            let matrices = order[range]
+                .iter()
+                .map(|&i| Mat4::from_cols_array(&f.scene.ecs_matrices[i as usize]));
+            (early_visibility(matrices, direct, sphere, frustum), s.first)
+        }
+        SourceBuffer::Explicit(slot) => {
+            let fallback = (EarlyVisibility::Uncertain, 0);
+            let Some(stream) = &f.scene.explicit[slot as usize] else {
+                return fallback;
+            };
+            let Some(offset) = stream.stream_offset.filter(|o| o.is_multiple_of(MATRIX_BYTES)) else {
+                return fallback;
+            };
+            let handle = crate::handles::RawHandle {
+                index: slot,
+                generation: stream.generation,
+            };
+            let Some(buffer) = buffers.get::<InstanceTransform>(InstanceBufferHandle::from_raw(handle)) else {
+                return fallback;
+            };
+            let matrices = buffer.as_slice()[range]
+                .iter()
+                .map(|t| Mat4::from_cols_array_2d(&t.model));
+            (
+                early_visibility(matrices, direct, sphere, frustum),
+                offset / MATRIX_BYTES + s.first,
+            )
+        }
+    }
 }
 
 /// Instance counts of one view's sources (see [`FrameState::record_sources`]).
@@ -100,6 +156,10 @@ impl FrameState {
         let multi = matches!(path, DrawPath::GpuMultiDraw | DrawPath::GpuMultiDrawCount);
         let mut opaque_end = None;
         let jobs_start = f.jobs.len();
+        // Mixed streams still need GPU culling. Bound the extra CPU work when
+        // a view repeatedly straddles the frustum. Start fresh for each view.
+        const MAX_STREAM_MISSES: u8 = 8;
+        let mut stream_misses = 0;
         // Current multi-draw run: (layout, class, bound material, binding base, draw cmd index, first args).
         let mut run: Option<(u16, u8, u32, u64, usize, u32)> = None;
 
@@ -156,40 +216,43 @@ impl FrameState {
             if gpu && s.cull != CullSource::None && fits && sort.is_none() {
                 // A source can be behind the player and still cast a shadow or be
                 // visible through a second camera. Never mark it hidden in the scene.
-                if culling && s.count <= 4 && matches!(s.buffer, SourceBuffer::Ecs) {
-                    let order = if f.scene.ecs_overflow {
-                        &f.scene.ecs_cut
-                    } else {
-                        &f.scene.ecs_order
-                    };
-                    let range = s.first as usize..(s.first + s.count) as usize;
-                    match early_visibility(&f.scene.ecs_matrices, &order[range], s.mesh.sphere, frustum) {
+                let stream = matches!(s.buffer, SourceBuffer::Explicit(_));
+                if culling
+                    && s.count <= MAX_TINY_BATCH
+                    && (!stream
+                        || (stream_misses < MAX_STREAM_MISSES && s.stride == MATRIX_BYTES && !depth && !s.blend))
+                {
+                    let direct = multi
+                        && !depth
+                        && !same_run
+                        && !s.blend
+                        && prefer_direct(&f.scene.sources[si..], run.is_some());
+                    let (visibility, first) = matrix_batch(f, &s, buffers, frustum, direct);
+                    if stream {
+                        stream_misses = if visibility == EarlyVisibility::Uncertain {
+                            stream_misses + 1
+                        } else {
+                            0
+                        };
+                    }
+                    match visibility {
                         EarlyVisibility::Outside => {
                             counts.culled += u64::from(s.count);
                             continue;
                         }
-                        // A single fully visible matrix needs neither compaction nor
-                        // a count buffer. Keep adjacent material runs intact. Select
-                        // the source matrix with first_instance so successive draws
-                        // share the ECS vertex binding.
-                        EarlyVisibility::SingleInside
-                            if multi
-                                && !depth
-                                && !same_run
-                                && !s.blend
-                                && prefer_direct(&f.scene.sources[si..], run.is_some())
-                                && f.scene.materials.shader(s.material).is_none() =>
-                        {
+                        // All instances are visible in their original order. Keep the
+                        // shared binding and select the range with first_instance.
+                        EarlyVisibility::Inside if f.scene.materials.shader(s.material).is_none() => {
                             run = None;
                             f.draws.push(DrawCmd {
                                 kind: DrawKind::Direct {
-                                    instances: 1,
-                                    first: s.first,
+                                    instances: s.count,
+                                    first,
                                 },
                                 ..base_cmd
                             });
-                            counts.drawn += 1;
-                            counts.triangles += tris;
+                            counts.drawn += u64::from(s.count);
+                            counts.triangles += u64::from(s.count) * tris;
                             continue;
                         }
                         _ => {}

@@ -378,8 +378,18 @@ impl FrameState {
 use {
     crate::culling::Sphere,
     glam::Vec3,
-    visibility::{EarlyVisibility, cull_mask, early_visibility},
+    visibility::{EarlyVisibility, cull_mask},
 };
+
+#[cfg(test)]
+fn early_visibility(matrices: &[[f32; 16]], order: &[u32], sphere: Sphere, frustum: &Frustum) -> EarlyVisibility {
+    visibility::early_visibility(
+        order.iter().map(|&i| Mat4::from_cols_array(&matrices[i as usize])),
+        true,
+        sphere,
+        frustum,
+    )
+}
 
 #[test]
 fn early_rejection_keeps_edge_cases_and_mixed_batches() {
@@ -402,7 +412,7 @@ fn early_rejection_keeps_edge_cases_and_mixed_batches() {
 }
 
 #[test]
-fn only_single_spheres_clear_of_every_edge_can_skip_gpu_culling() {
+fn only_batches_clear_of_every_edge_can_skip_gpu_culling() {
     let mut f = Frustum::from_view_proj(&Mat4::IDENTITY);
     let sphere = Sphere {
         center: Vec3::new(0.25, 0.0, 0.5),
@@ -410,8 +420,12 @@ fn only_single_spheres_clear_of_every_edge_can_skip_gpu_culling() {
     };
     let matrices = [0.0, 0.5, 0.50001, 1.0, 1.01].map(|x| Mat4::from_translation(Vec3::X * x).to_cols_array());
     let classify = |indices: &[u32]| early_visibility(&matrices, indices, sphere, &f);
-    assert_eq!(classify(&[0]), EarlyVisibility::SingleInside);
-    assert_eq!(classify(&[0, 0]), EarlyVisibility::Uncertain);
+    assert_eq!(classify(&[0]), EarlyVisibility::Inside);
+    assert_eq!(classify(&[0, 0]), EarlyVisibility::Inside);
+    assert_eq!(classify(&[0, 0, 0, 0]), EarlyVisibility::Inside);
+    for ids in [&[0, 4][..], &[4, 0], &[0, 1], &[0, 0, 0, 3], &[]] {
+        assert_eq!(classify(ids), EarlyVisibility::Uncertain);
+    }
     for id in 1..=3 {
         assert_eq!(classify(&[id]), EarlyVisibility::Uncertain);
     }
