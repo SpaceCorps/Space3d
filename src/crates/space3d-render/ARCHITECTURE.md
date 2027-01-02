@@ -345,7 +345,8 @@ frame, chosen from components and settings only (graphics spec §1.2–§1.3, `f
 
 A group's *lead camera* (its highest-order post camera, else its first) sets its `HdrMode` and
 render scale (`CameraFrame`, else `FrameSettings::render_scale` for the primary target; clamped
-to 0.25–1; HDR render targets always render Direct at scale 1 and ignore post). Every distinct
+to 0.25–1). HDR texture targets use scale 1 and stay scene-linear. They use Direct mode
+unless depth-based scene effects require an HDR intermediate. Every distinct
 viewport rect with a post camera is a *post group*: its settings come from the rect's
 highest-order post camera, and the views on that rect up to it are its *scene views*, which
 render into the group's scene texture `S` (at the scaled size, with the group's samples and a

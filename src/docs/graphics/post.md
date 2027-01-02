@@ -1026,7 +1026,8 @@ scene pass (`RenderStats::render_passes + 1`): the view's opaque draws again wit
 `PassKind::GBuffer` (`fs_gbuffer` of the forward template: the same material evaluation, no
 lighting), depth-tested `LessEqual` read-only against the single-sample scene depth, into a
 per-camera `Rgba8Unorm` target (octahedral world normal, roughness, F0 as the max channel of
-`mix(0.04, base, metallic)`; `0` = no reflection: unlit and cleared pixels). Custom-shader
+`mix(0.16 * reflectance², base, metallic)`. A stored zero disables reflections, including
+on unlit and cleared pixels). Custom-shader
 materials take part with their material parameters (their fragment hook is not run). Costs
 4 bytes per scene pixel while enabled, and the opaque draw calls again.
 
@@ -1057,11 +1058,11 @@ a higher tier) and turns the expensive ones off:
 
 ### Cost
 
-Passes added per post group (`RenderStats::screen_fx_passes`): fog alone 1 (apply), SSAO 3 (AO +
-two blurs) + apply, SSR 1 (apply) plus the G-buffer pass counted in `render_passes`. Several
-effects share the one apply pass: all three on a 960x540 headless frame record 16 render passes
-against 12 without (`city_effects` example). Memory: the pooled `S'` (one scene texture), two
-`R8` AO textures (a quarter of the pixels each at half resolution), the camera's `Rgba8` G-buffer.
+Fog, SSAO and SSR share one apply pass. SSAO adds the occlusion pass and, by default,
+two blur passes. SSAO and SSR share one opaque geometry pass counted in
+`RenderStats::render_passes`. Alongside the pooled scene texture and the camera's
+`Rgba8` G-buffer, SSAO needs one full-resolution `Rgba16Float` indirect lighting
+attachment and two `R8` AO textures at half resolution by default.
 
 ### Tests
 

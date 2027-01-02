@@ -78,9 +78,9 @@ impl Fog {
 
 ## `Ssao` (GTAO-style, half resolution, bilateral blur)
 
-Reads the resolved scene depth; view-space normals are reconstructed from depth. The blurred
-occlusion multiplies the HDR scene colour (ambient and direct alike are scaled by
-`mix(1, ao, intensity)`; a forward renderer has no separate ambient buffer).
+SSAO reconstructs view-space normals from resolved scene depth. A depth-tested pass
+stores indirect lighting for opaque surfaces. The composite uses blurred occlusion
+to attenuate that lighting, preserving direct sunlight and emission.
 
 ```rust
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,8 +109,8 @@ impl Ssao {
 Linear ray march in view space against the scene depth with a thickness test and a binary
 refinement; the hit colour is the scene colour of the same frame. It needs surface normal,
 roughness and reflectivity, which the renderer writes into a small G-buffer (`Rgba8Unorm`:
-octahedral normal, roughness, F0) **only for cameras with `ssr.enabled`**, by an extra
-depth-tested pass over the opaque draws after the scene pass. Reflection strength is Fresnel
+octahedral normal, roughness, F0) in a depth-tested pass over opaque draws.
+SSR shares this pass with SSAO and ray tracing. Reflection strength is Fresnel
 (Schlick, from the material F0) x roughness fade x edge fade. Misses and the screen-edge fade
 leave the pixel as the forward pass shaded it, i.e. with the existing IBL specular (cubemap)
 reflection; on a hit the IBL specular term is replaced by the hit colour. Needs
@@ -147,13 +147,14 @@ Switching tiers is lossless (the authored values are kept, as for the other post
 | High | as authored | as authored, `slices 2, steps 6` (capped) | on if authored: `steps` capped at 32 |
 | Ultra | as authored | as authored (capped at `slices 3, steps 8`) | as authored |
 
-Ldr fallback / WebGL2 / Direct mode: all three disabled (warned once). SSR alone is also disabled
-without read-only depth attachments; blended (alpha) materials are not in the SSR G-buffer, so model
-glass as an opaque smooth dark metallic material.
+All three effects require HDR and sampleable depth. GL can run fog and SSAO with
+single-sample depth. SSR also requires read-only depth attachments. For glass in
+the SSR G-buffer, use an opaque smooth dark metallic material.
 
 ## Notes for the demo
 
-* Fog needs no extra textures; SSAO needs a half-res R8 pair; SSR adds one full-res Rgba8 G-buffer.
+* SSAO and SSR share a full-resolution RGBA8 G-buffer. SSAO also uses a full-resolution
+  RGBA16F indirect lighting target and two R8 textures at half resolution by default.
 * Fog is applied last, so fogged distance hides SSR/SSAO as it should.
 * Keep `Bloom::threshold` above the fog-lit sky value or the horizon haze will bloom.
 
@@ -227,8 +228,10 @@ rgb darkens diffuse and its ambient/IBL alike (not emissive, not the specular IB
 | scene pass, for scale | 0.03 |
 
 (An easy scene; the numbers scale with pixel count and, for SSR, with ray length and roughness.)
-Memory at 1080p: SSR adds an Rgba8 G-buffer (8 MB) and two Rgba16F reflection targets (33 MB each,
-pooled and shared with other post users); SSAO two R8 half-res (0.5 MB each).
+These timings predate the separate indirect lighting attachment. At 1080p, the shared
+RGBA8 G-buffer uses about 8 MB. SSAO uses another 16.6 MB for indirect lighting and
+0.5 MB for each half-resolution R8 texture. Each full-resolution RGBA16F reflection
+target uses about 16.6 MB.
 
 ## Stale artifacts in the shared cargo target (important)
 
