@@ -1,0 +1,8 @@
+[package]
+name = "space3d-prepared"
+description = "Prepare a test fixture once: in memory per process, on disk for runners with one process per test. No dependencies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true

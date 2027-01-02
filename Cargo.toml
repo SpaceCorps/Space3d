@@ -100,6 +100,7 @@ space3d-editor-browser = { path = "src/crates/space3d-editor-browser" }
 space3d-editor = { path = "src/crates/space3d-editor" }
 # Only hosts that request the built-in catalog need physics and particle stories.
 space3d-stories = { path = "src/crates/space3d-stories", default-features = false }
+space3d-prepared = { path = "src/crates/space3d-prepared" }
 space3d-test-image = { path = "src/crates/space3d-test-image" }
 space3d-test-input = { path = "src/crates/space3d-test-input" }
 space3d-test = { path = "src/crates/space3d-test" }

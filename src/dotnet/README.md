@@ -813,6 +813,10 @@ node tools/try-image.mjs                                                   # the
 A game is tested without a window, tick by tick, and the same input gives the same end:
 [templates/basic/tests](templates/basic/tests/Program.cs) shows how.
 
+What is slow to make (a generated level, compiled text, a settled state) is made once: `Prepared<T>` of
+`Space3d.Testing` once per process, `Snapshot.GetOrBuild` once for many processes. `space3d test guide` shows both and
+the usual mistakes.
+
 ## The bundle
 
 `bash tools/bundle.sh` makes, in `artifacts/bundle`, what a release offers to those who do not want to build Rust

@@ -2,7 +2,7 @@
 //! the screenshot report (`SPACE3D_TEST_REPORT`).
 
 use crate::Ctx;
-use crate::args::TestArgs;
+use crate::args::{TestArgs, TestCommand};
 use crate::process::Cmd;
 use crate::project::Project;
 use anyhow::{Context, Result, bail};
@@ -15,8 +15,15 @@ pub const ENV_UPDATE: &str = "SPACE3D_UPDATE_SNAPSHOTS";
 /// Environment variable read by `space3d-test` for the report directory.
 pub const ENV_REPORT: &str = "SPACE3D_TEST_REPORT";
 
+/// What `space3d test guide` prints.
+pub const GUIDE: &str = include_str!("test_guide.md");
+
 /// Run the tests; returns cargo's exit code.
 pub fn run(ctx: &Ctx, args: &TestArgs) -> Result<i32> {
+    if let Some(TestCommand::Guide) = args.command {
+        print!("{GUIDE}");
+        return Ok(0);
+    }
     let project = Project::load(&ctx.cwd, args.cargo.package.as_deref())?;
     let report = args
         .report
@@ -295,6 +302,7 @@ mod tests {
             exec: Exec::default(),
         };
         let args = TestArgs {
+            command: None,
             update_snapshots: true,
             report: None,
             cargo: CargoSel::default(),

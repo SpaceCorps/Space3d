@@ -7,6 +7,7 @@ A Space3d game (Rust, https://space3d.dev). Everything below is how to work in t
 - `space3d test` — unit, input-simulation and golden-screenshot tests. Must pass before you say done.
 - `space3d serve` — web build on http://localhost:8080.
 - `space3d stories` — storybook of UI/effects. `space3d editor` — scene editor.
+- `space3d test guide` — read it before writing tests: prepare a scene once, not once per test.
 - `cargo fmt && cargo clippy --all-targets -- -D warnings`.
 
 ## Rules of the engine

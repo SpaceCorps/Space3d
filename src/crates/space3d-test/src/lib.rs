@@ -15,6 +15,8 @@
 //! * **Performance** — [`assert_frame_budget`], [`RenderBudget`], allocation counting
 //!   ([`install_counting_allocator!`], [`assert_max_allocations`]).
 //! * **Reports** — `SPACE3D_TEST_REPORT=dir` writes JSON + an HTML report ([`report`]).
+//! * **Prepare once** — [`Prepared`] and [`Snapshot`] build a scene once for all tests instead of
+//!   once per test (`space3d test guide` on the command line).
 //! * **GPU tests skip** without an adapter: [`require_gpu!`], [`gpu_available`].
 //!
 //! Environment switches are listed in [`env`](mod@env).
@@ -51,6 +53,7 @@ pub use space3d_test_image::compare;
 pub mod determinism;
 pub mod env;
 pub mod gpu;
+pub use space3d_prepared::{Prepared, Snapshot};
 pub use space3d_test_image::image_io;
 pub use space3d_test_input as input;
 pub mod perf;
@@ -79,7 +82,7 @@ pub use screenshot::{
 /// Common imports for tests.
 pub mod prelude {
     pub use crate::{
-        CompareOptions, DeterminismCheck, Fingerprinter, InputEvent, InputScript, RenderBudget, RenderMode, TestApp,
-        assert_deterministic, assert_frame_budget, assert_screenshot, gpu_available, require_gpu,
+        CompareOptions, DeterminismCheck, Fingerprinter, InputEvent, InputScript, Prepared, RenderBudget, RenderMode,
+        Snapshot, TestApp, assert_deterministic, assert_frame_budget, assert_screenshot, gpu_available, require_gpu,
     };
 }

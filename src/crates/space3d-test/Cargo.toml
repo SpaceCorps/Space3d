@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+space3d-prepared.workspace = true
 space3d-test-input.workspace = true
 space3d-test-image.workspace = true
 space3d-core.workspace = true

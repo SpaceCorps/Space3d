@@ -231,6 +231,9 @@ pub struct ServeArgs {
 /// `space3d test`.
 #[derive(Debug, Args)]
 pub struct TestArgs {
+    /// Something else than running the tests.
+    #[command(subcommand)]
+    pub command: Option<TestCommand>,
     /// Re-bless golden screenshots (`SPACE3D_UPDATE_SNAPSHOTS=1`).
     #[arg(long, short = 'u')]
     pub update_snapshots: bool,
@@ -247,6 +250,14 @@ pub struct TestArgs {
     /// Extra arguments for `cargo test` (after `--`), e.g. a test name filter.
     #[arg(last = true)]
     pub args: Vec<String>,
+}
+
+/// `space3d test <...>`.
+#[derive(Debug, Subcommand)]
+pub enum TestCommand {
+    /// Print how to write fast tests (prepare a scene once) and the usual mistakes. Read it before
+    /// writing tests.
+    Guide,
 }
 
 /// `space3d stories`.
@@ -522,6 +533,11 @@ mod tests {
         assert!(t.update_snapshots);
         assert_eq!(t.report, Some(PathBuf::from("out")));
         assert_eq!(t.args, vec!["smoke"]);
+        assert!(t.command.is_none());
+        let Command::Test(t) = parse(&["test", "guide"]).command else {
+            panic!()
+        };
+        assert!(matches!(t.command, Some(TestCommand::Guide)));
 
         let Command::Stories(s) = parse(&["stories", "--headless", "--out", "shots", "--filter", "Cube"]).command
         else {

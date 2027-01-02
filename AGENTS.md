@@ -19,6 +19,8 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 6. **Testable.** Unit tests next to code, integration tests in `tests/`. GPU tests must skip
    (not fail) when no adapter is available. Visual output is verified with golden screenshots
    via `space3d-test`.
+   Build a scene once for all tests, not once per test: read `space3d test guide`
+   (`src/crates/space3d-cli/src/commands/test_guide.md`) before writing tests.
 7. **Never steal focus.** Windowed runs from tests, scripts, CI or agents must not take the
    developer's focus. The platform runner's background mode (`space3d_platform::background`)
    is on automatically when `CI`, `CLAUDECODE`, `SPACE3D_EXIT_AFTER_FRAMES`/`_SECS` is set, or
@@ -117,6 +119,7 @@ Rust cross-platform game engine (desktop, web/wasm, Android, iOS). Cargo workspa
 | `space3d-render-extract` | ECS batching, material caching and instance uploads |
 | `space3d-render-post` | post-processing, screen effects and transient texture pool |
 | `space3d-render-lighting` | directional shadow fit, skybox and environment bindings |
+| `space3d-prepared` | test fixtures built once: in memory, and on disk for one-process-per-test runners; no dependencies; `space3d test guide` explains it; tests in `space3d-prepared-tests` |
 | `space3d-test-image` | image comparisons and PNG I/O without app or renderer dependencies |
 | `space3d-test-input` | input scripts, gesture builders, recording and replay without the headless renderer |
 | `space3d-test` | test harness: headless app, input simulation, golden screenshot diffing |

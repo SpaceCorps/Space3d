@@ -35,6 +35,11 @@ If the position is wrong, check input timing first. If only pixels differ,
 inspect the [golden screenshot](#golden-screenshots) and the captured frame
 before accepting an updated baseline.
 
+## Prepare once
+
+Tests are fast when the scene is built once for all of them. `space3d test guide` explains how, in
+Rust (`Prepared`, `Snapshot` from `space3d-prepared`) and in C#, and lists the usual mistakes.
+
 ## `TestApp`: deterministic and headless
 
 `TestApp` wraps an `App` so that **every step is exactly one fixed tick** — no wall clock, no
