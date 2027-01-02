@@ -954,3 +954,25 @@ fn finish_opaque_vertex_mask_keeps_unpainted_parts_unchanged() {
     }
     assert!(gain > 20, "painted panel must show a highlight");
 }
+
+#[test]
+fn dielectric_response_and_character_lobes_change_the_lit_surface() {
+    let image = |metallic, reflectance, shading| {
+        lit_sphere(
+            |_, m| {
+                m.with_metallic_roughness(metallic, 0.5)
+                    .with_reflectance(reflectance)
+                    .with_character_shading(shading)
+            },
+            0.05,
+            true,
+        )
+    };
+    let standard = CharacterShading::Standard;
+    let Some(base) = image(0., 0.5, standard) else { return };
+    for mode in [CharacterShading::Skin, CharacterShading::Hair, CharacterShading::Eye] {
+        assert!(base.pixels != image(0., 0.5, mode).unwrap().pixels, "{mode:?}");
+    }
+    assert!(base.pixels != image(0., 0., standard).unwrap().pixels);
+    assert!(image(1., 0., standard).unwrap().pixels == image(1., 1., standard).unwrap().pixels);
+}

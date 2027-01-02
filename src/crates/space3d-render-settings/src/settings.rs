@@ -261,8 +261,9 @@ pub enum RenderTargetFormat {
     /// display-referred.
     #[default]
     Ldr,
-    /// `space3d_render::GraphicsCaps::hdr_format` (LDR without it): linear radiance, rendered in
-    /// Direct mode; `render_target_view` returns the float view (egui shows it unclamped).
+    /// `space3d_render::GraphicsCaps::hdr_format` (LDR without it): linear radiance. Depth-based
+    /// scene effects run before storing the float view. Display grading and tonemapping
+    /// belong on the consuming camera.
     Hdr,
 }
 

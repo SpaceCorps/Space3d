@@ -276,7 +276,13 @@ impl FrameState {
         let sun = |p: &space3d_render_targets::plan::FramePostGroup| p.camera == view.camera && p.fx.rt_shadow;
         group.fx.gbuffer().then(|| {
             if self.plan.post_groups.iter().any(sun) {
-                PassKind::GBufferSun
+                if group.fx.ao {
+                    PassKind::GBufferSunAo
+                } else {
+                    PassKind::GBufferSun
+                }
+            } else if group.fx.ao {
+                PassKind::GBufferAo
             } else {
                 PassKind::GBuffer
             }

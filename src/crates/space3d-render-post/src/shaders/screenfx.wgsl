@@ -600,7 +600,9 @@ fn fs_apply(in: FullscreenOut) -> @location(0) vec4<f32> {
     if (fx_has(FX_AO)) {
         let ao = textureSampleLevel(fx_ao, fx_samp, suv, 0.0).r;
         let occ = mix(1.0, pow(max(ao, 1e-4), fx.ao_a.z), clamp(fx.ao_a.y, 0.0, 2.0));
-        col = vec4<f32>(col.rgb * max(occ, 0.0), col.a);
+        // Binding 3 carries the indirect-light attachment during composition.
+        let indirect = textureLoad(fx_gbuf, px, 0).rgb;
+        col = vec4<f32>(col.rgb - min(max(col.rgb, vec3<f32>(0.0)), indirect * saturate(1.0 - occ)), col.a);
     }
 
     if (fx_has(FX_FOG)) {

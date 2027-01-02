@@ -213,8 +213,24 @@ fn profile(img: &ImageData) -> Vec<f32> {
 
 #[test]
 fn ssao_darkens_the_crease_and_leaves_open_floor_alone() {
-    let Some(mut app) = headless_app(W, H) else { return };
-    // An unlit floor meeting an unlit wall at z = -4.
+    let Some(app) = headless_app(W, H) else { return };
+    check_ssao(app);
+}
+
+#[test]
+fn gl_ssao_preserves_direct_light() {
+    let Some(app) = super::gl_post::gl_app(W, H) else {
+        return;
+    };
+    check_ssao(app);
+}
+
+fn check_ssao(mut app: App) {
+    // Ambient-lit floor meeting an unlit wall at z = -4.
+    app.insert_resource(AmbientLight {
+        color: Vec3::ONE,
+        intensity: 1.0,
+    });
     let up = Quat::from_rotation_x(0.0);
     let mesh = app
         .resources
@@ -225,7 +241,7 @@ fn ssao_darkens_the_crease_and_leaves_open_floor_alone() {
             .with_rotation(up)
             .with_scale(Vec3::new(30.0, 1.0, 30.0)),
         Mesh3d(mesh),
-        Material::unlit(Vec4::new(0.7, 0.7, 0.7, 1.0)),
+        Material::color(Vec4::new(0.7, 0.7, 0.7, 1.0)),
     ));
     wall(
         &mut app,
@@ -253,6 +269,15 @@ fn ssao_darkens_the_crease_and_leaves_open_floor_alone() {
     // The effect is local: most rows stay within a few percent.
     let calm = ratio.iter().filter(|r| **r > 0.95).count();
     assert!(calm * 2 > ratio.len(), "{calm} of {} rows untouched", ratio.len());
+    // Same geometry under direct sunlight alone. Neither sun nor unlit wall should darken.
+    app.insert_resource(AmbientLight {
+        color: Vec3::ZERO,
+        intensity: 0.0,
+    });
+    common::spawn_sun(&mut app);
+    let direct = render(&mut app);
+    set_post(&mut app, cam, plain());
+    assert_eq!(direct.pixels, render(&mut app).pixels);
 }
 
 #[test]

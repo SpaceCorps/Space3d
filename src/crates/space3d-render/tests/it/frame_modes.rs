@@ -483,7 +483,7 @@ fn render_scale_half_upscales() {
 }
 
 /// `RenderTargetDesc::hdr()` targets store linear radiance unclamped (Direct mode into
-/// `GraphicsCaps::hdr_format`); post on their cameras is ignored.
+/// `GraphicsCaps::hdr_format`); display post is ignored, but depth effects preserve HDR.
 #[test]
 fn hdr_render_target_is_linear_float() {
     let Some(mut app) = headless_app(8, 8) else { return };
@@ -507,7 +507,14 @@ fn hdr_render_target_is_linear_float() {
         Some(f) => {
             assert_eq!(texture.format(), f);
             assert_eq!(px[8 * 16 + 8], [4.0, 0.5, 0.0, 1.0], "linear, unclamped");
-            assert_eq!(stats(&app).post_groups, 0, "post ignored on HDR targets");
+            assert_eq!(stats(&app).post_groups, 0, "no display post on HDR targets");
+            app.world
+                .insert_one(cam, PostProcess::default().with_ssao(Ssao::on()))
+                .unwrap();
+            render(&mut app);
+            assert!(stats(&app).screen_fx_passes > 0);
+            let px = read_texture(app.resources.expect::<Renderer>(), &texture);
+            assert_eq!(px[8 * 16 + 8], [4.0, 0.5, 0.0, 1.0], "still linear after SSAO");
         }
         None => assert_eq!(texture.format(), wgpu::TextureFormat::Rgba8UnormSrgb),
     }

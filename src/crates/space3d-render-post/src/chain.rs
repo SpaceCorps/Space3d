@@ -31,6 +31,7 @@ pub(crate) mod bits {
     pub const BLOOM_BILINEAR: u32 = 8192;
     /// The display gamma is not 1 (`PostProcess::display_gamma`).
     pub const DISPLAY_GAMMA: u32 = 16384;
+    pub const LINEAR_TARGET: u32 = 32768;
 }
 
 /// Matches `PostParams` in composite.wgsl: one 256-byte uniform slot per post group. Nothing in
@@ -129,6 +130,9 @@ impl GpuPost {
         // The passthrough group is a plain copy and upscale: no effect.
         let effects = !plan.passthrough;
         let mut flags = 0;
+        if plan.linear_target {
+            flags |= bits::LINEAR_TARGET;
+        }
         if s.dither && effects {
             flags |= bits::DITHER;
         }
@@ -325,6 +329,7 @@ mod tests {
             transparent: false,
             passthrough,
             distortion: false,
+            linear_target: false,
             headroom: 1.0,
         };
         let grading_bits = bits::GRADE | bits::GRADE_LDR | bits::LUT | bits::AUTO_EXPOSURE;
@@ -398,6 +403,7 @@ mod tests {
             ("S3D_POST_CA", bits::CA),
             ("S3D_POST_GRAIN", bits::GRAIN),
             ("S3D_POST_DISPLAY_GAMMA", bits::DISPLAY_GAMMA),
+            ("S3D_POST_LINEAR_TARGET", bits::LINEAR_TARGET),
         ] {
             assert!(src.contains(&format!("const {name}: u32 = {bit}u;")), "{name}");
         }
@@ -421,6 +427,7 @@ mod tests {
             transparent: false,
             passthrough,
             distortion: false,
+            linear_target: false,
             headroom: 1.0,
         };
         let c = || CompositePlan {

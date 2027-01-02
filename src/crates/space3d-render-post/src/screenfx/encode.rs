@@ -421,7 +421,12 @@ impl ScreenFx {
             cx.device,
             input.scene,
             ao_view.as_ref().unwrap_or(&self.white),
-            &self.black,
+            // The apply pass reuses the G-buffer binding for indirect radiance.
+            self.gbuffers
+                .get(&input.camera)
+                .filter(|g| g.last_used == self.frame)
+                .and_then(|g| g.indirect.as_ref())
+                .unwrap_or(&self.black),
             refl_view.as_ref().unwrap_or(&self.black),
             (
                 sun_view.as_ref().unwrap_or(&self.black),

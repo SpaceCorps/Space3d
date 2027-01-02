@@ -69,6 +69,7 @@ impl Ctx {
 pub fn run(cli: Cli) -> Result<i32> {
     let ctx = Ctx::from_cli(&cli)?;
     match cli.command {
+        Command::Mesh(a) => commands::mesh::run(&ctx, &a).map(|()| 0),
         Command::Assets(a) => commands::assets::run(&ctx, &a),
         Command::New(a) => commands::new::run(&ctx, &a).map(|()| 0),
         Command::Run(a) => commands::run::run(&ctx, &a),

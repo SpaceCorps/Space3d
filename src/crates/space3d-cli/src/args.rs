@@ -28,6 +28,9 @@ pub struct Cli {
 /// Subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Offline mesh editing, detail baking and transparent model cards.
+    #[command(subcommand)]
+    Mesh(MeshCommand),
     /// Browse and fetch open models and sound effects, audit files and get agent guidance.
     Assets(AssetArgs),
     /// Scaffold a new game project.
@@ -426,6 +429,79 @@ pub(crate) enum AssetCommand {
         /// Print a Blender background script for a static mesh trial instead of instructions.
         #[arg(long)]
         blender_script: bool,
+    },
+}
+
+/// Offline processing of OBJ and glTF meshes.
+#[derive(Debug, Subcommand)]
+pub enum MeshCommand {
+    /// Render a transparent, unlit PNG with four coverage samples per pixel.
+    Card {
+        /// Input model.
+        input: PathBuf,
+        /// Output PNG.
+        output: PathBuf,
+        /// Square texture size.
+        #[arg(long, default_value_t = 512)]
+        size: u32,
+        /// Vector from the origin towards the viewer.
+        #[arg(long,num_args=3,allow_negative_numbers=true,default_values=["0","0","1"])]
+        eye: Vec<f32>,
+    },
+    /// Transfer tangent normals and occlusion from a detailed model to a UV-mapped mesh.
+    Bake {
+        /// Source model.
+        high: PathBuf,
+        /// Target mesh with UV0.
+        low: PathBuf,
+        /// Output tangent normal PNG.
+        normal: PathBuf,
+        /// Output occlusion PNG.
+        occlusion: PathBuf,
+        /// Square texture size.
+        #[arg(long, default_value_t = 512)]
+        size: u32,
+        /// Maximum projection distance on either side.
+        #[arg(long, default_value_t = 0.1)]
+        distance: f32,
+        /// AO ray length.
+        #[arg(long, default_value_t = 0.2)]
+        radius: f32,
+        /// AO rays per texel.
+        #[arg(long, default_value_t = 16)]
+        samples: u32,
+    },
+    /// Rebuild a closed surface from a solid voxel grid.
+    Remesh {
+        /// Closed source model.
+        input: PathBuf,
+        /// Destination OBJ or glTF.
+        output: PathBuf,
+        /// Voxels on the longest axis.
+        #[arg(long, default_value_t = 64)]
+        resolution: u32,
+    },
+    /// Simulate cloth at 60 Hz and export the final drape.
+    ClothBake {
+        /// Garment model.
+        input: PathBuf,
+        /// Destination OBJ or glTF.
+        output: PathBuf,
+        /// Pin zero-based vertices at their initial positions.
+        #[arg(long, value_delimiter = ',')]
+        pin: Vec<u32>,
+        /// JSON array of capsules with start, end and radius, moving over the bake.
+        #[arg(long)]
+        body: Option<PathBuf>,
+        /// Outward-facing mesh collider, initially in garment coordinates.
+        #[arg(long)]
+        surface: Option<PathBuf>,
+        /// Total XYZ translation of the mesh collider during the bake.
+        #[arg(long, num_args = 3, allow_negative_numbers = true, requires = "surface")]
+        move_by: Option<Vec<f32>>,
+        /// Simulation ticks.
+        #[arg(long,default_value_t=120,value_parser=clap::value_parser!(u32).range(1..))]
+        ticks: u32,
     },
 }
 

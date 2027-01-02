@@ -513,7 +513,11 @@ let rt = assets.add_render_target_with(512, 512, RenderTargetDesc::hdr().with_sa
 
 * `RenderTargetDesc::hdr()` stores linear, unclamped radiance (`Rgba16Float` where the device can
   render it): a monitor screen sampled by an emissive material glows through the sampling
-  camera's post. Post on cameras rendering *into* an HDR target is ignored (warned once).
+  camera's post. A camera rendering *into* an HDR target can use fog, SSAO,
+  SSR, lens effects and hardware ray tracing subject to the same depth and device requirements
+  as other HDR cameras. Its result stays linear, with values above one and alpha preserved.
+  Apply exposure, bloom, tonemapping and other display processing on the consuming camera.
+  A display-only post configuration leaves the HDR target on the direct path.
   `render_target_view` returns the float view (egui shows it unclamped).
 * `samples: 4` multisamples the cameras rendering into the target (resolved into it).
 * A render-target camera with post and a transparent clear (a ship preview) keeps alpha: the

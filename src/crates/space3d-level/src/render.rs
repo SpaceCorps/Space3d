@@ -50,11 +50,25 @@ pub mod choices {
     ];
 }
 
+#[derive(Default, Serialize, Deserialize)]
+#[serde(remote = "space3d_render::CharacterShading")]
+enum CharacterRepr {
+    #[default]
+    Standard,
+    Skin,
+    Hair,
+    Eye,
+}
+
 #[derive(Serialize, Deserialize)]
 struct MaterialRepr {
     base_color: [f32; 4],
     metallic: f32,
     roughness: f32,
+    #[serde(default = "half")]
+    reflectance: f32,
+    #[serde(default, with = "CharacterRepr")]
+    character_shading: space3d_render::CharacterShading,
     emissive: [f32; 3],
     #[serde(default)]
     unlit: bool,
@@ -694,6 +708,8 @@ pub(crate) fn register(r: &mut ComponentRegistry) {
                     base_color: m.base_color.to_array(),
                     metallic: m.metallic,
                     roughness: m.roughness,
+                    reflectance: m.reflectance,
+                    character_shading: m.character_shading,
                     emissive: m.emissive.to_array(),
                     unlit: m.unlit,
                     double_sided: m.double_sided,
@@ -711,6 +727,8 @@ pub(crate) fn register(r: &mut ComponentRegistry) {
                     base_color: r.base_color.into(),
                     metallic: r.metallic,
                     roughness: r.roughness,
+                    reflectance: r.reflectance,
+                    character_shading: r.character_shading,
                     emissive: r.emissive.into(),
                     unlit: r.unlit,
                     double_sided: r.double_sided,
@@ -853,5 +871,37 @@ pub(crate) fn register(r: &mut ComponentRegistry) {
     }
     if !r.is_registered::<EnvironmentLight>() {
         r.register_snapshot_only::<EnvironmentLight>(names::ENVIRONMENT_LIGHT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use space3d_core::hecs::World;
+    use space3d_render::CharacterShading;
+    use space3d_scene::{Scene, save_world};
+
+    #[test]
+    fn old_material_defaults_and_character_round_trip() {
+        let old: MaterialRepr = space3d_scene::serde_json::from_str(
+            r#"{"base_color":[1,1,1,1],"metallic":0,"roughness":0.5,"emissive":[0,0,0]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.reflectance, 0.5);
+        assert_eq!(old.character_shading, CharacterShading::Standard);
+        let mut registry = ComponentRegistry::default();
+        register(&mut registry);
+        for mode in [CharacterShading::Skin, CharacterShading::Eye, CharacterShading::Hair] {
+            let mut world = World::new();
+            let mat = Material::default().with_reflectance(0.23).with_character_shading(mode);
+            world.spawn((mat.clone(),));
+            let saved = save_world(&world, &registry).unwrap().to_ron().unwrap();
+            let mut next = World::new();
+            let ids = Scene::from_ron(&saved)
+                .unwrap()
+                .spawn_into(&mut next, &registry)
+                .unwrap();
+            assert_eq!(*next.get::<&Material>(ids[0]).unwrap(), mat);
+        }
     }
 }

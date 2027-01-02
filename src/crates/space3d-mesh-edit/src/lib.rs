@@ -120,3 +120,28 @@ pub(crate) fn position_ids(m: &MeshData) -> Vec<u32> {
     }
     ids
 }
+
+mod cloth;
+pub use cloth::{Cloth, ClothCollider, ClothConfig, ClothSurface};
+
+fn validate_geometry(mesh: &MeshData) -> Result<(), &'static str> {
+    if mesh.indices.is_empty()
+        || !mesh.indices.len().is_multiple_of(3)
+        || mesh.indices.iter().any(|&i| i as usize >= mesh.vertex_count())
+        || mesh
+            .positions
+            .iter()
+            .flatten()
+            .any(|v| !v.is_finite() || v.abs() > 1e12)
+    {
+        return Err("expected finite indexed triangles");
+    }
+    Ok(())
+}
+mod bake;
+mod projection;
+pub use bake::{BakeSettings, BakedDetail, bake_detail};
+mod card;
+pub use card::{CardSample, render_card, render_card_with};
+mod voxel;
+pub use voxel::voxel_remesh;

@@ -1,12 +1,15 @@
 //! Mesh operations and snapshot-based undo for indexed triangle meshes.
 
+mod card;
+pub use card::render_model_card;
 use space3d_core::MeshData;
 pub use space3d_mesh_edit::{
-    Aabb, BoundingSphere, WeldOptions, append, bounding_box, bounding_sphere, center_on_origin,
-    compute_mikktspace_tangents, compute_tangents, decimate_to_grid, decimate_vertex_clustering, extrude_faces,
-    fill_vertex_colors, flip_normals, flip_winding, merge, normalize_uvs, paint_vertex_colors,
-    recalculate_flat_normals, recalculate_smooth_normals, remove_degenerate_triangles, remove_unused_vertices, rotate,
-    rotate_around, scale, subdivide, to_gltf, to_obj, transform, translate, uv_box_projection, uv_planar_projection,
+    Aabb, BakeSettings, BakedDetail, BoundingSphere, CardSample, Cloth, ClothCollider, ClothConfig, ClothSurface,
+    WeldOptions, append, bake_detail, bounding_box, bounding_sphere, center_on_origin, compute_mikktspace_tangents,
+    compute_tangents, decimate_to_grid, decimate_vertex_clustering, extrude_faces, fill_vertex_colors, flip_normals,
+    flip_winding, merge, normalize_uvs, paint_vertex_colors, recalculate_flat_normals, recalculate_smooth_normals,
+    remove_degenerate_triangles, remove_unused_vertices, render_card, render_card_with, rotate, rotate_around, scale,
+    subdivide, to_gltf, to_obj, transform, translate, uv_box_projection, uv_planar_projection, voxel_remesh,
     weld_vertices,
 };
 

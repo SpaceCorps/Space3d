@@ -63,6 +63,7 @@ struct MaterialParams {
     maps: vec4<f32>,        // x: normal scale, y: occlusion strength, z: alpha cutoff, w: coat roughness
     flags: vec4<u32>,       // x: S3D_MAP_* | S3D_ORM_PACKED | S3D_UV_TRANSFORM | S3D_FIXUP_*,
                             // y: maps sampled with the second UV set (S3D_MAP_* bits)
+                            // z: vertex coat bit, then character mode. w: bits of reflectance - 0.5.
     uv_row0: vec4<f32>,     // KHR_texture_transform: uv' = (dot(row0, uv1), dot(row1, uv1))
     uv_row1: vec4<f32>,
 }
@@ -210,10 +211,16 @@ var<private> s3d_ms_energy: vec3<f32> = vec3<f32>(1.0);
 // Shared by the forward and traced-sun passes. Only an opaque material
 // can repurpose vertex alpha. Base texture and material alpha stay intact.
 var<private> s3d_coat: f32;
+var<private> s3d_strand: vec3<f32>;
+
+fn s3d_dielectric() -> vec3<f32> {
+    let r = 0.5 + bitcast<f32>(material.flags.w);
+    return vec3<f32>(0.16 * r * r);
+}
 
 fn s3d_surface_color(vertex: vec4<f32>, texel: vec4<f32>) -> vec4<f32> {
     s3d_coat = material.params.w;
-    if (material.flags.z != 0u) {
+    if ((material.flags.z & 1u) != 0u) {
         s3d_coat *= saturate(vertex.a);
         return material.base_color * vec4<f32>(vertex.rgb, 1.0) * texel;
     }
@@ -234,7 +241,7 @@ fn brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f3
     let vdh = max(dot(v, h), 0.0);
     let r = clamp(roughness, 0.02, 1.0);
     let shininess = exp2(12.0 * (1.0 - r) + 1.0);
-    let f0 = mix(vec3<f32>(0.04), base, metallic);
+    let f0 = mix(s3d_dielectric(), base, metallic);
     let f = fresnel_schlick(f0, vdh);
     let spec = f * pow(ndh, shininess) * (shininess + 8.0) / 8.0;
     let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
@@ -244,7 +251,7 @@ fn brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f3
 // `ShadingModel::Standard`: GGX distribution, height-correlated Smith visibility, Schlick
 // Fresnel, Lambert diffuse. Scaled by π like `brdf`, whose lights are "a white Lambert surface
 // facing the light reflects the light's color".
-fn s3d_ggx(energy: vec3<f32>, base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
+fn s3d_ggx(dielectric: vec3<f32>, energy: vec3<f32>, base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
     let ndl = max(dot(n, l), 0.0);
     if (ndl <= 0.0) {
         return vec3<f32>(0.0);
@@ -258,7 +265,7 @@ fn s3d_ggx(energy: vec3<f32>, base: vec3<f32>, metallic: f32, roughness: f32, n:
     let dd = ndh * ndh * (a2 - 1.0) + 1.0;
     let d = a2 / (S3D_PI * dd * dd);
     let vis = 0.5 / (ndl * sqrt(ndv * ndv * (1.0 - a2) + a2) + ndv * sqrt(ndl * ndl * (1.0 - a2) + a2));
-    let f0 = mix(vec3<f32>(0.04), base, metallic);
+    let f0 = mix(dielectric, base, metallic);
     let f = fresnel_schlick(f0, vdh);
     let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
     return (kd * base + S3D_PI * d * vis * f * energy) * ndl;
@@ -267,9 +274,26 @@ fn s3d_ggx(energy: vec3<f32>, base: vec3<f32>, metallic: f32, roughness: f32, n:
 fn s3d_brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
     var substrate: vec3<f32>;
     if (S3D_SHADING_STANDARD) {
-        substrate = s3d_ggx(s3d_ms_energy, base, metallic, roughness, n, v, l);
+        substrate = s3d_ggx(s3d_dielectric(), s3d_ms_energy, base, metallic, roughness, n, v, l);
     } else {
         substrate = brdf(base, metallic, roughness, n, v, l);
+    }
+    let character = material.flags.z >> 1u;
+    let nl = dot(n, l);
+    if (character == 1u) {
+        // Wrap red farther around the terminator than green and blue.
+        let wrap = vec3<f32>(0.45, 0.22, 0.12);
+        let diffuse = max((vec3<f32>(nl) + wrap) / (1.0 + wrap), vec3<f32>(0.0));
+        substrate += (diffuse - max(nl, 0.0)) * base * (1.0 - metallic);
+    } else if (character == 2u && nl > 0.0 && dot(s3d_strand, s3d_strand) > 1e-8) {
+        // Kajiya-Kay lobe along the strands, with a slight cuticle tilt.
+        let strand = normalize(normalize(s3d_strand) + 0.08 * n);
+        let th = dot(strand, normalize(l + v));
+        let sheen = pow(saturate(1.0 - th * th), mix(80.0, 5.0, saturate(roughness)));
+        substrate += mix(vec3<f32>(0.18), base, 0.3) * sheen * nl;
+    } else if (character == 3u && nl > 0.0) {
+        let cornea = s3d_ggx(vec3<f32>(0.025), vec3<f32>(1.0), vec3<f32>(0.0), 0.0, 0.12, n, v, l);
+        substrate = substrate * 0.975 + cornea;
     }
     let coat = s3d_coat;
     if (coat <= 0.0 || dot(n, l) <= 0.0) {
@@ -279,7 +303,7 @@ fn s3d_brdf(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: vec
     // by the fraction reflected at the air/coating interface (IOR 1.5).
     let h = normalize(l + v);
     let f = fresnel_schlick(vec3<f32>(0.04), saturate(dot(h, v))).x;
-    let gloss = s3d_ggx(vec3<f32>(1.0), vec3<f32>(0.0), 0.0, material.maps.w, n, v, l);
+    let gloss = s3d_ggx(vec3<f32>(0.04), vec3<f32>(1.0), vec3<f32>(0.0), 0.0, material.maps.w, n, v, l);
     return substrate * (1.0 - coat * f) + coat * gloss;
 }
 
@@ -300,7 +324,7 @@ fn s3d_ibl(baked: bool, base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<
         r * view.env_params.z,
     ).rgb;
     let irradiance = textureSampleLevel(s3d_env_irradiance, s3d_env_sampler, view.env_rotation * n, 0.0).rgb;
-    let f0 = mix(vec3<f32>(0.04), base, metallic);
+    let f0 = mix(s3d_dielectric(), base, metallic);
     let fr = max(vec3<f32>(1.0 - r), f0) - f0;
     let ks = f0 + fr * pow(1.0 - ndv, 5.0);
     let fss_ess = ks * ab.x + ab.y;
@@ -525,14 +549,17 @@ fn s3d_surface_uvs(in: VsOut, ext_tangent: vec4<f32>) -> mat4x2<f32> {
     return mat4x2<f32>(uv0, uv1, light_uv, height_uv);
 }
 
-@fragment
-fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn s3d_shade(in: VsOut, front: bool, indirect_only: bool) -> vec4<f32> {
     let flags = material.flags.x;
     // The second UV set (UV0 on meshes without one) and the vertex tangent (zero without one).
     let ext_tangent = s3d_frag_tangent(in);
     let uvs = s3d_surface_uvs(in, ext_tangent);
     let uv0 = uvs[0];
     let uv1 = uvs[1];
+    if ((material.flags.z >> 1u) == 2u) {
+        s3d_strand = s3d_tangent_frame(normalize(in.normal), ext_tangent,
+            dpdx(in.world_pos), dpdy(in.world_pos), dpdx(uv0), dpdy(uv0))[1];
+    }
     // Sample unconditionally (uniform control flow); `params.z` blends it in.
     let tex = sample_base(s3d_map_uv(S3D_MAP_BASE, uv0, uv1), in.layer);
     let texel = mix(vec4<f32>(1.0), tex, material.params.z);
@@ -550,6 +577,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
     var rgb: vec3<f32>;
     if (material.emissive.w > 0.5) {
+        if (indirect_only) { return vec4<f32>(0.0); }
         rgb = base.rgb + emissive;
     } else {
         var n = normalize(in.normal);
@@ -603,9 +631,15 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         if (s3d_coat > 0.0) {
             acc *= 1.0 - s3d_coat * fresnel_schlick(vec3<f32>(0.04), saturate(dot(n, v))).x;
         }
+        if (indirect_only) {
+            if (view.env_params.w > 0.5) {
+                acc += s3d_ibl(baked, base.rgb, metallic, roughness, n, v, ao);
+            }
+            return vec4<f32>(acc, 1.0);
+        }
         if (S3D_SHADING_STANDARD) {
             let ab = s3d_env_brdf(clamp(dot(n, v), 1e-4, 1.0), clamp(roughness, 0.045, 1.0));
-            let f0 = mix(vec3<f32>(0.04), base.rgb, metallic);
+            let f0 = mix(s3d_dielectric(), base.rgb, metallic);
             s3d_ms_energy = vec3<f32>(1.0) + f0 * (1.0 / max(ab.x + ab.y, 1e-4) - 1.0);
         }
         // The casting light's shadow (directional light `shadow_info.y`).
@@ -651,6 +685,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     return s3d_output(color, S3D_OUTPUT, view.exposure.x, view.output.y);
 }
 
+@fragment
+fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return s3d_shade(in, front, false);
+}
+
 // SSR G-buffer-lite (`PassKind::GBuffer`, entry `fs_gbuffer`; docs/graphics/post.md, "SSR"):
 // the octahedral world normal (rg), roughness (b) and F0 (a; 0 = no reflection: unlit surfaces)
 // of an opaque surface, drawn depth-tested over the scene depth after the scene pass. The same
@@ -683,6 +722,10 @@ fn s3d_gbuffer_surface(in: VsOut, front: bool) -> GSurface {
     let uvs = s3d_surface_uvs(in, ext_tangent);
     let uv0 = uvs[0];
     let uv1 = uvs[1];
+    if ((material.flags.z >> 1u) == 2u) {
+        s3d_strand = s3d_tangent_frame(normalize(in.normal), ext_tangent,
+            dpdx(in.world_pos), dpdy(in.world_pos), dpdx(uv0), dpdy(uv0))[1];
+    }
     let tex = sample_base(s3d_map_uv(S3D_MAP_BASE, uv0, uv1), in.layer);
     let texel = mix(vec4<f32>(1.0), tex, material.params.z);
     let base = s3d_surface_color(in.color, texel);
@@ -734,8 +777,8 @@ fn s3d_gbuffer_value(s: GSurface) -> vec4<f32> {
     if (!s.valid) {
         return vec4<f32>(0.0);
     }
-    let f0 = mix(vec3<f32>(0.04), s.base, s.metallic);
-    let f0_max = clamp(max(f0.r, max(f0.g, f0.b)), 0.04, 1.0);
+    let f0 = mix(s3d_dielectric(), s.base, s.metallic);
+    let f0_max = clamp(max(f0.r, max(f0.g, f0.b)), 0.0, 1.0);
     return vec4<f32>(s3d_oct_encode(s.n), clamp(s.roughness, 0.0, 1.0), f0_max);
 }
 
@@ -753,8 +796,7 @@ struct GBufferSunOut {
     @location(1) sun: vec4<f32>,
 }
 
-@fragment
-fn fs_gbuffer_sun(in: VsOut, @builtin(front_facing) front: bool) -> GBufferSunOut {
+fn s3d_gbuffer_sun(in: VsOut, front: bool) -> GBufferSunOut {
     let s = s3d_gbuffer_surface(in, front);
     var out: GBufferSunOut;
     out.g = s3d_gbuffer_value(s);
@@ -765,7 +807,7 @@ fn fs_gbuffer_sun(in: VsOut, @builtin(front_facing) front: bool) -> GBufferSunOu
     let v = normalize(view.camera_pos.xyz - in.world_pos);
     if (S3D_SHADING_STANDARD) {
         let ab = s3d_env_brdf(clamp(dot(s.n, v), 1e-4, 1.0), clamp(s.roughness, 0.045, 1.0));
-        let f0 = mix(vec3<f32>(0.04), s.base, s.metallic);
+        let f0 = mix(s3d_dielectric(), s.base, s.metallic);
         s3d_ms_energy = vec3<f32>(1.0) + f0 * (1.0 / max(ab.x + ab.y, 1e-4) - 1.0);
     }
     let casting = S3D_SHADOW_TAPS != 0u && view.shadow_info.x != 0u;
@@ -778,4 +820,35 @@ fn fs_gbuffer_sun(in: VsOut, @builtin(front_facing) front: bool) -> GBufferSunOu
     }
     out.sun = vec4<f32>(s3d_brdf(s.base, s.metallic, s.roughness, s.n, v, l) * light.color.rgb, shadow);
     return out;
+}
+
+
+@fragment
+fn fs_gbuffer_sun(in: VsOut, @builtin(front_facing) front: bool) -> GBufferSunOut {
+    return s3d_gbuffer_sun(in, front);
+}
+
+struct GBufferSunAoOut {
+    @location(0) g: vec4<f32>,
+    @location(1) sun: vec4<f32>,
+    @location(2) indirect: vec4<f32>,
+}
+
+@fragment
+fn fs_gbuffer_sun_ao(in: VsOut, @builtin(front_facing) front: bool) -> GBufferSunAoOut {
+    let light = s3d_gbuffer_sun(in, front);
+    return GBufferSunAoOut(light.g, light.sun, s3d_shade(in, front, true));
+}
+
+// AO subtracts only the occluded fraction of indirect light. The G-buffer surface
+// performs the alpha test before the indirect-only branch of the forward shader.
+struct GBufferAoOut {
+    @location(0) g: vec4<f32>,
+    @location(1) indirect: vec4<f32>,
+}
+
+@fragment
+fn fs_gbuffer_ao(in: VsOut, @builtin(front_facing) front: bool) -> GBufferAoOut {
+    let g = s3d_gbuffer_value(s3d_gbuffer_surface(in, front));
+    return GBufferAoOut(g, s3d_shade(in, front, true));
 }

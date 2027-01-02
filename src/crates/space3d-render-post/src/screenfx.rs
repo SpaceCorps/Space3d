@@ -120,7 +120,7 @@ impl FxPlan {
     }
     /// The camera needs its G-buffer-lite this frame.
     pub fn gbuffer(self) -> bool {
-        self.ssr || self.rt_refl || self.rt_shadow || self.rt_ao
+        self.ssr || self.rt_refl || self.rt_shadow || self.ao
     }
     /// A pass of the plan traces rays.
     pub fn traces(self) -> bool {
@@ -341,6 +341,7 @@ struct GBuffer {
     view: wgpu::TextureView,
     /// The sun target of the ray-traced shadows (`SUN_FORMAT`), created with the first request.
     sun: Option<wgpu::TextureView>,
+    indirect: Option<wgpu::TextureView>,
     last_used: u64,
 }
 
@@ -588,12 +589,13 @@ impl ScreenFx {
         camera: Entity,
         size: (u32, u32),
         sun: bool,
-    ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
+        indirect: bool,
+    ) -> (wgpu::TextureView, Option<wgpu::TextureView>, Option<wgpu::TextureView>) {
         let frame = self.frame;
         let g = self
             .gbuffers
             .get(&camera)
-            .filter(|g| g.size == size && (!sun || g.sun.is_some()));
+            .filter(|g| g.size == size && (!sun || g.sun.is_some()) && (!indirect || g.indirect.is_some()));
         if g.is_none() {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 texture_binding_view_dimension: None,
@@ -610,37 +612,43 @@ impl ScreenFx {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
+            let radiance = |label| {
+                device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
+                        label: Some(label),
+                        size: wgpu::Extent3d {
+                            width: size.0.max(1),
+                            height: size.1.max(1),
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: crate::pipeline::SUN_FORMAT,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    })
+                    .create_view(&Default::default())
+            };
             self.gbuffers.insert(
                 camera,
                 GBuffer {
                     size,
                     view: texture.create_view(&Default::default()),
-                    sun: sun.then(|| {
-                        device
-                            .create_texture(&wgpu::TextureDescriptor {
-                                texture_binding_view_dimension: None,
-                                label: Some("space3d rt sun g-buffer"),
-                                size: wgpu::Extent3d {
-                                    width: size.0.max(1),
-                                    height: size.1.max(1),
-                                    depth_or_array_layers: 1,
-                                },
-                                mip_level_count: 1,
-                                sample_count: 1,
-                                dimension: wgpu::TextureDimension::D2,
-                                format: crate::pipeline::SUN_FORMAT,
-                                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                                view_formats: &[],
-                            })
-                            .create_view(&Default::default())
-                    }),
+                    sun: sun.then(|| radiance("space3d rt sun g-buffer")),
+                    indirect: indirect.then(|| radiance("space3d indirect light")),
                     last_used: frame,
                 },
             );
         }
         let g = self.gbuffers.get_mut(&camera).expect("inserted");
         g.last_used = frame;
-        (g.view.clone(), sun.then(|| g.sun.clone()).flatten())
+        (
+            g.view.clone(),
+            sun.then(|| g.sun.clone()).flatten(),
+            indirect.then(|| g.indirect.clone()).flatten(),
+        )
     }
 
     /// The camera's sun target written this frame, if any.

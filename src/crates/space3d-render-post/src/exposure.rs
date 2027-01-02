@@ -78,7 +78,7 @@ pub(crate) struct GpuExposure {
     pub sampling: [u32; 4],
     /// log2 of the first bin, 1 / log2 range, low and high percentile.
     pub range: [f32; 4],
-    /// Min and max EV, -, -.
+    /// Min and max EV, 1 for half-precision history, -.
     pub adapt: [f32; 4],
     /// Adaptation factor to bright and to dark, snap (1), -. The only per-frame-varying bytes
     /// (with a steady `dt` they do not change either).
@@ -320,7 +320,8 @@ impl Meters {
             state.enabled = true;
         }
         state.last_used = tick;
-        let params = GpuExposure::new(rect, ae, state.snap, dt);
+        let mut params = GpuExposure::new(rect, ae, state.snap, dt);
+        params.adapt[2] = f32::from(format == wgpu::TextureFormat::R16Float);
         let slot = self.slots;
         self.params
             .write_at(slot as usize * self.slot, bytemuck::bytes_of(&params), reallocs);

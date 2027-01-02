@@ -131,6 +131,8 @@ pub struct PostGroupPlan {
     /// Peak of the display the frame is presented on, as a multiple of SDR white (1 in SDR):
     /// what the composite tonemaps to when its target is a float one.
     pub headroom: f32,
+    /// Output scene-linear values to a float render texture without display processing.
+    pub linear_target: bool,
 }
 
 /// What a post group needs this frame.
@@ -827,6 +829,7 @@ mod tests {
             transparent: false,
             passthrough: false,
             distortion: false,
+            linear_target: false,
             headroom: 1.0,
         };
         let mut reallocs = 0;

@@ -394,8 +394,9 @@ impl Renderer {
     ) {
         let camera = self.frame.plan.cameras[view.camera].id;
         let extent = extent(depth);
-        let sun = kind == PassKind::GBufferSun;
-        let (target, sun_target) = {
+        let sun = matches!(kind, PassKind::GBufferSun | PassKind::GBufferSunAo);
+        let indirect = matches!(kind, PassKind::GBufferAo | PassKind::GBufferSunAo);
+        let (target, sun_target, indirect_target) = {
             let Renderer {
                 device,
                 queue,
@@ -410,7 +411,10 @@ impl Renderer {
             if sun {
                 stats.target_bytes += 8 * extent.0 as u64 * extent.1 as u64;
             }
-            fx.gbuffer_targets(device, camera, extent, sun)
+            if indirect {
+                stats.target_bytes += 8 * extent.0 as u64 * extent.1 as u64;
+            }
+            fx.gbuffer_targets(device, camera, extent, sun, indirect)
         };
         let sun_target = sun_target.filter(|_| sun);
         let clear = wgpu::Operations {
@@ -438,17 +442,29 @@ impl Renderer {
                         resolve_target: None,
                         ops: clear,
                     }),
-                    sun_target.as_ref().map(|t| wgpu::RenderPassColorAttachment {
+                    sun_target
+                        .as_ref()
+                        .or(indirect_target.as_ref())
+                        .map(|t| wgpu::RenderPassColorAttachment {
+                            view: t,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: sun_clear,
+                        }),
+                    indirect_target.as_ref().map(|t| wgpu::RenderPassColorAttachment {
                         view: t,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: sun_clear,
+                        ops: clear,
                     }),
-                ][..if sun_target.is_some() { 2 } else { 1 }],
-                // Read-only: tested by hardware, never written.
+                ][..1 + usize::from(sun) + usize::from(indirect)],
+                // GL requires explicit load/store. Pipeline depth writes are disabled.
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth,
-                    depth_ops: None,
+                    depth_ops: (!self.frame_graphics.read_only_depth).then_some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 ..Default::default()

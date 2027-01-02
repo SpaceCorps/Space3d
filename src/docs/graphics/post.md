@@ -1000,9 +1000,12 @@ Samples on the surface's own plane (within `bias` of its tangent) never occlude:
 quantization would otherwise darken flat ground at grazing angles.
 
 * The AO texture is `R8Unorm` at half resolution (`half_res`), pooled; two blur passes.
-* The result multiplies the *finished* HDR colour by `mix(1, ao^power, intensity)`. A forward
-  renderer has no ambient or diffuse-IBL buffer to scale instead, so direct light is darkened in
-  creases as well; keep `intensity` moderate on strongly lit scenes, or lower `radius`.
+* The renderer draws opaque geometry against scene depth to recover the indirect light
+  (ambient, lightmap and environment) into an RGBA16F attachment. The pass shares the
+  G-buffer with SSR and ray tracing. The composite subtracts only the occluded share of
+  that light, leaving direct sunlight, point lights, emission and unlit surfaces alone.
+  The extra targets cost 12 bytes per scene pixel for AO alone. Custom fragment hooks and
+  transparent layers are not decomposed into separate lighting terms.
 * Perspective cameras only (the horizon search assumes `V = normalize(-P)`).
 
 ### SSR

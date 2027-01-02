@@ -8,6 +8,9 @@ pub enum FilterMode {
     Linear,
     /// Pixel-art style.
     Nearest,
+    /// Linear minification, magnification and mip filtering with a maximum anisotropy
+    /// ratio (clamped to 1..=16). Devices lacking anisotropy use linear filtering.
+    Anisotropic(u16),
 }
 
 /// Texture addressing.

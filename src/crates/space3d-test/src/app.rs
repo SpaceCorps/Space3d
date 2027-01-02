@@ -38,6 +38,7 @@ pub struct TestAppBuilder {
     render: RenderMode,
     input: bool,
     render_on_demand: bool,
+    strict_shaders: bool,
 }
 
 impl Default for TestAppBuilder {
@@ -48,6 +49,7 @@ impl Default for TestAppBuilder {
             render: RenderMode::Auto,
             input: true,
             render_on_demand: false,
+            strict_shaders: false,
         }
     }
 }
@@ -90,6 +92,13 @@ impl TestAppBuilder {
     /// sized by the device (the particle budget) matches rendering every tick.
     pub fn render_on_demand(mut self) -> Self {
         self.render_on_demand = true;
+        self
+    }
+
+    /// Panic after a rendered frame if any registered material or grading hook fell back
+    /// because compilation failed. Unused shaders and portability warnings are ignored.
+    pub fn strict_shaders(mut self) -> Self {
+        self.strict_shaders = true;
         self
     }
 
@@ -152,6 +161,7 @@ impl TestAppBuilder {
             gpu,
             renderer_error,
             stashed,
+            strict_shaders: self.strict_shaders,
         }
     }
 }
@@ -222,6 +232,7 @@ pub struct TestApp {
     /// Why there is no renderer (`None` when there is one).
     renderer_error: Option<String>,
     stashed: Option<Renderer>,
+    strict_shaders: bool,
 }
 
 impl Default for TestApp {
@@ -354,10 +365,12 @@ impl TestApp {
             let mut left = step;
             while left > MAX_FRAME_DELTA {
                 self.app.update(MAX_FRAME_DELTA);
+                self.check_shaders();
                 left -= MAX_FRAME_DELTA;
             }
             self.inject_due();
             self.app.update(left);
+            self.check_shaders();
         }
     }
 
@@ -649,7 +662,7 @@ impl TestApp {
     /// loop ([`TestAppBuilder::render_on_demand`]): setup code that sizes things from
     /// `Renderer::size` or reads its capabilities sees the renderer the screenshots use.
     pub fn with_renderer<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
-        if let Some(r) = self.stashed.take() {
+        let result = if let Some(r) = self.stashed.take() {
             self.app.insert_resource(r);
             let out = f(&mut self.app);
             self.stashed = self.app.resources.remove::<Renderer>();
@@ -665,6 +678,30 @@ impl TestApp {
             out
         } else {
             f(&mut self.app)
+        };
+        self.check_shaders();
+        result
+    }
+
+    fn check_shaders(&self) {
+        use space3d_render::{RenderAssets, ShaderHandle};
+        if !self.strict_shaders {
+            return;
+        }
+        let Some(renderer) = self.stashed.as_ref().or_else(|| self.app.resources.get::<Renderer>()) else {
+            return;
+        };
+        let Some(assets) = self.app.resources.get::<RenderAssets>() else {
+            return;
+        };
+        for (raw, entry) in assets.shaders.iter() {
+            let handle = ShaderHandle::from_raw(raw);
+            if let Some(error) = renderer.shader_error(handle) {
+                panic!(
+                    "TestApp shader fallback for '{}' ({handle:?}): {error}",
+                    entry.shader.name
+                );
+            }
         }
     }
 

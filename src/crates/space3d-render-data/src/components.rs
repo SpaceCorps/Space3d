@@ -37,6 +37,21 @@ pub fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
+/// Optional character lighting for opaque and blended surfaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CharacterShading {
+    /// Ordinary surface lighting.
+    #[default]
+    Standard,
+    /// Warm wrapped diffuse at the terminator.
+    Skin,
+    /// Anisotropic sheen along the texture V direction.
+    Hair,
+    /// A wet corneal highlight over the iris.
+    Eye,
+}
+
 /// Surface description. All colors are **linear**; use [`Material::srgb`] for sRGB input.
 ///
 /// Materials are plain values: the renderer interns identical materials, so many entities with
@@ -50,6 +65,10 @@ pub struct Material {
     pub base_color_texture: Option<TextureHandle>,
     /// 0 = dielectric, 1 = metal.
     pub metallic: f32,
+    /// Normalized dielectric reflectance. F0 = 0.16 × reflectance², default 0.5.
+    pub reflectance: f32,
+    /// Additional character lighting. Defaults to ordinary surface lighting.
+    pub character_shading: CharacterShading,
     /// 0 = mirror, 1 = fully rough.
     pub roughness: f32,
     /// Dielectric clear coat weight (0..1). Zero keeps the original shading.
@@ -109,6 +128,8 @@ impl Default for Material {
             base_color: Vec4::ONE,
             base_color_texture: None,
             metallic: 0.0,
+            reflectance: 0.5,
+            character_shading: CharacterShading::Standard,
             clear_coat: 0.0,
             vertex_coat_mask: false,
             coat_roughness: 0.0,
@@ -137,6 +158,18 @@ impl Default for Material {
 }
 
 impl Material {
+    /// Set normalized dielectric reflectance in 0..=1. Does not change metallic F0.
+    pub fn with_reflectance(mut self, reflectance: f32) -> Self {
+        self.reflectance = reflectance;
+        self
+    }
+
+    /// Select built-in character lighting without replacing custom hooks.
+    pub fn with_character_shading(mut self, shading: CharacterShading) -> Self {
+        self.character_shading = shading;
+        self
+    }
+
     /// Lit material with a linear RGBA color.
     pub fn color(base_color: Vec4) -> Self {
         Self {

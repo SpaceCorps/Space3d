@@ -65,3 +65,7 @@ tempfile.workspace = true
 [[bench]]
 name = "texture_ops"
 harness = false
+
+[[example]]
+name = "drape"
+required-features = ["render"]
