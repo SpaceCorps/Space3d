@@ -65,9 +65,10 @@ struct MaterialRepr {
     base_color: [f32; 4],
     metallic: f32,
     roughness: f32,
-    #[serde(default = "half")]
+    // Keep existing scenes byte-stable when the new material controls are unused.
+    #[serde(default = "half", skip_serializing_if = "is_half")]
     reflectance: f32,
-    #[serde(default, with = "CharacterRepr")]
+    #[serde(default, with = "CharacterRepr", skip_serializing_if = "is_standard")]
     character_shading: space3d_render::CharacterShading,
     emissive: [f32; 3],
     #[serde(default)]
@@ -132,6 +133,14 @@ fn degrees(radians: f32) -> f32 {
 
 fn half() -> f32 {
     0.5
+}
+
+fn is_half(value: &f32) -> bool {
+    *value == half()
+}
+
+fn is_standard(mode: &space3d_render::CharacterShading) -> bool {
+    *mode == space3d_render::CharacterShading::Standard
 }
 
 fn one() -> f32 {
@@ -889,6 +898,9 @@ mod tests {
         .unwrap();
         assert_eq!(old.reflectance, 0.5);
         assert_eq!(old.character_shading, CharacterShading::Standard);
+        let saved = space3d_scene::serde_json::to_value(&old).unwrap();
+        assert!(saved.get("reflectance").is_none());
+        assert!(saved.get("character_shading").is_none());
         let mut registry = ComponentRegistry::default();
         register(&mut registry);
         for mode in [CharacterShading::Skin, CharacterShading::Eye, CharacterShading::Hair] {
