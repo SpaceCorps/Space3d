@@ -665,3 +665,51 @@ fn hdr_texture_receives_screen_and_traced_occlusion() {
         assert!(stats(&app).rt_passes > 0 && n > 100);
     }
 }
+
+#[test]
+fn traced_hit_reflectance_updates_without_rebuilding_geometry() {
+    let Some(mut app) = headless_app(W, H) else { return };
+    if !has_rt(&app) {
+        return;
+    }
+    app.insert_resource(AmbientLight {
+        color: Vec3::ZERO,
+        intensity: 0.,
+    });
+    floor(&mut app, Material::color(Vec4::ONE).with_metallic_roughness(1., 0.));
+    // Grazing light reaches the panel without directly lighting the mirror.
+    app.world.spawn((
+        Transform::IDENTITY,
+        DirectionalLight {
+            color: Vec3::ONE,
+            intensity: 1.,
+        },
+    ));
+    let panel = cuboid(
+        &mut app,
+        Material::color(Vec4::W)
+            .with_metallic_roughness(0., 0.65)
+            .with_reflectance(0.),
+        Vec3::new(0., 1.5, -4.),
+        Vec3::new(3., 3., 0.2),
+    );
+    camera(
+        &mut app,
+        plain().with_ray_tracing(RayTracing {
+            enabled: true,
+            ..RayTracing::default().with_reflections(RtReflections::on())
+        }),
+    );
+    let dark = frames(&mut app, 4);
+    app.world.get::<&mut Material>(panel).unwrap().reflectance = 1.;
+    render(&mut app);
+    assert_eq!(stats(&app).rt_tlas_builds, 0);
+    let bright = frames(&mut app, 3);
+    // Only measure the reflection, below the base of the panel.
+    let count = (H * 2 / 3..H)
+        .flat_map(|y| (0..W).map(move |x| (x, y)))
+        .filter(|&(x, y)| bright.get(x, y)[0] > dark.get(x, y)[0].saturating_add(30))
+        .count();
+    eprintln!("{count} reflected pixels brightened");
+    assert!(count > 100, "only {count} reflected pixels brightened");
+}

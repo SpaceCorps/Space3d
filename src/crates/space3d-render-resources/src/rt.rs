@@ -12,7 +12,7 @@
 //!   transform) of every ECS instance, computed while the list is gathered; a static scene
 //!   costs the gather and the hash, no GPU work and no uploads.
 //! * Instance table (`GpuRtInstance`, indexed by the TLAS instance's custom data) and material
-//!   table (`GpuRtMaterial`, deduplicated) are storage buffers rewritten with the TLAS.
+//!   table (`GpuRtMaterial`, deduplicated) are storage buffers. Material values can change independently.
 
 use crate::assets::RenderAssets;
 use crate::components::{Material, Mesh3d, Visibility};
@@ -51,7 +51,8 @@ pub fn rt_material(m: &Material) -> GpuRtMaterial {
         BlendMode::AlphaBlend | BlendMode::Premultiplied | BlendMode::Additive
     );
     GpuRtMaterial {
-        base: m.base_color.to_array(),
+        // Secondary rays use the instance mask for visibility and never sample alpha.
+        base: m.base_color.with_w(m.effective_reflectance()).to_array(),
         emissive: [
             m.emissive.x,
             m.emissive.y,
@@ -145,6 +146,7 @@ pub struct RtScene {
     indices: Option<wgpu::Buffer>,
     list: Vec<RtInstance>,
     materials: Vec<GpuRtMaterial>,
+    uploaded_materials: Vec<GpuRtMaterial>,
     material_ids: FastMap<[u32; 12], u32>,
     gpu_instances: Vec<GpuRtInstance>,
     hash: u64,
@@ -338,7 +340,14 @@ impl RtScene {
         let rebuilt_blas = !builds.is_empty();
         let hash = hash_instances(&self.list, self.materials.len() as u32);
         let need_tlas = changed || rebuilt_blas || hash != self.hash || self.tlas.is_none();
+        // The instance hash tracks table indices. Editing a material in place
+        // can leave every index unchanged, so refresh its buffer independently.
         if !need_tlas {
+            if self.uploaded_materials != self.materials {
+                let (buffer, _) = self.material_buf.as_ref().expect("built TLAS has material table");
+                cx.queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.materials));
+                self.uploaded_materials.clone_from(&self.materials);
+            }
             cx.stats.rt_instances = self.instance_count();
             self.ready = true;
             return true;
@@ -414,6 +423,7 @@ impl RtScene {
             bytemuck::cast_slice(&self.materials),
             "space3d rt materials",
         );
+        self.uploaded_materials.clone_from(&self.materials);
 
         // Build: BLASes first, then the TLAS over them, in one call.
         let sizes: Vec<_> = builds.iter().map(|(_, s, _, _)| s).collect();
@@ -524,6 +534,15 @@ mod tests {
         });
         assert_eq!(additive.params[2], 1.0);
         assert_eq!(rt_material(&Material::default()).params[2], 0.0);
+    }
+
+    #[test]
+    fn traced_materials_distinguish_reflectance_and_match_forward_defaults() {
+        let pack = |r| rt_material(&Material::default().with_reflectance(r));
+        assert_eq!(pack(f32::NAN).base[3], 0.5);
+        assert_eq!(pack(-1.).base[3], 0.);
+        assert_eq!(pack(2.).base[3], 1.);
+        assert_ne!(material_key(&pack(0.25)), material_key(&pack(0.5)));
     }
 
     #[test]

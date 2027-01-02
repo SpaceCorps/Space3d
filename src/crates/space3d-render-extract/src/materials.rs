@@ -384,11 +384,7 @@ fn gpu_material(m: &Material, flags: u32) -> GpuMaterial {
             m.uv1_maps.0 as u32,
             (m.vertex_coat_mask && m.effective_blend() == BlendMode::Opaque) as u32 | (m.character_shading as u32) << 1,
             // Store a signed offset so a zero-filled legacy uniform retains F0 = 0.04.
-            if m.reflectance.is_finite() {
-                (bounded(m.reflectance, 1.0) - 0.5).to_bits()
-            } else {
-                0
-            },
+            (m.effective_reflectance() - 0.5).to_bits(),
         ],
         uv_row0: [t.x_axis.x, t.y_axis.x, t.z_axis.x, bounded(m.parallax_depth, 0.15)],
         uv_row1: [t.x_axis.y, t.y_axis.y, t.z_axis.y, bounded(m.lightmap_gain, 65504.0)],

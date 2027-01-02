@@ -30,9 +30,11 @@ public surface is in `ray-tracing-api.md`; this page says how it works and what 
   acceleration structure has no texture to test, they would be solid quads). Foliage cards
   therefore cast no traced shadow and no AO and are not reflected; the shadow map still shadows
   from them.
-* Tables for hit shading (storage buffers, rewritten with the TLAS): per instance the arena
+* Tables for hit shading (storage buffers): per instance the arena
   placement and a material index, per distinct material the constant base colour, emissive,
-  metallic, roughness, unlit and blended flags. Instance mask 1 opaque, 2 blended (shadow and AO
+  metallic, roughness, reflectance, unlit and blended flags. Changes to values at
+  the same material indices refresh the table without rebuilding the TLAS.
+  Instance mask 1 opaque, 2 blended (shadow and AO
   rays see only opaque).
 * The arena buffers get `BLAS_INPUT | STORAGE` usage only on devices with the feature.
 

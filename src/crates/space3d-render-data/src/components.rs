@@ -164,6 +164,15 @@ impl Material {
         self
     }
 
+    /// Finite, normalized reflectance shared by raster and ray-traced materials.
+    pub fn effective_reflectance(&self) -> f32 {
+        if self.reflectance.is_finite() {
+            self.reflectance.clamp(0., 1.)
+        } else {
+            0.5
+        }
+    }
+
     /// Select built-in character lighting without replacing custom hooks.
     pub fn with_character_shading(mut self, shading: CharacterShading) -> Self {
         self.character_shading = shading;
