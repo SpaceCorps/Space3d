@@ -3,6 +3,22 @@ use crate::{projection::Triangles, recalculate_smooth_normals, validate_geometry
 use glam::Vec3;
 use space3d_core::MeshData;
 
+// The ray query accepts hits on both sides of a shared edge. Use a half-open
+// fill rule in the YZ projection so only one triangle owns the crossing.
+// Evaluate reversed edges with the same products in opposite order.
+fn owns_crossing(mesh: &MeshData, ids: [usize; 3], origin: Vec3, positive: bool) -> bool {
+    let [a, b, c] = ids.map(|i| {
+        let v = Vec3::from(mesh.positions[i]).as_dvec3() - origin.as_dvec3();
+        glam::DVec2::new(v.y, v.z)
+    });
+    let edge = |u: glam::DVec2, v: glam::DVec2| {
+        let (u, v) = if positive { (u, v) } else { (v, u) };
+        let side = u.perp_dot(v);
+        side > 0. || (side == 0. && (u.y < v.y || (u.y == v.y && u.x > v.x)))
+    };
+    edge(a, b) && edge(b, c) && edge(c, a)
+}
+
 /// Remesh the union of closed, consistently wound shells. Resolution (4..=192) is
 /// the voxel count on the longest axis. Thin features below a voxel can disappear.
 /// Produces a new indexed surface with smooth normals. UVs and colours do not transfer.
@@ -29,10 +45,11 @@ pub fn voxel_remesh(mesh: &MeshData, resolution: u32) -> Result<MeshData, &'stat
     for z in 1..nz - 1 {
         for y in 1..ny - 1 {
             crossings.clear();
-            // Tiny offsets keep coplanar face diagonals from double-counting crossings.
-            let p = origin + Vec3::new(0., y as f32 + 0.0013, z as f32 + 0.0027) * step;
+            let p = origin + Vec3::new(0., y as f32, z as f32) * step;
             tree.hits(p, Vec3::X, 0., nx as f32 * step, |h| {
-                crossings.push((h.distance, h.normal.x.signum() as i32));
+                if owns_crossing(mesh, h.ids, p, h.normal.x > 0.) {
+                    crossings.push((h.distance, h.normal.x.signum() as i32));
+                }
                 true
             });
             crossings.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));

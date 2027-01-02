@@ -119,3 +119,14 @@ fn thin_moving_surface_cannot_pass_through_the_garment() {
         assert!((p[1] - 1.003).abs() < 0.0001);
     }
 }
+
+#[test]
+fn shared_edges_do_not_extend_voxel_fill_past_a_closed_box() {
+    // At this offset tiny ray perturbations round away. A ray through the
+    // diagonal of just one face still has exactly one entry and one exit.
+    let mut m = MeshData::cube(1.);
+    translate(&mut m, Vec3::new(0., 4096., 4096.));
+    let result = voxel_remesh(&m, 32).unwrap();
+    let (lo, hi) = result.aabb();
+    assert_eq!((lo.x, hi.x), (-0.5, 0.5));
+}
