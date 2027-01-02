@@ -33,17 +33,20 @@ if ($parts.Count -ne 2 -or $parts[0] -notmatch '^[0-9a-fA-F]{64}$' -or
 Only after the checksum matches, extract the archive to a fresh folder. Find the extracted `space3d.exe` and check its Authenticode signature (substitute its actual path):
 
 ```powershell
-$sig = Get-AuthenticodeSignature -LiteralPath 'C:\path\to\extracted\space3d.exe'
+$exe = (Resolve-Path -LiteralPath 'C:\path\to\extracted\space3d.exe').Path
+$sig = Get-AuthenticodeSignature -LiteralPath $exe
 if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate -or
     $sig.SignerCertificate.GetNameInfo(
         [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false
     ) -cne 'SpaceCorps Technology AB' -or $null -eq $sig.TimeStamperCertificate) {
-    throw 'Expected valid, timestamped SpaceCorps Technology AB signature'
+    throw 'Expected valid SpaceCorps Technology AB signature and timestamp certificate'
 }
 $sig.SignerCertificate.Subject
+& $exe --version
+& $exe doctor
 ```
 
-Proceed only with a **Valid** signature, publisher **SpaceCorps Technology AB**, and a timestamp certificate present. If any check fails, stop. Add the directory containing the verified executable to your PATH, then run `space3d --version` and `space3d doctor`.
+Proceed only with a native **Valid** Authenticode status, publisher **SpaceCorps Technology AB**, and a timestamper certificate present; this is not a separate timestamp-chain verification. If any check fails, stop. The commands above invoke the exact verified executable, not an earlier copy on PATH. Only then add its containing directory to your PATH.
 
 The current Windows convenience installer (`install.ps1`) still selects the original unsigned archive and its original checksum list. It does not install the signed release, so use the manual signed path above instead.
 
