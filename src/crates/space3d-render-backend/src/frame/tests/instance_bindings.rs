@@ -138,3 +138,95 @@ fn measure_runs(step: Option<usize>) {
         app.insert_resource(renderer);
     }
 }
+
+// A small matrix batch can use the uploaded range directly only while all
+// its instances are visible. Recheck on every frame, including after repacking.
+#[test]
+fn tiny_matrix_batches_preserve_ranges_and_mixed_visibility() {
+    use crate::{BufferUsage, Camera3d, InstanceBuffer, InstanceRange, InstanceTransform, InstancedMesh, Mesh3d};
+    use space3d_core::{MeshData, Transform};
+
+    let Some(mut app) = headless_app(192, 128) else { return };
+    let best = app.resources.expect::<Renderer>().capabilities().best_draw_path;
+    let mesh = app
+        .resources
+        .expect_mut::<RenderAssets>()
+        .add_mesh(MeshData::cube(0.45));
+    let white = Material::unlit(Vec4::ONE);
+    let at = |x| InstanceTransform::from_mat4(Mat4::from_translation(Vec3::new(x, -0.6, -6.0)));
+    let instances = app
+        .resources
+        .expect_mut::<InstanceBuffers>()
+        .insert(InstanceBuffer::from_vec(
+            vec![at(0.0), at(-1.0), at(1.0), at(0.5)],
+            BufferUsage::Stream,
+        ));
+    app.world.spawn((
+        InstancedMesh {
+            mesh,
+            material: Material::unlit(Vec4::new(0.1, 0.8, 0.3, 1.0)),
+            instances,
+        },
+        InstanceRange { first: 1, count: 2 },
+    ));
+    app.world.spawn((Transform::default(), Camera3d::default()));
+    let mut previous_offset = None;
+    for (count, x, y, expected) in [
+        (2, -1.0, 1.0, Some(2)),
+        (1, 200.0, 1.0, None),
+        (1, 200.0, 199.0, Some(0)),
+        (1, 1.4, -1.4, Some(2)),
+    ] {
+        for i in 0..count {
+            app.world.spawn((
+                Transform::from_xyz(i as f32 * 0.7 - 0.8, 0.6, -6.0),
+                Mesh3d(mesh),
+                white.clone(),
+            ));
+        }
+        let buffers = app.resources.expect_mut::<InstanceBuffers>();
+        let stream = buffers.get_mut::<InstanceTransform>(instances).unwrap();
+        stream.set(1, at(x));
+        stream.set(2, at(y));
+        set_path(&mut app, DrawPath::CpuDirect);
+        let reference = crate::render_to_image(&mut app).expect("direct");
+        assert!(
+            reference
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p != &reference.pixels[..4])
+        );
+        for path in paths_up_to(best).filter(|p| *p >= DrawPath::GpuMultiDraw) {
+            set_path(&mut app, path);
+            let image = crate::render_to_image(&mut app).expect("GPU culling");
+            assert!(reference.pixels == image.pixels, "{path:?} {x} {y}");
+            let r = app.resources.expect::<Renderer>();
+            assert_eq!(r.gpu_error_count(), 0);
+            let f = &r.frame;
+            let offset = f.scene.explicit[instances.index() as usize]
+                .as_ref()
+                .unwrap()
+                .stream_offset
+                .unwrap();
+            if path == best {
+                assert_ne!(previous_offset, Some(offset));
+                previous_offset = Some(offset);
+            }
+            if let Some(visible) = expected {
+                assert_eq!(f.draws.len(), if visible == 0 { 1 } else { 2 });
+                if visible > 0 {
+                    assert!(f.draws.iter().any(|d| d.vb == VertexSource::Ecs
+                        && matches!(d.kind, DrawKind::Direct { first, instances: 2 } if first == offset / 64 + 1)));
+                }
+                if count == 2 {
+                    assert!(f.jobs.is_empty());
+                    assert_eq!(binding_changes(r), 1);
+                }
+            } else {
+                assert!(f.jobs.iter().any(|(_, j)| j.count == 2));
+            }
+        }
+    }
+}
