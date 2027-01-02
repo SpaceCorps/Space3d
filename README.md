@@ -10,7 +10,7 @@ Build a scene in the editor, render it with **wgpu**, and test gameplay one tick
 
 **[Try the 3D editor](https://space3d.dev/play/editor/)** · [Play the examples](https://space3d.dev/examples.html) · [Quickstart](#quickstart) · [Engine tools](#engine-tools) · [Documentation](https://space3d.dev/docs/) · [CLI reference](https://space3d.dev/cli/)
 
-[![Eleven survivors fire from behind a barricade as a horde of zombies advances across a suspension bridge](src/site/public/video/bridge-defense.webp)](https://space3d.dev/video/bridge-defense.mp4)
+[![Survivors fire from behind a barricade as a horde of zombies advances across a suspension bridge](docs/bridge.gif)](https://space3d.dev/video/bridge-defense.mp4)
 
 **[Watch the bridge defense with sound](https://space3d.dev/video/bridge-defense.mp4)** (20 seconds) · A scripted scene rendered in Space3d with 10,000 zombies.
 
