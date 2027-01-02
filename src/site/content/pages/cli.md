@@ -9,13 +9,54 @@ path: cli
 
 ## Install
 
-[Download the CLI for your platform](/downloads/) or see the [GitHub release](https://github.com/SpaceCorps/Space3d/releases/latest) for all builds and SHA-256 checksums. The install scripts download the latest one, check the checksum and put `space3d` on your PATH:
+[Download the CLI for your platform](/downloads/) or see the [GitHub release](https://github.com/SpaceCorps/Space3d/releases/latest) for all builds and SHA-256 checksums.
+
+### Windows: prefer the signed release
+
+Use the signed ZIP and its matching checksum from the same official release. For [Space3D v0.5.0](https://github.com/SpaceCorps/Space3d/releases/tag/v0.5.0), choose the matching architecture:
+
+- Windows x64: [signed ZIP](https://github.com/SpaceCorps/Space3d/releases/download/v0.5.0/space3d-v0.5.0-x86_64-pc-windows-msvc-signed.zip) and [SHA-256](https://github.com/SpaceCorps/Space3d/releases/download/v0.5.0/space3d-v0.5.0-x86_64-pc-windows-msvc-signed.zip.sha256).
+- Windows ARM64: [signed ZIP](https://github.com/SpaceCorps/Space3d/releases/download/v0.5.0/space3d-v0.5.0-aarch64-pc-windows-msvc-signed.zip) and [SHA-256](https://github.com/SpaceCorps/Space3d/releases/download/v0.5.0/space3d-v0.5.0-aarch64-pc-windows-msvc-signed.zip.sha256).
+
+Save the archive and its checksum in a new folder. In PowerShell, use the actual filename for your architecture:
+
+```powershell
+$zip = 'space3d-v0.5.0-x86_64-pc-windows-msvc-signed.zip'
+$parts = (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+', 2
+if ($parts.Count -ne 2 -or $parts[0] -notmatch '^[0-9a-fA-F]{64}$' -or
+    $parts[1].TrimStart('*') -cne $zip -or
+    (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $parts[0]) {
+    throw 'Archive checksum or filename mismatch'
+}
+```
+
+Only after the checksum matches, extract the archive to a fresh folder. Find the extracted `space3d.exe` and check its Authenticode signature (substitute its actual path):
+
+```powershell
+$exe = (Resolve-Path -LiteralPath 'C:\path\to\extracted\space3d.exe').Path
+$sig = Get-AuthenticodeSignature -LiteralPath $exe
+if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate -or
+    $sig.SignerCertificate.GetNameInfo(
+        [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false
+    ) -cne 'SpaceCorps Technology AB' -or $null -eq $sig.TimeStamperCertificate) {
+    throw 'Expected valid SpaceCorps Technology AB signature and timestamp certificate'
+}
+$sig.SignerCertificate.Subject
+& $exe --version
+& $exe doctor
+```
+
+Proceed only with a native **Valid** Authenticode status, publisher **SpaceCorps Technology AB**, and a timestamper certificate present; this is not a separate timestamp-chain verification. If any check fails, stop. The commands above invoke the exact verified executable, not an earlier copy on PATH. Only then add its containing directory to your PATH.
+
+The current Windows convenience installer (`install.ps1`) still selects the original unsigned archive and its original checksum list. It does not install the signed release, so use the manual signed path above instead.
+
+### macOS / Linux
+
+The shell installer downloads the latest CLI, checks its checksum and adds it to your PATH:
 
 ```sh
 # macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.sh | sh
-# Windows (PowerShell)
-irm https://raw.githubusercontent.com/SpaceCorps/Space3d/main/install.ps1 | iex
 space3d --version
 space3d doctor
 ```
