@@ -2320,6 +2320,15 @@ impl Tessellator {
     /// * `text_shape`: the text to tessellate.
     /// * `out`: triangles are appended to this.
     pub fn tessellate_text(&mut self, text_shape: &TextShape, out: &mut Mesh) {
+        self.tessellate_label(text_shape, out, &mut &[][..]);
+    }
+
+    fn tessellate_label(
+        &mut self,
+        text_shape: &TextShape,
+        out: &mut Mesh,
+        pending: &mut &[ClippedShape],
+    ) {
         let TextShape {
             pos: galley_pos,
             galley,
@@ -2350,11 +2359,16 @@ impl Tessellator {
 
         // The contents of the galley are already snapped to pixel coordinates,
         // but we need to make sure the galley ends up on the start of a physical pixel:
-        let galley_pos = if self.options.round_text_to_pixels {
-            galley_pos.round_to_pixels(self.pixels_per_point)
-        } else {
-            *galley_pos
+        let round = self.options.round_text_to_pixels;
+        let scale = self.pixels_per_point;
+        let origin = |pos: Pos2| {
+            if round {
+                pos.round_to_pixels(scale)
+            } else {
+                pos
+            }
         };
+        let galley_pos = origin(*galley_pos);
 
         let uv_normalizer = vec2(
             1.0 / self.font_tex_size[0] as f32,
@@ -2368,7 +2382,8 @@ impl Tessellator {
                 continue;
             }
 
-            let final_row_pos = galley_pos + rotator * row.pos.to_vec2();
+            let row_offset = rotator * row.pos.to_vec2();
+            let final_row_pos = galley_pos + row_offset;
 
             let mut row_rect = row.visuals.mesh_bounds;
             if *angle != 0.0 {
@@ -2427,16 +2442,48 @@ impl Tessellator {
                     debug_assert!(color != Color32::PLACEHOLDER);
                     color
                 };
-                let vertex = |v: &Vertex, color| Vertex {
-                    pos: final_row_pos + v.pos.to_vec2(),
+                let vertex = |pos: Pos2, v: &Vertex, color| Vertex {
+                    pos: pos + v.pos.to_vec2(),
                     uv: (v.uv.to_vec2() * uv_normalizer).to_pos2(),
                     color,
                 };
                 let vertices = &row.visuals.mesh.vertices;
                 if let Some(color) = *override_text_color {
                     let color = fade(color);
-                    out.vertices
-                        .extend(vertices.iter().map(|v| vertex(v, color)));
+                    let paint = |out: &mut Mesh, pos| {
+                        out.vertices
+                            .extend(vertices.iter().map(|v| vertex(pos, v, color)));
+                    };
+                    paint(out, final_row_pos);
+
+                    // Space3d: a reserved run has a common clip and single-row
+                    // galleys. Reuse this row's glyph checks and faded ink for
+                    // consecutive outline copies. Round and clip each separately.
+                    while let Some((next, rest)) = pending.split_first() {
+                        let Shape::Text(copy) = &next.shape else {
+                            break;
+                        };
+                        if !alloc::sync::Arc::ptr_eq(galley, &copy.galley)
+                            || copy.override_text_color != *override_text_color
+                            || copy.opacity_factor != *opacity_factor
+                            || copy.angle.to_bits() != angle.to_bits()
+                            || copy.underline != Stroke::NONE
+                            || next.transform_after_tessellation != TSTransform::IDENTITY
+                            || galley.pixels_per_point != self.pixels_per_point
+                        {
+                            break;
+                        }
+                        *pending = rest;
+                        let pos = origin(copy.pos) + row_offset;
+                        if self.options.coarse_tessellation_culling
+                            && !self.clip_rect.intersects(row.visuals.mesh_bounds.translate(pos.to_vec2()))
+                        {
+                            continue;
+                        }
+                        let base = out.vertices.len() as u32;
+                        out.indices.extend(row.visuals.mesh.indices.iter().map(|i| i + base));
+                        paint(out, pos);
+                    }
                 } else {
                     let mut last = None;
                     let mut ink = Color32::TRANSPARENT;
@@ -2449,7 +2496,7 @@ impl Tessellator {
                                 v.color
                             });
                         }
-                        vertex(v, ink)
+                        vertex(final_row_pos, v, ink)
                     }));
                 }
                 continue;
@@ -2648,8 +2695,8 @@ impl Tessellator {
                     // through the general dispatcher. Keep per-row culling, and let
                     // the dispatcher handle transforms and debug rectangles.
                     if reserved >= 16 && !self.options.debug_paint_text_rects {
-                        let mut drawn = 0;
-                        for next in &shapes.as_slice()[..reserved] {
+                        let mut pending = &shapes.as_slice()[..reserved];
+                        while let Some((next, rest)) = pending.split_first() {
                             let Shape::Text(label) = &next.shape else {
                                 break;
                             };
@@ -2657,9 +2704,10 @@ impl Tessellator {
                                 break;
                             }
                             self.clip_rect = *clip_rect;
-                            self.tessellate_text(label, mesh);
-                            drawn += 1;
+                            pending = rest;
+                            self.tessellate_label(label, mesh, &mut pending);
                         }
+                        let drawn = reserved - pending.len();
                         if drawn > 0 {
                             shapes.nth(drawn - 1);
                             reserved -= drawn;

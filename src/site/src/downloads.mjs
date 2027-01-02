@@ -189,7 +189,7 @@ export function downloads({ tag, names }, device) {
   <section id="rust"><h2>Native Rust</h2>
     ${
       runtime
-        ? `<p>Get the optimized engine and Rust SDK together. <a href="/blog/first-runtime-game/">Build your first game ↗</a> · <a href="/blog/space3d-unified-runtime/">How the runtime works ↗</a> · <a href="/blog/first-runtime-game/#enable-dlss-super-resolution-in-a-native-rust-game">Enable DLSS ↗</a></p>
+        ? `<p>Get the optimized engine and Rust SDK together. <a href="${notes}">Release and getting started ↗</a> · <a href="/blog/first-runtime-game/">0.4.0 worked example ↗</a> · <a href="/blog/space3d-unified-runtime/">How the runtime works ↗</a> · <a href="/blog/first-runtime-game/#enable-dlss-super-resolution-in-a-native-rust-game">Enable DLSS ↗</a></p>
     ${runtime}`
         : ""
     }

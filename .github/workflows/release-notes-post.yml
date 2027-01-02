@@ -24,17 +24,83 @@ jobs:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v5
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, ref: main }
       - name: Draft the post
         run: |
           set -euo pipefail
-          prev=$(git tag --sort=-creatordate | grep -vx "$TAG" | head -1 || true)
-          date=$(date -u +%F)
-          slug="release-$(echo "$TAG" | tr -c 'a-zA-Z0-9\n' '-' | tr '[:upper:]' '[:lower:]' | sed 's/-*$//')"
+          stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          [[ "$TAG" =~ $stable && ${#TAG} -le 64 ]] || { echo "Expected a stable version tag" >&2; exit 1; }
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          remote_refs=$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          remote_commit=$(awk -v plain="refs/tags/$TAG" -v peeled="refs/tags/$TAG^{}" '$2 == plain { t=$1 } $2 == peeled { p=$1 } END { print p ? p : t }' <<< "$remote_refs")
+          [[ "$remote_commit" == "$commit" ]] || { echo "Release tag differs from fetched commit" >&2; exit 1; }
+          release=$(gh release view "$TAG" --json tagName,isDraft,isPrerelease,publishedAt,body)
+          jq -e --arg tag "$TAG" '
+            .tagName == $tag and .isDraft == false and .isPrerelease == false
+            and (.publishedAt | type == "string" and length > 0)
+            and (.body | type == "string" and test("\\S"))
+          ' <<< "$release" >/dev/null || { echo "Expected a published stable release with notes" >&2; exit 1; }
+          date=$(jq -er '.publishedAt as $p | ($p | fromdateiso8601) as $t |
+            select(($t | strftime("%Y-%m-%dT%H:%M:%SZ")) == $p) | $t | strftime("%Y-%m-%d")' <<< "$release")
+          [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "Invalid publication date" >&2; exit 1; }
+          notes=$(jq -er .body <<< "$release")
+          # Highest lower stable tag reachable from the released commit. Exclude
+          # same-commit aliases, unrelated branches, and newer/historical tags.
+          prev=""
+          prev_commit=""
+          candidates=$(git tag --merged "$commit" --sort=-version:refname)
+          while IFS= read -r candidate; do
+            [[ "$candidate" =~ $stable && "$candidate" != "$TAG" ]] || continue
+            [[ "$(printf '%s\n' "$candidate" "$TAG" | sort -V | head -1)" == "$candidate" ]] || continue
+            candidate_commit=$(git rev-parse --verify "refs/tags/$candidate^{commit}")
+            [[ "$candidate_commit" != "$commit" ]] || continue
+            prev="$candidate"
+            prev_commit="$candidate_commit"
+            break
+          done <<< "$candidates"
+          slug="release-${TAG//./-}"
           file="src/site/content/blog/${date}-${slug}.md"
-          notes=$(gh release view "$TAG" --json body --jq .body 2>/dev/null || echo "")
-          if [ -n "$prev" ]; then range="$prev..$TAG"; else range="$TAG"; fi
-          prs=$(git log "$range" --merges --format='%s' | grep -oE '#[0-9]+' | tr -d '#' | sort -un || true)
+          if compgen -G "src/site/content/blog/*-${slug}.md" >/dev/null; then
+            echo "Release post already exists; edit it instead" >&2; exit 1
+          fi
+          if [ -n "$prev_commit" ]; then range="$prev_commit..$commit"; else range="$commit"; fi
+          # Verified candidates from first-parent normal merge and exact squash subjects.
+          # Limit work before making API calls. This is a review aid, not a complete list.
+          subjects=$(git log --first-parent --max-count=10001 --format='%H%x09%s' "$range")
+          normal='^Merge pull request #([1-9][0-9]{0,8}) from '
+          squash=' \(#([1-9][0-9]{0,8})\)$'
+          rows=()
+          scanned=0
+          while IFS=$'\t' read -r sha subject; do
+            [[ -n "$sha" ]] || continue
+            ((++scanned))
+            ((scanned <= 10000)) || { echo 'Release range exceeds review budget' >&2; exit 1; }
+            if [[ "$subject" =~ $normal || "$subject" =~ $squash ]]; then
+              rows+=("$sha ${BASH_REMATCH[1]}")
+              ((${#rows[@]} <= 256)) || { echo 'Release PR candidates exceed review budget' >&2; exit 1; }
+            fi
+          done <<< "$subjects"
+          declare -A verified_numbers=()
+          verified_prs=()
+          unmatched=0
+          for row in "${rows[@]}"; do
+            read -r sha n <<< "$row"
+            [[ -z "${verified_numbers[$n]+yes}" ]] || continue
+            if metadata=$(gh pr view "$n" --json number,title,baseRefName,mergedAt,mergeCommit 2>/dev/null) &&
+                jq -e --arg sha "$sha" --argjson n "$n" '
+                  .number == $n and .baseRefName == "main"
+                  and (.mergedAt | type == "string" and length > 0)
+                  and .mergeCommit.oid == $sha
+                  and (.title | type == "string" and length > 0)
+                ' <<< "$metadata" >/dev/null; then
+              t=$(jq -er .title <<< "$metadata")
+              printf -v line -- '- [#%s](https://github.com/%s/pull/%s): %s' "$n" "$GITHUB_REPOSITORY" "$n" "$t"
+              verified_prs+=("$line")
+              verified_numbers[$n]=1
+            else
+              ((++unmatched))
+            fi
+          done
           {
             echo "---"
             echo "title: Space3d $TAG release notes"
@@ -46,16 +112,17 @@ jobs:
             echo "<!-- DRAFT generated from the release notes and merged pull requests. Edit, verify every claim, then merge. -->"
             echo "Space3d $TAG is out: [release on GitHub](https://github.com/${{ github.repository }}/releases/tag/$TAG)."
             echo
+            echo "<!-- Released commit: $commit; prior reachable stable tag: ${prev:-none}. -->"
             echo "## Release notes"
             echo
-            echo "${notes:-No release notes were written for this tag.}"
+            printf '%s\n' "$notes"
             echo
-            echo "## Merged pull requests"
+            echo "<!-- REVIEW: Add a real screenshot from the exact released build with capture provenance, or document why this release has no visual change. Never imply earlier/demo images are new release evidence. -->"
+            echo "## Verified pull request references"
+            echo "This is a verified candidate subset, not a complete list of all changes."
             echo
-            for n in $prs; do
-              t=$(gh pr view "$n" --json title --jq .title 2>/dev/null || echo "")
-              [ -n "$t" ] && echo "- [#$n](https://github.com/${{ github.repository }}/pull/$n): $t"
-            done
+            for line in "${verified_prs[@]}"; do printf '%s\n' "$line"; done
+            echo "<!-- Unmatched candidate references: $unmatched. Review missing associations and official release notes. -->"
             echo
             echo "## Upgrading"
             echo
@@ -72,5 +139,5 @@ jobs:
           git add "$FILE"
           git commit -m "blog: draft release notes post for $TAG"
           git push -u origin "$branch"
-          gh pr create --title "blog: release notes for $TAG (draft)" --base main --head "$branch" \
-            --body "Drafted from the release notes and the pull requests merged since the previous release. Edit the description and text, check every claim against the linked pull requests, then merge to publish."
+          gh pr create --draft --title "blog: release notes for $TAG (draft)" --base main --head "$branch" \
+            --body "Drafted from the published release and reachable prior stable tag. Before marking ready: review player/developer-facing notes, verify claims and signed/download links, add actual version-pinned screenshot evidence or an explicit nonvisual rationale, remove placeholders, and review the exact source. No automatic publication."

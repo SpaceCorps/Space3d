@@ -239,11 +239,81 @@ fn label_runs_keep_transforms_culling_and_debug_rectangles() {
     }
 }
 
+#[test]
+fn repeated_ink_matches_individual_labels_at_clip_edges_and_style_changes() {
+    for round in [true, false] {
+        for cull in [true, false] {
+            let mut shapes = label_batch(28, true, false, 1.25, true);
+            // Change the clip between two otherwise identical outline copies.
+            for shape in &mut shapes[67..] {
+                shape.clip_rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1700.0, 180.0));
+            }
+            for (i, shape) in shapes.iter_mut().enumerate() {
+                let egui::Shape::Text(text) = &mut shape.shape else {
+                    unreachable!()
+                };
+                match i % 36 {
+                    // A clipped copy between two visible copies of the same galley.
+                    11 => text.pos.x = -1000.0,
+                    13 => text.override_text_color = Some(Color32::LIGHT_RED),
+                    20 => text.opacity_factor = 0.25,
+                    21 => text.opacity_factor = 0.0,
+                    22 => text.angle = 0.05,
+                    23 => text.underline = Stroke::new(1.0, Color32::GREEN),
+                    28 => shape.transform_after_tessellation = egui::emath::TSTransform::from_scaling(0.6),
+                    29 => text.override_text_color = None,
+                    _ => {}
+                }
+            }
+            compare_with_options(
+                shapes,
+                egui::epaint::TessellationOptions {
+                    round_text_to_pixels: round,
+                    coarse_tessellation_culling: cull,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_ink_preserves_color_glyphs_and_separate_galleys() {
+    use std::sync::Arc;
+    let mut shapes = labels(24, true, false, 1.25);
+    for (i, shape) in shapes.iter_mut().enumerate() {
+        let egui::Shape::Text(text) = &mut shape.shape else {
+            unreachable!()
+        };
+        // Same ink on adjacent names must never cause a different galley to be reused.
+        text.override_text_color = Some(Color32::GOLD);
+        if i >= 90 {
+            shape.clip_rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(2000.0, 180.0));
+        }
+    }
+    let egui::Shape::Text(first) = &shapes[0].shape else {
+        unreachable!()
+    };
+    let mut emoji = first.galley.clone();
+    Arc::make_mut(&mut Arc::make_mut(&mut emoji).rows[0].row).glyphs[0].is_color = true;
+    for shape in &mut shapes[9..18] {
+        let egui::Shape::Text(text) = &mut shape.shape else {
+            unreachable!()
+        };
+        text.galley = emoji.clone();
+    }
+    compare_with_individual_shapes(shapes, false);
+}
+
 fn compare_with_individual_shapes(shapes: Vec<ClippedShape>, debug_paint_text_rects: bool) {
     let options = egui::epaint::TessellationOptions {
         debug_paint_text_rects,
         ..Default::default()
     };
+    compare_with_options(shapes, options);
+}
+
+fn compare_with_options(shapes: Vec<ClippedShape>, options: egui::epaint::TessellationOptions) {
     let tess = || Tessellator::new(1.25, options, [2048, 1024], vec![]);
     let mut slow = tess();
     let mut expected = Vec::new();
