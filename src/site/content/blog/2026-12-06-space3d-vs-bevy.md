@@ -2,7 +2,7 @@
 title: Is Bevy good for 3D games? Bevy vs Space3d in Rust
 description: Compare Bevy and Space3d for a first Rust 3D game. Try the same scene in each engine and check lighting, input replay and headless tests.
 date: 2026-12-06
-updated: 2027-01-01
+updated: 2027-01-02
 slug: space3d-vs-bevy-rust-game-engine-comparison
 tags: [comparison, rust, bevy, engines]
 image: /img/blog/2026-12-06-ray-tracing.webp
@@ -62,6 +62,14 @@ space3d::main!(build);
 The biggest design difference is time. Space3d runs all simulation in `Stage::FixedUpdate` at a fixed `TickRate` (60 Hz by default), decoupled from the frame rate, and tests drive it tick by tick with `App::step_ticks(n)`. That makes a run reproducible, which is the basis of its [deterministic simulation and golden screenshot tests](/blog/deterministic-simulation-and-golden-screenshot-tests/). Bevy has fixed-timestep schedules too, but its default model is a parallel scheduler that runs systems on many threads, and Bevy 0.20 added schedule randomisation to help find ordering bugs. Bevy optimises for throughput on many cores; Space3d optimises for a frame you can replay.
 
 Space3d also has a hard rule that nothing blocks a frame: I/O runs on `space3d_tasks` and systems only poll the result, a design covered in the [async loading post](/blog/async-asset-loading-rust-game-engine/).
+
+### How should you compare ECS archetype performance?
+
+An ECS microbenchmark is not a game-frame benchmark. [Bevy's ECS documentation for 0.20.1](https://github.com/bevyengine/bevy/blob/v0.20.1/crates/bevy_ecs/README.md) describes its component storage and parallel scheduling; [hecs](https://github.com/Ralith/hecs), which Space3d uses, groups entities by their component sets. The result depends on the workload. Updating position from velocity across an unchanged group of entities is different from repeatedly adding or removing components, which changes those groups.
+
+For a reproducible comparison, pin the ECS versions and Rust toolchain, use the same release profile and machine, and choose identical entity counts, component layouts, input seeds and operations. Measure stable iteration separately from component insertion/removal and fragmented queries. Warm up before timing, repeat the runs, report the sample spread and verify the resulting state. Test equivalent serial work first; report scheduler-driven parallel work separately with its thread count. Leave rendering, physics and asset loading out of an ECS-only test. Measure those separately when comparing whole games.
+
+We have not run this paired ECS benchmark and report no winner or timings for it.
 
 ## Which renders better?
 
